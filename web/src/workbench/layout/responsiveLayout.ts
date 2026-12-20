@@ -1,39 +1,49 @@
+import { DESIGN_METRIC_TOKENS } from "../../theme/generated/designTokens.generated.ts";
+import type { SideBarPosition } from "../types.ts";
+
 export const MOBILE_LAYOUT_BREAKPOINT_PX = 768;
 export const MIN_CANVAS_WIDTH_PX = 400;
 export const MIN_CANVAS_WIDTH_MOBILE_PX = 320;
+export const MIN_SIDEBAR_WIDTH_PX = 220;
 
-export const COLLAPSED_PANEL_WIDTH_EM = 3.5;
-export const ACTIVITY_BAR_WIDTH_PX = 48;
+export type SideBarChoice = "PrimarySideBar" | "SecondarySideBar" | "none";
+
+export const ACTIVITY_BAR_WIDTH_PX = Number.parseFloat(DESIGN_METRIC_TOKENS["--size-rail"]);
+export const COMPACT_ACTIVITY_BAR_WIDTH_PX = Number.parseFloat(
+  DESIGN_METRIC_TOKENS["--size-rail-compact"],
+);
 
 export type ViewportMode = "desktop" | "mobile";
-export type ResponsiveLeftPanelMode =
-  | "hidden"
-  | "collapsed"
-  | "activity-bar"
-  | "docked";
-export type ResponsiveRightPanelMode =
-  | "hidden"
-  | "docked";
+export type ResponsiveSideBarMode = "hidden" | "drawer" | "docked";
 
 export interface ResponsiveShellLayoutInput {
   viewportWidthPx: number;
-  rootFontSizePx: number;
+  /** A vertical rail is a separate grid track, never part of either sidebar. */
+  railWidthPx: number;
+  zoom?: number;
+  sideBarSashPx?: number;
+  sideBarPosition?: SideBarPosition;
   leftPanelVisible: boolean;
   leftPanelExpanded: boolean;
   leftPanelBaseWidthPx: number;
-  hasActivityBar: boolean;
   rightPanelVisible: boolean;
   rightPanelExpanded: boolean;
   rightPanelBaseWidthPx: number;
   rightPanelLayout: "fixed" | "collapsible" | "floating";
+  /** The user's choice when only one sidebar can be presented. */
+  preferredSideBar?: SideBarChoice;
+  /** Explicit reveal in the current workspace geometry, not a dock preference. */
+  drawerRequested?: boolean;
+  sidePanelWidthPx?: number;
 }
 
 export interface ResponsiveShellLayoutResult {
   viewportMode: ViewportMode;
   minimumCanvasWidthPx: number;
-  leftPanelMode: ResponsiveLeftPanelMode;
+  leftPanelMode: ResponsiveSideBarMode;
+  /** Docked primary content only; hidden panels and overlay drawers occupy no track. */
   leftPanelWidthPx: number;
-  rightPanelMode: ResponsiveRightPanelMode;
+  rightPanelMode: ResponsiveSideBarMode;
   rightPanelWidthPx: number;
   showRightPanelExpandButton: boolean;
 }
@@ -56,155 +66,91 @@ export function resolveThemePanelWidthPx(
   return roundPixels(widthEm * rootFontSizePx);
 }
 
-export function resolveCollapsedPanelWidthPx(rootFontSizePx: number): number {
-  return roundPixels(COLLAPSED_PANEL_WIDTH_EM * rootFontSizePx);
-}
-
-export function resolveActivityBarWidthPx(_rootFontSizePx: number): number {
-  return ACTIVITY_BAR_WIDTH_PX;
+export function resolveActivityBarWidthPx(
+  _rootFontSizePx: number,
+  compact = false,
+  zoom = 1,
+): number {
+  return (compact ? COMPACT_ACTIVITY_BAR_WIDTH_PX : ACTIVITY_BAR_WIDTH_PX) * zoom;
 }
 
 export function toCssPixels(widthPx: number): string {
   return `${Math.max(0, widthPx)}px`;
 }
 
-function getLeftCollapsedMode(
-  hasActivityBar: boolean,
-): ResponsiveLeftPanelMode {
-  return hasActivityBar ? "activity-bar" : "collapsed";
+export function sideBarsFit(
+  dockWidth: number, minimumCanvasWidth: number, zoom: number, sash: number, count = 1,
+) {
+  const minimumSidebar = MIN_SIDEBAR_WIDTH_PX * zoom + sash;
+  return roundPixels(dockWidth) >= roundPixels(minimumCanvasWidth + count * minimumSidebar);
 }
 
 export function resolveResponsiveShellLayout(
   input: ResponsiveShellLayoutInput,
 ): ResponsiveShellLayoutResult {
-  const viewportMode: ViewportMode = input.viewportWidthPx <
-      MOBILE_LAYOUT_BREAKPOINT_PX
+  const zoom = input.zoom ?? 1;
+  const viewportMode: ViewportMode = roundPixels(input.viewportWidthPx) <
+      roundPixels(MOBILE_LAYOUT_BREAKPOINT_PX * zoom)
     ? "mobile"
     : "desktop";
-  const minimumCanvasWidthPx = viewportMode === "mobile"
+  const minimumCanvasWidthPx = (viewportMode === "mobile"
     ? MIN_CANVAS_WIDTH_MOBILE_PX
-    : MIN_CANVAS_WIDTH_PX;
-
-  const leftCollapsedWidthPx = input.hasActivityBar
-    ? resolveActivityBarWidthPx(input.rootFontSizePx)
-    : resolveCollapsedPanelWidthPx(input.rootFontSizePx);
-
-  let leftPanelMode: ResponsiveLeftPanelMode = "hidden";
-  let leftPanelWidthPx = 0;
-  if (input.leftPanelVisible) {
-    leftPanelMode = input.leftPanelExpanded
-      ? "docked"
-      : getLeftCollapsedMode(input.hasActivityBar);
-    leftPanelWidthPx = input.leftPanelExpanded
-      ? input.leftPanelBaseWidthPx
-      : leftCollapsedWidthPx;
-  }
-
-  let rightPanelMode: ResponsiveRightPanelMode = "hidden";
-  let rightPanelWidthPx = 0;
-
-  if (input.rightPanelVisible && input.rightPanelExpanded) {
-    rightPanelMode = "docked";
-    rightPanelWidthPx = input.rightPanelBaseWidthPx;
-  }
-
-  if (viewportMode === "mobile") {
-    // On mobile, panels are mutually exclusive and always docked (no
-    // floating overlays).  The left activity bar stays visible so
-    // users can always switch panels.
-    const rightPanelOpen = rightPanelMode === "docked";
-
-    if (input.leftPanelVisible) {
-      if (input.leftPanelExpanded && !rightPanelOpen) {
-        // Left panel expanded — give it full docked width, hide right
-        leftPanelMode = "docked";
-        leftPanelWidthPx = input.leftPanelBaseWidthPx;
-        rightPanelMode = "hidden";
-        rightPanelWidthPx = 0;
-
-        // If expanded panel doesn't fit, fall back to activity bar
-        if (
-          input.viewportWidthPx - leftPanelWidthPx <
-            minimumCanvasWidthPx
-        ) {
-          leftPanelMode = getLeftCollapsedMode(input.hasActivityBar);
-          leftPanelWidthPx = leftCollapsedWidthPx;
-        }
-      } else {
-        // Default: show activity bar / collapsed
-        leftPanelMode = getLeftCollapsedMode(input.hasActivityBar);
-        leftPanelWidthPx = leftCollapsedWidthPx;
-      }
-    }
-
-    // If right panel is open on mobile, ensure it fits
-    if (rightPanelOpen) {
-      if (
-        input.viewportWidthPx - leftPanelWidthPx - rightPanelWidthPx <
-          minimumCanvasWidthPx
-      ) {
-        // Right panel takes remaining space after activity bar
-        rightPanelWidthPx = Math.max(
-          0,
-          input.viewportWidthPx - leftPanelWidthPx - minimumCanvasWidthPx,
-        );
-        if (rightPanelWidthPx < 100) {
-          // Too narrow to be useful — hide it
-          rightPanelMode = "hidden";
-          rightPanelWidthPx = 0;
-        }
-      }
-    }
-
-    return {
-      viewportMode,
-      minimumCanvasWidthPx,
-      leftPanelMode,
-      leftPanelWidthPx,
-      rightPanelMode,
-      rightPanelWidthPx,
-      showRightPanelExpandButton: input.rightPanelVisible &&
-        rightPanelMode === "hidden",
-    };
-  }
-
-  // Desktop narrowing: if both panels don't fit, progressively collapse
-  // 1. Hide right panel
-  if (
-    input.viewportWidthPx - leftPanelWidthPx - rightPanelWidthPx <
-      minimumCanvasWidthPx
+    : MIN_CANVAS_WIDTH_PX) * zoom;
+  const sash = input.sideBarSashPx ?? 0;
+  const dockWidth = Math.max(
+    0,
+    input.viewportWidthPx - input.railWidthPx - (input.sidePanelWidthPx ?? 0),
+  );
+  const available = dockWidth - minimumCanvasWidthPx;
+  const primary = input.leftPanelVisible && input.leftPanelExpanded;
+  const secondary = input.rightPanelVisible && input.rightPanelExpanded;
+  // Compare in the same CSS pixel precision as the tracks. Subtracting the
+  // canvas first can otherwise hide a dock that fits exactly at fractional zoom.
+  const bothFit = viewportMode === "desktop" && sideBarsFit(dockWidth, minimumCanvasWidthPx, zoom, sash, 2);
+  const canDock = sideBarsFit(dockWidth, minimumCanvasWidthPx, zoom, sash);
+  // Never auto-cover the editor. Below one usable sidebar, only an explicit
+  // reveal gets a drawer; the stored layout remains intact for a wider window.
+  let preferred = input.preferredSideBar;
+  if (!canDock) {
+    if (!input.drawerRequested) preferred = "none";
+  } else if (
+    !preferred || (preferred === "PrimarySideBar" && !primary) ||
+    (preferred === "SecondarySideBar" && !secondary)
   ) {
-    rightPanelMode = "hidden";
-    rightPanelWidthPx = 0;
+    preferred = secondary && (!primary || viewportMode === "mobile")
+      ? "SecondarySideBar"
+      : "PrimarySideBar";
   }
+  const mode = canDock ? "docked" : "drawer";
+  const leftPanelMode = primary && (bothFit || preferred === "PrimarySideBar") ? mode : "hidden";
+  const rightPanelMode = secondary && (bothFit || preferred === "SecondarySideBar") ? mode : "hidden";
 
-  // 2. Collapse left panel
-  if (
-    input.viewportWidthPx - leftPanelWidthPx - rightPanelWidthPx <
-      minimumCanvasWidthPx &&
-    input.leftPanelVisible
-  ) {
-    leftPanelMode = getLeftCollapsedMode(input.hasActivityBar);
-    leftPanelWidthPx = leftCollapsedWidthPx;
-  }
-
-  // 3. Hide left panel as last resort
-  if (
-    input.viewportWidthPx - leftPanelWidthPx - rightPanelWidthPx <
-      minimumCanvasWidthPx &&
-    input.leftPanelVisible
-  ) {
-    leftPanelMode = "hidden";
-    leftPanelWidthPx = 0;
+  // WorkbenchLayout restores the physical left first, then clamps the right
+  // to what remains. The responsive threshold decides *whether* to dock, not
+  // how wide an explicitly resized dock must be.
+  const swapped = input.sideBarPosition === "Right";
+  const primaryWidth = leftPanelMode === "docked" ? input.leftPanelBaseWidthPx : undefined;
+  const secondaryWidth = rightPanelMode === "docked" ? input.rightPanelBaseWidthPx : undefined;
+  const leftRequest = swapped ? secondaryWidth : primaryWidth;
+  const rightRequest = swapped ? primaryWidth : secondaryWidth;
+  const budget = available - (leftRequest === undefined ? 0 : sash) - (rightRequest === undefined ? 0 : sash);
+  let left = leftRequest === undefined ? 0
+    : Math.min(budget, dockWidth * 0.43, Math.max(dockWidth * 0.1, leftRequest));
+  const remaining = dockWidth - left;
+  let right = rightRequest === undefined ? 0
+    : Math.min(budget, remaining * 0.43, Math.max(remaining * 0.1, rightRequest));
+  if (bothFit && left + right > budget) {
+    left = Math.min(left, Math.max(budget / 2, budget - right));
+    right = budget - left;
   }
 
   return {
     viewportMode,
     minimumCanvasWidthPx,
     leftPanelMode,
-    leftPanelWidthPx,
+    leftPanelWidthPx: roundPixels(swapped ? right : left),
     rightPanelMode,
-    rightPanelWidthPx,
+    rightPanelWidthPx: roundPixels(swapped ? left : right),
     showRightPanelExpandButton: input.rightPanelVisible &&
       rightPanelMode === "hidden",
   };

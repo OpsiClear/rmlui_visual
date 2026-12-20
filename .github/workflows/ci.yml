@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
 jobs:
   generators:
@@ -12,11 +11,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+      - name: Enforce feature ownership across the native SDK and web UI
+        run: uv run --no-project python tools/contracts/check_ui_ownership.py
       - name: Check single-source generators
         run: |
           uv run tools/design_tokens/generate.py --check
           uv run tools/vscode_themes/generate.py --from-cpp core/model/src --web-output web/src/theme/generated --check
           uv run tools/material_symbols/subset.py --web-only --check
+          uv run tools/typography/generate.py --check
+          uv run tools/typography/build_wasm.py --check
           uv run tools/data_types/generate.py --check
           uv run python -m unittest discover -s tools/data_types -p "test_*.py"
           uv run tools/contracts/generate.py --check
@@ -32,15 +35,99 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - name: Verify web checks, tests, and bundle
+      - name: Verify web contracts
         run: |
-          deno check scripts/verifyWebBridgeE2E.ts scripts/verifyStudioBridgeE2E.ts scripts/verifyStudioBrowserSmoke.ts scripts/verifyJsSdkE2E.ts
+          deno check scripts/verifyWebBridgeE2E.ts scripts/verifyStudioBridgeE2E.ts scripts/verifyStudioBrowserSmoke.ts scripts/verifyJsSdkE2E.ts scripts/verifyAgentE2E.ts
+          deno check scripts/checkTextEngine.ts scripts/checkSymbolParity.ts
+          deno check scripts/checkViewport2D.ts scripts/viewport2dCoverage.ts
           deno task check:tokens
           deno task check:contracts
+      - name: Check and capture the browser workbench
+        if: ${{ !cancelled() }}
+        env:
+          RMLUI_VISUAL_SCREENSHOTS: "1"
+        run: deno task check:ui
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: browser-workbench-diffs
+          path: web/build/workbench-diffs/
+          if-no-files-found: error
+      - name: Check progressive WebGL2 viewport coverage in Chromium
+        run: deno run -A scripts/checkViewport2D.ts
+      - name: Verify web types, lint, tests, and bundle
+        run: |
           deno task typecheck
           deno task lint
           deno task test
           deno task build
+
+  native-ui:
+    needs: web
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Install hidden-window OpenGL dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev libgl1-mesa-dri \
+            xvfb xauth pkg-config libatk1.0-dev libatk-bridge2.0-dev at-spi2-core dbus-daemon
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser-workbench-diffs
+          path: web/build/workbench-diffs/
+      - name: Check native workbench against the reviewed image and live browser capture
+        if: ${{ !cancelled() }}
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          RMLUI_VISUAL_SCREENSHOTS: "1"
+          RMLUI_VISUAL_WEB_PNG: ${{ github.workspace }}/web/build/workbench-diffs/web.actual.png
+        run: |
+          cmake -S . -B build-ui -DCMAKE_BUILD_TYPE=Release -DGLFW_BUILD_WAYLAND=OFF \
+            -DRMLUI_VISUAL_BUILD_EXAMPLE=ON -DRMLUI_VISUAL_INSTALL=OFF -DRMLUI_VISUAL_BUILD_TESTS=ON \
+            -DRMLUI_VISUAL_BUILD_WORKBENCH=ON -DRMLUI_VISUAL_REQUIRE_ATK=ON
+          cmake --build build-ui --parallel 4 --target text_engine_test icons_test workbench_views_test editor_views_test window_accessibility_linux_test rmlui_visual_example
+          ctest --test-dir build-ui -R '^text_engine_parity$' --no-tests=error --verbose
+          ctest --test-dir build-ui -R '^symbol_parity$' --no-tests=error --verbose
+          env -u NO_AT_BRIDGE xvfb-run -a dbus-run-session -- ctest --test-dir build-ui -R '^window_accessibility_linux$' --no-tests=error --verbose
+          xvfb-run -a ctest --test-dir build-ui -R '^(workbench_views|editor_views)$' --no-tests=error --verbose
+          xvfb-run -a build-ui/rmlui_visual_example examples/notes/resources/IBMPlexSans-Regular.ttf --check
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: native-workbench-diffs
+          path: build-ui/tests/workbench-diffs/
+          if-no-files-found: error
+
+  macos-workbench:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build and install the Cocoa workbench
+        run: |
+          cmake -S . -B build-sdk -DCMAKE_BUILD_TYPE=Release \
+            -DRMLUI_VISUAL_BUILD_EXAMPLE=OFF -DRMLUI_VISUAL_BUILD_TESTS=OFF
+          cmake --build build-sdk --parallel 4
+          cmake --install build-sdk --prefix "$PWD/sdk"
+      - name: Link a C++ host against the installed SDK
+        run: |
+          cmake -S sdk/share/rmlui_visual/examples/notes -B build-notes \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/sdk"
+          cmake --build build-notes --parallel 4 --target workbench_notes
+      - name: Verify installed agent navigation and annotated and clean PNG captures
+        run: |
+          cmake -S tests/installed_agent -B build-installed-agent -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PWD/sdk" -DINSTALLED_AGENT_WORKBENCH=ON
+          cmake --build build-installed-agent --parallel 4 --target installed_agent
+          ctest --test-dir build-installed-agent --no-tests=error --output-on-failure
 
   cpp-and-e2e:
     needs: web
@@ -51,6 +138,14 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check assistant runtimes without provider accounts
+        working-directory: core/session/agent
+        run: |
+          npm ci --ignore-scripts
+          npm test
       - name: Install X11/GL build dependencies
         run: |
           sudo apt-get update
@@ -70,10 +165,17 @@ jobs:
           cmake --build build-ci --parallel
       - name: Run CTest
         run: ctest --test-dir build-ci --output-on-failure
+      - name: Verify the headless installed agent without an image encoder
+        run: |
+          cmake --install build-ci --prefix "$PWD/sdk"
+          cmake -S tests/installed_agent -B build-installed-agent -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PWD/sdk" -DINSTALLED_AGENT_WORKBENCH=OFF
+          cmake --build build-installed-agent --parallel 4 --target installed_agent
+          ctest --test-dir build-installed-agent --no-tests=error --output-on-failure
       - name: Run Python SDK tests
         run: |
           cp build-ci/bindings/python/_native*.so bindings/python/rmlui_visual/
-          PYTHONPATH=bindings/python .venv-ci/bin/pytest bindings/python/tests/test_python_sdk.py -v
+          PYTHONPATH=bindings/python .venv-ci/bin/pytest bindings/python/tests/ -v
       - name: Build web bundle for E2E
         working-directory: web
         run: deno task build
@@ -82,3 +184,4 @@ jobs:
         run: |
           deno run --allow-net --allow-run --allow-read scripts/verifyWebBridgeE2E.ts ../build-ci/rmlui_visual_web_bridge_headless
           deno run --allow-net --allow-run --allow-read scripts/verifyJsSdkE2E.ts ../build-ci/rmlui_visual_web_bridge_headless
+          deno run --allow-net --allow-run --allow-read --allow-env --allow-write scripts/verifyAgentE2E.ts ../build-ci/rmlui_visual_web_bridge_headless

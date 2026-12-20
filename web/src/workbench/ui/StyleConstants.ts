@@ -1,7 +1,7 @@
 /**
  * Style Constants for SolidJS Components
  *
- * CSS variable aliases for VS Code theme tokens (--vscode-*) and base CSS custom properties (--viser-*).
+ * CSS variable aliases for VS Code theme tokens (--vscode-*) and base CSS custom properties (--rvis-*).
  */
 
 export const COLORS = {
@@ -10,17 +10,17 @@ export const COLORS = {
   text: "var(--vscode-foreground)",
   textDimmed: "var(--vscode-descriptionForeground)",
   border:
-    "var(--vscode-contrastBorder, var(--vscode-editorWidget-border, transparent))",
+    "var(--vscode-editorWidget-border, var(--vscode-panel-border, transparent))",
   gray3: "var(--vscode-editorWidget-border)",
   dark6: "var(--vscode-editor-background)",
 } as const;
 
 export const SIZES = {
-  radiusXs: "var(--viser-radius-xs)",
-  radiusSm: "var(--viser-radius-sm)",
+  radiusXs: "var(--rvis-radius-xs)",
+  radiusSm: "var(--rvis-radius-sm)",
   radiusFull: "9999px",
-  fontXs: "var(--viser-typography-fontSize-sm)",
-  fontSm: "var(--viser-typography-fontSize-sm)",
+  fontXs: "var(--rvis-typography-fontSize-sm)",
+  fontSm: "var(--rvis-typography-fontSize-sm)",
   spacingXxs: "0.125rem", // 2px
   spacingXs: "0.25rem", // 4px
   spacingSm: "0.5rem", // 8px
@@ -29,9 +29,9 @@ export const SIZES = {
 } as const;
 
 export const PLAYBACK = {
-  thumbSize: "var(--viser-component-playback-thumbSize)",
+  thumbSize: "var(--rvis-component-playback-thumbSize)",
 } as const;
 
 export const TYPOGRAPHY = {
-  letterSpacingTight: "var(--viser-component-typography-letterSpacingTight)",
+  letterSpacingTight: "var(--rvis-component-typography-letterSpacingTight)",
 } as const;

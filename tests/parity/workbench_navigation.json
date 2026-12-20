@@ -1,0 +1,104 @@
+{
+  "width": 1280, "height": 800,
+  "regions": [
+    { "key": "F6", "focus": "Explorer" },
+    { "key": "F6", "focus": "More Actions" },
+    { "key": "Shift+F6", "focus": "Explorer" },
+    { "key": "F6", "focus": "More Actions" }
+  ],
+  "picker": {
+    "placeholder": "Search actions",
+    "items": [
+      { "id": "export", "title": "Export", "enabled": true },
+      { "id": "inspect", "title": "Inspect", "enabled": false },
+      { "id": "preview", "title": "Preview", "enabled": true }
+    ],
+    "initial": "Export", "down": "Preview", "accept": "preview", "restore": "More Actions",
+    "disabled": { "id": "inspect", "title": "Inspect", "query": "s" },
+    "beforeEscape": [
+      { "key": "Backspace", "selection": "Export" },
+      { "key": "ArrowUp", "selection": "Preview" },
+      { "key": "ArrowDown", "selection": "Export" },
+      { "key": "ArrowDown", "selection": "Preview" },
+      { "key": "Tab", "selection": "Preview" },
+      { "key": "Shift+Tab", "selection": "Preview" }
+    ]
+  },
+  "modal": {
+    "initial": "Response",
+    "steps": [
+      { "key": "Tab", "focus": "Cancel" },
+      { "key": "Shift+Tab", "focus": "Response" }
+    ],
+    "cancelled": true, "restore": "Rename"
+  },
+  "tabs": ["Alpha", "Beta", "Gamma", "Delta"],
+  "initial": "Delta",
+  "navigation": [
+    { "key": "ArrowLeft", "active": "Gamma" },
+    { "key": "ArrowRight", "active": "Delta" },
+    { "key": "ArrowRight", "active": "Alpha" },
+    { "key": "ArrowLeft", "active": "Delta" }
+  ],
+  "cueTolerancePx": 4,
+  "cues": {
+    "before": { "x": 0.25, "y": 0.5, "left": 0, "right": 0, "top": 0, "bottom": 1 },
+    "after": { "x": 0.75, "y": 0.5, "left": 1, "right": 1, "top": 0, "bottom": 1 },
+    "right": { "x": 0.76, "y": 0.5, "left": 0.5, "right": 1, "top": 0, "bottom": 1 },
+    "left": { "x": 0.24, "y": 0.5, "left": 0, "right": 0.5, "top": 0, "bottom": 1 },
+    "up": { "x": 0.5, "y": 0.24, "left": 0, "right": 1, "top": 0, "bottom": 0.5 },
+    "center": { "x": 0.26, "y": 0.26, "left": 0, "right": 1, "top": 0, "bottom": 1 }
+  },
+  "drags": [
+    { "tab": "Delta", "over": "Beta", "cue": "before", "escape": false,
+      "groups": [["Alpha", "Delta", "Beta", "Gamma"]], "selected": ["Delta"], "active": "Delta" },
+    { "tab": "Delta", "over": "Delta", "cue": "right", "escape": true,
+      "groups": [["Alpha", "Delta", "Beta", "Gamma"]], "selected": ["Delta"], "active": "Delta" },
+    { "tab": "Delta", "over": "Delta", "cue": "right", "escape": false, "cycleFocus": true,
+      "groups": [["Alpha", "Beta", "Gamma"], ["Delta"]], "selected": ["Beta", "Delta"], "active": "Delta" },
+    { "tab": "Delta", "over": "Beta", "cue": "left", "escape": true,
+      "groups": [["Alpha", "Beta", "Gamma"], ["Delta"]], "selected": ["Beta", "Delta"], "active": "Delta" },
+    { "tab": "Delta", "over": "Beta", "cue": "up", "escape": true,
+      "groups": [["Alpha", "Beta", "Gamma"], ["Delta"]], "selected": ["Beta", "Delta"], "active": "Delta" },
+    { "tab": "Gamma", "over": "Delta", "cue": "center", "escape": true,
+      "groups": [["Alpha", "Beta", "Gamma"], ["Delta"]], "selected": ["Beta", "Delta"], "active": "Delta" },
+    { "tab": "Gamma", "over": "Delta", "cue": "center", "escape": false,
+      "groups": [["Alpha", "Beta"], ["Delta", "Gamma"]], "selected": ["Beta", "Gamma"], "active": "Gamma" },
+    { "tab": "Gamma", "over": "Beta", "cue": "before", "escape": false,
+      "groups": [["Alpha", "Gamma", "Beta"], ["Delta"]], "selected": ["Gamma", "Delta"], "active": "Gamma" },
+    { "tab": "Gamma", "over": "Delta", "cue": "after", "escape": false,
+      "groups": [["Alpha", "Beta"], ["Delta", "Gamma"]], "selected": ["Beta", "Gamma"], "active": "Gamma" }
+  ],
+  "moves": [
+    { "key": "Alt+Shift+ArrowLeft", "groups": [["Alpha", "Beta"], ["Gamma", "Delta"]],
+      "selected": ["Beta", "Gamma"], "active": "Gamma" },
+    { "key": "Alt+Shift+ArrowRight", "groups": [["Alpha", "Beta"], ["Delta", "Gamma"]],
+      "selected": ["Beta", "Gamma"], "active": "Gamma" },
+    { "key": "Alt+Shift+ArrowUp", "groups": [["Alpha", "Beta", "Gamma"], ["Delta"]],
+      "selected": ["Gamma", "Delta"], "active": "Gamma" },
+    { "key": "Alt+Shift+ArrowDown", "groups": [["Alpha", "Beta"], ["Delta", "Gamma"]],
+      "selected": ["Beta", "Gamma"], "active": "Gamma" }
+  ],
+  "tabMenu": [
+    { "key": "Shift+F10", "focus": "Close Tab" },
+    { "key": "Home", "focus": "Close Tab" },
+    { "key": "ArrowDown", "focus": "Close Others" },
+    { "key": "Home", "focus": "Close Tab" },
+    { "key": "ArrowDown", "focus": "Close Others" }
+  ],
+  "pinned": {
+    "action": "Pin Tab", "tab": "Gamma", "groups": [["Alpha", "Beta"], ["Gamma", "Delta"]],
+    "steps": [
+      { "key": "Enter", "selected": ["Beta", "Gamma"], "active": "Gamma" },
+      { "key": "Alt+Shift+ArrowRight", "selected": ["Beta", "Gamma"], "active": "Gamma" },
+      { "key": "ArrowRight", "selected": ["Beta", "Delta"], "active": "Delta" },
+      { "key": "Alt+Shift+ArrowLeft", "selected": ["Beta", "Delta"], "active": "Delta" },
+      { "key": "ArrowLeft", "selected": ["Beta", "Gamma"], "active": "Gamma" }
+    ]
+  },
+  "groupClose": {
+    "actions": ["Close to the Right", "Close Saved", "Close All"],
+    "groups": [["Alpha", "Beta"], ["Gamma"]], "selected": ["Beta", "Gamma"], "active": "Gamma",
+    "reopen": { "action": "Reopen Closed Editor", "selected": ["Beta", "Delta"], "active": "Delta" }
+  }
+}

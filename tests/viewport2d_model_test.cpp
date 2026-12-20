@@ -85,6 +85,59 @@ int main() {
             check(near(distance_to_polyline_2d({2, 2}, {{0, 0}, {4, 0}, {4, 4}}, true), 0), "closing segment");
             check(std::isinf(distance_to_polyline_2d({0, 0}, {})), "empty polyline");
         }},
+        {"label_boxes_reserve_space_in_priority_order", [] {
+            Viewport2DLabelLayout layout(500, 100, 16, 2);
+            const auto first = layout.place({10.25, 30.25});
+            check(first && first->x == 10.5 && first->y == 6.5 && first->width == 160 && first->height == 20,
+                "caption is placed above the anchor and rounded to the device grid");
+            check(!layout.place({10.25, 30.25}) && !layout.place({174, 30.25}) && !layout.place({10.25, 54}),
+                "later captions cannot displace a reserved caption or consume its gap");
+            check(layout.place({174.25, 30.25}) && layout.place({10.25, 54.25}),
+                "a full gap is sufficient along either axis");
+            const auto edge = layout.place({499.9, 1});
+            check(edge && edge->x == 340 && edge->y == 5, "clamp at the right and flip below at the top");
+        }},
+        {"label_boxes_require_visible_anchor_and_room", [] {
+            Viewport2DLabelLayout layout(48, 36, 24);
+            check(!layout.place({-0.1, 0}) && !layout.place({48, 0}) && !layout.place({0, 36}) &&
+                !layout.place({0, std::numeric_limits<double>::quiet_NaN()}) && !layout.place({0, 1}),
+                "reject offscreen anchors and captions that cannot fit above or below");
+            const auto box = layout.place({0, 0});
+            check(box && box->x == 0 && box->y == 6 && box->width == 48 && box->height == 30,
+                "an exact fit uses the scaled gap, height and available width");
+            check(!Viewport2DLabelLayout(47.9, 36, 24).place({0, 0}) &&
+                !Viewport2DLabelLayout(200, 100, 16, 0).place({0, 0}),
+                "skip unreadably narrow boxes or invalid device metrics");
+        }},
+        {"label_boxes_bound_dense_views", [] {
+            Viewport2DLabelLayout layout(4096, 4096, 16, 1.25);
+            for (int i = 0; i < 128; ++i) {
+                check(!layout.full() && layout.place({.8, 24.8 + 24 * i}).has_value(),
+                    "device-aligned gaps at fractional DPR should not lose rows");
+            }
+            check(layout.full() && !layout.place({500, 100}),
+                "omit even non-overlapping labels after the display budget");
+        }},
+        {"physical_axes_and_horizontal_ruler", [] {
+            Viewport2DState state;
+            state.unit_name = "px";
+            check(state.scale().distance({3, 4}) == "5 px", "uncalibrated distances stay in image pixels");
+            state.microns_per_world = Point2D{.25, .5};
+            const auto scale = state.scale();
+            check(scale.distance({12, 0}) == "3 \xc2\xb5m" && scale.distance({0, 8}) == "4 \xc2\xb5m" &&
+                scale.distance({12, 8}) == "5 \xc2\xb5m", "distance uses both physical axes");
+            check(scale.distance({0, 6000}) == "3 mm", "millimetres on large images");
+            const auto horizontal = scale.ruler(500, 1.25);
+            const auto vertical = scale.ruler(500, 1.25, 90);
+            const auto diagonal = scale.ruler(500, 1.25, 45);
+            check(horizontal.label == "20 \xc2\xb5m (X)" && near(horizontal.pixels, 100) &&
+                vertical.label == "40 \xc2\xb5m (Y)" && near(vertical.pixels, 100) &&
+                diagonal.label == "30 \xc2\xb5m" && near(diagonal.pixels, 30 * 1.25 / std::sqrt(.15625)),
+                "ruler projects a horizontal screen distance onto the calibrated axes");
+            const auto whole = Viewport2DScale{.499, .499, "um"}.ruler(717, 717. / 46000);
+            check(whole.label == "3 mm" && near(whole.pixels, 3000 * 717. / 46000 / .499),
+                "unit conversion leaves the calibrated length unchanged");
+        }},
         {"camera_rotation_zoom_pan_and_fit", [] {
             Viewport2DCamera cam{10, 20, 2, 90, 5, 6};
             auto view = cam.world_to_view(13, 24, 100, 80);

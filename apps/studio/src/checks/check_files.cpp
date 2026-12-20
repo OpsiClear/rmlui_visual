@@ -1,7 +1,90 @@
 #include "check_harness.hpp"
 
-namespace rmlui_visual::studio_check {
+#ifdef RMLUI_VISUAL_STUDIO_SCREENSHOTS
+#include <lodepng.h>
+#endif
 
+namespace rmlui_visual::studio_check {
+namespace {
+
+void check_viewport_export(Studio& studio, const std::filesystem::path& dir) {
+    WorkingDirectory working(dir);
+    auto& actions = studio.actions;
+    const auto path = studio.path;
+    const auto state = studio.undo.state();
+    studio.present_editors = false;
+    draw_once(studio);
+    check(!actions.status(save_image_action).visible && !actions.invoke(save_image_action),
+        "PNG: a hidden viewport offered export");
+    studio.present_editors = true;
+    draw_once(studio);
+    check(palette_lists(actions.actions_at("viewport.tools"), save_image_action),
+        "PNG: export is missing from Viewport Tools");
+    run_from_palette(studio, U"Save Image as PNG");
+    check(studio.prompt.active() && studio.workbench.quick_pick_query() == "render.png",
+        "PNG: the palette did not ask for an image path");
+    std::filesystem::create_directory("folder.png");
+    replace_query(studio, U"folder");
+    check(accept_refusal(studio) == "folder.png is a folder.", "PNG: the destination folder was not refused");
+    studio.workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+    draw_once(studio);
+    check(!studio.prompt.active() && studio.file_operation == FileOperation::None, "PNG: Escape started a write");
+
+    // Another writer claims the path after acceptance but before the worker can publish the image.
+    {
+        JobGate gate(studio.jobs);
+        check(actions.invoke(save_image_action), "PNG: the image prompt did not reopen");
+        draw_once(studio);
+        retype(studio, U"snapshot");
+        check(file_actions_disabled(studio) && !actions.status(save_image_action).enabled,
+            "PNG: another file command could run during export");
+        write_file("snapshot.png", "keep");
+        gate.release();
+        finish_file_job(studio, "PNG: the conflicting save did not complete");
+    }
+    const auto intact = [] {
+        std::ifstream file("snapshot.png", std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(file), {}) == "keep";
+    };
+    check(intact() && studio.alert == studio.file_alert && studio.alert.rfind("Could not save snapshot.png: ", 0) == 0 &&
+        !has_temporary_file(dir), "PNG: an unapproved write replaced the new file or failed silently");
+    check(actions.invoke(save_image_action), "PNG: export did not recover from a failed save");
+    draw_once(studio);
+    retype(studio, U"\"snapshot.png\"");
+    choose(studio, "Cancel");
+    check(intact() && studio.file_operation == FileOperation::None, "PNG: Cancel overwrote the destination");
+
+    auto& controller = studio.controller;
+    check(controller.split_editor(viewport_view, SplitDirection::Right), "PNG: could not split the viewport");
+    draw_once(studio);
+    const auto copy = controller.editors().active();
+    const auto* view = studio.viewport.find_view(copy);
+    check(view && view != studio.viewport.view() && actions.invoke("viewport.grid"),
+        "PNG: could not show guides on the active split");
+    draw_once(studio, check_width, check_height, 2);
+#ifdef RMLUI_VISUAL_STUDIO_SCREENSHOTS
+    const int width = view->texture_width(), height = view->texture_height();
+    const auto expected = studio.gpu.read_pixels(view->texture(), 0, 0, width, height);
+#endif
+    check(actions.invoke(save_image_action) && controller.close_editor(copy),
+        "PNG: could not close the split while choosing a file");
+    draw_once(studio);
+    retype(studio, U"snapshot");
+    choose(studio, "Replace");
+    finish_file_job(studio, "PNG: the approved replacement did not complete");
+    const auto* notice = studio.chrome.latest();
+    check(notice && !notice->error && notice->message == "Saved snapshot.png" && studio.alert.empty() &&
+        studio.path == path && studio.undo.state() == state && studio.undo.modified() && !has_temporary_file(dir),
+        "PNG: export changed the project, left a temporary file or did not report success");
+#ifdef RMLUI_VISUAL_STUDIO_SCREENSHOTS
+    std::vector<std::uint8_t> decoded;
+    unsigned w = 0, h = 0;
+    check(!lodepng::decode(decoded, w, h, "snapshot.png") && w == unsigned(width) && h == unsigned(height) &&
+        decoded == expected, "PNG: export did not preserve the displayed split's texture, dimensions and guides");
+#endif
+}
+
+}
 
 void check_temporary_directory(Studio& studio) {
     TemporaryDirectory parent(studio);
@@ -343,7 +426,7 @@ void check_loads(Studio& studio, std::vector<std::string>& logged, const std::fi
         studio.selection.select("cube-1");
         studio.open_palette();
         draw(studio);
-        replace_query(studio, U"Delete Object");
+        replace_query(studio, U">Delete Object");
         check(workbench.quick_pick_bounds(delete_object_operator).height > 0,
             "Captured Delete: Delete Object was not offered");
         workbench.input_quick_pick({{}, {}, {QuickPickKey::Accept}});
@@ -507,6 +590,7 @@ void check_files(Studio& studio, GLFWwindow* window, std::vector<std::string>& l
     // New with unsaved changes asks Save, Don't Save or Cancel about the named document. Escape and Cancel change
     // nothing, and Don't Save empties the document.
     check(actions.invoke(add_object_operator) && undo.modified(), "Files: the document has no unsaved change");
+    check_viewport_export(studio, dir);
     const auto objects = document.objects();
     const auto generation = studio.generation;
     ask_with(studio, GLFW_KEY_N, ctrl, "Files: Ctrl+N with unsaved changes did not ask");

@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -58,12 +59,13 @@ DecodedImage decode_image_rgba8(const Blob& blob) {
     DecodedImage img;
     if (blob.empty()) return img;
 
+    static constexpr std::uint64_t max_image_pixels = 16u * 1024u * 1024u;
     // Fast path for raw typed image tensors [H, W, 3|4] or [H, W].
     if ((blob.shape.size() == 3 && (blob.shape[2] == 3 || blob.shape[2] == 4)) || blob.shape.size() == 2) {
         const std::uint64_t h = blob.shape[0];
         const std::uint64_t w = blob.shape[1];
         const std::uint64_t c = blob.shape.size() == 3 ? blob.shape[2] : 1;
-        if (h > 0 && w > 0 && h <= 8192 && w <= 8192) {
+        if (h > 0 && w > 0 && h <= 8192 && w <= 8192 && w * h <= max_image_pixels) {
             const std::size_t pixels = static_cast<std::size_t>(w * h);
             if (blob.dtype == BlobDType::UInt8 && blob.byte_size() >= pixels * static_cast<std::size_t>(c)) {
                 img.width = static_cast<std::uint32_t>(w);
@@ -134,7 +136,8 @@ DecodedImage decode_image_rgba8(const Blob& blob) {
         if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
                 IID_PPV_ARGS(factory.put())))) {
             ComPtr<IWICStream> stream;
-            if (SUCCEEDED(factory->CreateStream(stream.put()))) {
+            if (blob.byte_size() <= static_cast<std::size_t>(std::numeric_limits<DWORD>::max()) &&
+                    SUCCEEDED(factory->CreateStream(stream.put()))) {
                 const auto stream_hr = stream->InitializeFromMemory(
                     const_cast<BYTE*>(reinterpret_cast<const BYTE*>(blob.bytes())),
                     static_cast<DWORD>(blob.byte_size()));
@@ -144,7 +147,8 @@ DecodedImage decode_image_rgba8(const Blob& blob) {
                     ComPtr<IWICBitmapFrameDecode> frame;
                     if (SUCCEEDED(decoder->GetFrame(0, frame.put()))) {
                         UINT w = 0, h = 0;
-                        if (SUCCEEDED(frame->GetSize(&w, &h)) && w > 0 && h > 0 && w <= 8192 && h <= 8192) {
+                        if (SUCCEEDED(frame->GetSize(&w, &h)) && w > 0 && h > 0 && w <= 8192 && h <= 8192 &&
+                                static_cast<std::uint64_t>(w) * h <= max_image_pixels) {
                             ComPtr<IWICFormatConverter> converter;
                             if (SUCCEEDED(factory->CreateFormatConverter(converter.put())) &&
                                     SUCCEEDED(converter->Initialize(frame.ptr, GUID_WICPixelFormat32bppRGBA,

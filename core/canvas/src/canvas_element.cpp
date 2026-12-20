@@ -28,54 +28,54 @@ CanvasElement::CanvasElement(const Rml::String& tag) : Rml::Element(tag) {
 
 CanvasElement::~CanvasElement() {
     for (const char* type : listened_events) RemoveEventListener(type, this);
-    if (owner_) owner_->detach();
+    if (owner_) owner_->on_detach();
 }
 
-void CanvasElement::set_owner(Canvas::Impl* owner) { owner_ = owner; }
+void CanvasElement::set_owner(CanvasElementHost* owner) { owner_ = owner; }
 
 void CanvasElement::ProcessEvent(Rml::Event& event) {
-    if (owner_) owner_->process(event);
+    if (owner_) owner_->on_event(event);
 }
 
 void CanvasElement::OnUpdate() {
     Rml::Element::OnUpdate();
-    if (owner_) owner_->update_widgets();
+    if (owner_) owner_->on_update_widgets();
 }
 
 void CanvasElement::OnPropertyChange(const Rml::PropertyIdSet& changed) {
     Rml::Element::OnPropertyChange(changed);
-    if (owner_) owner_->scene.styles_changed();
+    if (owner_) owner_->on_styles_changed();
     using Rml::PropertyId;
     if (owner_ && (changed.Contains(PropertyId::FontFamily) || changed.Contains(PropertyId::FontSize) ||
             changed.Contains(PropertyId::FontStyle) || changed.Contains(PropertyId::FontWeight)))
-        owner_->scene.fonts_changed();
+        owner_->on_fonts_changed();
     // An inherited visibility change reaches the canvas in the frame it is made; an ancestor's display waits for the
     // canvas's OnUpdate, which runs after its ancestors' properties in the same frame.
     if (owner_ && (changed.Contains(PropertyId::Visibility) || changed.Contains(PropertyId::Display)))
-        owner_->check_visibility();
+        owner_->on_check_visibility();
 }
 
 // RmlUi calls this when a document's compiled style sheet changes, which SetStyleSheetContainer() and a media query
 // change both do.
 void CanvasElement::OnStyleSheetChange() {
     Rml::Element::OnStyleSheetChange();
-    if (owner_) owner_->scene.styles_changed();
+    if (owner_) owner_->on_styles_changed();
 }
 
 void CanvasElement::OnChildAdd(Rml::Element* child) {
     Rml::Element::OnChildAdd(child);
-    if (owner_ && child == this) owner_->scene.styles_changed();
+    if (owner_ && child == this) owner_->on_styles_changed();
 }
 
 // RmlUi tells the removed element itself too; it then cancels its own drag of the element.
 void CanvasElement::OnChildRemove(Rml::Element* child) {
     Rml::Element::OnChildRemove(child);
-    if (owner_ && child == this) owner_->cancel_press();
+    if (owner_ && child == this) owner_->on_cancel_press();
 }
 
 void CanvasElement::OnRender() {
     Rml::ElementUtilities::SetClippingRegion(this, true);
-    if (owner_) owner_->render();
+    if (owner_) owner_->on_render();
 }
 
 Rml::ElementPtr create_canvas_element(Rml::Element& parent) {

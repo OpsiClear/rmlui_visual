@@ -40,7 +40,6 @@ class InspectorModule::ControlsPane final : private Rml::EventListener {
     std::unordered_map<std::string, Rml::Element*> image_elements_;
     std::unordered_map<std::string, Rml::Element*> folder_toggles_;
     std::unordered_map<std::string, Rml::Element*> folder_bodies_;
-    std::unordered_map<std::string, Rml::Element*> slider_readouts_;
     std::unordered_map<std::string, Rml::Element*> data_surfaces_;
     std::unordered_map<std::string, GuiControlNode> editable_data_;
     Rml::ObserverPtr<Rml::Element> event_root_;

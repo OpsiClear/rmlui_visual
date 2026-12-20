@@ -13,18 +13,6 @@ function createRequiredAccessor<T>(
   };
 }
 
-function createOptionalAccessor<T>(
-  source: Accessor<TimelineController | null>,
-  read: (controller: TimelineController) => Accessor<T> | undefined,
-  fallback: T,
-): Accessor<T> {
-  return () => {
-    const controller = source();
-    const accessor = controller ? read(controller) : undefined;
-    return accessor ? accessor() : fallback;
-  };
-}
-
 function createRequiredAction<Args extends unknown[]>(
   source: Accessor<TimelineController | null>,
   read: (controller: TimelineController) => (...args: Args) => void,
@@ -38,19 +26,6 @@ function createRequiredAction<Args extends unknown[]>(
   };
 }
 
-function createOptionalAction<Args extends unknown[]>(
-  source: Accessor<TimelineController | null>,
-  read: (
-    controller: TimelineController,
-  ) => ((...args: Args) => void) | undefined,
-): (...args: Args) => void {
-  return (...args) => {
-    const controller = source();
-    const action = controller ? read(controller) : undefined;
-    action?.(...args);
-  };
-}
-
 export function createTimelineControllerBridge(
   source: Accessor<TimelineController | null>,
 ): Accessor<TimelineController | null> {
@@ -61,16 +36,6 @@ export function createTimelineControllerBridge(
       0,
     ),
     fps: createRequiredAccessor(source, (controller) => controller.fps, 1),
-    displayRate: createOptionalAccessor(
-      source,
-      (controller) => controller.displayRate,
-      1,
-    ),
-    timeDisplayMode: createOptionalAccessor(
-      source,
-      (controller) => controller.timeDisplayMode,
-      "frames",
-    ),
     loop: createRequiredAccessor(
       source,
       (controller) => controller.loop,
@@ -82,216 +47,11 @@ export function createTimelineControllerBridge(
       (controller) => controller.visible,
       false,
     ),
-    editorMode: createOptionalAccessor(
-      source,
-      (controller) => controller.editorMode,
-      "advanced",
-    ),
     time: createRequiredAccessor(source, (controller) => controller.time, 0),
-    timeReceiptTimestamp: createOptionalAccessor(
-      source,
-      (controller) => controller.timeReceiptTimestamp,
-      0,
-    ),
     playing: createRequiredAccessor(
       source,
       (controller) => controller.playing,
       false,
-    ),
-    extrapolateTime: createOptionalAccessor(
-      source,
-      (controller) => controller.extrapolateTime,
-      false,
-    ),
-    markers: createOptionalAccessor(
-      source,
-      (controller) => controller.markers,
-      [],
-    ),
-    activeBindingLabel: createOptionalAccessor(
-      source,
-      (controller) => controller.activeBindingLabel,
-      null,
-    ),
-    activeBindingValueType: createOptionalAccessor(
-      source,
-      (controller) => controller.activeBindingValueType,
-      null,
-    ),
-    activeBindingEditorKind: createOptionalAccessor(
-      source,
-      (controller) => controller.activeBindingEditorKind,
-      null,
-    ),
-    activeBindingComponentLabels: createOptionalAccessor(
-      source,
-      (controller) => controller.activeBindingComponentLabels,
-      null,
-    ),
-    activeBindingValue: createOptionalAccessor(
-      source,
-      (controller) => controller.activeBindingValue,
-      null,
-    ),
-    activeKeyframeInterpolation: createOptionalAccessor(
-      source,
-      (controller) => controller.activeKeyframeInterpolation,
-      null,
-    ),
-    activeKeyframeInterpolationOptions: createOptionalAccessor(
-      source,
-      (controller) => controller.activeKeyframeInterpolationOptions,
-      [],
-    ),
-    activeBindingEnumValues: createOptionalAccessor(
-      source,
-      (controller) => controller.activeBindingEnumValues,
-      null,
-    ),
-    activeBindingEnumValue: createOptionalAccessor(
-      source,
-      (controller) => controller.activeBindingEnumValue,
-      null,
-    ),
-    recordArmed: createOptionalAccessor(
-      source,
-      (controller) => controller.recordArmed,
-      false,
-    ),
-    recordHint: createOptionalAccessor(
-      source,
-      (controller) => controller.recordHint,
-      null,
-    ),
-    canSetKeyframeValue: createOptionalAccessor(
-      source,
-      (controller) => controller.canSetKeyframeValue,
-      false,
-    ),
-    bindingOptions: createOptionalAccessor(
-      source,
-      (controller) => controller.bindingOptions,
-      [],
-    ),
-    bindingSections: createOptionalAccessor(
-      source,
-      (controller) => controller.bindingSections,
-      [],
-    ),
-    bindingRowSections: createOptionalAccessor(
-      source,
-      (controller) => controller.bindingRowSections,
-      [],
-    ),
-    rangeAssets: createOptionalAccessor(
-      source,
-      (controller) => controller.rangeAssets,
-      [],
-    ),
-    selectedBindingOptionId: createOptionalAccessor(
-      source,
-      (controller) => controller.selectedBindingOptionId,
-      null,
-    ),
-    canAddKey: createOptionalAccessor(
-      source,
-      (controller) => controller.canAddKey,
-      false,
-    ),
-    canDeleteKey: createOptionalAccessor(
-      source,
-      (controller) => controller.canDeleteKey,
-      false,
-    ),
-    canOverwriteKey: createOptionalAccessor(
-      source,
-      (controller) => controller.canOverwriteKey,
-      false,
-    ),
-    jumpToPreviousMarker: createOptionalAction(
-      source,
-      (controller) => controller.jumpToPreviousMarker,
-    ),
-    jumpToNextMarker: createOptionalAction(
-      source,
-      (controller) => controller.jumpToNextMarker,
-    ),
-    jumpToPreviousBindingMarker: createOptionalAction(
-      source,
-      (controller) => controller.jumpToPreviousBindingMarker,
-    ),
-    jumpToNextBindingMarker: createOptionalAction(
-      source,
-      (controller) => controller.jumpToNextBindingMarker,
-    ),
-    selectSceneTimeTarget: createOptionalAction(
-      source,
-      (controller) => controller.selectSceneTimeTarget,
-    ),
-    selectBindingOption: createOptionalAction(
-      source,
-      (controller) => controller.selectBindingOption,
-    ),
-    toggleRecordArmed: createOptionalAction(
-      source,
-      (controller) => controller.toggleRecordArmed,
-    ),
-    addBindingKey: createOptionalAction(
-      source,
-      (controller) => controller.addBindingKey,
-    ),
-    addKey: createOptionalAction(source, (controller) => controller.addKey),
-    deleteBindingKey: createOptionalAction(
-      source,
-      (controller) => controller.deleteBindingKey,
-    ),
-    deleteKey: createOptionalAction(
-      source,
-      (controller) => controller.deleteKey,
-    ),
-    setKeyframeValue: createOptionalAction(
-      source,
-      (controller) => controller.setKeyframeValue,
-    ),
-    setKeyframeInterpolation: createOptionalAction(
-      source,
-      (controller) => controller.setKeyframeInterpolation,
-    ),
-    deleteLaneSegment: createOptionalAction(
-      source,
-      (controller) => controller.deleteLaneSegment,
-    ),
-    createLaneSection: createOptionalAction(
-      source,
-      (controller) => controller.createLaneSection,
-    ),
-    duplicateLaneSegment: createOptionalAction(
-      source,
-      (controller) => controller.duplicateLaneSegment,
-    ),
-    splitLaneSegment: createOptionalAction(
-      source,
-      (controller) => controller.splitLaneSegment,
-    ),
-    updateLaneSegment: createOptionalAction(
-      source,
-      (controller) => controller.updateLaneSegment,
-    ),
-    setSequenceRange: createOptionalAction(
-      source,
-      (controller) => controller.setSequenceRange,
-    ),
-    clearSequenceRange: createOptionalAction(
-      source,
-      (controller) => controller.clearSequenceRange,
-    ),
-    overwriteBindingKey: createOptionalAction(
-      source,
-      (controller) => controller.overwriteBindingKey,
-    ),
-    overwriteKey: createOptionalAction(
-      source,
-      (controller) => controller.overwriteKey,
     ),
     play: createRequiredAction(source, (controller) => controller.play),
     pause: createRequiredAction(source, (controller) => controller.pause),
@@ -304,8 +64,164 @@ export function createTimelineControllerBridge(
       source,
       (controller) => controller.stepBackward,
     ),
-    setFps: createRequiredAction(source, (controller) => controller.setFps),
-    setSpeed: createRequiredAction(source, (controller) => controller.setSpeed),
+    // A missing member is meaningful: the bar uses it to choose available
+    // controls and defaults (notably the display rate falls back to fps).
+    get animation() {
+      return source()?.animation;
+    },
+    get displayRate() {
+      return source()?.displayRate;
+    },
+    get timeDisplayMode() {
+      return source()?.timeDisplayMode;
+    },
+    get editorMode() {
+      return source()?.editorMode;
+    },
+    get timeReceiptTimestamp() {
+      return source()?.timeReceiptTimestamp;
+    },
+    get extrapolateTime() {
+      return source()?.extrapolateTime;
+    },
+    get markers() {
+      return source()?.markers;
+    },
+    get activeBindingLabel() {
+      return source()?.activeBindingLabel;
+    },
+    get activeBindingValueType() {
+      return source()?.activeBindingValueType;
+    },
+    get activeBindingEditorKind() {
+      return source()?.activeBindingEditorKind;
+    },
+    get activeBindingComponentLabels() {
+      return source()?.activeBindingComponentLabels;
+    },
+    get activeBindingValue() {
+      return source()?.activeBindingValue;
+    },
+    get activeKeyframeInterpolation() {
+      return source()?.activeKeyframeInterpolation;
+    },
+    get activeKeyframeInterpolationOptions() {
+      return source()?.activeKeyframeInterpolationOptions;
+    },
+    get activeBindingEnumValues() {
+      return source()?.activeBindingEnumValues;
+    },
+    get activeBindingEnumValue() {
+      return source()?.activeBindingEnumValue;
+    },
+    get recordArmed() {
+      return source()?.recordArmed;
+    },
+    get recordHint() {
+      return source()?.recordHint;
+    },
+    get canSetKeyframeValue() {
+      return source()?.canSetKeyframeValue;
+    },
+    get bindingOptions() {
+      return source()?.bindingOptions;
+    },
+    get bindingSections() {
+      return source()?.bindingSections;
+    },
+    get bindingRowSections() {
+      return source()?.bindingRowSections;
+    },
+    get rangeAssets() {
+      return source()?.rangeAssets;
+    },
+    get selectedBindingOptionId() {
+      return source()?.selectedBindingOptionId;
+    },
+    get canAddKey() {
+      return source()?.canAddKey;
+    },
+    get canDeleteKey() {
+      return source()?.canDeleteKey;
+    },
+    get canOverwriteKey() {
+      return source()?.canOverwriteKey;
+    },
+    get jumpToPreviousMarker() {
+      return source()?.jumpToPreviousMarker;
+    },
+    get jumpToNextMarker() {
+      return source()?.jumpToNextMarker;
+    },
+    get jumpToPreviousBindingMarker() {
+      return source()?.jumpToPreviousBindingMarker;
+    },
+    get jumpToNextBindingMarker() {
+      return source()?.jumpToNextBindingMarker;
+    },
+    get selectSceneTimeTarget() {
+      return source()?.selectSceneTimeTarget;
+    },
+    get selectBindingOption() {
+      return source()?.selectBindingOption;
+    },
+    get toggleRecordArmed() {
+      return source()?.toggleRecordArmed;
+    },
+    get addBindingKey() {
+      return source()?.addBindingKey;
+    },
+    get addKey() {
+      return source()?.addKey;
+    },
+    get deleteBindingKey() {
+      return source()?.deleteBindingKey;
+    },
+    get deleteKey() {
+      return source()?.deleteKey;
+    },
+    get setKeyframeValue() {
+      return source()?.setKeyframeValue;
+    },
+    get setKeyframeInterpolation() {
+      return source()?.setKeyframeInterpolation;
+    },
+    get deleteLaneSegment() {
+      return source()?.deleteLaneSegment;
+    },
+    get createLaneSection() {
+      return source()?.createLaneSection;
+    },
+    get duplicateLaneSegment() {
+      return source()?.duplicateLaneSegment;
+    },
+    get splitLaneSegment() {
+      return source()?.splitLaneSegment;
+    },
+    get updateLaneSegment() {
+      return source()?.updateLaneSegment;
+    },
+    get setSequenceRange() {
+      return source()?.setSequenceRange;
+    },
+    get clearSequenceRange() {
+      return source()?.clearSequenceRange;
+    },
+    get overwriteBindingKey() {
+      return source()?.overwriteBindingKey;
+    },
+    get overwriteKey() {
+      return source()?.overwriteKey;
+    },
+    get toggleLoop() {
+      return source()?.toggleLoop;
+    },
+    get setFps() {
+      return source()?.setFps;
+    },
+    get setSpeed() {
+      return source()?.setSpeed;
+    },
   };
 
   return () => (source() === null ? null : stableController);

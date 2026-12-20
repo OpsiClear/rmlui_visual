@@ -1,6 +1,6 @@
 #pragma once
 
-#include <rmlui_visual/canvas.hpp>
+#include <rmlui_visual/canvas_types.hpp>
 
 #include <RmlUi/Core/Colour.h>
 #include <RmlUi/Core/Types.h>

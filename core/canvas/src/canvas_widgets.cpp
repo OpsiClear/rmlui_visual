@@ -1,6 +1,6 @@
 #include <rmlui_visual/canvas.hpp>
 
-#include "canvas_element.hpp"
+#include "canvas_impl.hpp"
 #include "canvas_scene.hpp"
 
 #include <RmlUi/Core/Context.h>
@@ -76,7 +76,7 @@ CanvasLayoutBox canvas_layout_box(Rml::Element& element) {
 
 // Runs in the canvas element's OnUpdate, before RmlUi lays the frame out, so the containers move with the view that
 // frame draws. The visible area is the one tiles use: the clip grown by canvas_cull_margin.
-void Canvas::Impl::update_widgets() {
+void CanvasImpl::update_widgets() {
     if (!element) return;
     check_visibility();
     sync_focus();
@@ -122,7 +122,7 @@ void Canvas::Impl::update_widgets() {
 
 // The layout runs after the context's update placed the containers, so a host that waits for events would leave them
 // where the canvas was until something else asked for an update.
-void Canvas::Impl::follow_layout() {
+void CanvasImpl::follow_layout() {
     if (widgets.empty() && !(widget_builder && scene.has_widget_items())) return;
     auto* context = element->GetContext();
     if (context && canvas_layout_box(*element) != widgets_placed) context->RequestNextUpdate(0);
@@ -130,13 +130,14 @@ void Canvas::Impl::follow_layout() {
 
 // A builder's exception stays in the canvas, so the context's update goes on and places the other widgets. The item
 // waits for its layer or the builder to change, so a builder that keeps failing logs once.
-bool Canvas::Impl::build_widget(const CanvasItem& item, const CanvasPlacement& at) {
+bool CanvasImpl::build_widget(const CanvasItem& item, const CanvasPlacement& at) {
     auto* container = element->AppendChild(element->GetOwnerDocument()->CreateElement("div"));
     container->SetProperty("position", "absolute");
     // A press on a widget starts no drag of the canvas.
     container->SetProperty("drag", "block");
     place(*container, *element, scene.item_box(at, item));
-    widgets.emplace(item.id, container->GetObserverPtr());
+    const auto guard = container->GetObserverPtr();
+    widgets.emplace(item.id, guard);
     std::string failure;
     building = true;
     try {
@@ -149,13 +150,13 @@ bool Canvas::Impl::build_widget(const CanvasItem& item, const CanvasPlacement& a
     building = false;
     if (failure.empty()) return true;
     widgets.erase(item.id);
-    if (container->GetParentNode() == element) element->RemoveChild(container);
+    if (guard && guard->GetParentNode() == element) element->RemoveChild(guard.get());
     failed_widgets[item.id] = scene.layer_items(item.id);
     Rml::Log::Message(Rml::Log::LT_ERROR, "Canvas widget builder failed: %s: %s", item.id.c_str(), failure.c_str());
     return false;
 }
 
-void Canvas::Impl::check_not_building() const {
+void CanvasImpl::check_not_building() const {
     if (building) throw std::logic_error("Canvas changed from its widget builder");
 }
 

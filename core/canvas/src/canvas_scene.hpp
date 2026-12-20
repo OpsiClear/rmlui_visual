@@ -1,6 +1,6 @@
 #pragma once
 
-#include <rmlui_visual/canvas.hpp>
+#include <rmlui_visual/canvas_types.hpp>
 #include <rmlui_visual/polygon2d.hpp>
 
 #include "canvas_text.hpp"

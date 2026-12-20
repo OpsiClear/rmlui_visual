@@ -52,15 +52,15 @@ const std::vector<void (*)(Json&)> migrations = {&migrate_1};
 
 std::atomic<unsigned> temporary_serial{0};
 
-// Writes the bytes to a new file named `temporary`, flushes them to the disk and moves the file over `path`, so
-// the path holds the old bytes or all of the new ones. A failure removes the temporary file. `taken` reports that
-// a file or link already had the temporary name; it is never followed or truncated.
+// Flush a new file before publishing it at `path`. Only a collision at the temporary name sets `taken`
+// and merits another attempt; a collision at the destination must reach the caller.
 #ifdef _WIN32
 std::error_code last_error() { return {static_cast<int>(GetLastError()), std::system_category()}; }
 
 unsigned long process_id() { return GetCurrentProcessId(); }
 
-std::error_code write_replacing(const fs::path& temporary, const fs::path& path, std::string_view bytes, bool& taken) {
+std::error_code write_and_publish(const fs::path& temporary, const fs::path& path, std::string_view bytes,
+        bool replace, bool& taken) {
     const HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
@@ -78,8 +78,8 @@ std::error_code write_replacing(const fs::path& temporary, const fs::path& path,
     }
     if (!error && !FlushFileBuffers(file)) error = last_error();
     CloseHandle(file);
-    if (!error && !MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-        error = last_error();
+    const DWORD flags = MOVEFILE_WRITE_THROUGH | (replace ? MOVEFILE_REPLACE_EXISTING : 0);
+    if (!error && !MoveFileExW(temporary.c_str(), path.c_str(), flags)) error = last_error();
     if (error) DeleteFileW(temporary.c_str());
     return error;
 }
@@ -88,7 +88,8 @@ std::error_code last_error() { return {errno, std::generic_category()}; }
 
 unsigned long process_id() { return static_cast<unsigned long>(getpid()); }
 
-std::error_code write_replacing(const fs::path& temporary, const fs::path& path, std::string_view bytes, bool& taken) {
+std::error_code write_and_publish(const fs::path& temporary, const fs::path& path, std::string_view bytes,
+        bool replace, bool& taken) {
     const int file = open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666);
     if (file == -1) {
         taken = errno == EEXIST;
@@ -103,12 +104,14 @@ std::error_code write_replacing(const fs::path& temporary, const fs::path& path,
     }
     if (!error && fsync(file) != 0) error = last_error();
     if (close(file) != 0 && !error) error = last_error();
-    if (!error && std::rename(temporary.c_str(), path.c_str()) != 0) error = last_error();
-    if (error) {
-        unlink(temporary.c_str());
-        return error;
+    if (!error) {
+        // link() publishes the completed inode only if the destination name is still free.
+        const int result = replace ? std::rename(temporary.c_str(), path.c_str()) : link(temporary.c_str(), path.c_str());
+        if (result != 0) error = last_error();
     }
-    // The rename lasts once the directory is on the disk. The new file is in place by now, so a failure here is
+    if (error || !replace) unlink(temporary.c_str());
+    if (error) return error;
+    // The change lasts once the directory is on the disk. The new file is in place by now, so a failure here is
     // not reported as a failed save.
     const auto directory = path.has_parent_path() ? path.parent_path() : fs::path(".");
     const int handle = open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -318,9 +321,11 @@ OrderedJson object_json(const Document& document, const std::string& id, std::si
 // Parses strictly: no comments, and a key repeated inside one JSON object fails, because the parser would keep
 // only one of the values.
 Json parse(std::string_view text) {
+    constexpr int max_json_depth = 500000;
     std::vector<std::set<std::string>> keys;
     std::string duplicate;
-    const Json::parser_callback_t callback = [&](int, Json::parse_event_t event, Json& parsed) {
+    const Json::parser_callback_t callback = [&](int depth, Json::parse_event_t event, Json& parsed) {
+        if (depth > max_json_depth) throw std::runtime_error("Damaged project file: nesting too deep");
         switch (event) {
         case Json::parse_event_t::object_start: keys.emplace_back(); break;
         case Json::parse_event_t::object_end: keys.pop_back(); break;
@@ -349,14 +354,20 @@ Json parse(std::string_view text) {
     return root;
 }
 
+std::string version_text(const Json& value) {
+    if (!value.is_primitive()) return std::string(value.type_name());
+    if (value.is_string() && value.get_ref<const std::string&>().size() > 64) return "string";
+    return value.dump();
+}
+
 std::size_t file_version(const Json& root) {
     const auto version = root.find("version");
     if (version == root.end()) throw std::runtime_error("Unsupported project version: none");
-    if (!version->is_number_unsigned()) throw std::runtime_error("Unsupported project version: " + version->dump());
+    if (!version->is_number_unsigned()) throw std::runtime_error("Unsupported project version: " + version_text(*version));
     const auto number = version->get<std::uint64_t>();
     if (number > static_cast<std::uint64_t>(project_version))
-        throw std::runtime_error("The project needs a newer version: " + version->dump());
-    if (number < 1) throw std::runtime_error("Unsupported project version: " + version->dump());
+        throw std::runtime_error("The project needs a newer version: " + version_text(*version));
+    if (number < 1) throw std::runtime_error("Unsupported project version: " + version_text(*version));
     return static_cast<std::size_t>(number);
 }
 
@@ -426,7 +437,7 @@ DocumentValue read_value(const Json& value, const std::string& id, const std::st
         const auto& mime = mime_it->get_ref<const std::string&>();
         if (!valid_utf8(mime)) throw invalid();
         try {
-            return Blob::from_shared(found->second, *dtype, std::move(shape), mime);
+            return Blob::from_shared_verified(found->second, hash, *dtype, std::move(shape), mime);
         } catch (const std::invalid_argument&) {
             throw invalid();
         }
@@ -543,7 +554,7 @@ Document read_binary_project(std::string_view bytes) {
     if (version == root.end() || !version->is_number_unsigned() ||
             version->get<std::uint64_t>() != static_cast<std::uint64_t>(project_binary_version)) {
         throw std::runtime_error("Unsupported project version: " + (version == root.end() ? std::string("none") :
-            version->dump()));
+            version_text(*version)));
     }
     check_keys(root, {"format", "version", "objects", "blobs"});
 
@@ -552,7 +563,14 @@ Document read_binary_project(std::string_view bytes) {
         throw std::runtime_error("Damaged project file: invalid blobs table");
 
     const std::size_t min_offset = align16(std::size_t(16) + static_cast<std::size_t>(json_length));
-    BlobTable blob_table;
+    struct PendingBlob {
+        std::string hash;
+        std::uint64_t offset;
+        std::uint64_t size;
+    };
+    std::vector<PendingBlob> pending_blobs;
+    pending_blobs.reserve(blobs_json->size());
+    std::set<std::string> seen_hashes;
     for (const auto& entry : *blobs_json) {
         if (!entry.is_object()) throw std::runtime_error("Damaged project file: invalid blob entry");
         check_keys(entry, {"hash", "offset", "size"});
@@ -566,7 +584,7 @@ Document read_binary_project(std::string_view bytes) {
         }
         const auto& hash = hash_it->get_ref<const std::string&>();
         if (!valid_blob_hash(hash)) throw std::runtime_error("Damaged project file: invalid blob hash");
-        if (blob_table.count(hash)) throw std::runtime_error("Duplicate project blob: " + hash);
+        if (!seen_hashes.insert(hash).second) throw std::runtime_error("Duplicate project blob: " + hash);
 
         const std::uint64_t offset = offset_it->get<std::uint64_t>();
         const std::uint64_t size = size_it->get<std::uint64_t>();
@@ -575,10 +593,22 @@ Document read_binary_project(std::string_view bytes) {
                 size > static_cast<std::uint64_t>(bytes.size()) - offset) {
             throw std::runtime_error("Damaged project file: invalid blob span for " + hash);
         }
-        const auto* ptr = reinterpret_cast<const std::uint8_t*>(bytes.data() + static_cast<std::size_t>(offset));
-        const std::size_t len = static_cast<std::size_t>(size);
-        if (sha256_hex(ptr, len) != hash) throw std::runtime_error("Damaged project blob: " + hash);
-        blob_table.emplace(hash, std::make_shared<std::vector<std::uint8_t>>(ptr, ptr + len));
+        pending_blobs.push_back({hash, offset, size});
+    }
+    std::sort(pending_blobs.begin(), pending_blobs.end(),
+        [](const PendingBlob& a, const PendingBlob& b) { return a.offset < b.offset; });
+    for (std::size_t i = 1; i < pending_blobs.size(); ++i) {
+        const auto& prev = pending_blobs[i - 1];
+        if (pending_blobs[i].offset < prev.offset + prev.size) {
+            throw std::runtime_error("Damaged project file: overlapping blob spans");
+        }
+    }
+    BlobTable blob_table;
+    for (const auto& pending : pending_blobs) {
+        const auto* ptr = reinterpret_cast<const std::uint8_t*>(bytes.data() + static_cast<std::size_t>(pending.offset));
+        const std::size_t len = static_cast<std::size_t>(pending.size);
+        if (sha256_hex(ptr, len) != pending.hash) throw std::runtime_error("Damaged project blob: " + pending.hash);
+        blob_table.emplace(pending.hash, std::make_shared<std::vector<std::uint8_t>>(ptr, ptr + len));
     }
 
     return read_objects_tree(root, static_cast<std::size_t>(project_binary_version), &blob_table);
@@ -594,7 +624,8 @@ std::string write_project_binary(const Document& document) {
     std::vector<std::uint64_t> offsets(blobs.size(), 0);
     std::string json_text;
     std::size_t data_start = 0;
-    for (int pass = 0; pass < 4; ++pass) {
+    bool converged = false;
+    for (int pass = 0; pass < 32; ++pass) {
         OrderedJson toc = OrderedJson::array();
         std::size_t i = 0;
         for (const auto& [hash, data] : blobs) {
@@ -620,11 +651,18 @@ std::string write_project_binary(const Document& document) {
             next_offsets.push_back(static_cast<std::uint64_t>(cursor));
             cursor = align16(cursor + data->size());
         }
-        if (next_start == data_start && next_offsets == offsets) break;
+        if (next_start == data_start && next_offsets == offsets) {
+            converged = true;
+            break;
+        }
         data_start = next_start;
         offsets = std::move(next_offsets);
-        if (pass == 0 && blobs.empty()) break;
+        if (pass == 0 && blobs.empty()) {
+            converged = true;
+            break;
+        }
     }
+    if (!converged) throw std::runtime_error("Project binary offset table did not converge");
 
     std::string out;
     const std::size_t final_size = offsets.empty() ? data_start :
@@ -666,30 +704,52 @@ Document read_project(std::string_view text) {
     return read_objects_tree(root, original, nullptr);
 }
 
-void save_project(const Document& document, const fs::path& path) {
-    const auto text = write_project(document);
+namespace {
+
+std::error_code store_file(const fs::path& path, std::string_view bytes, bool replace) {
     std::error_code error;
     for (int attempt = 0; attempt < 8; ++attempt) {
         auto temporary = path;
         temporary += "." + std::to_string(process_id()) + "-" + std::to_string(++temporary_serial) + ".tmp";
         bool taken = false;
-        error = write_replacing(temporary, path, text, taken);
-        if (!error) return;
+        error = write_and_publish(temporary, path, bytes, replace, taken);
         if (!taken) break;
     }
-    throw std::runtime_error("Cannot write the project file: " + path.u8string() + " (" + reason(error) + ")");
+    return error;
+}
+
+}
+
+std::error_code save_file_atomically(const fs::path& path, std::string_view bytes) {
+    return store_file(path, bytes, true);
+}
+
+std::error_code create_file_atomically(const fs::path& path, std::string_view bytes) {
+    return store_file(path, bytes, false);
+}
+
+void save_project(const Document& document, const fs::path& path) {
+    if (const auto error = save_file_atomically(path, write_project(document)))
+        throw std::runtime_error("Cannot write the project file: " + path.u8string() + " (" + reason(error) + ")");
 }
 
 Document load_project(const fs::path& path) {
+    static constexpr std::size_t max_project_file_bytes = 256u * 1024u * 1024u;
     const auto failure = [&] { return std::runtime_error("Cannot read the project file: " + path.u8string()); };
+    const auto too_large = [&] { return std::runtime_error("Project file too large: " + path.u8string()); };
     std::error_code error;
     if (!fs::is_regular_file(path, error)) throw failure();
+    const auto size = fs::file_size(path, error);
+    if (!error && size > max_project_file_bytes) throw too_large();
     std::ifstream stream(path, std::ios::binary);
     if (!stream) throw failure();
     std::string text;
     char buffer[65536];
-    while (stream.read(buffer, sizeof buffer) || stream.gcount() > 0)
-        text.append(buffer, static_cast<std::size_t>(stream.gcount()));
+    while (stream.read(buffer, sizeof buffer) || stream.gcount() > 0) {
+        const auto count = static_cast<std::size_t>(stream.gcount());
+        if (count > max_project_file_bytes - text.size()) throw too_large();
+        text.append(buffer, count);
+    }
     if (stream.bad()) throw failure();
     return read_project(text);
 }

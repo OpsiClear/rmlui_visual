@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace rmlui_visual {
 namespace {
@@ -59,8 +60,19 @@ void ViewportCamera::pan(double right, double up) {
         target.z + right * axis.right.z + up * axis.up.z};
 }
 
+void ViewportCamera::pan_pixels(double x, double y, double height) {
+    if (!(height > 0) || !std::isfinite(height)) throw std::invalid_argument("Invalid viewport height");
+    const double scale = 2 * distance * std::tan(radians(fov_y_degrees) / 2) / height;
+    pan(-x * scale, y * scale);
+}
+
 void ViewportCamera::zoom(double steps) {
     distance = std::clamp(distance * std::pow(zoom_factor, steps), min_distance, max_distance);
+}
+
+void ViewportCamera::zoom_by(double factor) {
+    if (!(factor > 0) || !std::isfinite(factor)) throw std::invalid_argument("Invalid viewport magnification");
+    distance = std::clamp(distance / factor, min_distance, max_distance);
 }
 
 Vec3 ViewportCamera::eye() const {

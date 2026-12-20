@@ -2,18 +2,52 @@
 
 #include "contrast_stylesheet.hpp"
 #include "default_stylesheet.hpp"
+#include "mounted_pane.hpp"
 #include "opengl_backend.hpp"
-#include "title_bar_stylesheet.hpp"
+#include "quick_pick_view.hpp"
+#include "text_font_engine.hpp"
+#include "title_bar_frame.hpp"
+
+#include <rmlui_visual/icons.hpp>
+#include <rmlui_visual/workbench_views_stylesheet.hpp>
 
 #include <RmlUi/Core.h>
 
 #include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
-#include <unordered_set>
 #include <utility>
 
 namespace rmlui_visual {
+
+Workbench::Impl::Impl(GLFWwindow* window, Options configuration)
+    : options(std::move(configuration)), window(window), system(window, options.log), accessibility(window),
+      icon_instancer(options.build_icon, frame.icon_revision), states(options.controls.size()) {
+    use_theme(frame);
+}
+
+std::unique_ptr<Workbench::Impl> Workbench::Impl::create(GLFWwindow* window, Options options) {
+    if (!window) throw std::invalid_argument("A GLFW window is required");
+    return std::make_unique<Impl>(window, std::move(options));
+}
+
+Workbench::Impl::~Impl() {
+    // Restoring the native frame resizes the window, and GLFW's size callbacks must not reach a half-destroyed
+    // workbench.
+    title_frame.reset();
+    quick_pick.reset();
+    if (initialized) Rml::Shutdown();
+    else if (font_engine) Rml::SetFontEngineInterface(nullptr);
+    font_engine.reset();
+    backend.reset();
+    if (claimed) {
+        Rml::SetRenderInterface(nullptr);
+        Rml::SetSystemInterface(nullptr);
+        runtime_in_use = false;
+    }
+}
 
 Workbench::Workbench(GLFWwindow* window, Options options)
     : impl_(Impl::create(window, std::move(options))) {
@@ -39,8 +73,17 @@ void Workbench::start(std::unique_ptr<RenderBackend> backend) {
     p.use_theme(p.frame);
     Rml::SetSystemInterface(&p.system);
     Rml::SetRenderInterface(&p.backend->render_interface());
+    if (!Rml::GetFontEngineInterface()) {
+        p.font_engine = make_text_font_engine();
+        Rml::SetFontEngineInterface(p.font_engine.get());
+    }
     if (!Rml::Initialise()) throw std::runtime_error("RmlUi initialization failed");
     p.initialized = true;
+    Rml::Factory::RegisterDecoratorInstancer("rv-rounded-box", &p.rounded_box_instancer.emplace());
+    static const IconBuilder symbols_builder = icon_mesh;
+    static const std::uint64_t symbols_revision = 0;
+    static IconInstancer symbols_instancer(symbols_builder, symbols_revision);
+    Rml::Factory::RegisterElementInstancer("rv-symbol", &symbols_instancer);
     if (p.options.build_icon)
         Rml::Factory::RegisterElementInstancer(p.options.icon_element, &p.icon_instancer);
     for (const auto& font : p.options.fonts) {
@@ -58,7 +101,207 @@ void Workbench::start(std::unique_ptr<RenderBackend> backend) {
     if (!reload()) throw std::runtime_error(p.error);
 }
 
-Workbench::~Workbench() = default;
+Workbench::~Workbench() {
+    while (!impl_->mounted_panes.empty()) impl_->mounted_panes.back()->detach();
+}
+
+std::optional<Rect> Workbench::Impl::logical_caret() const {
+    if (!system.caret) return {};
+    const auto& caret = *system.caret;
+    const float ratio = frame.framebuffer_scale;
+    return Rect{caret.x / ratio, caret.y / ratio, 0, caret.height / ratio};
+}
+
+namespace {
+constexpr auto pane_context_name = "rmlui-visual-panes";
+}
+
+void Workbench::Impl::style_panes(Rml::ElementDocument& body) const {
+    auto styles = Rml::Factory::InstanceStyleSheetString(content_sheet + workbench_views_stylesheet);
+    if (!styles) throw std::runtime_error("Cannot load the workbench pane stylesheet");
+    body.SetStyleSheetContainer(std::move(styles));
+    apply_theme_type(body, theme_type);
+}
+
+Rml::ElementDocument& Workbench::Impl::pane_document() {
+    // Keep live controls, focus and drafts independent of workspace resource reloads and chrome input.
+    if (pane_context) return *pane_context->GetDocument(0);
+    auto* layer = Rml::CreateContext(pane_context_name, context->GetDimensions());
+    if (!layer) throw std::runtime_error("Cannot create the workbench pane context");
+    try {
+        layer->SetDensityIndependentPixelRatio(context->GetDensityIndependentPixelRatio());
+        set_reduced_motion(*layer, frame.appearance.reduced_motion);
+        auto* body = layer->CreateDocument();
+        if (!body) throw std::runtime_error("Cannot create the workbench pane document");
+        if (!options.fonts.empty()) body->SetProperty("font-family", options.fonts.front().family);
+        body->SetProperty("width", "100%");
+        body->SetProperty("height", "100%");
+        body->SetProperty("pointer-events", "none");
+        style_panes(*body);
+        if (frame.contrast) apply_contrast(*body, frame.contrast);
+        body->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
+        pane_context = layer;
+        return *body;
+    } catch (...) {
+        Rml::RemoveContext(pane_context_name);
+        throw;
+    }
+}
+
+Rml::Context* Workbench::Impl::visible_panes() const {
+    for (auto* pane : mounted_panes)
+        if (pane->visible) return pane_context;
+    return nullptr;
+}
+
+void Workbench::Impl::remove_pane(MountedPane* pane) {
+    if (pane_keyboard_handed_to == pane) pane_keyboard_handed_to = nullptr;
+    mounted_panes.erase(std::find(mounted_panes.begin(), mounted_panes.end(), pane));
+    if (mounted_panes.empty()) {
+        Rml::RemoveContext(pane_context_name);
+        pane_context = nullptr;
+    }
+}
+
+void Workbench::Impl::invalidate_placement(bool remeasure) {
+    for (auto& [mount, header] : headers) {
+        header.placed_scale = 0;
+        if (remeasure) header.measured_scale = 0;
+    }
+    for (auto& [mount, bc] : breadcrumbs) bc.placed_scale = 0;
+    for (auto& [id, ov] : overlays) ov.placed_scale = 0;
+    for (auto& [mount, bar] : action_bars) bar.placed_scale = 0;
+}
+
+// Replace the leading theme sheet in place. The Quick Pick takes it when next presented.
+bool Workbench::Impl::use_theme(const Frame& next) {
+    auto active = active_theme(color_theme.get(), color_customizations, next);
+    auto sheet = design_tokens_stylesheet(active.colors, active.type, !backend || backend->supports_layers(),
+        next.appearance);
+    const bool changed = sheet != theme_sheet || active.type != theme_type;
+    if (changed && document)
+        replace_style_sheets(*document, document_head + workbench_style(sheet, stylesheet) + "</head>");
+    theme_colors = std::move(active.colors);
+    if (!changed) return false;
+    theme_sheet = std::move(sheet);
+    content_sheet = theme_sheet + icon_stylesheet;
+    theme_type = active.type;
+    if (!document) return true;
+    apply_theme_type(*document, theme_type);
+    if (pane_context) style_panes(*pane_context->GetDocument(0));
+    // Font and density changes invalidate measurements even at an unchanged framebuffer ratio.
+    toolbar_fit_dirty = true;
+    title_bar.expanded_scale = 0;
+    status.invalidate_fit();
+    invalidate_placement(true);
+    return true;
+}
+
+void Workbench::Impl::fit_toolbar() {
+    if (!toolbar_fit_dirty || !toolbar_visible) return;
+    toolbar_fit_dirty = false;
+    const bool compact = !toolbar_more_label.empty();
+    auto* focus = context->GetFocusElement();
+    toolbar_element->SetClass("compact-toolbar", compact);
+    if (!options.document) {
+        const float inset = editor_toolbar ? design_metric(*toolbar_element, "--space-2") * frame.scale * frame.framebuffer_scale : 0.f;
+        const auto pad = [&](const char* side, float line) {
+            if (editor_toolbar && line > 0) set_px(toolbar_element, side, std::max(0.f, inset - line));
+            else toolbar_element->RemoveProperty(side);
+        };
+        pad("padding-left", dock_start_px);
+        pad("padding-right", dock_end_px);
+    }
+    overflowed_tools.clear();
+    toolbar_title->SetProperty("display", "none");
+    toolbar_more->SetProperty("display", "none");
+    toolbar_mode->SetProperty("display", "none");
+    for (std::size_t i = 0; i < buttons.size(); ++i) {
+        if (!buttons[i] || options.controls[i].section != Section::Toolbar) continue;
+        buttons[i]->SetClass("overflowed", false);
+        buttons[i]->GetParentNode()->SetClass("group-start", false);
+    }
+    if (!compact) { context->Update(); return; }
+
+    if (!toolbar_caption.empty()) {
+        toolbar_title->SetInnerRML(escaped(toolbar_caption));
+        toolbar_title->SetAttribute("aria-label", toolbar_caption);
+        toolbar_title->RemoveProperty("display");
+    }
+    apply_state(toolbar_more, {}, {toolbar_more_label, !frame.blocked}, true);
+    toolbar_more->RemoveProperty("width");
+    context->Update();
+    const float available = toolbar_element->GetBox().GetSize(Rml::BoxArea::Content).x;
+    const float title_room = std::min(available * .32f, toolbar_title_max_dp * frame.scale * frame.framebuffer_scale);
+    const float title_width = toolbar_caption.empty() ? 0.f : std::min(title_room,
+        static_cast<float>(Rml::ElementUtilities::GetStringWidth(toolbar_title, toolbar_caption)) +
+            design_metric(*toolbar_title, "--space-3") * frame.scale * frame.framebuffer_scale);
+    set_px(toolbar_title, "width", std::max(1.f, title_width));
+    const float more_width = toolbar_more->GetBox().GetSize(Rml::BoxArea::Margin).x;
+
+    const float gap = design_metric(*toolbar_element, "--space-3") * frame.scale * frame.framebuffer_scale;
+    std::vector<std::size_t> candidates;
+    float required = title_width;
+    for (std::size_t i = 0; i < buttons.size(); ++i) {
+        if (options.controls[i].section != Section::Toolbar || !visible(i)) continue;
+        candidates.push_back(i);
+        required += buttons[i]->GetBox().GetSize(Rml::BoxArea::Margin).x;
+    }
+    // The registration order may predate the visual grouping. Charge the
+    // separator once per surviving section, not once per original section.
+    const auto group = [&](auto i) { return options.controls[i].group; };
+    std::stable_sort(candidates.begin(), candidates.end(), [&](auto a, auto b) { return group(a) < group(b); });
+    for (std::size_t i = 1; i < candidates.size(); ++i)
+        if (group(candidates[i]) != group(candidates[i - 1])) required += gap;
+    const bool more = required > available || toolbar_extra_actions;
+    float remaining = available - required - (more ? more_width : 0);
+    if (more) {
+        if (available < title_width + more_width) toolbar_title->SetProperty("display", "none");
+        if (more_width > available) set_px(toolbar_more, "width", std::max(1.f, available));
+    } else toolbar_more->SetProperty("display", "none");
+    if (remaining < 0) {
+        auto ranked = candidates;
+        const auto rank = [&](auto i) {
+            const auto& control = options.controls[i];
+            const auto active = states[i].selected ? (control.toolbar.role == ToolbarRole::Toggle ? 1 : 0) :
+                (states[i].enabled ? 2 : 3);
+            return std::pair{active, control.overflow_priority};
+        };
+        std::stable_sort(ranked.begin(), ranked.end(), [&](auto a, auto b) { return rank(a) < rank(b); });
+        remaining = available - title_width - more_width;
+        std::vector<unsigned> kept;
+        for (const auto i : ranked) {
+            const bool first = std::find(kept.begin(), kept.end(), group(i)) == kept.end();
+            const float width = buttons[i]->GetBox().GetSize(Rml::BoxArea::Margin).x +
+                (first && !kept.empty() ? gap : 0.f);
+            if (width > remaining) {
+                buttons[i]->SetClass("overflowed", true);
+            } else {
+                if (first) kept.push_back(group(i));
+                remaining -= width;
+            }
+        }
+    }
+    std::optional<unsigned> previous;
+    for (const auto i : candidates) {
+        if (buttons[i]->IsClassSet("overflowed")) {
+            overflowed_tools.push_back(options.controls[i].id);
+            continue;
+        }
+        if (previous && *previous != group(i)) buttons[i]->GetParentNode()->SetClass("group-start", true);
+        previous = group(i);
+    }
+    if (!toolbar_active_label.empty() && remaining >= 4 * more_width) {
+        toolbar_mode->SetInnerRML(escaped(toolbar_active_label));
+        toolbar_mode->SetProperty("display", "block");
+    }
+    context->Update();
+    if (focused && belongs_to(focus, toolbar_element) && !focus->IsVisible(true)) {
+        if (!focus_button(toolbar_more, keyboard_navigation))
+            for (auto* button : buttons)
+                if (belongs_to(button, toolbar_element) && focus_button(button, keyboard_navigation)) break;
+    }
+}
 
 bool Workbench::reload() {
     auto& p = *impl_;
@@ -117,7 +360,7 @@ bool Workbench::reload() {
             if (!activity_slot) throw std::runtime_error("Workspace activity slot is missing");
             activity_buttons = render_activity(activity_slot, p.activities, p.options);
             for (std::size_t i = 0; i < p.activities.size(); ++i)
-                apply_state(activity_buttons[i], {}, {p.activities[i].title, !p.frame.blocked, p.activities[i].selected, true}, true);
+                apply_activity_item(activity_buttons[i], p.activities[i], p.frame.blocked);
         }
         std::vector<Rml::Element*> buttons;
         buttons.reserve(p.options.controls.size());
@@ -135,7 +378,27 @@ bool Workbench::reload() {
                 if (glyph_is_icon(control.glyph)) button->SetClass("has-icon", true);
             }
             const auto& state = p.states[buttons.size()];
-            apply_state(button, state, {state.label, state.enabled, state.selected, state.visible}, true);
+            if (control.section == Section::Toolbar) {
+                prepare_toolbar_button(*button, control.toolbar);
+            } else {
+                // Add decorations after populating empty host buttons, so glyph injection still works.
+                const auto decorate = [&](const char* name) {
+                    if (child_with_class(button, name)) return;
+                    auto span = candidate->CreateElement("span");
+                    span->SetClass(name, true);
+                    span->SetAttribute("aria-hidden", "true");
+                    button->AppendChild(std::move(span));
+                };
+                if (control.section == Section::Activity) {
+                    activity_buttons.push_back(button);
+                    apply_activity_role(*button, state.selected, state.expanded);
+                }
+                if (control.section == Section::Activity || control.toolbar.role == ToolbarRole::Toggle)
+                    decorate("active-indicator");
+                decorate("focus-ring");
+            }
+            apply_state(button, state, {state.label, state.enabled, state.selected, state.visible, state.expanded, {}, state.help},
+                true, control.toolbar.role);
             buttons.push_back(button);
         }
         apply_theme_type(*candidate, p.theme_type);
@@ -154,6 +417,10 @@ bool Workbench::reload() {
         more->SetInnerRML("<span class=\"focus-ring\" />" + glyph_markup("$(more_horiz)"));
         more->SetProperty("display", "none");
         auto* toolbar_more = toolbar->AppendChild(std::move(more));
+        auto mode = candidate->CreateElement("span");
+        mode->SetClass("toolbar-mode", true);
+        mode->SetAttribute("aria-hidden", true);
+        auto* toolbar_mode = toolbar->AppendChild(std::move(mode));
         auto collections = p.collections;
         for (auto& [mount, collection] : collections) collection.attach(*candidate, mount, p.frame);
         auto status = p.status;
@@ -163,25 +430,26 @@ bool Workbench::reload() {
         for (auto& [oid, ov] : overlays) ov.attach(*candidate, oid, p.frame);
         auto action_bars = p.action_bars;
         for (auto& [mount, bar] : action_bars) bar.attach(*candidate, mount, p.frame);
-        rail->SetClass("top", p.activity_position == ActivityBarPosition::Top);
-        rail->SetClass("right", p.activity_position == ActivityBarPosition::Side && p.sidebar_position == SideBarPosition::Right);
-        rail->SetClass("hidden", p.activity_position == ActivityBarPosition::Hidden);
+        p.style_rail(*rail);
         place(rail, p.rail, p.frame.framebuffer_scale);
+        if (p.activity_position == ActivityBarPosition::Side) rail->RemoveProperty("width");
         if (!p.rail_visible) rail->SetProperty("display", "none");
         place(toolbar, p.toolbar, p.frame.framebuffer_scale);
         if (!p.toolbar_visible) toolbar->SetProperty("display", "none");
-        for (const char* event : {"click", "mousedown", "mouseover", "mouseout", "focus", "blur"})
+        for (const char* event : {"click", "dblclick", "mousedown", "mouseover", "mouseout", "focus", "blur"})
             candidate->AddEventListener(event, &p);
         candidate->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
         status.attach(*candidate, p.frame);
         p.context->Update();
 
+        p.cancel_drag();
         auto* old = std::exchange(p.document, candidate);
         candidate = nullptr;
         p.rail_element = rail;
         p.toolbar_element = toolbar;
         p.toolbar_title = toolbar_title;
         p.toolbar_more = toolbar_more;
+        p.toolbar_mode = toolbar_mode;
         p.toolbar_fit_dirty = true;
         p.tooltip = tooltip;
         p.activity_element = activity_slot;
@@ -193,7 +461,7 @@ bool Workbench::reload() {
         p.interactive_sashes.clear();
         p.last_sash_active_id.clear();
         p.last_sash_hovered_id.clear();
-        p.sash_pointer = {};
+        p.last_pointer = {};
         p.rail_placed_scale = 0;
         p.collections = std::move(collections);
         p.status = std::move(status);
@@ -202,11 +470,9 @@ bool Workbench::reload() {
         p.action_bars = std::move(action_bars);
         p.drop_marker = nullptr;
         p.drop_indicator = {};
-        if (p.view_drag) p.view_drag->cancelled = true;
-        if (p.container_drag) p.container_drag->cancelled = true;
         p.sash_controller.clear_active();
         p.hover = nullptr;
-        p.focused = p.keyboard_navigation = false;
+        p.focused = false;
         p.commands.clear();
         if (old) old->Close();
         p.context->Update();
@@ -216,7 +482,6 @@ bool Workbench::reload() {
         p.fit_toolbar();
         p.sync_collection_rows();
         p.restore_button(previous_focus, keyboard, false);
-        if (quick_pick_open()) p.document->SetClass("keyboard-navigation", false);
         p.document_head = std::move(document_head);
         p.stylesheet = std::move(css);
         p.error.clear();
@@ -233,6 +498,7 @@ bool Workbench::reload() {
 
 void Workbench::update(const Frame& frame, const std::vector<ControlState>& states) {
     auto& p = *impl_;
+    p.pane_keyboard_handed_to = nullptr;
     if (states.size() != p.states.size()) throw std::invalid_argument("Expected one state per workbench control");
     // A handoff whose menu did not open by the next frame ends the session.
     ++p.frames;
@@ -247,27 +513,26 @@ void Workbench::update(const Frame& frame, const std::vector<ControlState>& stat
         !std::isfinite(scale) || std::max(width, height) > std::numeric_limits<int>::max())
         throw std::invalid_argument("Invalid workbench frame dimensions or scale");
 
-    if (p.frame.light != frame.light || p.frame.contrast != frame.contrast) p.use_theme(frame);
-    if (p.frame.contrast != frame.contrast) apply_contrast(*p.document, frame.contrast);
-    if (p.frame.scale != frame.scale || p.frame.framebuffer_scale != frame.framebuffer_scale ||
-        p.frame.blocked != frame.blocked || p.frame.light != frame.light ||
-        p.frame.contrast != frame.contrast) p.toolbar_fit_dirty = true;
-    if (p.frame.light != frame.light || p.frame.contrast != frame.contrast)
-        for (auto& [mount, header] : p.headers) header.measured_scale = 0;
-    if (p.frame.width != frame.width || p.frame.height != frame.height ||
-        p.frame.scale != frame.scale || p.frame.framebuffer_scale != frame.framebuffer_scale ||
-        p.frame.light != frame.light || p.frame.contrast != frame.contrast) {
-        for (auto& [mount, header] : p.headers) header.placed_scale = 0;
-        for (auto& [mount, bc] : p.breadcrumbs) bc.placed_scale = 0;
-        for (auto& [id, ov] : p.overlays) ov.placed_scale = 0;
-        for (auto& [mount, bar] : p.action_bars) bar.placed_scale = 0;
-    }
+    const auto& previous = p.frame.appearance;
+    const bool metrics_changed = previous.compact != frame.appearance.compact ||
+        previous.text_size != frame.appearance.text_size;
+    const bool motion_changed = previous.reduced_motion != frame.appearance.reduced_motion;
+    const bool contrast_changed = p.frame.contrast != frame.contrast;
+    const bool colors_changed = p.frame.light != frame.light || contrast_changed;
+    const bool scale_changed = p.frame.scale != frame.scale || p.frame.framebuffer_scale != frame.framebuffer_scale;
+    const bool blocking_changed = p.frame.blocked != frame.blocked;
+    if (frame.blocked || !frame.width || !frame.height) p.cancel_drag();
+    const bool sheet_changed = (colors_changed || metrics_changed || motion_changed) && p.use_theme(frame);
+    if (scale_changed || blocking_changed || colors_changed) p.toolbar_fit_dirty = true;
+    const bool resized = p.frame.width != frame.width || p.frame.height != frame.height;
+    if (!sheet_changed && (resized || scale_changed || colors_changed)) p.invalidate_placement(colors_changed);
     if (p.frame.framebuffer_scale != frame.framebuffer_scale) {
         place(p.rail_element, p.rail, frame.framebuffer_scale);
+        if (p.activity_position == ActivityBarPosition::Side) p.rail_element->RemoveProperty("width");
         place(p.toolbar_element, p.toolbar, frame.framebuffer_scale);
-        for (auto& [mount, header] : p.headers) header.position(frame.framebuffer_scale);
+        for (auto& [mount, header] : p.headers) header.position(frame);
     }
-    if (p.frame.blocked != frame.blocked) {
+    if (blocking_changed) {
         for (auto& [mount, collection] : p.collections) collection.set_blocked(frame.blocked);
         p.status.set_blocked(frame.blocked);
         p.sync_activity(frame.blocked);
@@ -277,28 +542,66 @@ void Workbench::update(const Frame& frame, const std::vector<ControlState>& stat
         for (auto& [mount, bar] : p.action_bars) bar.sync(frame.blocked);
     }
     p.frame = frame;
-    p.context->SetDimensions({std::max(1, static_cast<int>(width)), std::max(1, static_cast<int>(height))});
-    if (p.context->GetDensityIndependentPixelRatio() != scale) {
-        p.context->SetDensityIndependentPixelRatio(scale);
-        refresh_design_metrics(*p.document);
-    }
+    if (blocking_changed) p.sync_navigation();
+    const auto update_context = [&](Rml::Context& context, Rml::ElementDocument& body) {
+        if (motion_changed) set_reduced_motion(context, frame.appearance.reduced_motion);
+        if (contrast_changed) apply_contrast(body, frame.contrast);
+        context.SetDimensions({std::max(1, static_cast<int>(width)), std::max(1, static_cast<int>(height))});
+        if (context.GetDensityIndependentPixelRatio() != scale) {
+            context.SetDensityIndependentPixelRatio(scale);
+            refresh_design_metrics(body);
+        }
+        if (metrics_changed) body.UpdateDocument();
+    };
+    update_context(*p.context, *p.document);
+    if (p.pane_context) update_context(*p.pane_context, *p.pane_context->GetDocument(0));
     for (auto& [mount, collection] : p.collections) {
         collection.submitted = false;
         collection.position(frame.framebuffer_scale);
     }
+    bool activity_claimed = false;
+    std::string_view active_mode;
     for (std::size_t i = 0; i < states.size(); ++i) {
         auto next = states[i];
         next.enabled = next.enabled && !frame.blocked;
+        const auto& toolbar = p.options.controls[i].toolbar;
+        if (toolbar.role == ToolbarRole::Command) next.selected = false;
+        if (toolbar.role == ToolbarRole::Choice && next.selected) {
+            // Resolve the whole strip in registration order, before fitting can send a choice to More.
+            next.selected = next.visible && p.buttons[i];
+            for (std::size_t j = 0; j < i && next.selected; ++j)
+                if (p.states[j].selected && p.options.controls[j].toolbar.group == toolbar.group)
+                    next.selected = false;
+        }
         auto& last = p.states[i];
         auto* button = p.buttons[i];
-        if (p.options.controls[i].section == Section::Toolbar &&
-            (last.visible != next.visible || last.selected != next.selected)) p.toolbar_fit_dirty = true;
-        apply_state(button, last, next);
+        if (p.options.controls[i].section == Section::Activity) {
+            next.selected = claim_activity(activity_claimed, button && next.visible && next.selected, next.expanded);
+            if (button && (last.selected != next.selected || last.expanded != next.expanded))
+                apply_activity_role(*button, next.selected, next.expanded);
+            last.expanded = next.expanded;
+        }
+        if (p.options.controls[i].section == Section::Toolbar) {
+            if (last.visible != next.visible || last.selected != next.selected || last.enabled != next.enabled)
+                p.toolbar_fit_dirty = true;
+            if (next.selected && active_mode.empty()) active_mode = next.active_label;
+        }
+        apply_state(button, last, next, false, toolbar.role);
+        last.help = next.help;
+        last.title_dock = next.title_dock;
         if (last.visible && !next.visible && button && p.context->GetFocusElement() == button) clear_focus();
         last.label = next.label;
         last.enabled = next.enabled;
         last.selected = next.selected;
         last.visible = next.visible;
+    }
+    if (active_mode != p.toolbar_active_label) {
+        p.toolbar_active_label = active_mode;
+        p.toolbar_fit_dirty = true;
+    }
+    if (p.hover && ((p.options.activity_tooltip_delay_ms > 0 && belongs_to(p.hover, p.rail_element)) ||
+            p.options.tooltip_delay_ms > 0)) {
+        p.update_tooltip(false);
     }
     p.context->Update();
     p.sync_collection_rows();
@@ -331,29 +634,36 @@ const std::string& Workbench::error() const { return impl_->error; }
 unsigned Workbench::generation() const { return impl_->generation; }
 
 double Workbench::next_update_delay() const {
-    // The Quick Pick has its own context, which holds the search field's caret.
-    const double delay = impl_->context->GetNextUpdateDelay();
+    double delay = impl_->context->GetNextUpdateDelay();
+    if (auto* panes = impl_->visible_panes()) delay = std::min(delay, panes->GetNextUpdateDelay());
     return quick_pick_open() ? std::min(delay, impl_->quick_pick->next_update_delay()) : delay;
 }
 
-void Workbench::render(int width, int height) {
-    auto& p = *impl_;
-    p.sync_list_focus();
+void Workbench::Impl::render(int width, int height, Rml::Context* content) {
+    sync_list_focus();
     // A class or property set after the frame's last update, such as select_collection_rows() sets, is drawn now.
-    p.context->Update();
-    render_frame(*p.backend, width, height, [&] { p.context->Render(); });
+    context->Update();
+    auto* panes = visible_panes();
+    if (panes) panes->Update();
+    // The native select widget can extend over adjacent chrome, and is hit-tested above it while open.
+    const bool dropdown = panes && std::any_of(mounted_panes.begin(), mounted_panes.end(),
+        [](const auto* pane) { return pane->dropdown_open(); });
+    render_frame(*backend, width, height, [&] {
+        if (content) {
+            backend->clear();
+            if (!frame.blocked) content->Render();
+        }
+        if (panes && !dropdown) panes->Render();
+        context->Render();
+        if (dropdown) panes->Render();
+        if (content && frame.blocked) content->Render();
+    });
 }
 
+void Workbench::render(int width, int height) { impl_->render(width, height, nullptr); }
+
 void Workbench::render(int width, int height, Rml::Context& content) {
-    auto& p = *impl_;
-    p.sync_list_focus();
-    p.context->Update();
-    render_frame(*p.backend, width, height, [&] {
-        p.backend->clear();
-        if (!p.frame.blocked) content.Render();
-        p.context->Render();
-        if (p.frame.blocked) content.Render();
-    });
+    impl_->render(width, height, &content);
 }
 
 

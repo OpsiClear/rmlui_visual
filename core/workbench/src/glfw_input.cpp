@@ -1,5 +1,10 @@
 #include <rmlui_visual/glfw_input.hpp>
+#include <rmlui_visual/widget_manager.hpp>
 #include <rmlui_visual/workbench.hpp>
+#include <rmlui_visual/workbench_layout.hpp>
+
+#include "quick_pick_view.hpp"
+#include "workbench_impl.hpp"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -48,6 +53,8 @@ std::optional<QuickPickKey> picker_key(int key, int mods) {
     case GLFW_KEY_RIGHT: return QuickPickKey::Right;
     case GLFW_KEY_HOME: return QuickPickKey::Home;
     case GLFW_KEY_END: return QuickPickKey::End;
+    case GLFW_KEY_PAGE_UP: if (!mods) return QuickPickKey::PageUp; break;
+    case GLFW_KEY_PAGE_DOWN: if (!mods) return QuickPickKey::PageDown; break;
     case GLFW_KEY_BACKSPACE: return QuickPickKey::Backspace;
     case GLFW_KEY_DELETE: return QuickPickKey::Delete;
     case GLFW_KEY_ENTER:
@@ -80,6 +87,7 @@ public:
         button_callback_ = glfwSetMouseButtonCallback(window_, dispatch<&Impl::button, &Impl::button_callback_>);
         scroll_callback_ = glfwSetScrollCallback(window_, dispatch<&Impl::scroll, &Impl::scroll_callback_>);
         focus_callback_ = glfwSetWindowFocusCallback(window_, dispatch<&Impl::focus, &Impl::focus_callback_>);
+        iconify_callback_ = glfwSetWindowIconifyCallback(window_, dispatch<&Impl::iconify, &Impl::iconify_callback_>);
     }
 
     ~Impl() {
@@ -90,20 +98,25 @@ public:
         restore<&Impl::button, &Impl::button_callback_>(glfwSetMouseButtonCallback);
         restore<&Impl::scroll, &Impl::scroll_callback_>(glfwSetScrollCallback);
         restore<&Impl::focus, &Impl::focus_callback_>(glfwSetWindowFocusCallback);
+        restore<&Impl::iconify, &Impl::iconify_callback_>(glfwSetWindowIconifyCallback);
         routers().erase(window_);
     }
 
     void cancel_pointer() {
         const auto buttons = std::exchange(buttons_, 0u);
-        content_.ProcessMouseLeave();
+        target_context().ProcessMouseLeave();
         // A plain outside event would move an active sash before cancelling it.
-        if (!buttons || capture_ != Surface::Workbench) send_workbench(outside_pointer);
+        if (!buttons || capture_ != Surface::Workbench) {
+            auto input = outside_pointer;
+            input.cancel_view_drag = true;
+            send_workbench(input);
+        }
         if (workbench_.quick_pick_open() && (!buttons || capture_ != Surface::Picker))
             send_picker(outside_pointer);
         if (buttons && capture_ == Surface::Content) {
             for (int button = 0; button <= GLFW_MOUSE_BUTTON_LAST; ++button) {
                 if (buttons & (1u << button))
-                    RmlGLFW::ProcessMouseButtonCallback(&content_, button, GLFW_RELEASE, 0);
+                    RmlGLFW::ProcessMouseButtonCallback(&target_context(), button, GLFW_RELEASE, 0);
             }
         } else if (buttons) {
             auto input = outside_pointer;
@@ -120,6 +133,7 @@ private:
     GLFWwindow* window_;
     Workbench& workbench_;
     Rml::Context& content_;
+    Rml::Context* popup_ = nullptr;
     GlfwInputOptions options_;
     GLFWkeyfun key_callback_ = nullptr;
     GLFWcharfun char_callback_ = nullptr;
@@ -128,6 +142,7 @@ private:
     GLFWmousebuttonfun button_callback_ = nullptr;
     GLFWscrollfun scroll_callback_ = nullptr;
     GLFWwindowfocusfun focus_callback_ = nullptr;
+    GLFWwindowiconifyfun iconify_callback_ = nullptr;
     Surface capture_ = Surface::Content;
     Modal modal_ = Modal::None;
     unsigned buttons_ = 0;
@@ -160,14 +175,19 @@ private:
         if (current != installed) set(window_, current);
     }
 
-    void sync_modal() {
-        const auto next = options_.modal_open && options_.modal_open() ? Modal::Host :
-            workbench_.quick_pick_open() ? Modal::Picker : Modal::None;
-        if (next == modal_) return;
+    Rml::Context& target_context() const { return popup_ ? *popup_ : content_; }
 
-        modal_ = next;
-        if (buttons_) cancel_pointer();
+    void sync_modal() {
+        auto* popup = options_.popup_context ? options_.popup_context() : nullptr;
+        const auto next = popup || (options_.modal_open && options_.modal_open()) ? Modal::Host :
+            workbench_.quick_pick_open() ? Modal::Picker : Modal::None;
+        if (next == modal_ && popup == popup_) return;
+
+        // Release an outstanding press in the context where it started, not in the incoming popup.
+        if (buttons_ || workbench_.view_drag_active()) cancel_pointer();
         else leave();
+        popup_ = popup;
+        modal_ = next;
     }
 
     Input cursor() const {
@@ -186,18 +206,24 @@ private:
         if (buttons_) return capture_;
         if (modal_ == Modal::Host) return Surface::Content;
         if (modal_ == Modal::Picker) return Surface::Picker;
-        return workbench_.contains(point.x, point.y) ? Surface::Workbench : Surface::Content;
+        if (workbench_.contains(point.x, point.y)) return Surface::Workbench;
+        if (options_.controller && (options_.controller->stack_resizing() ||
+                options_.controller->stack_sash_contains(point.x, point.y)))
+            return Surface::Workbench;
+        return Surface::Content;
     }
 
     void send_workbench(const Input& input) {
-        workbench_.input(input, options_.layout ? options_.layout() : nullptr);
+        if (options_.controller) options_.controller->input(workbench_, input);
+        else workbench_.input(input, options_.layout ? options_.layout() : nullptr);
         return_from_menu_bar();
     }
 
     void return_from_menu_bar() {
         if (!workbench_.take_menu_bar_return()) return;
         auto* target = content_return_.get();
-        if (target && content_.GetFocusElement() == content_parked_.get()) target->Focus();
+        if (target && content_.GetFocusElement() == content_parked_.get())
+            target->Focus(workbench_.focus_origin() == FocusOrigin::Keyboard);
         content_return_.reset();
         content_parked_.reset();
     }
@@ -216,16 +242,31 @@ private:
         int width = 0, height = 0;
         glfwGetWindowSize(window_, &width, &height);
         if (width <= 0 || height <= 0) return;
-        const auto size = content_.GetDimensions();
+        auto& context = target_context();
+        const auto size = context.GetDimensions();
         const auto x = static_cast<int>(std::round(input.x * size.x / width));
         const auto y = static_cast<int>(std::round(input.y * size.y / height));
-        content_.ProcessMouseMove(x, y, RmlGLFW::ConvertKeyModifiers(mods_));
+        context.ProcessMouseMove(x, y, RmlGLFW::ConvertKeyModifiers(mods_));
     }
 
     void route_pointer(Surface surface, const Input& input) {
-        if (buttons_ && surface == Surface::Workbench && !inside_window(input)) return;
+        const bool clamping_sash = workbench_.sash_active() ||
+            (options_.controller && options_.controller->stack_resizing());
+        if (buttons_ && surface == Surface::Workbench && !input.outside_editor_drop && !inside_window(input)) {
+            if (clamping_sash) {
+                int width = 0, height = 0;
+                glfwGetWindowSize(window_, &width, &height);
+                Input clamped = input;
+                clamped.x = std::clamp(clamped.x, 0.f, std::max(0.f, float(width) - 1.f));
+                clamped.y = std::clamp(clamped.y, 0.f, std::max(0.f, float(height) - 1.f));
+                send_workbench(clamped);
+            } else if (workbench_.view_drag_active()) {
+                send_workbench(outside_pointer);
+            }
+            return;
+        }
         if (surface == Surface::Content) {
-            send_workbench(outside_pointer);
+            if (!popup_) send_workbench(outside_pointer);
             move_content(input);
         } else {
             content_.ProcessMouseLeave();
@@ -235,7 +276,7 @@ private:
     }
 
     void leave() {
-        content_.ProcessMouseLeave();
+        target_context().ProcessMouseLeave();
         send_workbench(outside_pointer);
         if (workbench_.quick_pick_open()) send_picker(outside_pointer);
     }
@@ -247,18 +288,45 @@ private:
         if (document) document->Focus();
     }
 
-    void cycle_focus() {
-        if (!workbench_.keyboard_active() &&
-            (workbench_.focus_section(Section::Activity) || workbench_.focus_section(Section::Toolbar))) {
-            focus_content_document();
+    void cycle_focus(bool reverse) {
+        const int step = reverse ? -1 : 1;
+        if (options_.cycle_focus) {
+            if (!buttons_ && !workbench_.view_drag_active() && !workbench_.sash_active())
+                options_.cycle_focus(step);
             return;
         }
-        if (!workbench_.status_bar_focused() && workbench_.focus_status_bar()) {
-            focus_content_document();
+        if (options_.controller) {
+            if (!buttons_ && !workbench_.view_drag_active() && !workbench_.sash_active() &&
+                    !options_.controller->stack_resizing()) {
+                const auto current = options_.controller->focus_region(workbench_);
+                const bool moved = options_.controller->cycle_focus(workbench_, step,
+                    [current, step](WorkbenchRegion next) {
+                        return current != WorkbenchRegion::None && (step > 0 ? next <= current : next >= current);
+                    });
+                if (!moved) workbench_.clear_focus();
+                if (current == WorkbenchRegion::None || moved) focus_content_document();
+            }
             return;
         }
-        workbench_.clear_focus();
-        focus_content_document();
+        using Region = WorkbenchRegion;
+        const bool content = !workbench_.keyboard_active();
+        const auto current = content ? Region::None :
+            workbench_.status_bar_focused() ? Region::StatusBar :
+            workbench_.toolbar_focused() ? Region::EditorToolbar :
+            workbench_.editor_header_focused() ? Region::Editor : Region::ActivityBar;
+        const bool moved = cycle_workbench_focus(current, step, [&](Region region) {
+            // Crossing the end of the workbench gives focus back to the host before we wrap.
+            if (!content && (reverse ? region >= current : region <= current)) return false;
+            switch (region) {
+            case Region::ActivityBar: return workbench_.focus_section(Section::Activity);
+            case Region::EditorToolbar: return workbench_.focus_section(Section::Toolbar);
+            case Region::Editor: return workbench_.focus_editor_header();
+            case Region::StatusBar: return workbench_.focus_status_bar();
+            default: return false;
+            }
+        });
+        if (!moved) workbench_.clear_focus();
+        if (!content || moved) focus_content_document();
     }
 
     void key(int key, int, int action, int mods) {
@@ -268,13 +336,27 @@ private:
         const bool alt = key == GLFW_KEY_LEFT_ALT || key == GLFW_KEY_RIGHT_ALT;
         if (action == GLFW_PRESS) alt_alone_ = alt && !(mods & (GLFW_MOD_SHIFT | GLFW_MOD_CONTROL | GLFW_MOD_SUPER));
         const bool alt_alone = alt && action == GLFW_RELEASE && std::exchange(alt_alone_, false);
+        if (action != GLFW_RELEASE && key != GLFW_KEY_UNKNOWN && (key < GLFW_KEY_LEFT_SHIFT || key > GLFW_KEY_RIGHT_SUPER))
+            workbench_.set_focus_origin(FocusOrigin::Keyboard);
         if (modal_ == Modal::Picker) {
+            if (options_.picker_key && options_.picker_key(key, action, mods)) return;
             if (action != GLFW_RELEASE) {
-                if (const auto command = picker_key(key, mods)) send_picker(cursor(), {}, command);
+                const auto command = picker_key(key, mods);
+                if ((key == GLFW_KEY_SPACE || command == QuickPickKey::Accept) && workbench_.impl_->quick_pick->menu()) {
+                    // A repeat must not choose an item in a menu opened by the first press.
+                    if (action != GLFW_PRESS || (mods & (GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER))) return;
+                    auto point = cursor();
+                    point.space = key == GLFW_KEY_SPACE;
+                    send_picker(point, {}, command);
+                } else if (command) send_picker(cursor(), {}, command);
             }
             return;
         }
         if (modal_ == Modal::None) {
+            if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS && workbench_.view_drag_active()) {
+                cancel_pointer();
+                return;
+            }
             if (options_.key && options_.key(key, action, mods)) return;
             // Alt again leaves the bar as Escape does.
             if (alt_alone && workbench_.menu_bar_focused()) {
@@ -296,16 +378,28 @@ private:
                 cancel_pointer();
                 return;
             }
-            constexpr int modifiers = GLFW_MOD_SHIFT | GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER;
-            if (key == GLFW_KEY_F6 && !(mods & modifiers)) {
-                if (action == GLFW_PRESS) cycle_focus();
+            // Lock-key state belongs to the host event, not to a shortcut chord.
+            constexpr int modifiers = GLFW_MOD_CONTROL | GLFW_MOD_SHIFT | GLFW_MOD_ALT | GLFW_MOD_SUPER;
+            const int held = mods & modifiers;
+            const bool workbench_keys = workbench_.keyboard_active();
+            if (action == GLFW_PRESS && key == GLFW_KEY_ESCAPE && !held && !workbench_keys &&
+                    workbench_.bounds("tooltip").width > 0) {
+                auto input = cursor();
+                input.escape = true;
+                send_workbench(input);
                 return;
             }
-            if (workbench_.keyboard_active() && !(mods & (GLFW_MOD_ALT | GLFW_MOD_SUPER))) {
+            if (key == GLFW_KEY_F6 && (held == 0 || held == GLFW_MOD_SHIFT)) {
+                if (action == GLFW_PRESS) cycle_focus(held == GLFW_MOD_SHIFT);
+                return;
+            }
+            if (action != GLFW_RELEASE && held == (GLFW_MOD_ALT | GLFW_MOD_SHIFT) &&
+                workbench_.editor_tab_key(collection_key(key), true)) return;
+            if (workbench_keys && !(mods & (GLFW_MOD_ALT | GLFW_MOD_SUPER))) {
                 Input input = cursor();
                 input.tab = key == GLFW_KEY_TAB && !input.ctrl;
                 input.enter = (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) && !input.ctrl;
-                input.space = key == GLFW_KEY_SPACE && !input.ctrl;
+                input.space = key == GLFW_KEY_SPACE && (!input.ctrl || workbench_.editor_header_focused());
                 input.context_key = key == GLFW_KEY_MENU || (key == GLFW_KEY_F10 && input.shift);
                 input.cancel_view_drag = input.escape = key == GLFW_KEY_ESCAPE;
                 input.collection_navigation = collection_key(key);
@@ -315,18 +409,21 @@ private:
                     return;
                 }
             }
+            // A host can keep an unfinished draft focused in its separate context. Only release keys held there.
+            if (workbench_keys && options_.cycle_focus && action != GLFW_RELEASE) return;
         }
-        RmlGLFW::ProcessKeyCallback(&content_, key, action, mods);
+        RmlGLFW::ProcessKeyCallback(&target_context(), key, action, mods);
     }
 
     void character(unsigned int codepoint) {
         return_from_menu_bar();
         sync_modal();
         if (modal_ == Modal::Picker) {
+            if ((mods_ & GLFW_MOD_SUPER) && workbench_.impl_->quick_pick->menu()) return;
             const auto character = static_cast<char32_t>(codepoint);
             send_picker(cursor(), {&character, 1});
         } else if (modal_ == Modal::Host || !workbench_.keyboard_active()) {
-            RmlGLFW::ProcessCharCallback(&content_, codepoint);
+            RmlGLFW::ProcessCharCallback(&target_context(), codepoint);
         }
     }
 
@@ -339,7 +436,7 @@ private:
     void enter(int entered) {
         sync_modal();
         if (!entered) {
-            if (!buttons_ || capture_ != Surface::Workbench) leave();
+            if (!buttons_ || capture_ != Surface::Workbench || workbench_.view_drag_active()) leave();
             return;
         }
         const auto input = cursor();
@@ -362,15 +459,30 @@ private:
             return;
         }
 
+        const bool sash_dragging = workbench_.sash_active() ||
+            (options_.controller && options_.controller->stack_resizing());
         if (capture_ == Surface::Workbench && !inside_window(input)) {
-            if (!down) cancel_pointer();
-            return;
+            if (!down && button == GLFW_MOUSE_BUTTON_LEFT && workbench_.editor_drag_active())
+                input.outside_editor_drop = true;
+            else if (!down && button == GLFW_MOUSE_BUTTON_LEFT && sash_dragging) {
+                int width = 0, height = 0;
+                glfwGetWindowSize(window_, &width, &height);
+                input.x = std::clamp(input.x, 0.f, std::max(0.f, float(width) - 1.f));
+                input.y = std::clamp(input.y, 0.f, std::max(0.f, float(height) - 1.f));
+            } else {
+                if (!down) cancel_pointer();
+                return;
+            }
         }
 
         if (capture_ == Surface::Content) {
-            if (down) workbench_.clear_focus();
+            if (down) workbench_.set_focus_origin(FocusOrigin::Pointer);
+            if (down && !popup_) {
+                workbench_.clear_focus();
+                if (options_.controller) options_.controller->activate_editor_at(input.x, input.y);
+            }
             route_pointer(capture_, input);
-            RmlGLFW::ProcessMouseButtonCallback(&content_, button, action, mods);
+            RmlGLFW::ProcessMouseButtonCallback(&target_context(), button, action, mods);
         } else {
             if (button == GLFW_MOUSE_BUTTON_LEFT) {
                 if (down) focus_content_document();
@@ -399,7 +511,7 @@ private:
         route_pointer(surface, input);
         if (surface == Surface::Content) {
             const Rml::Vector2f delta{-static_cast<float>(x), -static_cast<float>(y)};
-            content_.ProcessMouseWheel(delta, RmlGLFW::ConvertKeyModifiers(mods_));
+            target_context().ProcessMouseWheel(delta, RmlGLFW::ConvertKeyModifiers(mods_));
         }
     }
 
@@ -408,6 +520,10 @@ private:
         mods_ = 0;
         alt_alone_ = false;
         cancel_pointer();
+    }
+
+    void iconify(int iconified) {
+        if (iconified && (buttons_ || workbench_.view_drag_active())) cancel_pointer();
     }
 
     void notify_pointer_release() {

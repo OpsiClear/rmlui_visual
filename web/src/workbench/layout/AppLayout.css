@@ -19,6 +19,8 @@
 .app-workspace-area {
   display: grid;
   grid-area: workspace;
+  position: relative;
+  isolation: isolate;
   overflow: hidden;
 }
 
@@ -48,15 +50,15 @@
   overflow: hidden;
   background-color: var(--vscode-toolbar-hoverBackground);
   color: var(--vscode-titleBar-activeForeground);
-  border-bottom: 1px solid var(--vscode-editorWidget-border);
+  border-bottom: var(--border-width) solid var(--vscode-editorWidget-border);
+}
+
+.app-toolbar-panel-area:empty {
+  display: none;
 }
 
 .app-left-panel-area {
   grid-area: left-panel;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  color: var(--vscode-sideBar-foreground);
 }
 
 .app-canvas-area {
@@ -67,13 +69,74 @@
   position: relative;
 }
 
+.app-canvas-area--centered {
+  justify-self: center;
+  width: min(100%, calc(2 * var(--size-popup-max)));
+}
+
 .app-right-panel-area {
   grid-area: right-panel;
+}
+
+.app-left-panel-area,
+.app-right-panel-area {
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  /* The sash straddles the editor edge; content clips inside the panel. */
+  overflow: visible;
   background-color: var(--vscode-sideBar-background);
   color: var(--vscode-sideBar-foreground);
+}
+
+.app-workspace-area:not(.app-workspace-area--swapped) > .app-left-panel-area:not(.app-side-drawer),
+.app-workspace-area--swapped > .app-right-panel-area:not(.app-side-drawer) {
+  margin-right: var(--sidebar-sash, 0px);
+}
+.app-workspace-area:not(.app-workspace-area--swapped) > .app-right-panel-area:not(.app-side-drawer),
+.app-workspace-area--swapped > .app-left-panel-area:not(.app-side-drawer) {
+  margin-left: var(--sidebar-sash, 0px);
+}
+
+.app-drawer-backdrop,
+.app-side-drawer {
+  position: absolute;
+  grid-area: auto;
+  inset-block: 0;
+}
+.app-drawer-backdrop {
+  inset-inline: 0;
+  z-index: 500;
+  background: var(--vscode-widget-shadow);
+}
+.app-side-drawer {
+  --drawer-offset: 0px;
+  z-index: 501;
+  width: min(var(--size-popup-max), calc(100% - var(--drawer-rail, 0px)));
+  background-color: var(--vscode-sideBar-background);
+  box-shadow: var(--vscode-shadow-lg);
+}
+.app-workspace-area--top :is(.app-side-drawer, .app-drawer-backdrop) {
+  inset-block-start: var(--size-rail-compact);
+}
+.app-workspace-area--bottom :is(.app-side-drawer, .app-drawer-backdrop) {
+  inset-block-end: var(--size-rail-compact);
+}
+.app-workspace-area--rail {
+  --drawer-rail: min(100%, var(--size-rail));
+}
+.app-workspace-area--rail .app-left-panel-area.app-side-drawer {
+  --drawer-offset: var(--drawer-rail);
+}
+.app-workspace-area--rail .app-activity-bar-area {
+  z-index: 501;
+}
+.app-workspace-area:not(.app-workspace-area--swapped) .app-left-panel-area.app-side-drawer,
+.app-workspace-area--swapped .app-right-panel-area.app-side-drawer {
+  left: var(--drawer-offset);
+}
+.app-workspace-area:not(.app-workspace-area--swapped) .app-right-panel-area.app-side-drawer,
+.app-workspace-area--swapped .app-left-panel-area.app-side-drawer {
+  right: var(--drawer-offset);
 }
 
 .app-status-bar-area {
@@ -85,6 +148,8 @@
 /* Panel Components */
 
 .app-panel {
+  --panel-sash-width: var(--sidebar-sash, var(--border-width));
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -94,17 +159,63 @@
   position: relative;
 }
 
+.app-panel[data-resize-edge="left"] {
+  border-left: var(--border-width) solid var(--vscode-sideBar-border);
+}
+.app-panel[data-resize-edge="right"] {
+  border-right: var(--border-width) solid var(--vscode-sideBar-border);
+}
+.app-workspace-area--inset-sidebars > :not(.app-side-drawer) > .app-panel {
+  border-width: 0;
+}
+
+.app-shell--editor-toolbar {
+  --chrome-pixel: var(--workbench-device-pixel, var(--border-width));
+  --chrome-rule: max(var(--chrome-pixel), round(nearest, var(--border-width), var(--chrome-pixel)));
+  --chrome-control: var(--workbench-control-size, var(--size-control));
+  --chrome-tab: var(--workbench-view-header-size, var(--size-view-header));
+  /* As for shaped advances, round repeated flex lengths out to a layout
+     unit so truncation cannot pull an exact half-pixel edge inward. */
+  --chrome-unit: calc(var(--border-width) / max(1, var(--workbench-zoom, 1)) / 64);
+  --chrome-tab-inset: round(up, var(--space-3), var(--chrome-unit));
+}
+
+/* A saved split runs through the center of its sash. Snap its editor edge
+   once; the grid and the sidebar margin share that same physical stroke. */
+.app-shell--editor-toolbar > .app-workspace-area:not(.app-workspace-area--inset-sidebars) {
+  --sidebar-sash: var(--chrome-rule);
+  --primary-track: round(nearest, var(--primary-width) + var(--sidebar-sash) / 2, var(--chrome-pixel));
+  --secondary-track: round(nearest, var(--secondary-width) + var(--sidebar-sash) / 2, var(--chrome-pixel));
+
+  & > :not(.app-side-drawer) > .app-panel {
+    border-width: 0;
+  }
+  &:has(> :not([hidden], .app-side-drawer) > .app-panel[data-resize-edge="right"]) > .app-canvas-area {
+    --workbench-dock-start: var(--sidebar-sash);
+  }
+  &:has(> :not([hidden], .app-side-drawer) > .app-panel[data-resize-edge="left"]) > .app-canvas-area {
+    --workbench-dock-end: var(--sidebar-sash);
+  }
+}
+
+.app-panel:focus-visible {
+  outline: var(--border-width) solid var(--vscode-focusBorder);
+  outline-offset: calc(var(--border-width) * -1);
+}
+
 .app-panel-header--collapsed {
   justify-content: center;
-  padding: var(--viser-spacing-xs);
+  padding: var(--space-2);
 }
 
 .app-panel-content {
+  display: flex;
+  flex-direction: column;
   flex-grow: 1;
   min-height: 0;
   min-width: 0;
-  overflow: auto;
-  padding: var(--viser-spacing-sm);
+  overflow: hidden;
+  padding: 0;
 }
 
 .app-collapsed-title {
@@ -112,8 +223,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding-top: var(--viser-spacing-lg);
-  opacity: var(--viser-opacity-dimmed);
+  padding-top: var(--space-5);
+  opacity: var(--opacity-description);
   overflow: hidden;
   max-height: 100%;
 }

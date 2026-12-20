@@ -1,16 +1,20 @@
 #include "studio.hpp"
 
+#include <rmlui_visual/agent_tools.hpp>
 #include <rmlui_visual/collection.hpp>
 #include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/inspector_stylesheet.hpp>
 #include <rmlui_visual/workbench_views_stylesheet.hpp>
 #include <rmlui_visual/project.hpp>
 #include <rmlui_visual/quick_pick.hpp>
-#include <rmlui_visual/status_bar.hpp>
 #include <rmlui_visual/timeline_stylesheet.hpp>
+#include <rmlui_visual/viewport_image.hpp>
 #include <rmlui_visual/workbench_layout.hpp>
 
+#include "studio_editors.hpp"
+#include "studio_search.hpp"
 #include "studio_stylesheet.hpp"
+#include "studio_table.hpp"
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
 #include "studio_web_bridge.hpp"
 #endif
@@ -20,6 +24,7 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
+#include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Factory.h>
 #include <RmlUi/Core/Log.h>
 #include <RmlUi/Core/StyleSheetContainer.h>
@@ -48,46 +53,31 @@ namespace {
 
 constexpr auto content_name = "studio-content";
 constexpr auto font_family = "Studio Sans";
-constexpr auto undo_action = "edit.undo";
-constexpr auto redo_action = "edit.redo";
 constexpr auto palette_surface = "palette";
 constexpr auto exit_action = "studio.exit";
 constexpr auto commands_action = "studio.commands";
-constexpr auto primary_side_bar_action = "studio.toggle-primary-side-bar";
-constexpr auto secondary_side_bar_action = "studio.toggle-secondary-side-bar";
+constexpr auto clear_command_history = "studio.ui.clear-command-history";
 constexpr auto viewport_action = "studio.viewport";
-constexpr auto last_operator_item = "studio.last-operator";
-constexpr auto alert_item = "studio.alert";
-constexpr auto file_job_item = "studio.file-job";
-constexpr auto unsaved_marker = "● ";
-constexpr float status_bar_height = 22;  // dp
-constexpr float palette_margin = 12;     // dp beside the palette
-constexpr float palette_top = 6;         // dp, over the command center
-constexpr float menu_margin = 8;         // dp between a menu and the frame's edges
-constexpr float palette_height = .65f;   // of the frame
-
-struct ToolbarControl {
-    const char* id;
-    const char* glyph;
-    // A layout control shows in the title bar only.
-    bool layout = false;
-};
-
-constexpr ToolbarControl toolbar_controls[] = {{add_object_operator, "$(add)"}, {undo_action, "$(undo)"},
-    {redo_action, "$(redo)"}, {primary_side_bar_action, "$(dock_to_left)", true},
-    {secondary_side_bar_action, "$(dock_to_right)", true}};
+constexpr auto unsaved_marker = "• ";
+constexpr float menu_margin = 8;  // dp between a menu and the frame's edges
 
 std::vector<MenuBarMenu> menu_bar() {
     return {{"file", "File", "menubar.file"}, {"edit", "Edit", "menubar.edit"}, {"view", "View", "menubar.view"}};
 }
 
-Options workbench_options(const std::vector<unsigned char>& font, std::function<void(std::string_view)> log) {
+Options workbench_options(const std::vector<unsigned char>& font, TitleBar title_bar,
+        std::function<void(std::string_view)> log) {
     Options options;
-    for (const auto& control : toolbar_controls)
+    for (const auto& control : toolbar_controls) {
         options.controls.push_back({control.id, Section::Toolbar, 0, control.glyph});
+        if (control.layout && std::string_view(control.id) != customize_layout_action)
+            options.controls.back().toolbar.role = ToolbarRole::Toggle;
+    }
     options.fonts = {{font.data(), font.size(), font_family}};
     options.log = std::move(log);
-    options.title_bar = TitleBar::Custom;
+    options.title_bar = title_bar;
+    options.toolbar_context_command = more_actions;
+    options.status_context_command = customize_status_item;
     return options;
 }
 
@@ -121,23 +111,26 @@ void use_theme_type(Rml::Element& body, ColorThemeType type) {
     body.SetClass("vs-dark", type == ColorThemeType::Dark);
     body.SetClass("hc-black", type == ColorThemeType::HighContrastDark);
     body.SetClass("hc-light", type == ColorThemeType::HighContrastLight);
+    body.SetClass("contrast", type == ColorThemeType::HighContrastDark || type == ColorThemeType::HighContrastLight);
 }
 
 // The content document's sheet starts with the workbench's theme sheet, which changes with the theme, the
 // customizations and the frame's light and contrast settings. The viewport's background and the body's theme-type
 // class change with it. The timeline's canvases read their colors from the sheet when they draw, so the frame that
 // replaces it draws them in the new colors.
-void follow_theme(Studio& studio) {
+bool follow_theme(Studio& studio) {
     // The content context holds the one document the studio loaded, whatever element the modules are lent.
     auto* body = studio.content->GetDocument(0);
     use_theme_type(*body, studio.workbench.theme_type());
     const auto& sheet = studio.workbench.theme_stylesheet();
-    if (sheet == studio.theme_sheet) return;
+    if (sheet == studio.theme_sheet) return false;
     use_editor_background(studio);
     auto styles = Rml::Factory::InstanceStyleSheetString(content_sheet(sheet));
     if (!styles) throw std::runtime_error("The studio content style sheet did not load");
     body->SetStyleSheetContainer(std::move(styles));
+    body->UpdateDocument();
     studio.theme_sheet = sheet;
+    return true;
 }
 
 // The window callbacks of a studio, and the callbacks they replaced, which they call after their own.
@@ -178,6 +171,20 @@ void content_scale_changed(GLFWwindow* window, float x, float y) {
     wake_on<&WindowWake::scale>(window, x, y);
 }
 
+void indicate_viewport_focus(Rml::Element* target, bool visible) {
+    if (target && target->GetTagName() == "viewport-view") target->SetPseudoClass("focus-visible", visible);
+}
+
+void window_focus_changed(GLFWwindow* window, int focused) {
+    // GLFW deactivation leaves RmlUi's focus in place. Hide the ring without discarding the keyboard target.
+    if (!focused) {
+        const auto found = window_wakes().find(window);
+        if (found == window_wakes().end()) return;
+        indicate_viewport_focus(found->second.studio->content->GetFocusElement(), false);
+    }
+    wake_on<&WindowWake::focus>(window, focused);
+}
+
 // Installed before the input router, which calls the focus callback it replaces.
 void install_window_wakes(Studio& studio) {
     auto* window = studio.window;
@@ -188,7 +195,7 @@ void install_window_wakes(Studio& studio) {
     wake.size = glfwSetWindowSizeCallback(window, wake_on<&WindowWake::size, int, int>);
     wake.framebuffer = glfwSetFramebufferSizeCallback(window, wake_on<&WindowWake::framebuffer, int, int>);
     wake.scale = glfwSetWindowContentScaleCallback(window, content_scale_changed);
-    wake.focus = glfwSetWindowFocusCallback(window, wake_on<&WindowWake::focus, int>);
+    wake.focus = glfwSetWindowFocusCallback(window, window_focus_changed);
     // A close request that Windows sends as a message does not end a wait by itself.
     wake.close = glfwSetWindowCloseCallback(window, close_requested);
 }
@@ -208,34 +215,47 @@ void remove_window_wakes(Studio& studio) {
     restore_window_callback<wake_on<&WindowWake::framebuffer, int, int>>(studio.window,
         glfwSetFramebufferSizeCallback, wake.framebuffer);
     restore_window_callback<content_scale_changed>(studio.window, glfwSetWindowContentScaleCallback, wake.scale);
-    restore_window_callback<wake_on<&WindowWake::focus, int>>(studio.window, glfwSetWindowFocusCallback, wake.focus);
+    restore_window_callback<window_focus_changed>(studio.window, glfwSetWindowFocusCallback, wake.focus);
     restore_window_callback<close_requested>(studio.window, glfwSetWindowCloseCallback, wake.close);
     window_wakes().erase(found);
 }
 
-// The toolbar's labels and enabled states: the actions' titles and availability, and an unregistered action disabled
-// without a label.
-std::vector<std::pair<std::string, bool>> toolbar_tools(const Studio& studio) {
-    std::vector<std::pair<std::string, bool>> tools;
+std::vector<StudioTool> toolbar_tools(const Studio& studio) {
+    std::vector<StudioTool> tools;
+    tools.reserve(std::size(toolbar_controls));
     for (const auto& control : toolbar_controls) {
-        const auto tool = studio.actions.describe(control.id);
-        tools.emplace_back(tool ? tool->definition.title : std::string(), tool && tool->status.enabled);
+        auto& shown = tools.emplace_back();
+        auto tool = studio.actions.describe(control.id);
+        if (!tool) continue;
+        shown.label = std::move(tool->definition.title);
+        shown.enabled = tool->status.enabled;
+        if (!control.layout) continue;
+        shown.checked = tool->status.checked;
+        const auto shortcut = studio.preferences.shortcut(control.id, tool->definition.shortcut);
+        if (!shortcut.empty()) shown.help = shown.label + " (" + std::string(shortcut) + ")";
+        if (!tool->status.disabled_reason.empty()) {
+            if (shown.help.empty()) shown.help = shown.label;
+            shown.help += ": " + tool->status.disabled_reason;
+        }
     }
     return tools;
 }
 
 // What the parts placed before a frame's dispatch would show now.
-StudioShown shown_now(const Studio& studio) {
+StudioShown shown_now(const Studio& studio, std::vector<StudioTool> tools) {
     StudioShown shown;
     shown.revision = studio.document.revision();
     shown.undo_state = studio.undo.state();
     shown.keys = studio.keys.revision();
     shown.reports = studio.reports;
+    shown.preferences = studio.preferences.revision();
+    shown.ui_revision = studio.ui_revision;
     shown.quick_pick = studio.workbench.quick_pick_open() ? studio.workbench.quick_pick_session() : 0;
     shown.selection_revision = studio.selection.revision();
     shown.types = studio.context.types ? studio.context.types->revision() : 0;
     shown.evaluated = studio.context.evaluated ? studio.context.evaluated->revision() : 0;
     shown.stream_revision = studio.session.stream_revision();
+    if (const auto* agent = studio.session.agent()) shown.agent_revision = agent->snapshot().revision;
     shown.alert = studio.alert;
     shown.layout = studio.layout.serialize();
     shown.pending_focus = studio.controller.pending_focus();
@@ -244,11 +264,12 @@ StudioShown shown_now(const Studio& studio) {
     shown.contrast = studio.frame.contrast;
     shown.title = studio.document_title();
     shown.file_operation = studio.file_operation;
-    shown.tools = toolbar_tools(studio);
+    shown.tools = std::move(tools);
     const auto& editors = studio.controller.editors();
     for (std::size_t group = 0; group < editors.group_count(); ++group)
         shown.editors.emplace_back(editors.group(group).tabs, editors.group(group).selected);
     shown.focused_editor = editors.focused();
+    shown.editor_revision = editors.decoration_revision();
     return shown;
 }
 
@@ -256,20 +277,22 @@ bool same(const StudioShown& a, const StudioShown& b) {
     return a.revision == b.revision && a.undo_state == b.undo_state && a.keys == b.keys && a.reports == b.reports &&
         a.quick_pick == b.quick_pick && a.selection_revision == b.selection_revision && a.types == b.types &&
         a.evaluated == b.evaluated && a.stream_revision == b.stream_revision && a.alert == b.alert &&
-        a.layout == b.layout &&
+        a.agent_revision == b.agent_revision && a.layout == b.layout &&
         a.pending_focus == b.pending_focus && a.light == b.light && a.scale == b.scale && a.contrast == b.contrast &&
         a.title == b.title && a.file_operation == b.file_operation && a.tools == b.tools && a.editors == b.editors &&
-        a.focused_editor == b.focused_editor;
+        a.focused_editor == b.focused_editor && a.editor_revision == b.editor_revision &&
+        a.preferences == b.preferences && a.ui_revision == b.ui_revision;
 }
 
 // Seconds before a frame that the window surface could not take is tried again.
 constexpr double redraw_retry = .05;
 
-// Seconds until the workbench's or the content's RmlUi context needs an update, counted from its last update.
+// The earliest deadline across the primary window and any open popup or detached editor.
 double update_delay(const Studio& studio) {
     const double content = studio.content ? studio.content->GetNextUpdateDelay() :
         std::numeric_limits<double>::infinity();
-    return std::min(studio.workbench.next_update_delay(), content);
+    return std::min({studio.workbench.next_update_delay(), content, studio.access.next_update_delay(),
+        studio.floating.next_update_delay()});
 }
 
 // The bridge stops first, then the input router, then the window callbacks, then the modules in reverse order of
@@ -281,8 +304,11 @@ void shut_down(Studio& studio) {
         studio.web_bridge.reset();
     }
 #endif
+    studio.floating.shutdown(studio);
     studio.input.reset();
     remove_window_wakes(studio);
+    studio.assistant.shutdown();
+    studio.objects.reset();
     studio.operators.set_prompt({});
     studio.document.unsubscribe(studio.replace_subscription);
     while (!studio.attached.empty()) studio.detach(*studio.attached.back());
@@ -290,9 +316,11 @@ void shut_down(Studio& studio) {
     studio.session.clear_all_stream_overrides();
     studio.content_return.reset();
     studio.content_parked.reset();
-    if (studio.context.content)
-        studio.context.content->GetOwnerDocument()->RemoveEventListener(Rml::EventId::Mousedown,
-            &studio.content_press, true);
+    if (studio.context.content) {
+        auto* body = studio.content->GetDocument(0);
+        body->RemoveEventListener(Rml::EventId::Mousedown, &studio.content_focus, true);
+        body->RemoveEventListener(Rml::EventId::Focus, &studio.content_focus, true);
+    }
     studio.context.content = nullptr;
     if (studio.content) Rml::RemoveContext(content_name);
     studio.content = nullptr;
@@ -312,19 +340,17 @@ void add_studio_actions(Studio& studio) {
         [&studio] { request_exit(studio); });
     actions.add({commands_action, "Command Palette...", "View", "Ctrl+Shift+P", "", {{"menubar.view", 0, 0}}},
         [&studio] { studio.open_palette(); });
-    const auto side_bar = [&](const char* id, const char* title, ViewArea area, int order) {
-        actions.add({id, title, "View", "", "", {{"menubar.view", 1, order}}},
-            [&studio, area] { studio.layout.set_collapsed(area, !studio.layout.collapsed(area)); },
-            [&studio, area] {
-                ActionStatus status;
-                status.checked = !studio.layout.collapsed(area);
-                return status;
-            });
-    };
-    side_bar(primary_side_bar_action, "Toggle Primary Side Bar", ViewArea::PrimarySideBar, 0);
-    side_bar(secondary_side_bar_action, "Toggle Secondary Side Bar", ViewArea::SecondarySideBar, 1);
+    studio.add_ui_action(clear_command_history, text("Clear Command History"), [&studio] {
+        studio.command_history.clear();
+    }, [&studio] {
+        const bool available = !studio.command_history.empty();
+        return ActionStatus{available, available};
+    });
+    register_side_bar_toggle(studio, ViewArea::PrimarySideBar);
+    register_side_bar_toggle(studio, ViewArea::SecondarySideBar);
     actions.add({viewport_action, text("Viewport"), text("View"), "", "", {{"menubar.view", 2, 0}, {"palette", 2, 0}}},
         [&studio] {
+            if (studio.controller.editor_detached(viewport_view)) return studio.floating.dock_containing(viewport_view);
             if (studio.controller.open_editor(viewport_view)) studio.controller.request_focus(viewport_view);
         },
         [&studio, text] {
@@ -336,6 +362,7 @@ void add_studio_actions(Studio& studio) {
         });
     actions.add({timeline_action, text("Timeline"), text("View"), "", "", {{"menubar.view", 2, 1}, {"palette", 2, 1}}},
         [&studio] {
+            exit_studio_zen(studio);
             studio.layout.reveal(timeline_view);
             studio.controller.request_focus(timeline_view);
         },
@@ -348,6 +375,7 @@ void add_studio_actions(Studio& studio) {
         });
     actions.add({controls_action, text("Controls"), text("View"), "", "", {{"menubar.view", 2, 2}, {"palette", 2, 2}}},
         [&studio] {
+            exit_studio_zen(studio);
             studio.layout.reveal(controls_view);
             studio.controller.request_focus(controls_view);
         },
@@ -358,6 +386,10 @@ void add_studio_actions(Studio& studio) {
             status.disabled_reason = text("Controls are not available.");
             return status;
         });
+    actions.add({agent_toggle_action, text("Assistant"), text("View"), "Ctrl+Shift+I", "",
+        {{"menubar.view", 2, 3}, {"palette", 2, 3}}},
+        [&studio] { studio.assistant.toggle(); },
+        [&studio] { return ActionStatus{true, true, studio.assistant.visible()}; });
     actions.add({dismiss_alert_action, "Dismiss Alert", text("View"), "", "", {}},
         [&studio] { studio.alert.clear(); },
         [&studio] {
@@ -365,44 +397,6 @@ void add_studio_actions(Studio& studio) {
             status.enabled = !studio.alert.empty();
             return status;
         });
-}
-
-// A label's text whose own $( shows as text instead of an icon.
-std::string escape_icons(std::string_view text) {
-    std::string escaped;
-    for (std::size_t at = 0; at < text.size(); ++at) {
-        if (text.compare(at, 2, "$(") == 0) escaped += '\\';
-        escaped += text[at];
-    }
-    return escaped;
-}
-
-// The last operator, the running file job, and the alert of the last refusal while there is one. A click on the alert
-// dismisses it.
-StatusBarSnapshot status_bar(const UndoStack& undo, const std::string& alert, const std::string& file_job) {
-    StatusItem item;
-    item.id = last_operator_item;
-    item.label = undo.can_undo() ? std::string(undo.undo_label()) : "No changes";
-    if (undo.can_undo()) item.description = "Undo";
-    item.target = undo_action;
-    item.enabled = undo.can_undo();
-    StatusBarSnapshot snapshot{"studio/status", "Status Bar", {std::move(item)}};
-    if (!file_job.empty()) {
-        StatusItem job;
-        job.id = file_job_item;
-        job.label = escape_icons(file_job);
-        job.action = false;
-        snapshot.items.push_back(std::move(job));
-    }
-    if (alert.empty()) return snapshot;
-    StatusItem warning;
-    warning.id = alert_item;
-    // A reason's own $( is text, so it is escaped before the warning icon goes in front.
-    warning.label = "$(warning) " + escape_icons(alert);
-    warning.description = "Dismiss";
-    warning.alert = true;
-    snapshot.items.push_back(std::move(warning));
-    return snapshot;
 }
 
 // Shows the outcome of a run from the palette, a menu, a prompt, a shortcut, the toolbar, the status bar, a Properties
@@ -417,31 +411,46 @@ void report(Studio& studio, const OperatorResult& result) {
     studio.alert = result.reason;
     studio.alert_state = studio.undo.state();
     ++studio.reports;
+    notify(studio, studio.alert, true);
+}
+
+ActionContext selection_context(const Studio& studio) {
+    ActionContext target;
+    target.item = studio.selection.primary();
+    return target;
 }
 
 // Invokes a captured action through the prompt's guard and shows its outcome. An action that ran keeps a refusal that
 // it showed itself, as a file command does when a draft or a running job stops it.
-void invoke(Studio& studio, const ActionTarget& target) {
+bool invoke(Studio& studio, const ActionTarget& target) {
     const auto reports = studio.reports;
+    const auto* previous = studio.content->GetFocusElement();
     const auto result = studio.prompt.invoke(studio.actions, target);
-    if (!result || studio.reports == reports) report(studio, result);
-}
-
-// Runs an action from a shortcut, the toolbar or the status bar through the prompt's guard, so an exception from it or
-// from a document listener becomes the alert instead of reaching the frame loop. An action that is not available, as
-// Undo is with nothing to undo, does nothing, as its key does in VS Code.
-void run_action(Studio& studio, std::string_view id) {
-    const auto status = studio.actions.status(id);
-    if (!status.visible || !status.enabled) return;
-    if (const auto target = studio.actions.capture_action(id)) invoke(studio, *target);
+    // Navigation and reading a message must not dismiss the alert or remove its focus target.
+    if (!result || (studio.reports == reports && target.id().rfind("studio.ui.", 0) != 0)) report(studio, result);
+    if (!result || studio.reports != reports) return false;
+    // A viewport tool focuses its surface in the content context. The controller must also release chrome's keys.
+    const auto* focused = studio.content->GetFocusElement();
+    if (focused && focused != previous && studio.workbench.keyboard_active()) {
+        const auto& editor = studio.controller.editors().active();
+        if (const auto* view = studio.viewport.find_view(editor); view && view->element() == focused)
+            studio.controller.request_focus(editor);
+    }
+    return true;
 }
 
 // Runs the toolbar's and the title bar's commands before the controller's dispatch would run them unguarded. A command
 // that is no action activates its activity destination, as the controller does.
 void run_commands(Studio& studio) {
     for (const auto& command : studio.workbench.take_commands()) {
+        if (command == toolbar_overflow_id) {
+            // An assistive Invoke need not focus the button. Context gestures already focused their own trigger.
+            studio.workbench.focus_control(toolbar_overflow_id, studio.workbench.focus_origin());
+            studio.run_ui_action(more_actions);
+            continue;
+        }
         if (studio.actions.describe(command)) {
-            run_action(studio, command);
+            studio.run_ui_action(command);
             continue;
         }
         const auto view = studio.controller.activity_bar().activate(command, {});
@@ -556,26 +565,19 @@ std::filesystem::path typed_path(std::string_view text) {
     return std::filesystem::u8path(text);
 }
 
-// A path resolved against the working directory, or empty for an empty path or one without a file name.
-std::filesystem::path absolute_path(const std::filesystem::path& file) {
+// Resolve against the working directory and append a missing output extension before validating or confirming.
+std::filesystem::path absolute_path(const std::filesystem::path& file, std::string_view extension = {}) {
     if (file.empty() || file.filename().empty()) return {};
     std::error_code error;
     auto absolute = std::filesystem::absolute(file, error);
-    return error ? std::filesystem::path() : absolute;
-}
-
-bool has_project_extension(const std::filesystem::path& file) {
-    const auto extension = file.extension().u8string();
-    const std::string_view wanted = project_extension;
-    return extension.size() == wanted.size() && std::equal(extension.begin(), extension.end(), wanted.begin(),
-        [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == b; });
-}
-
-// The file that Save As writes: absolute, with the project extension.
-std::filesystem::path project_path(const std::filesystem::path& file) {
-    auto target = absolute_path(file);
-    if (!target.empty() && !has_project_extension(target)) target += project_extension;
-    return target;
+    if (error) return {};
+    if (!extension.empty()) {
+        const auto current = absolute.extension().u8string();
+        if (current.size() != extension.size() || !std::equal(current.begin(), current.end(), extension.begin(),
+                [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == b; }))
+            absolute += extension;
+    }
+    return absolute;
 }
 
 bool same_file(const std::filesystem::path& a, const std::filesystem::path& b) {
@@ -591,10 +593,9 @@ std::string document_name(const Studio& studio) {
     return studio.path.empty() ? translated(studio, "Untitled") : studio.path.stem().u8string();
 }
 
-// Why a typed path names no file to open, or to save as when save is set, or an empty string. The path question shows
-// it on its accept row, so the question stays open.
-std::string path_refusal(const Studio& studio, std::string_view text, bool save) {
-    const auto target = save ? project_path(typed_path(text)) : absolute_path(typed_path(text));
+// The path question shows a refusal on its accept row, so the question stays open.
+std::string path_refusal(const Studio& studio, std::string_view text, std::string_view extension) {
+    const auto target = absolute_path(typed_path(text), extension);
     if (target.empty()) return translated(studio, "Type a file name.");
     std::error_code error;
     if (std::filesystem::is_directory(target, error))
@@ -602,12 +603,13 @@ std::string path_refusal(const Studio& studio, std::string_view text, bool save)
     return {};
 }
 
-PromptQuestion path_question(const Studio& studio, std::string description, std::string query, bool save) {
+PromptQuestion path_question(const Studio& studio, std::string description, std::string query,
+        std::string_view extension = {}) {
     PromptQuestion question;
     question.parameter = {"path", std::move(description), ParameterType::String, true};
     question.query = std::move(query);
-    question.validate = [&studio, save](const DocumentValue& value) {
-        return path_refusal(studio, std::get<std::string>(value), save);
+    question.validate = [&studio, extension](const DocumentValue& value) {
+        return path_refusal(studio, std::get<std::string>(value), extension);
     };
     return question;
 }
@@ -654,6 +656,7 @@ void replace_document(Studio& studio, Document&& next, const std::filesystem::pa
         studio.selection.clear();
     }
     report(studio, result);
+    if (result && !file.empty()) notify(studio, "Opened " + file_name(file), false, viewport_action);
 }
 
 // Commits the draft of a focused field in the content, such as a Properties field, as leaving the field does, so a
@@ -676,20 +679,15 @@ bool commit_focused_field(Studio& studio) {
 
 using Then = std::function<void()>;
 
-// Starts a save job, which gets a copy of the document taken now on the UI thread. Its completion marks the state the
-// copy had as saved, so edits made while the job runs stay unsaved, and then runs then. A failure shows its reason,
-// which the next successful save clears unless another alert replaced it.
-bool save_to(Studio& studio, const std::filesystem::path& file, Then then) {
-    if (file_busy(studio) || file.empty()) return false;
-    const auto snapshot = std::make_shared<const Document>(studio.document);
-    const auto state = studio.undo.state();
-    const auto generation = studio.generation;
+// Cancellation after the write but before drain() still has to reconcile a committed file.
+template <class Write, class Saved>
+void start_save(Studio& studio, const std::filesystem::path& file, Write write, Saved saved) {
     const auto committed = std::make_shared<std::atomic<bool>>(false);
-    studio.file_job = studio.jobs.submit<bool>([snapshot, file, committed](JobProgress&) {
-        save_project(*snapshot, file);
-        *committed = true;
-        return true;
-    }, [&studio, file, state, generation, then, committed](JobResult<bool> result) {
+    studio.file_job = studio.jobs.submit<bool>([file, write = std::move(write), committed](JobProgress& progress) {
+        const bool written = write(file, progress);
+        *committed = written;
+        return written;
+    }, [&studio, file, saved = std::move(saved), committed](JobResult<bool> result) {
         studio.file_operation = FileOperation::None;
         complete(studio, [&] {
             if (!*committed) {
@@ -699,18 +697,36 @@ bool save_to(Studio& studio, const std::filesystem::path& file, Then then) {
                 refuse(studio, studio.file_alert);
                 return;
             }
-            // File jobs run one at a time, so no load completes while a save runs. This guards against a replace that
-            // another path makes.
-            if (studio.generation != generation) return;
-            studio.path = file;
-            studio.undo.mark_saved(state);
-            if (!studio.file_alert.empty() && studio.alert == studio.file_alert) studio.alert.clear();
-            studio.file_alert.clear();
-            if (then && !result.cancelled) then();
+            saved(file, result.cancelled);
         });
         after_file_job(studio);
     });
     studio.file_operation = FileOperation::Save;
+    studio.access.progress(studio, translated(studio, "Saving…"));
+}
+
+void report_saved(Studio& studio, const std::filesystem::path& file, std::string action = {}) {
+    if (!studio.file_alert.empty() && studio.alert == studio.file_alert) studio.alert.clear();
+    studio.file_alert.clear();
+    notify(studio, "Saved " + file_name(file), false, std::move(action));
+}
+
+// Only a project save marks the state copied on the UI thread. Later edits must stay unsaved.
+bool save_to(Studio& studio, const std::filesystem::path& file, Then then) {
+    if (file_busy(studio) || file.empty()) return false;
+    const auto snapshot = std::make_shared<const Document>(studio.document);
+    const auto state = studio.undo.state();
+    const auto generation = studio.generation;
+    start_save(studio, file, [snapshot](const auto& target, JobProgress&) {
+        save_project(*snapshot, target);
+        return true;
+    }, [&studio, state, generation, then = std::move(then)](const auto& target, bool cancelled) {
+        if (studio.generation != generation) return;
+        studio.path = target;
+        studio.undo.mark_saved(state);
+        report_saved(studio, target, save_as_action);
+        if (then && !cancelled) then();
+    });
     return true;
 }
 
@@ -721,12 +737,12 @@ void save_now(Studio& studio, const std::filesystem::path& file, Then then) {
     save_to(studio, file, std::move(then));
 }
 
-void ask_replace(Studio& studio, const std::filesystem::path& file, Then then) {
+void ask_replace(Studio& studio, const std::filesystem::path& file, Then confirmed) {
     const auto replace = translated(studio, "Replace"), cancel = translated(studio, "Cancel");
     const auto question = fill(translated(studio, "Do you want to replace {file}?"), {{"file", file_name(file)}});
-    put(studio, {choice_question(question, {replace, cancel})}, [&studio, file, then, replace](
+    put(studio, {choice_question(question, {replace, cancel})}, [confirmed = std::move(confirmed), replace](
             const OperatorParams& answers) {
-        if (std::get<std::string>(answers.at("choice")) == replace) save_now(studio, file, then);
+        if (std::get<std::string>(answers.at("choice")) == replace) confirmed();
     });
 }
 
@@ -734,12 +750,40 @@ void ask_replace(Studio& studio, const std::filesystem::path& file, Then then) {
 // path resolves against the working directory when the user answers.
 void ask_save_as(Studio& studio, Then then) {
     put(studio, {path_question(studio, translated(studio, "The project file to save to, relative to the working "
-        "directory."), studio.path.u8string(), true)}, [&studio, then](const OperatorParams& answers) {
-        const auto file = project_path(typed_path(std::get<std::string>(answers.at("path"))));
+        "directory."), studio.path.u8string(), project_extension)}, [&studio, then](const OperatorParams& answers) {
+        const auto file = absolute_path(typed_path(std::get<std::string>(answers.at("path"))), project_extension);
         std::error_code error;
         if (!same_file(file, studio.path) && std::filesystem::exists(file, error))
-            return ask_replace(studio, file, then);
+            return ask_replace(studio, file, [&studio, file, then] { save_now(studio, file, then); });
         save_now(studio, file, then);
+    });
+}
+
+void ask_save_image(Studio& studio, const ViewportView& view) {
+    // Snapshot the displayed texture, including its guides, before the picker opens. A split can be closed or
+    // moved to another window while the user chooses a path; neither the prompt nor the worker borrows the view.
+    const int width = view.texture_width(), height = view.texture_height();
+    auto pixels = std::make_shared<const std::vector<std::uint8_t>>(
+        studio.gpu.read_pixels(view.texture(), 0, 0, width, height));
+    auto save = [&studio, pixels = std::move(pixels), width, height](const std::filesystem::path& file, bool replace) {
+        if (file_busy(studio)) return refuse_busy(studio);
+        start_save(studio, file, [pixels, width, height, replace](const auto& target, JobProgress& progress) {
+            const auto png = encode_full_viewport_png(*pixels, width, height);
+            if (progress.cancelled()) return false;
+            const auto error = replace ? save_file_atomically(target, png) : create_file_atomically(target, png);
+            if (error == std::errc::file_exists)
+                throw std::runtime_error("A file appeared at this path. Save again to confirm replacement");
+            if (error) throw std::runtime_error("Cannot write the PNG file (error " + std::to_string(error.value()) + ")");
+            return true;
+        }, [&studio](const auto& target, bool) { report_saved(studio, target); });
+    };
+    put(studio, {path_question(studio, translated(studio, "Save the viewport image as PNG, relative to the working "
+        "directory."), "render.png", ".png")}, [&studio, save = std::move(save)](const OperatorParams& answers) {
+        const auto file = absolute_path(typed_path(std::get<std::string>(answers.at("path"))), ".png");
+        std::error_code error;
+        if (std::filesystem::exists(std::filesystem::symlink_status(file, error)))
+            return ask_replace(studio, file, [save, file] { save(file, true); });
+        save(file, false);
     });
 }
 
@@ -767,6 +811,15 @@ void ask_unsaved(Studio& studio, Then proceed, Then again, Then ended = {}) {
 void new_document(Studio& studio) { replace_document(studio, Document(), {}); }
 
 void request_new(Studio& studio) {
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+    if (studio.web_bridge && studio.web_bridge->request_new([](StudioHost& host) {
+            auto& target = static_cast<Studio&>(host);
+            // A remote request must not blur a desktop field or dismiss a local prompt.
+            auto* focused = target.content ? target.content->GetFocusElement() : nullptr;
+            return !file_busy(target) && !target.workbench.quick_pick_open() && !target.prompt.active() &&
+                !dynamic_cast<Rml::ElementFormControl*>(focused) && commit_focused_field(target);
+        }, [](StudioHost& host) { new_document(static_cast<Studio&>(host)); })) return;
+#endif
     if (!commit_focused_field(studio)) return;
     if (!studio.undo.modified()) return new_document(studio);
     ask_unsaved(studio, [&studio] { new_document(studio); }, [&studio] { request_new(studio); });
@@ -786,7 +839,7 @@ void request_open(Studio& studio, const std::filesystem::path& file) {
 // unsaved changes.
 void ask_open(Studio& studio) {
     put(studio, {path_question(studio, translated(studio, "The project file to open, relative to the working "
-        "directory."), {}, false)}, [&studio](const OperatorParams& answers) {
+        "directory."), {})}, [&studio](const OperatorParams& answers) {
         request_open(studio, absolute_path(typed_path(std::get<std::string>(answers.at("path")))));
     });
 }
@@ -848,72 +901,142 @@ void add_file_actions(Studio& studio) {
         [&studio] { request_save(studio, {}); }, status);
     actions.add({save_as_action, text("Save As..."), file, "Ctrl+Shift+S", "",
         {{"menubar.file", 1, 1}, {"palette", 3, 3}}}, [&studio] { ask_save_as(studio, {}); }, status);
+    const auto active = [&studio] { return studio.viewport.find_view(studio.controller.editors().active()); };
+    actions.add({save_image_action, text("Save Image as PNG"), text("Viewport"), "", "screenshot capture",
+        {{"palette", 4, 9}, {"viewport.tools", 2, 1}}, {}, {}, {ToolbarRole::Command}},
+        [&studio, active] { ask_save_image(studio, *active()); }, [&studio, active] {
+            const auto* view = active();
+            if (!view || !view->shown() || !view->texture() || view->texture_width() <= 1 || view->texture_height() <= 1 ||
+                    studio.frame.blocked || glfwGetWindowAttrib(studio.window, GLFW_ICONIFIED))
+                return ActionStatus{false, false};
+            if (!valid_viewport_image_dimensions(view->texture_width(), view->texture_height()))
+                return ActionStatus{true, false, false, translated(studio, "Reduce the viewport size and try again.")};
+            return file_status(studio);
+        });
 }
 
 // The command center shows the document title where VS Code shows the workspace name. The compact caption is a glyph,
 // so a file name's own $( is escaped there.
-TitleBarContent title_bar(std::string_view caption, std::string_view compact_caption) {
+TitleBarContent title_bar(const Studio& studio, std::string_view caption, std::string_view compact_caption) {
     TitleBarContent title;
     title.app_icon = "$(deployed_code)";
     title.labels = {caption, compact_caption, "Command Palette", "Commands"};
+    title.command_center_visible = toolbar_visible(studio, command_center_item);
     for (const auto& control : toolbar_controls)
-        if (control.layout) title.layout_controls.push_back(control.id);
+        if (control.layout && toolbar_visible(studio, control.id)) title.layout_controls.push_back(control.id);
     title.menus = menu_bar();
     return title;
 }
 
 void follow_timeline_menu(Studio& studio);
 
-// Places the open Quick Pick: the prompt's question or the Command Palette over the command center, or a menu below
-// its title. A menu groups its actions by placement group, which it draws as separators. The collapsed menu bar's
-// menu lists the menus. The editor tab menu is the controller's to place.
+// Release ownership before the callback: a selected item may open the next picker immediately.
+void finish_picker(Studio& studio, std::string_view id = {}) {
+    auto picker = std::exchange(studio.picker, std::nullopt);
+    if (!picker) return;
+    if (!id.empty()) complete(studio, [&] { picker->accept(id); });
+    else if (picker->cancel) complete(studio, picker->cancel);
+}
+
+void follow_picker(Studio& studio) {
+    const auto& workbench = studio.workbench;
+    if (studio.picker && (!workbench.quick_pick_open() || studio.picker->session != workbench.quick_pick_session()))
+        finish_picker(studio);
+    if (studio.menu && (!workbench.quick_pick_open() || studio.menu_session != workbench.quick_pick_session())) {
+        studio.offered.clear();
+        studio.menu.reset();
+    }
+}
+
+Rect menu_limits(const Frame& frame) {
+    const auto edge = menu_margin * frame.scale;
+    return {edge, edge, std::max(1.f, frame.width - 2 * edge), std::max(1.f, frame.height - 2 * edge)};
+}
+
+void place_toolbar_menu(Studio& studio, const StudioPicker& picker) {
+    auto& workbench = studio.workbench;
+    auto anchor = workbench.bounds(picker.menu_anchor);
+    const auto missing = [&] { return anchor.width <= 0 || anchor.height <= 0; };
+    if (missing() && picker.menu_anchor != toolbar_overflow_id) anchor = workbench.bounds(toolbar_overflow_id);
+    if (missing()) anchor = workbench.bounds(menu_bar_title("view"));
+    if (missing()) anchor = workbench.bounds(application_menu_id);
+    const auto pixel = 1 / studio.frame.framebuffer_scale;
+    if (missing()) anchor = {studio.view_bounds.x, studio.title_height, pixel, pixel};
+
+    const auto metric = [&](const char* token) {
+        return design_metric(*studio.content->GetDocument(0), token) * studio.frame.scale;
+    };
+    // Toolbar menus meet the button on either side, without a view menu's normal gap.
+    const auto inset = std::min(metric("--space-2"), std::max(0.f, (anchor.height - pixel) * .5f));
+    anchor.y += inset;
+    anchor.height -= 2 * inset;
+    auto limits = menu_limits(studio.frame);
+    // View menus normally end at the button. Start at its leading edge when there is room for the whole popup.
+    const auto right = limits.x + limits.width;
+    if (anchor.x > limits.x && anchor.x + metric("--size-popup-max") <= right) {
+        limits.x = anchor.x;
+        limits.width = right - anchor.x;
+        anchor.width = pixel;  // The Command Center can itself be wider than the popup.
+    }
+    workbench.place_view_menu(picker.rows, anchor, limits);
+}
+
+// The collapsed menu bar lists its menus. The editor tab menu is the controller's to place.
 void place_pick(Studio& studio) {
     auto& workbench = studio.workbench;
     follow_prompt(studio);
+    follow_picker(studio);
     follow_timeline_menu(studio);
     if (!workbench.quick_pick_open() || studio.controller.editor_menu_open()) return;
     const auto& frame = studio.frame;
-    const auto margin = palette_margin * frame.scale;
-    const Rect palette{margin, palette_top * frame.scale, std::max(1.f, frame.width - 2 * margin),
-        frame.height * palette_height};
+    const auto palette = studio_picker_limits(studio);
+    if (present_preferences(studio, palette)) return;
+    if (studio.picker) {
+        auto& picker = *studio.picker;
+        if (!picker.menu_anchor.empty()) return place_toolbar_menu(studio, picker);
+        if (picker.search) {
+            const auto mode = picker.search->query().prefix;
+            if (mode == ">" || picker.document_revision != studio.document.revision() ||
+                    picker.type_revision != studio.types.revision() || picker.selection_revision != studio.selection.revision())
+                picker.search->invalidate();
+            picker.document_revision = studio.document.revision();
+            picker.type_revision = studio.types.revision();
+            picker.selection_revision = studio.selection.revision();
+        }
+        workbench.place_quick_pick(picker.rows, palette);
+        return;
+    }
     if (prompting(studio)) {
         workbench.place_quick_pick(studio.prompt.items(workbench.quick_pick_query()), palette);
         return;
     }
+    if (!studio.menu) return;
     const auto presented = studio.actions.present(studio.offered);
     std::vector<std::string> groups;
+    groups.reserve(presented.size());
     for (const auto& action : presented) groups.push_back(std::to_string(action.group));
     std::vector<CommandContribution> items;
+    items.reserve(presented.size());
     for (std::size_t i = 0; i < presented.size(); ++i) {
         const auto& action = presented[i];
         const auto& definition = action.definition;
-        const std::string_view category = studio.menu ? std::string_view(groups[i]) : definition.category;
-        items.push_back({definition.id, definition.title, category, definition.shortcut, action.status.enabled,
+        const auto shortcut = studio.preferences.shortcut(definition.id, definition.shortcut);
+        items.push_back({definition.id, definition.title, groups[i], shortcut, action.status.enabled,
             definition.keywords, action.status.disabled_reason, {}, 0, action.status.checked});
     }
-    if (studio.menu) {
-        const auto menus = menu_bar();
-        if (studio.menu->surface == menu_bar_surface)
-            for (const auto& menu : menus) items.push_back({menu.id, menu.title, {}, {}});
-        const auto edge = menu_margin * frame.scale;
-        workbench.place_view_menu(items, studio.menu->anchor, {edge, edge,
-            std::max(1.f, frame.width - 2 * edge), std::max(1.f, frame.height - 2 * edge)});
-        return;
-    }
-    workbench.place_quick_pick(items, palette);
+    const auto menus = menu_bar();
+    if (studio.menu->surface == menu_bar_surface)
+        for (const auto& menu : menus) items.push_back({menu.id, menu.title, {}, {}});
+    workbench.place_view_menu(items, studio.menu->anchor, menu_limits(frame));
 }
 
-// Opens a menu bar request's menu with the actions on its surface, captured with the selected object as their item.
-void open_menu(Studio& studio, const MenuBarRequest& request) {
-    studio.offered.clear();
-    studio.menu.reset();
-    if (request.surface != menu_bar_surface) {
-        ActionContext target;
-        target.item = std::string(studio.selection.primary());
+// Cancel the displaced palette before capturing the menu's targets: both use offered.
+void adopt_menu(Studio& studio, MenuBarRequest request, const ActionContext& target) {
+    follow_picker(studio);
+    if (request.surface != menu_bar_surface)
         studio.offered = studio.actions.capture_actions(request.surface, target);
-    }
-    if (studio.workbench.open_menu_bar_menu(request, {"Menu", "No commands."})) studio.menu = request;
-    else studio.offered.clear();
+    studio.menu_session = studio.workbench.quick_pick_session();
+    studio.menu = std::move(request);
 }
 
 // Runs what the frame's input asked for, after run_commands() has run the toolbar's and the title bar's commands and
@@ -924,14 +1047,19 @@ void open_menu(Studio& studio, const MenuBarRequest& request) {
 void dispatch(Studio& studio) {
     auto& workbench = studio.workbench;
     for (const auto& event : workbench.take_status_actions()) {
-        if (event.id == last_operator_item && event.target == undo_action) run_action(studio, undo_action);
+        if (event.id == last_operator_item && event.target == undo_action) studio.run_ui_action(undo_action);
         else if (event.id == alert_item) studio.alert.clear();
+        else if (event.id == notification_item || event.id == customize_status_item) studio.run_ui_action(event.target);
     }
     follow_prompt(studio);
+    follow_picker(studio);
+    if (dispatch_preferences(studio)) return;
     auto request = workbench.take_menu_bar_request();
     const bool asking = prompting(studio);
     const std::string query(asking ? workbench.quick_pick_query() : std::string_view());
-    if (const auto picked = workbench.take_quick_pick_result(); picked && asking) {
+    if (const auto picked = workbench.take_quick_pick_result(); picked && studio.picker) {
+        finish_picker(studio, picked->id);
+    } else if (picked && asking) {
         if (const auto result = studio.prompt.accept(*picked, query)) report(studio, *result);
         if (studio.prompt.active()) ask(studio);
         else studio.prompt_session.reset();
@@ -951,8 +1079,12 @@ void dispatch(Studio& studio) {
             request = MenuBarRequest{chosen->id, chosen->surface, menu->anchor, menu->keyboard};
         }
     }
-    if (request) open_menu(studio, *request);
-    if (!workbench.take_command_center_actions().empty()) studio.open_palette();
+    if (request && workbench.open_menu_bar_menu(*request, {"Menu", "No commands."}))
+        adopt_menu(studio, std::move(*request), selection_context(studio));
+    for (const auto action : workbench.take_command_center_actions()) {
+        if (action == CommandCenterAction::QuickOpen) studio.run_ui_action("studio.ui.quick-open");
+        else studio.open_palette();
+    }
     if (!workbench.quick_pick_open()) {
         studio.offered.clear();
         studio.menu.reset();
@@ -975,15 +1107,9 @@ void open_timeline_menu(Studio& studio) {
     auto& workbench = studio.workbench;
     follow_prompt(studio);
     const auto title = translated(studio, "Timeline"), empty = translated(studio, "No commands.");
-    studio.offered = studio.actions.capture_actions(request->surface, request->context);
-    studio.menu.reset();
     workbench.open_quick_pick({title, empty, QuickPickPresentation::Menu});
-    if (!workbench.quick_pick_open()) {
-        studio.offered.clear();
-        return;
-    }
-    studio.menu = MenuBarRequest{{}, request->surface, request->anchor, false};
-    studio.menu_generation = studio.generation;
+    if (workbench.quick_pick_open())
+        adopt_menu(studio, {{}, request->surface, request->anchor, false}, request->context);
 }
 
 // The timeline's menu acts on what its request named, so it closes when the pane hides, the timeline detaches or the
@@ -992,7 +1118,7 @@ void follow_timeline_menu(Studio& studio) {
     if (!studio.menu || studio.menu->surface != timeline_context_surface) return;
     const auto& attached = studio.attached;
     const bool attached_now = std::find(attached.begin(), attached.end(), &studio.timeline) != attached.end();
-    if (attached_now && studio.layout.visible(timeline_view) && studio.menu_generation == studio.generation) return;
+    if (attached_now && studio.layout.visible(timeline_view)) return;
     if (studio.workbench.quick_pick_open()) studio.workbench.close_quick_pick();
     studio.offered.clear();
     studio.menu.reset();
@@ -1003,19 +1129,20 @@ void follow_timeline_menu(Studio& studio) {
 // other than a field loses focus, as a click in the workbench takes it, so a canvas reports the loss and stops naming
 // itself focused. A field keeps it, so that a command run meanwhile commits the field's draft first. When the
 // workbench lets keyboard input go, the element takes focus back unless the content focused something else meanwhile
-// or a press reached the content, which ContentPressListener reports.
+// or a press reached the content, which ContentFocusListener reports.
 void follow_keyboard(Studio& studio) {
     auto& workbench = studio.workbench;
     const bool held = workbench.keyboard_active() || workbench.quick_pick_open();
     if (held == std::exchange(studio.workbench_keys, held)) return;
-    auto* document = studio.context.content->GetOwnerDocument();
     if (!held) {
         auto* target = studio.content_return.get();
-        if (target && studio.content->GetFocusElement() == studio.content_parked.get()) target->Focus();
+        if (target && studio.content->GetFocusElement() == studio.content_parked.get())
+            target->Focus(workbench.focus_origin() == FocusOrigin::Keyboard);
         studio.content_return.reset();
         studio.content_parked.reset();
         return;
     }
+    auto* document = studio.content->GetDocument(0);
     auto* focused = studio.content->GetFocusElement();
     if (!focused || focused == document || focused->GetOwnerDocument() != document ||
             dynamic_cast<Rml::ElementFormControl*>(focused))
@@ -1028,17 +1155,107 @@ void follow_keyboard(Studio& studio) {
 
 }
 
-void ContentPressListener::ProcessEvent(Rml::Event&) {
+void ContentFocusListener::ProcessEvent(Rml::Event& event) {
+    if (event.GetId() == Rml::EventId::Focus) {
+        // Restoring parked input precedes the controller's pending editor focus. Don't select the old group again.
+        if (!studio_.workbench_keys && studio_.content_return) return;
+        auto* pane = event.GetTargetElement();
+        // A tab click and a keyboard command both reach the editor through the same controller focus request.
+        if (studio_.workbench.focus_origin() == FocusOrigin::Keyboard) indicate_viewport_focus(pane, true);
+        while (pane && !pane->HasAttribute("data-editor")) pane = pane->GetParentNode();
+        if (!pane || studio_.frame.blocked || !pane->IsVisible(true)) return;
+        // Focus can arrive before layout, while the pane still has its old split or floating-window coordinates.
+        const auto id = pane->GetAttribute<Rml::String>("data-editor", "");
+        const auto& editors = studio_.controller.editors();
+        if (id == editors.active()) return;
+        const auto group = editors.location(id);
+        if (group && editors.group(*group).selected == id) studio_.controller.open_editor(id);
+        return;
+    }
     studio_.content_return.reset();
     studio_.content_parked.reset();
+    studio_.controller.activate_editor_at(event.GetParameter<float>("mouse_x", -1.f) / studio_.frame.framebuffer_scale,
+        event.GetParameter<float>("mouse_y", -1.f) / studio_.frame.framebuffer_scale);
 }
 
-Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, StudioOptions options)
+void Studio::add_ui_action(std::string id, std::string title, std::function<void()> run,
+        std::function<ActionStatus()> status, std::string shortcut, int view_group) {
+    ActionDefinition definition{std::move(id), std::move(title), "View", std::move(shortcut), "", {{"palette", 4}}};
+    if (view_group >= 0) definition.placements.push_back({"menubar.view", view_group});
+    actions.add(std::move(definition), std::move(run), std::move(status));
+}
+
+void Studio::run_ui_action(std::string_view id) {
+    const auto selected = selection_context(*this);
+    const auto status = actions.status(id, selected);
+    if (!status.visible || !status.enabled) return;
+    if (const auto target = actions.capture_action(id, selected)) invoke(*this, *target);
+}
+
+void Studio::open_picker(std::string_view title, std::vector<StudioPickItem> items,
+        std::function<void(std::string_view)> accept, std::function<void()> cancel, QuickPickPresentation presentation,
+        std::string_view menu_anchor) {
+    if (picker) finish_picker(*this);
+    offered.clear();
+    menu.reset();
+    workbench.open_quick_pick({title, "No matching items.", presentation});
+    if (!workbench.quick_pick_open()) {
+        if (cancel) complete(*this, cancel);
+        return;
+    }
+    auto& owner = picker.emplace();
+    owner.session = workbench.quick_pick_session();
+    owner.items = std::move(items);
+    owner.menu_anchor = menu_anchor;
+    owner.accept = std::move(accept);
+    owner.cancel = std::move(cancel);
+    owner.rows.reserve(owner.items.size());
+    for (const auto& item : owner.items) {
+        owner.rows.push_back({item.id, item.title, item.menu_group, item.shortcut, item.enabled, {}, {}, item.detail,
+            owner.items.size() - owner.rows.size(), item.checked});
+    }
+}
+
+void StudioAgent::pick_image() {
+    if (attaching_) throw std::invalid_argument("Wait for the image to attach");
+    const auto conversation = draft_conversation();
+    auto& studio = static_cast<Studio&>(studio_);
+    studio.ask_ui(path_question(studio, "Path to a PNG or JPEG image (up to 8 MiB)", {}),
+        [this, &studio, conversation](const OperatorParams& answers) {
+            const auto file = absolute_path(typed_path(std::get<std::string>(answers.at("path"))));
+            studio.jobs.submit<std::string>([file](JobProgress&) { return read_agent_image(file); },
+                [this, &studio, conversation](JobResult<std::string> result) {
+                    attaching_ = false;
+                    if (result.cancelled) return;
+                    if (!result.value) return refuse(studio, sentence(std::move(result.error)));
+                    if (studio.session.agent()->snapshot().conversation != conversation ||
+                            pane_->conversation() != conversation)
+                        return refuse(studio, "Conversation changed. Choose the image again.");
+                    pane_->attach_image(std::move(*result.value));
+                });
+            attaching_ = true;
+        });
+}
+
+void Studio::ask_ui(PromptQuestion question, std::function<void(const OperatorParams&)> accept) {
+    std::vector<PromptQuestion> questions;
+    questions.push_back(std::move(question));
+    put(*this, std::move(questions), std::move(accept));
+}
+
+StudioHost::StudioHost(GLFWwindow* window, const std::vector<unsigned char>& font, const StudioOptions& options)
     : window(window),
       session(SessionOptions{{}, {}, 1, 256, false}),
       gpu(GpuDeviceOptions{options.offscreen ? nullptr : window}),
-      workbench(window, workbench_options(font, std::move(options.log)), dawn_backend(gpu, backend)),
-      timeline(TimelineOptions{std::move(options.clock)}) {
+      workbench(window, workbench_options(font, options.title_bar, options.log), dawn_backend(gpu, backend)),
+      timeline(TimelineOptions{options.clock,
+          [this](std::string_view id) { return preferences.uses_default_shortcut(id); }}),
+      viewport([this](std::string_view id) { return preferences.uses_default_shortcut(id); }) {}
+
+Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, StudioOptions options)
+    : StudioHost(window, font, options),
+      chrome(options.clock),
+      assistant(*this, options.dangerous_access) {
     if (!options.offscreen) {
         float x = 1, y = 1;
         glfwGetWindowContentScale(window, &x, &y);
@@ -1049,15 +1266,22 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
         glfwPostEmptyEvent();
     });
     layout.set_activity_bar_position(ActivityBarPosition::Hidden);
+    // Give the canvas most of the work area, with extra space for property values.
+    layout.extent(ViewArea::PrimarySideBar).fraction = .19f;
+    layout.extent(ViewArea::SecondarySideBar).fraction = .22f;
     // Actions' when and enablement clauses, such as Clear Selection's, read the studio's context keys.
     actions.use_context_keys(&keys);
     add_studio_actions(*this);
     add_file_actions(*this);
+    add_chrome_actions(*this);
     operators.set_prompt([this](std::string_view id, const ActionContext& at) { begin_prompt(*this, id, at); });
     replace_subscription = document.subscribe([this](const DocumentChange& change) {
         if (!change.replaced) return;
         ++generation;
-        if (!offered.empty()) workbench.close_quick_pick();
+        controller.clear_closed_editors();
+        const auto pick_session = workbench.quick_pick_session();
+        if ((menu && menu_session == pick_session) || (picker && picker->session == pick_session))
+            workbench.close_quick_pick();
         offered.clear();
         menu.reset();
     });
@@ -1069,7 +1293,8 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
         if (!body) throw std::runtime_error("The studio content document did not load");
         body->Show();
         context.content = body->GetElementById("studio-panes");
-        body->AddEventListener(Rml::EventId::Mousedown, &content_press, true);
+        body->AddEventListener(Rml::EventId::Mousedown, &content_focus, true);
+        body->AddEventListener(Rml::EventId::Focus, &content_focus, true);
         install_window_wakes(*this);
         use_theme_type(*body, workbench.theme_type());
         attach(scene);
@@ -1078,15 +1303,38 @@ Studio::Studio(GLFWwindow* window, const std::vector<unsigned char>& font, Studi
         attach(timeline);
         attach(viewport);
         use_editor_background(*this);
+        register_editor_actions(*this);
+        register_objects_table(*this);
+        floating.register_actions(*this);
+        register_studio_layout(*this);
         GlfwInputOptions routing;
+        routing.modal_open = [this] { return frame.blocked; };
         routing.key = [this](int key, int action, int mods) { return shortcut(key, action, mods); };
+        routing.cycle_focus = [this](int step) {
+            const auto current = controller.focus_region(workbench);
+            controller.cycle_focus(workbench, step, [this, current, step](WorkbenchRegion next) {
+                // The content gets a turn just before the controller would wrap in either direction.
+                if (current == WorkbenchRegion::None || (step > 0 ? next > current : next < current)) return false;
+                workbench.clear_focus();
+                return true;
+            });
+            follow_keyboard(*this);
+        };
         routing.layout = [this]() -> const ViewLayout* { return &layout; };
+        routing.picker_key = [this](int key, int action, int mods) {
+            return preference_shortcut(*this, key, action, mods);
+        };
+        access.install(*this, routing);
+        const bool load_preferences = !options.offscreen && options.load_preferences;
+        register_preference_actions(*this, load_preferences);
         input = std::make_unique<GlfwInput>(window, workbench, *content, std::move(routing));
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
         if (options.web_bridge) {
+            // The bridge can serve the page before the first frame applies the saved theme.
+            if (load_preferences) apply_preferences(*this);
             web_bridge = std::make_unique<StudioWebBridge>(*this, *options.web_bridge);
             web_bridge->start();
-            web_bridge->sync();
+            web_bridge->sync(true);
         }
 #endif
     } catch (...) {
@@ -1111,49 +1359,66 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     jobs.drain();
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
     if (web_bridge) web_bridge->poll();
+    else
 #endif
+    if (auto* agent = session.agent()) agent->poll();
     viewport.set_stream_overrides(&session.stream_overrides(), session.stream_revision());
     inspector.set_stream_overrides(&session.stream_overrides(), session.stream_revision());
-    if (width <= 0 || height <= 0 || framebuffer_width <= 0 || framebuffer_height <= 0) return false;
-    if (!gpu.begin_frame(framebuffer_width, framebuffer_height)) return false;
+    if (width <= 0 || height <= 0 || framebuffer_width <= 0 || framebuffer_height <= 0 ||
+            !gpu.begin_frame(framebuffer_width, framebuffer_height)) {
+        delay_was_invalid = !(floating.next_update_delay() >= 0);
+        floating.draw_without_main(*this);
+        assistant.service_viewport(false);
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+        if (web_bridge) session.sync_web();
+#endif
+        return false;
+    }
     delay_was_invalid = !(update_delay(*this) >= 0);
     frame.width = width;
     frame.height = height;
     frame.framebuffer_scale = static_cast<float>(framebuffer_width) / static_cast<float>(width);
-    if (window_content_scale) frame.scale = *window_content_scale / frame.framebuffer_scale;
+    apply_preferences(*this);
     content->SetDimensions({framebuffer_width, framebuffer_height});
     // Like the workbench, the content document is in framebuffer pixels, so a dp is the scale times the framebuffer
     // scale.
     const auto ratio = frame.scale * frame.framebuffer_scale;
+    auto& body = *content->GetDocument(0);
     if (content->GetDensityIndependentPixelRatio() != ratio) {
         content->SetDensityIndependentPixelRatio(ratio);
-        refresh_design_metrics(*context.content->GetOwnerDocument());
+        refresh_design_metrics(body);
     }
 
     // The buttons show their actions' titles and availability. Layout controls are hidden in the toolbar.
-    const auto tools = toolbar_tools(*this);
+    auto tools = toolbar_tools(*this);
     std::vector<ControlState> states;
+    states.reserve(tools.size());
     for (std::size_t i = 0; i < tools.size(); ++i) {
         ControlState state;
-        state.label = tools[i].first;
-        state.enabled = tools[i].second;
-        state.visible = !toolbar_controls[i].layout;
+        state.label = tools[i].label;
+        state.help = tools[i].help;
+        state.enabled = tools[i].enabled;
+        state.selected = tools[i].checked;
+        state.visible = !toolbar_controls[i].layout && toolbar_visible(*this, toolbar_controls[i].id);
+        state.title_dock = toolbar_controls[i].dock_position(layout);
         states.push_back(state);
     }
     workbench.update(frame, states);
-    follow_theme(*this);
+    [[maybe_unused]] const bool style_changed = follow_theme(*this);
     for (const auto& request : workbench.take_accessibility_requests()) route_accessibility(request);
     // The window title follows the document title, which the command center shows too.
     if (auto title = document_title(); title != caption) {
         glfwSetWindowTitle(window, title.c_str());
         caption = std::move(title);
     }
-    title_height = workbench.place_title_bar(title_bar(caption, escape_icons(caption)));
-    const auto geometry = controller.present(workbench, frame, {title_height, 0, status_bar_height * frame.scale},
-        {}, true, true);
+    title_height = workbench.place_title_bar(title_bar(*this, caption, escape_icons(caption)));
+    const auto status_height = design_metric(body, "--size-control") * frame.scale;
+    const auto geometry = present_studio_layout(*this, status_height);
 
     const auto& editor = geometry.editor;
-    const auto toolbar = workbench.place_toolbar(editor.x, editor.y, editor.width);
+    float toolbar = 0;
+    if (layout_ui.zen || !layout_ui.toolbar_visible) workbench.set_toolbar_visible(false);
+    else toolbar = workbench.place_toolbar(editor.x, editor.y, editor.width, {}, "More Actions", true);
     view_bounds = {editor.x, editor.y + toolbar, editor.width, std::max(0.f, editor.height - toolbar)};
 
     // A change of the undo state, such as a later edit or an undo, outdates the alert.
@@ -1162,18 +1427,21 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     // taken after present() synced the context keys and after the outdated alert went, which this frame shows. The
     // toolbar shows the states that update() received, before present() synced the keys, so a key that present()
     // changed and an enablement reads asks for the next frame.
-    shown = shown_now(*this);
-    shown.tools = tools;
+    shown = shown_now(*this, std::move(tools));
     std::string file_job;
     if (file_operation == FileOperation::Save) file_job = translated(*this, "Saving…");
     else if (file_operation == FileOperation::Open) file_job = translated(*this, "Opening…");
-    workbench.place_status_bar(geometry.status_bar, status_bar(undo, alert, file_job));
+    workbench.place_status_bar(geometry.status_bar, chrome_status_bar(*this, file_job));
+    const bool bottom_rail = geometry.activity_position == ActivityBarPosition::Bottom && geometry.activity_bar.height > 0;
+    const auto bottom = geometry.status_bar.height > 0 ? geometry.status_bar.y : frame.height;
+    place_notifications(*this, bottom_rail ? geometry.activity_bar.y : bottom);
 
     run_commands(*this);
     controller.dispatch(workbench);
     dispatch(*this);
     follow_keyboard(*this);
     frame_requested = false;
+    floating.update(*this);
     // A registration stays eligible only until it detaches, even if the same module attaches again during a tick.
     std::vector<std::pair<Module*, std::uint64_t>> ticked;
     for (auto* module : attached) ticked.emplace_back(module, attachment_ids.at(module));
@@ -1199,8 +1467,14 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     // which is what the viewport's tick asked for. The controller handles the tab gestures and the tab menu of the
     // groups that the last frame placed. Without the editors no view shows.
     if (present_editors) {
+        apply_editor_preferences(*this);
+        // Dirty and preview decorations are rendered now, not by the earlier chrome pass.
+        shown.editor_revision = controller.editors().decoration_revision();
         controller.place_editors(workbench, view_bounds);
+        // Editor placement flushes focus requests. Retire the parked target before another menu can take focus.
+        follow_keyboard(*this);
     } else {
+        if (objects) objects->update_main(false);
         for (auto* view : viewport.views()) view->hide();
         // The controller closes the tab menu it holds in the next dispatch, which learns that no editors were placed.
         frame_requested = frame_requested || controller.editor_menu_open();
@@ -1216,10 +1490,13 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
         [this](std::string_view id) { return selection.contains(id); }, outliner_view);
     place_pick(*this);
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
-    if (web_bridge) web_bridge->sync();
+    if (web_bridge) web_bridge->sync(style_changed);
 #endif
 
     content->Update();
+    if (objects && present_editors) objects->update_main(true);
+    assistant.update();
+    restore_layout_focus(*this);
     // Update() finds the element under a still pointer with the layout from before it, so content that this frame's
     // ticks built under the pointer would gain its hover state only in a later update, which no frame asks for, and
     // the loop would idle on a frame without it. A second update finds the hover with this frame's layout and styles
@@ -1227,10 +1504,16 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     content->Update();
     accessibility = {};
     timeline.describe_accessibility(accessibility, frame.framebuffer_scale);
+    if (objects) objects->describe_accessibility(accessibility, frame.framebuffer_scale);
+    if (auto* pane = assistant.pane()) pane->describe_accessibility(accessibility, frame.framebuffer_scale);
+    access.describe(*this, accessibility);
     workbench.publish_accessibility(accessibility);
     workbench.render(framebuffer_width, framebuffer_height, *content);
     workbench.render_quick_pick(framebuffer_width, framebuffer_height);
+    access.render(*this, framebuffer_width, framebuffer_height);
     gpu.end_frame();
+    assistant.service_viewport(true);
+    floating.render(*this);
     follow_close(*this);
     return true;
 }
@@ -1245,14 +1528,16 @@ bool Studio::frame_needed() const { return idle_timeout() == 0; }
 
 double Studio::idle_timeout() const {
     const bool changed = frame_requested || woken || theme_sheet != workbench.theme_stylesheet() ||
-        !same(shown, shown_now(*this));
+        !same(shown, shown_now(*this, toolbar_tools(*this)));
     return loop_wait(changed, update_delay(*this), delay_was_invalid);
 }
 
 LoopDecision Studio::next_step(bool drawn, bool empty) const {
     if (glfwWindowShouldClose(window)) return {LoopStep::Close};
-    if (!drawn) return empty ? LoopDecision{LoopStep::Wait} : LoopDecision{LoopStep::WaitTimeout, redraw_retry};
-    const double wait = idle_timeout();
+    double wait = drawn ? std::min(idle_timeout(), chrome.toast_delay()) :
+        (empty ? loop_wait(false, floating.next_update_delay(), delay_was_invalid) : redraw_retry);
+    if (const auto* agent = session.agent(); agent && agent->snapshot().phase == "running")
+        wait = std::min(wait, .25);
     if (wait <= 0) return {LoopStep::Poll};
     if (std::isinf(wait)) return {LoopStep::Wait};
     return {LoopStep::WaitTimeout, wait};
@@ -1262,35 +1547,48 @@ bool Studio::shortcut(int key, int action, int mods) {
     constexpr int modifiers = GLFW_MOD_SHIFT | GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER;
     const int held = mods & modifiers;
     const bool pressed = action == GLFW_PRESS || action == GLFW_REPEAT;
-    // The router parks content focus during F6, before the next frame can observe what lost it.
-    if (key == GLFW_KEY_F6 && held == 0 && action == GLFW_PRESS && !workbench.keyboard_active()) {
-        auto* focused = content ? content->GetFocusElement() : nullptr;
-        auto* document = context.content->GetOwnerDocument();
-        if (focused && focused != document && focused->GetOwnerDocument() == document &&
-                !dynamic_cast<Rml::ElementFormControl*>(focused)) {
-            content_return = focused->GetObserverPtr();
-            content_parked = document->GetObserverPtr();
-            workbench_keys = true;
+    if (action == GLFW_RELEASE && (key == GLFW_KEY_LEFT_CONTROL || key == GLFW_KEY_RIGHT_CONTROL))
+        editor_cycle_end(*this);
+    if (preference_shortcut(*this, key, action, mods)) return true;
+    if (action == GLFW_REPEAT && key == GLFW_KEY_W && held == GLFW_MOD_CONTROL) return true;
+    if (pressed && editor_shortcut(*this, key, held)) return true;
+    if (!workbench.view_drag_active() && layout_shortcut(*this, key, action, held)) return true;
+    if (action == GLFW_PRESS) {
+        if (key == GLFW_KEY_F1 && held == GLFW_MOD_ALT) {
+            run_ui_action("studio.ui.accessibility-help");
+            return true;
+        }
+        if (key == GLFW_KEY_F2 && held == GLFW_MOD_ALT) {
+            run_ui_action("studio.ui.accessible-view");
+            return true;
+        }
+        if (key == GLFW_KEY_H && held == (GLFW_MOD_CONTROL | GLFW_MOD_ALT)) {
+            run_ui_action("studio.ui.focus-hover");
+            return true;
         }
     }
     if (key == GLFW_KEY_Z && held == GLFW_MOD_CONTROL) {
-        if (pressed) run_action(*this, undo_action);
+        if (pressed) run_ui_action(undo_action);
         return true;
     }
     if (key == GLFW_KEY_Z && held == (GLFW_MOD_CONTROL | GLFW_MOD_SHIFT)) {
-        if (pressed) run_action(*this, redo_action);
+        if (pressed) run_ui_action(redo_action);
         return true;
     }
-    if (key == GLFW_KEY_P && held == (GLFW_MOD_CONTROL | GLFW_MOD_SHIFT)) {
+    if ((key == GLFW_KEY_P && held == (GLFW_MOD_CONTROL | GLFW_MOD_SHIFT)) || (key == GLFW_KEY_F1 && !held)) {
         if (action == GLFW_PRESS) open_palette();
+        return true;
+    }
+    if (key == GLFW_KEY_I && held == (GLFW_MOD_CONTROL | GLFW_MOD_SHIFT)) {
+        if (action == GLFW_PRESS) run_ui_action(agent_toggle_action);
         return true;
     }
     // Key Transform, as Blender's I inserts a keyframe, except where the key is typed: a form field in the content, or
     // the workbench's focused control.
-    if (key == GLFW_KEY_I && held == 0) {
+    if (key == GLFW_KEY_I && held == 0 && preferences.uses_default_shortcut(key_transform_action)) {
         auto* focused = content ? content->GetFocusElement() : nullptr;
         if (workbench.keyboard_active() || dynamic_cast<Rml::ElementFormControl*>(focused)) return false;
-        if (action == GLFW_PRESS) run_action(*this, key_transform_action);
+        if (action == GLFW_PRESS) run_ui_action(key_transform_action);
         return true;
     }
     // A held key does not repeat a file command.
@@ -1305,7 +1603,7 @@ bool Studio::shortcut(int key, int action, int mods) {
     if (const auto status = actions.status(command); !status.enabled && !status.disabled_reason.empty())
         refuse(*this, status.disabled_reason);
     else
-        run_action(*this, command);
+        run_ui_action(command);
     return true;
 }
 
@@ -1321,24 +1619,28 @@ bool Studio::open(const std::filesystem::path& file) {
                 if (result.cancelled) return;
                 const auto name = file_name(target);
                 if (!result.value) {
-                    return refuse(*this, fill(translated(*this, "Could not open {file}: {reason}"),
-                        {{"file", name}, {"reason", sentence(result.error)}}));
+                    file_alert = fill(translated(*this, "Could not open {file}: {reason}"),
+                        {{"file", name}, {"reason", sentence(result.error)}});
+                    return refuse(*this, file_alert);
                 }
                 // Replacing edits made while the file loaded would discard them without a question.
                 if (undo.state() != state || document.revision() != revision) {
                     return refuse(*this, fill(translated(*this,
                         "Could not open {file} because the document changed while it was loading."), {{"file", name}}));
                 }
+                if (!file_alert.empty() && alert == file_alert) alert.clear();
+                file_alert.clear();
                 replace_document(*this, std::move(*result.value), target);
             });
             after_file_job(*this);
         });
     file_operation = FileOperation::Open;
+    access.progress(*this, translated(*this, "Opening…"));
     return true;
 }
 
 bool Studio::save_as(const std::filesystem::path& file) {
-    const auto target = project_path(file);
+    const auto target = absolute_path(file, project_extension);
     if (file_busy(*this) || target.empty() || !commit_focused_field(*this)) return false;
     return save_to(*this, target, {});
 }
@@ -1380,7 +1682,13 @@ void Studio::detach(Module& module) {
 }
 
 bool Studio::route_accessibility(const AccessibilityRequest& request) {
+    if (access.open()) return access.route(request);
     if (frame.blocked || workbench.quick_pick_open()) return false;
+    if ((assistant.pane() && assistant.pane()->accessibility_request(request)) ||
+            (objects && objects->accessibility_request(request))) {
+        if (request.action == AccessibleAction::Focus) workbench.clear_focus();
+        return true;
+    }
     constexpr std::string_view canvas_controls = "host/canvas/";
     if (request.id.compare(0, canvas_controls.size(), canvas_controls) != 0) return false;
     if (!timeline.handle_accessibility(request)) return false;
@@ -1388,12 +1696,38 @@ bool Studio::route_accessibility(const AccessibilityRequest& request) {
     return true;
 }
 
-void Studio::open_palette() {
-    ActionContext target;
-    target.item = std::string(selection.primary());
+void Studio::open_palette(std::string_view prefix) {
+    if (picker) finish_picker(*this);
+    controller.end_editor_cycle();
     menu.reset();
-    offered = actions.capture_actions(palette_surface, target);
-    workbench.open_quick_pick({"Search commands", "No matching commands."});
+    offered = actions.capture_actions(palette_surface, selection_context(*this));
+    auto input = studio_search::create(*this, prefix);
+    const auto title = prefix == ">" ? "Search commands" : prefix.empty() ? "Quick Open: search open editors" :
+        prefix == "?" ? "Search Quick Open providers" : prefix == "@" ? "Go to Object" :
+        prefix == "#" ? "Search Workspace" : "Go to Location";
+    workbench.open_quick_pick({title, input->no_matches, QuickPickPresentation::Search, {}, input});
+    if (!workbench.quick_pick_open()) {
+        offered.clear();
+        return;
+    }
+    auto& owner = picker.emplace();
+    owner.session = workbench.quick_pick_session();
+    owner.search = input;
+    owner.cancel = [this] { offered.clear(); };
+    owner.accept = [this, input](std::string_view id) {
+        const auto targets = std::exchange(offered, {});
+        if (input->query().prefix != ">") return studio_search::navigate(*this, *input, id);
+        const auto target = std::find_if(targets.begin(), targets.end(),
+            [id](const auto& candidate) { return candidate.id() == id; });
+        if (target == targets.end() || !invoke(*this, *target) || id == clear_command_history) return;
+        const auto previous = std::find(command_history.begin(), command_history.end(), id);
+        if (previous != command_history.end()) {
+            std::rotate(command_history.begin(), previous, previous + 1);
+        } else {
+            if (command_history.size() == 5) command_history.pop_back();
+            command_history.emplace(command_history.begin(), id);
+        }
+    };
 }
 
 bool Studio::set_stream_override(std::string_view object, std::string_view property, DocumentValue value) {
@@ -1420,6 +1754,22 @@ void Studio::clear_all_stream_overrides() {
     session.clear_all_stream_overrides();
     viewport.set_stream_overrides(&session.stream_overrides(), session.stream_revision());
     inspector.set_stream_overrides(&session.stream_overrides(), session.stream_revision());
+}
+
+std::vector<StudioNotificationSummary> Studio::notification_history() const {
+    std::vector<StudioNotificationSummary> summary;
+    summary.reserve(chrome.notifications.size());
+    for (const auto& entry : chrome.notifications) summary.push_back({entry.message, entry.error});
+    return summary;
+}
+
+StudioObjectTable* Studio::find_object_table(std::string_view id) {
+    return objects ? objects->find(id) : nullptr;
+}
+
+StudioObjectTable& Studio::ensure_object_table() {
+    if (!objects) objects = std::make_unique<StudioObjectTable>(*this);
+    return *objects;
 }
 
 }

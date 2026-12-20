@@ -1,19 +1,26 @@
-/**
- * ThemeBrowserDialog - Dialog for browsing and importing VS Code themes.
- *
- * Uses WorkbenchDialog with size="lg" for consistent sizing.
- */
-import { Component, createMemo, createSignal, For, Show } from "solid-js";
+import { Tabs } from "@kobalte/core/tabs";
+import {
+  type Component,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  For,
+  onCleanup,
+  Show,
+} from "solid-js";
+import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { useViewer } from "../../session/ViewerContext.tsx";
 import { useTheme } from "../../theme/index.ts";
 import {
   type CatalogTheme,
   loadTheme,
+  searchThemes,
   vscodeThemeCatalog,
 } from "../../theme/VSCodeThemeCatalog.ts";
 import {
   fetchVSCodeThemeWithIncludes,
   loadVSCodeThemeFromFile,
+  type VSCodeTheme,
 } from "../../theme/VSCodeTheme.ts";
 import WorkbenchDialog from "../../workbench/ui/WorkbenchDialog.tsx";
 
@@ -22,638 +29,358 @@ interface ThemeBrowserDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
+const filters = [
+  { value: "all", label: "All" },
+  { value: "dark", label: "Dark" },
+  { value: "light", label: "Light" },
+  { value: "contrast", label: "High contrast" },
+] as const;
+
+const importMethods = [
+  { value: "url", label: "From URL" },
+  { value: "json", label: "Paste JSON" },
+  { value: "file", label: "Upload file" },
+] as const;
+
+function ThemeChoices<T extends string>(props: {
+  label: string;
+  options: readonly { value: T; label: string }[];
+  value: T;
+  disabled: boolean;
+  onChange: (value: T) => void;
+}) {
+  const name = createUniqueId();
+  return (
+    <fieldset
+      class="rvis-theme-choices"
+      aria-label={props.label}
+      disabled={props.disabled}
+    >
+      <For each={props.options}>
+        {(option) => (
+          <label>
+            <input
+              type="radio"
+              name={name}
+              value={option.value}
+              checked={props.value === option.value}
+              onChange={() => props.onChange(option.value)}
+            />
+            <span>{option.label}</span>
+          </label>
+        )}
+      </For>
+    </fieldset>
+  );
+}
+
 export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
   props,
 ) => {
   const theme = useTheme();
   const viewer = useViewer();
-  const [activeTab, setActiveTab] = createSignal<"browse" | "import">("browse");
-  const [importMethod, setImportMethod] = createSignal<"json" | "url" | "file">(
-    "url",
-  );
-  const [themeFilter, setThemeFilter] = createSignal<"all" | "dark" | "light">(
-    "all",
-  );
+  const [importMethod, setImportMethod] = createSignal<
+    typeof importMethods[number]["value"]
+  >("url");
+  const [themeFilter, setThemeFilter] = createSignal<
+    typeof filters[number]["value"]
+  >("all");
   const [searchQuery, setSearchQuery] = createSignal("");
   const [jsonInput, setJsonInput] = createSignal("");
   const [urlInput, setUrlInput] = createSignal("");
-  const [importError, setImportError] = createSignal<string | null>(null);
-  const [isLoading, setIsLoading] = createSignal(false);
-  const [loadingThemeId, setLoadingThemeId] = createSignal<string | null>(null);
-
-  const filteredCatalog = createMemo(() => {
-    let themes = vscodeThemeCatalog;
-
-    // Filter by type
-    if (themeFilter() !== "all") {
-      themes = themes.filter((t) => t.type === themeFilter());
-    }
-
-    // Filter by search query
-    const query = searchQuery().toLowerCase();
-    if (query) {
-      themes = themes.filter(
-        (t) =>
-          t.name.toLowerCase().includes(query) ||
-          t.author.toLowerCase().includes(query) ||
-          t.tags.some((tag) => tag.includes(query)),
-      );
-    }
-
-    return themes;
+  const [importError, setImportError] = createSignal("");
+  const [loading, setLoading] = createSignal("");
+  const busy = () => !!loading();
+  let status!: HTMLDivElement;
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
   });
 
-  const appearanceStatusSummary = createMemo(() => {
+  const filteredCatalog = createMemo(() => {
+    const query = searchQuery().trim();
+    const themes = query ? searchThemes(query) : vscodeThemeCatalog;
+    const filter = themeFilter();
+    if (filter === "all") return themes;
+    return themes.filter(({ type }) =>
+      filter === "contrast"
+        ? type === "hc" || type === "hcLight"
+        : type === filter
+    );
+  });
+
+  const appearance = createMemo(() => {
     const status = theme.appearanceStatus();
-    const subject = viewer.messageSource === "websocket"
-      ? "Active server theme"
-      : "Standalone theme";
-
-    if (status.usesLocalThemeOverride) {
-      return {
-        title: `${subject}: local VS Code theme override active`,
-        detail: status.hasServerDefaultVSCodeTheme
-          ? "A server-provided default is available, but this viewer is using a locally selected theme."
-          : "No server-provided default theme is active for this viewer.",
-        canReset: true,
-      };
-    }
-
-    if (status.usesLocalModeOverride) {
-      return {
-        title: `${subject}: local light/dark override active`,
-        detail: status.hasServerDefaultVSCodeTheme
-          ? "This viewer is forcing a local light/dark mode instead of following the server default theme."
-          : "This viewer is forcing a local light/dark mode.",
-        canReset: true,
-      };
-    }
-
-    if (status.source === "server-default") {
-      return {
-        title: `${subject}: following server default`,
-        detail:
-          "This viewer is currently using the backend-provided default VS Code theme.",
-        canReset: false,
-      };
-    }
-
+    const reset = status.hasUserVSCodeTheme || status.hasExplicitModePreference;
+    const retained = reset && !status.usesLocalThemeOverride && !status.usesLocalModeOverride;
+    const mode = theme.resolvedMode() === "light" ? "Light" : "Dark";
+    const source = status.usesLocalThemeOverride
+      ? "Custom theme"
+      : status.usesLocalModeOverride
+      ? "Local mode"
+      : status.source === "server-default"
+      ? "Server default"
+      : "Built-in default";
     return {
-      title: `${subject}: using built-in fallback`,
-      detail:
-        "No local override or active server default theme is applied, so the built-in fallback theme is in use.",
-      canReset: false,
+      title: `${source} · ${mode}`,
+      detail: retained
+        ? "A live host update is active. Your profile still has a saved appearance override."
+        : viewer.messageSource === "websocket"
+        ? "Changes apply only to this viewer for the current server."
+        : "Changes apply only to this viewer.",
+      resetLabel: retained ? "Clear saved override" : reset
+        ? status.hasServerDefaultVSCodeTheme
+          ? "Use server default"
+          : "Use built-in default"
+        : "",
     };
   });
 
-  const handleApplyCatalogTheme = async (catalogTheme: CatalogTheme) => {
-    setImportError(null);
-    setLoadingThemeId(catalogTheme.id);
+  const applyTheme = async (
+    request: Promise<VSCodeTheme>,
+    item?: CatalogTheme,
+  ) => {
+    setImportError("");
+    setLoading(item ? `Loading ${item.name}…` : "Loading theme…");
     try {
-      const themeData = await loadTheme(catalogTheme.source);
-      theme.setVSCodeTheme(themeData.colors, catalogTheme.type);
+      const data = await request;
+      // A remote request can finish after the viewer dismissed this dialog.
+      if (disposed || !props.open) return;
+      theme.setVSCodeTheme(data.colors, item?.type ?? data.type);
       props.onOpenChange(false);
-    } catch (e) {
+    } catch (error) {
+      const name = item?.name ?? "theme";
       setImportError(
-        `Failed to load ${catalogTheme.name}: ${
-          e instanceof Error ? e.message : "Unknown error"
+        `Could not load ${name}: ${
+          error instanceof Error ? error.message : String(error)
         }`,
       );
     } finally {
-      setLoadingThemeId(null);
+      setLoading("");
     }
-  };
-
-  const handleImportJson = () => {
-    setImportError(null);
-    try {
-      const success = theme.loadVSCodeTheme(jsonInput());
-      if (success) {
-        props.onOpenChange(false);
-        setJsonInput("");
-      } else {
-        setImportError("Failed to parse theme JSON");
-      }
-    } catch (e) {
-      setImportError(
-        `Error: ${e instanceof Error ? e.message : "Unknown error"}`,
-      );
-    }
-  };
-
-  const handleImportUrl = async () => {
-    setImportError(null);
-    setIsLoading(true);
-    try {
-      const themeData = await fetchVSCodeThemeWithIncludes(urlInput());
-      theme.setVSCodeTheme(
-        themeData.colors,
-        themeData.type as "dark" | "light",
-      );
-      props.onOpenChange(false);
-      setUrlInput("");
-    } catch (e) {
-      setImportError(
-        `Error: ${e instanceof Error ? e.message : "Failed to fetch theme"}`,
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleFileUpload = async (e: Event) => {
-    const input = e.target as HTMLInputElement;
-    const file = input.files?.[0];
-    if (!file) return;
-
-    setImportError(null);
-    setIsLoading(true);
-    try {
-      const themeData = await loadVSCodeThemeFromFile(file);
-      theme.setVSCodeTheme(
-        themeData.colors,
-        themeData.type as "dark" | "light",
-      );
-      props.onOpenChange(false);
-    } catch (e) {
-      setImportError(
-        `Error: ${
-          e instanceof Error ? e.message : "Failed to load theme file"
-        }`,
-      );
-    } finally {
-      setIsLoading(false);
-      input.value = "";
-    }
-  };
-
-  const styles = {
-    mainTabs: {
-      display: "flex",
-      "border-bottom": "1px solid var(--vscode-editorWidget-border)",
-      padding: "0 var(--viser-spacing-md)",
-    },
-    statusCard: {
-      display: "flex",
-      "align-items": "flex-start",
-      "justify-content": "space-between",
-      gap: "var(--viser-spacing-md)",
-      padding: "var(--viser-spacing-sm) var(--viser-spacing-md)",
-      margin:
-        "0 var(--viser-spacing-md) var(--viser-spacing-md) var(--viser-spacing-md)",
-      border: "1px solid var(--vscode-editorWidget-border)",
-      "border-radius": "var(--viser-radius-sm)",
-      background: "var(--vscode-editorWidget-background)",
-    },
-    statusText: {
-      display: "flex",
-      "flex-direction": "column" as const,
-      gap: "var(--viser-spacing-xs)",
-    },
-    statusTitle: {
-      margin: "0",
-      "font-size": "var(--viser-typography-fontSize-sm)",
-      "font-weight": "var(--viser-typography-fontWeight-medium)",
-      color: "var(--vscode-editor-foreground)",
-    },
-    statusDetail: {
-      margin: "0",
-      "font-size": "var(--viser-typography-fontSize-sm)",
-      color: "var(--vscode-descriptionForeground)",
-    },
-    mainTab: {
-      padding: "var(--viser-spacing-sm) var(--viser-spacing-md)",
-      border: "none",
-      background: "transparent",
-      color: "var(--vscode-descriptionForeground)",
-      cursor: "pointer",
-      "font-size": "var(--viser-typography-fontSize-sm)",
-      "border-bottom": "2px solid transparent",
-      "margin-bottom": "-1px",
-    },
-    mainTabActive: {
-      color: "var(--vscode-editor-foreground)",
-      "border-bottom-color": "var(--vscode-button-background)",
-    },
-    filterRow: {
-      display: "flex",
-      gap: "var(--viser-spacing-md)",
-      "margin-bottom": "var(--viser-spacing-md)",
-      "align-items": "center",
-    },
-    searchInput: {
-      flex: "1",
-      padding: "var(--viser-spacing-sm) var(--viser-spacing-md)",
-      border: "1px solid var(--vscode-editorWidget-border)",
-      "border-radius": "var(--viser-radius-sm)",
-      background: "var(--vscode-input-background)",
-      color: "var(--vscode-input-foreground)",
-      "font-size": "var(--viser-typography-fontSize-sm)",
-    },
-    themeGrid: {
-      display: "grid",
-      "grid-template-columns": "repeat(auto-fill, minmax(200px, 1fr))",
-      gap: "var(--viser-spacing-md)",
-    },
-    themeCardStyle: {
-      border: "1px solid var(--vscode-editorWidget-border)",
-      "border-radius": "var(--viser-radius-sm)",
-      overflow: "hidden",
-      cursor: "pointer",
-      transition: "border-color 0.15s, box-shadow 0.15s",
-    },
-    themePreview: {
-      height: "60px",
-      display: "flex",
-      "align-items": "center",
-      "justify-content": "center",
-      gap: "var(--viser-spacing-xs)",
-      padding: "var(--viser-spacing-sm)",
-    },
-    colorDot: {
-      width: "28px",
-      height: "28px",
-      "border-radius": "50%",
-      border: "2px solid var(--viser-overlay-light)",
-    },
-    themeInfo: {
-      padding: "var(--viser-spacing-sm) var(--viser-spacing-md)",
-      "border-top": "1px solid var(--vscode-editorWidget-border)",
-    },
-    themeName: {
-      "font-size": "var(--viser-typography-fontSize-sm)",
-      "font-weight": "var(--viser-typography-fontWeight-normal)",
-      margin: "0 0 2px 0",
-    },
-    themeAuthor: {
-      "font-size": "var(--viser-typography-fontSize-sm)",
-      color: "var(--vscode-descriptionForeground)",
-      margin: "0",
-    },
-    textarea: {
-      width: "100%",
-      height: "180px",
-      "font-family": "monospace",
-      "font-size": "var(--viser-typography-fontSize-sm)",
-      padding: "var(--viser-spacing-sm)",
-      border: "1px solid var(--vscode-editorWidget-border)",
-      "border-radius": "var(--viser-radius-sm)",
-      background: "var(--vscode-input-background)",
-      color: "var(--vscode-input-foreground)",
-      resize: "vertical" as const,
-    },
-    input: {
-      width: "100%",
-      padding: "var(--viser-spacing-sm)",
-      border: "1px solid var(--vscode-editorWidget-border)",
-      "border-radius": "var(--viser-radius-sm)",
-      background: "var(--vscode-input-background)",
-      color: "var(--vscode-input-foreground)",
-      "font-size": "var(--viser-typography-fontSize-sm)",
-    },
-    buttonRow: {
-      display: "flex",
-      gap: "var(--viser-spacing-sm)",
-      "margin-top": "var(--viser-spacing-md)",
-      "justify-content": "flex-end",
-    },
-    button: {
-      padding: "var(--viser-spacing-xs) var(--viser-spacing-md)",
-      border: "none",
-      "border-radius": "var(--viser-radius-sm)",
-      cursor: "pointer",
-      "font-size": "var(--viser-typography-fontSize-sm)",
-    },
-    primaryButton: {
-      background: "var(--vscode-button-background)",
-      color: "var(--vscode-button-foreground)",
-    },
-    error: {
-      color: "var(--vscode-errorForeground)",
-      "font-size": "var(--viser-typography-fontSize-sm)",
-      "margin-top": "var(--viser-spacing-sm)",
-      padding: "var(--viser-spacing-sm)",
-      background: "var(--viser-error-background)",
-      "border-radius": "var(--viser-radius-sm)",
-    },
-    hint: {
-      color: "var(--vscode-descriptionForeground)",
-      "font-size": "var(--viser-typography-fontSize-sm)",
-      "margin-top": "var(--viser-spacing-sm)",
-    },
-    loadingOverlay: {
-      position: "absolute" as const,
-      inset: "0",
-      background: "var(--viser-overlay-medium)",
-      display: "flex",
-      "align-items": "center",
-      "justify-content": "center",
-      "border-radius": "var(--viser-radius-sm)",
-      color: "var(--vscode-editor-foreground)",
-      "font-size": "var(--viser-typography-fontSize-sm)",
-    },
   };
 
   return (
     <WorkbenchDialog open={props.open} onOpenChange={props.onOpenChange} size="lg">
       <WorkbenchDialog.Header>
         <WorkbenchDialog.Title>VS Code Themes</WorkbenchDialog.Title>
-        <WorkbenchDialog.CloseButton />
+        <WorkbenchDialog.CloseButton>
+          <WorkbenchIcon name="close" aria-label="Close" />
+        </WorkbenchDialog.CloseButton>
       </WorkbenchDialog.Header>
+      <Tabs
+        class="rvis-theme-browser"
+        defaultValue="browse"
+        disabled={busy()}
+        onChange={() => setImportError("")}
+      >
+        <Tabs.List class="workbench-panel-tabs rvis-theme-tabs" aria-label="Theme source">
+          <Tabs.Trigger class="workbench-panel-tab" value="browse">Browse themes</Tabs.Trigger>
+          <Tabs.Trigger class="workbench-panel-tab" value="import">Import custom</Tabs.Trigger>
+        </Tabs.List>
 
-      {/* Main Tabs */}
-      <div style={styles.mainTabs}>
-        <button
-          type="button"
-          style={{
-            ...styles.mainTab,
-            ...(activeTab() === "browse" ? styles.mainTabActive : {}),
-          }}
-          onClick={() =>
-            setActiveTab("browse")}
-        >
-          Browse Themes
-        </button>
-        <button
-          type="button"
-          style={{
-            ...styles.mainTab,
-            ...(activeTab() === "import" ? styles.mainTabActive : {}),
-          }}
-          onClick={() =>
-            setActiveTab("import")}
-        >
-          Import Custom
-        </button>
-      </div>
-
-      <div style={styles.statusCard}>
-        <div style={styles.statusText}>
-          <p style={styles.statusTitle}>{appearanceStatusSummary().title}</p>
-          <p style={styles.statusDetail}>{appearanceStatusSummary().detail}</p>
-        </div>
-        <Show when={appearanceStatusSummary().canReset}>
-          <button
-            type="button"
-            style={{
-              ...styles.button,
-              ...styles.primaryButton,
-              "flex-shrink": 0,
-            }}
-            onClick={() =>
-              theme.resetAppearanceOverrides()}
-          >
-            Follow Server/Default
-          </button>
-        </Show>
-      </div>
-
-      <WorkbenchDialog.Body showSeparator={false}>
-        {/* Browse Tab */}
-        <Show when={activeTab() === "browse"}>
-          {/* Filter Row */}
-          <div style={styles.filterRow}>
-            <input
-              type="text"
-              placeholder="Search themes..."
-              style={styles.searchInput}
-              value={searchQuery()}
-              onInput={(e) => setSearchQuery(e.currentTarget.value)}
-            />
-            <div class="viser-button-group">
-              {(["all", "dark", "light"] as const).map((filter, index, arr) => (
-                <button
-                  type="button"
-                  class="viser-button-base viser-button-group-item"
-                  onClick={() => setThemeFilter(filter)}
-                  style={{
-                    "flex-grow": "1",
-                    "flex-basis": "0",
-                    padding: "0.2rem 0.75rem",
-                    "font-size": "var(--viser-typography-fontSize-sm)",
-                    border: "none",
-                    "border-right": index < arr.length - 1
-                      ? "1px solid var(--vscode-editorWidget-border)"
-                      : "none",
-                    "border-radius": "0",
-                    "background-color": themeFilter() === filter
-                      ? "var(--vscode-button-secondaryBackground)"
-                      : "transparent",
-                    color: themeFilter() === filter
-                      ? "var(--vscode-button-secondaryForeground)"
-                      : "var(--vscode-foreground)",
-                    cursor: "pointer",
-                    transition: "background-color 0.15s ease, color 0.15s ease",
-                  }}
-                >
-                  {filter === "all"
-                    ? "All"
-                    : filter === "dark"
-                    ? "Dark"
-                    : "Light"}
-                </button>
-              ))}
+        <WorkbenchDialog.Body>
+          <div class="rvis-theme-status">
+            <div ref={status} role="status" tabIndex={-1}>
+              <strong>{appearance().title}</strong>
+              <div class="rvis-setting-hint">{appearance().detail}</div>
             </div>
+            <Show when={appearance().resetLabel}>
+              <button
+                type="button"
+                class="rvis-button-base rvis-button-secondary"
+                disabled={busy()}
+                onClick={() => {
+                  setImportError("");
+                  theme.resetAppearanceOverrides();
+                  status.focus();
+                }}
+              >
+                {appearance().resetLabel}
+              </button>
+            </Show>
           </div>
 
-          {/* Theme Grid */}
-          <div style={styles.themeGrid}>
-            <For each={filteredCatalog()}>
-              {(catalogTheme) => (
-                <div
-                  class="viser-theme-card"
-                  style={styles.themeCardStyle}
-                  onClick={() => handleApplyCatalogTheme(catalogTheme)}
-                >
-                  {/* Color Preview */}
-                  <div
-                    style={{
-                      ...styles.themePreview,
-                      background: catalogTheme.preview.background,
-                      position: "relative",
+          <Tabs.Content value="browse">
+            <div class="rvis-theme-filters">
+              <input
+                type="search"
+                class="rvis-input-base"
+                aria-label="Search themes by name, author or tag"
+                placeholder="Search by name, author or tag"
+                value={searchQuery()}
+                disabled={busy()}
+                onInput={(e) => {
+                  setImportError("");
+                  setSearchQuery(e.currentTarget.value);
+                }}
+              />
+              <ThemeChoices
+                label="Theme type"
+                options={filters}
+                value={themeFilter()}
+                disabled={busy()}
+                onChange={(value) => {
+                  setImportError("");
+                  setThemeFilter(value);
+                }}
+              />
+            </div>
+            <div class="rvis-theme-count" role="status">
+              {filteredCatalog().length === 0
+                ? "No matching themes. Try another search or filter."
+                : `${filteredCatalog().length} ${
+                  filteredCatalog().length === 1 ? "theme" : "themes"
+                }`}
+            </div>
+            <div class="rvis-theme-grid" aria-busy={busy()}>
+              <For each={filteredCatalog()}>
+                {(item) => (
+                  <button
+                    type="button"
+                    class="rvis-theme-card"
+                    title={item.description}
+                    aria-label={`Apply ${item.name} by ${item.author}`}
+                    aria-disabled={busy()}
+                    onClick={() => {
+                      if (!busy()) applyTheme(loadTheme(item.source), item);
                     }}
                   >
-                    <Show when={loadingThemeId() === catalogTheme.id}>
-                      <div style={styles.loadingOverlay}>Loading...</div>
-                    </Show>
-                    <div
+                    <span
+                      aria-hidden="true"
+                      class="rvis-theme-preview"
                       style={{
-                        ...styles.colorDot,
-                        background: catalogTheme.preview.foreground,
+                        background: item.preview.background,
+                        color: item.preview.foreground,
+                        "border-color": item.preview.secondary,
+                        "--preview-accent": item.preview.accent,
                       }}
-                    />
-                    <div
-                      style={{
-                        ...styles.colorDot,
-                        background: catalogTheme.preview.accent,
-                      }}
-                    />
-                    <div
-                      style={{
-                        ...styles.colorDot,
-                        background: catalogTheme.preview.secondary,
-                      }}
-                    />
-                  </div>
-                  {/* Info */}
-                  <div style={styles.themeInfo}>
-                    <p style={styles.themeName}>{catalogTheme.name}</p>
-                    <p style={styles.themeAuthor}>by {catalogTheme.author}</p>
-                  </div>
-                </div>
-              )}
-            </For>
-          </div>
+                    >
+                      <span>Aa</span>
+                      <span class="rvis-theme-sample" />
+                    </span>
+                    <span class="rvis-theme-name">{item.name}</span>
+                    <span class="rvis-theme-author">{item.author}</span>
+                  </button>
+                )}
+              </For>
+            </div>
+          </Tabs.Content>
 
-          <Show when={filteredCatalog().length === 0}>
-            <p
-              style={{
-                "text-align": "center",
-                color: "var(--vscode-descriptionForeground)",
+          <Tabs.Content value="import" class="rvis-theme-import">
+            <ThemeChoices
+              label="Import method"
+              options={importMethods}
+              value={importMethod()}
+              disabled={busy()}
+              onChange={(value) => {
+                setImportError("");
+                setImportMethod(value);
               }}
-            >
-              No themes found matching your search.
-            </p>
-          </Show>
-        </Show>
-
-        {/* Import Tab */}
-        <Show when={activeTab() === "import"}>
-          {/* Import Method Tabs */}
-          <div style={{ "margin-bottom": "var(--viser-spacing-md)" }}>
-            <div class="viser-button-group">
-              {([
-                { value: "url", label: "From URL" },
-                { value: "json", label: "Paste JSON" },
-                { value: "file", label: "Upload File" },
-              ] as const).map((method, index, arr) => (
+            />
+            <Show when={importMethod() === "url"}>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (urlInput().trim() && !busy()) {
+                    applyTheme(fetchVSCodeThemeWithIncludes(urlInput().trim()));
+                  }
+                }}
+              >
+                <label class="rvis-setting-field">
+                  Theme URL
+                  <input
+                    type="text"
+                    inputmode="url"
+                    spellcheck={false}
+                    class="rvis-input-base"
+                    placeholder="https://example.com/theme.json"
+                    value={urlInput()}
+                    disabled={busy()}
+                    required
+                    onInput={(e) => {
+                      setImportError("");
+                      setUrlInput(e.currentTarget.value);
+                    }}
+                  />
+                </label>
+                <div class="rvis-setting-hint">
+                  Link directly to the JSON file. On GitHub, open the theme file
+                  and copy the URL from the Raw view.
+                </div>
                 <button
-                  type="button"
-                  class="viser-button-base viser-button-group-item"
-                  onClick={() => setImportMethod(method.value)}
-                  style={{
-                    "flex-grow": "1",
-                    "flex-basis": "0",
-                    padding: "0.2rem 0.75rem",
-                    "font-size": "var(--viser-typography-fontSize-sm)",
-                    border: "none",
-                    "border-right": index < arr.length - 1
-                      ? "1px solid var(--vscode-editorWidget-border)"
-                      : "none",
-                    "border-radius": "0",
-                    "background-color": importMethod() === method.value
-                      ? "var(--vscode-button-secondaryBackground)"
-                      : "transparent",
-                    color: importMethod() === method.value
-                      ? "var(--vscode-button-secondaryForeground)"
-                      : "var(--vscode-foreground)",
-                    cursor: "pointer",
-                    transition: "background-color 0.15s ease, color 0.15s ease",
-                  }}
+                  type="submit"
+                  class="rvis-button-base"
+                  disabled={!urlInput().trim() || busy()}
                 >
-                  {method.label}
+                  Fetch and apply
                 </button>
-              ))}
-            </div>
-          </div>
+              </form>
+            </Show>
 
-          {/* URL Input */}
-          <Show when={importMethod() === "url"}>
-            <input
-              type="url"
-              style={styles.input}
-              placeholder="https://raw.githubusercontent.com/.../theme.json"
-              value={urlInput()}
-              onInput={(e) => setUrlInput(e.currentTarget.value)}
-            />
-            <p style={styles.hint}>
-              Enter a URL to any VS Code theme JSON file. GitHub raw URLs work
-              great!
-              <br />
-              <br />
-              <strong>How to find theme URLs:</strong>
-              <br />
-              1. Go to the theme's GitHub repository
-              <br />
-              2. Navigate to the themes folder (usually themes/ or src/)
-              <br />
-              3. Click on the .json theme file
-              <br />
-              4. Click "Raw" button and copy the URL
-            </p>
-            <div style={styles.buttonRow}>
+            <Show when={importMethod() === "json"}>
+              <label class="rvis-setting-field">
+                Theme JSON
+                <textarea
+                  class="rvis-input-base"
+                  spellcheck={false}
+                  rows={9}
+                  placeholder="Paste the contents of a VS Code theme file"
+                  value={jsonInput()}
+                  onInput={(e) => {
+                    setImportError("");
+                    setJsonInput(e.currentTarget.value);
+                  }}
+                />
+              </label>
               <button
                 type="button"
-                style={{ ...styles.button, ...styles.primaryButton }}
-                onClick={handleImportUrl}
-                disabled={!urlInput().trim() || isLoading()}
-              >
-                {isLoading() ? "Loading..." : "Fetch & Apply"}
-              </button>
-            </div>
-          </Show>
-
-          {/* JSON Paste */}
-          <Show when={importMethod() === "json"}>
-            <textarea
-              style={styles.textarea}
-              placeholder='Paste VS Code theme JSON here...
-
-{
-  "name": "My Theme",
-  "type": "dark",
-  "colors": {
-    "editor.background": "#1e1e1e",
-    "editor.foreground": "#d4d4d4",
-    ...
-  }
-}'
-              value={jsonInput()}
-              onInput={(e) => setJsonInput(e.currentTarget.value)}
-            />
-            <p style={styles.hint}>
-              Paste the contents of a VS Code theme JSON file.
-            </p>
-            <div style={styles.buttonRow}>
-              <button
-                type="button"
-                style={{ ...styles.button, ...styles.primaryButton }}
-                onClick={handleImportJson}
+                class="rvis-button-base"
                 disabled={!jsonInput().trim()}
+                onClick={() => {
+                  if (theme.loadVSCodeTheme(jsonInput())) {
+                    props.onOpenChange(false);
+                  } else {
+                    setImportError("Could not parse the theme JSON.");
+                  }
+                }}
               >
-                Apply Theme
+                Apply theme
               </button>
-            </div>
-          </Show>
+            </Show>
 
-          {/* File Upload */}
-          <Show when={importMethod() === "file"}>
-            <input
-              type="file"
-              accept=".json"
-              style={styles.input}
-              onChange={handleFileUpload}
-            />
-            <p style={styles.hint}>
-              Upload a VS Code theme JSON file from your computer.
-              <br />
-              <br />
-              You can export themes from VS Code by copying them from:
-              <br />
-              <code
-                style={{ "font-size": "var(--viser-typography-fontSize-sm)" }}
-              >
-                ~/.vscode/extensions/[theme-extension]/themes/
-              </code>
-            </p>
-          </Show>
+            <Show when={importMethod() === "file"}>
+              <label class="rvis-setting-field">
+                Theme file
+                <input
+                  type="file"
+                  accept=".json,.jsonc"
+                  disabled={busy()}
+                  onChange={(e) => {
+                    const file = e.currentTarget.files?.[0];
+                    if (!file) return;
+                    e.currentTarget.value = "";
+                    applyTheme(loadVSCodeThemeFromFile(file));
+                  }}
+                />
+              </label>
+              <div class="rvis-setting-hint">
+                Choose a VS Code theme file to apply it. Installed themes are
+                usually in <code>~/.vscode/extensions/[extension]/themes/</code>.
+              </div>
+            </Show>
+          </Tabs.Content>
+        </WorkbenchDialog.Body>
+
+        <Show when={loading()}>
+          <div role="status" class="rvis-theme-message">{loading()}</div>
         </Show>
-
-        {/* Error Message */}
         <Show when={importError()}>
-          <p style={styles.error}>{importError()}</p>
+          <div role="alert" class="rvis-theme-message" tabIndex={0}>
+            {importError()}
+          </div>
         </Show>
-      </WorkbenchDialog.Body>
+      </Tabs>
     </WorkbenchDialog>
   );
 };

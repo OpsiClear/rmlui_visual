@@ -23,4 +23,10 @@ namespace rmlui_visual {
 std::string property_panel_markup(const std::vector<PropertyField>& fields);
 std::string property_field_markup(const PropertyField& field);
 
+// Standard is the one-argument panel's layout. Explicit names the controls directly and
+// groups each vector's inputs under the field label. Each .property-component holds a
+// visible .property-axis label, its input and the optional key button, in that order.
+enum class PropertyPanelLabels { Standard, Explicit };
+std::string property_panel_markup(const std::vector<PropertyField>& fields, PropertyPanelLabels labels);
+
 } // namespace rmlui_visual

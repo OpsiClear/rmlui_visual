@@ -24,12 +24,8 @@
 
 namespace rmlui_visual {
 
-constexpr float tab_close_room_dp = 42;     // dp: room kept for a tab's close button
 constexpr float toolbar_title_max_dp = 180; // dp: the toolbar title cap
 constexpr float command_center_share = .38f;     // of the window width, as VS Code's 38vw
-constexpr float command_center_max_dp = 600;     // dp: the command center pill cap
-constexpr float command_center_compact_dp = 272; // dp: narrower pills show the compact search label
-
 
 extern std::atomic_bool runtime_in_use;
 
@@ -66,6 +62,7 @@ ActiveTheme active_theme(const ColorTheme* host, const ColorCustomizations& cust
 class WorkbenchSystem final : public SystemInterface_GLFW {
     GLFWwindow* window_;
     GLFWcursor* horizontal_resize_;
+    GLFWcursor* vertical_resize_;
     std::function<void(std::string_view)> log_;
 
 public:
@@ -112,9 +109,23 @@ public:
 struct State {
     std::string label;
     bool enabled = false, selected = false, visible = true;
+    std::optional<bool> expanded{};
+    std::string help{};
+    std::optional<PanelPosition> title_dock{};
 };
 
-void apply_state(Rml::Element* button, const State& old, const ControlState& state, bool force = false);
+void prepare_toolbar_button(Rml::Element& button, const ToolbarPresentation& toolbar);
+void apply_state(Rml::Element* button, const State& old, const ControlState& state, bool force = false,
+    ToolbarRole role = ToolbarRole::Legacy);
+
+// Low-level hosts can supply multiple selected flags, even without going through ActivityBar.
+inline bool claim_activity(bool& claimed, bool selected, std::optional<bool> expanded) {
+    if (claimed || !selected || expanded.has_value()) return false;
+    claimed = true;
+    return true;
+}
+void apply_activity_role(Rml::Element& button, bool selected, std::optional<bool> expanded);
+void apply_activity_item(Rml::Element* button, const ActivityItem& item, bool blocked);
 bool same_rect(const Rect& a, const Rect& b);
 bool part_tab(const ViewHeaderItem& item);
 std::string uppercase(std::string text);

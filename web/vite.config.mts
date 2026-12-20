@@ -5,16 +5,15 @@ import { visualizer } from "rollup-plugin-visualizer";
 
 import browserslistToEsbuild from "browserslist-to-esbuild";
 
-const shouldGenerateCompressedAssets = Deno.env.get("VISER_BUILD_COMPRESS") ===
-  "1";
-const shouldGenerateBundleAnalysis = Deno.env.get("VISER_BUILD_ANALYZE") ===
-  "1";
+const shouldGenerateCompressedAssets =
+  Deno.env.get("RMLUI_VISUAL_BUILD_COMPRESS") === "1";
+const shouldGenerateBundleAnalysis =
+  Deno.env.get("RMLUI_VISUAL_BUILD_ANALYZE") === "1";
 
-// Inject a unique build ID so the entry chunk's content changes on every
-// production build. This guarantees a different content-hash filename and
-// avoids browsers serving a stale cached bundle when an earlier build
-// happened to land on the same hash.
-const VISER_BUILD_ID = Deno.env.get("VISER_BUILD_ID") ?? `${Date.now()}`;
+// A fixed ID gives reproducible entry hashes; otherwise bust the cache per build.
+const buildId = Deno.env.get("RMLUI_VISUAL_BUILD_ID") ?? `${Date.now()}`;
+
+const fontDirectory = "../examples/notes/resources";
 
 // Plugin to suppress expected WASM module warnings from vite resolve plugin
 function suppressWasmWarnings(): Plugin {
@@ -45,11 +44,43 @@ function suppressWasmWarnings(): Plugin {
 // https://vitejs.dev/config/
 export default defineConfig({
   define: {
-    __VISER_BUILD_ID__: JSON.stringify(VISER_BUILD_ID),
+    __RMLUI_VISUAL_BUILD_ID__: JSON.stringify(buildId),
   },
   plugins: [
     suppressWasmWarnings(),
     solid(),
+    {
+      name: "workbench-font",
+      apply: "build",
+      // The font and the linked text-engine runtime ship with their licenses.
+      transformIndexHtml: {
+        order: "pre",
+        handler: () => [
+          {
+            tag: "link",
+            attrs: {
+              rel: "preload",
+              as: "font",
+              type: "font/ttf",
+              crossorigin: "anonymous",
+              href: `${fontDirectory}/IBMPlexSans-Regular.ttf`,
+            },
+          },
+          ...Object.entries({
+            "IBM Plex Sans": `${fontDirectory}/IBMPlexSans-OFL.txt`,
+            "HarfBuzz": "/licenses/harfbuzz/COPYING.txt",
+            "SheenBidi": "/licenses/sheenbidi/LICENSE.txt",
+            "FreeType": "/licenses/freetype/NOTICE.txt",
+            "FreeType License": "/licenses/freetype/FTL.TXT",
+            "utf8proc": "/licenses/utf8proc/LICENSE.txt",
+            "Zig and WASI runtime": "/licenses/zig/LICENSES.txt",
+          }).map(([title, href]) => ({
+            tag: "link",
+            attrs: { rel: "license", type: "text/plain", title, href },
+          })),
+        ],
+      },
+    },
     ...(shouldGenerateCompressedAssets
       ? [
         // Generate gzip compressed files when explicitly requested.
@@ -94,6 +125,7 @@ export default defineConfig({
   },
   server: {
     port: 3000,
+    fs: { allow: [".", fontDirectory] },
     hmr: { port: 1025 },
     watch: {
       // Ignore Windows reserved device names that may be accidentally created

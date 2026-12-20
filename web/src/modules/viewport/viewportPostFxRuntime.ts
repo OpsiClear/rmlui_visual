@@ -38,6 +38,9 @@ export interface ViewportPostFxComposer {
   renderPass: RenderPass;
   bloomPass: UnrealBloomPass;
   exposurePass: ShaderPass;
+  lastWidth: number;
+  lastHeight: number;
+  lastPixelRatio: number;
   dispose: () => void;
 }
 
@@ -74,10 +77,13 @@ export function createViewportPostFxComposer(
     renderPass,
     bloomPass,
     exposurePass,
+    lastWidth: -1,
+    lastHeight: -1,
+    lastPixelRatio: -1,
     dispose: () => {
       bloomPass.dispose();
-      composer.renderTarget1.dispose();
-      composer.renderTarget2.dispose();
+      exposurePass.dispose();
+      composer.dispose();
     },
   };
 }
@@ -89,12 +95,24 @@ export function applyViewportPostFxState(
   postFx: ViewportPostFxConfig,
   width: number,
   height: number,
+  pixelRatio = 1,
 ): boolean {
   handle.renderPass.scene = scene;
   handle.renderPass.camera = camera;
   handle.bloomPass.strength = Math.max(postFx.bloom_intensity, 0.0);
   handle.bloomPass.enabled = postFx.bloom_intensity > 1e-6;
   handle.exposurePass.uniforms.exposure.value = Math.max(postFx.exposure, 0.0);
-  handle.composer.setSize(width, height);
+  const safeRatio = Number.isFinite(pixelRatio) && pixelRatio > 0 ? pixelRatio : 1;
+  if (
+    width !== handle.lastWidth ||
+    height !== handle.lastHeight ||
+    safeRatio !== handle.lastPixelRatio
+  ) {
+    handle.lastWidth = width;
+    handle.lastHeight = height;
+    handle.lastPixelRatio = safeRatio;
+    handle.composer.setPixelRatio(safeRatio);
+    handle.composer.setSize(width, height);
+  }
   return isViewportPostFxActive(postFx);
 }

@@ -1,0 +1,102 @@
+.workbench-hover-popup,
+.rvis-dialog-content:has(.workbench-locked-hover) {
+  box-sizing: border-box;
+  position: fixed;
+  top: var(--hover-top);
+  left: var(--hover-left);
+  width: max-content;
+  max-width: min(var(--hover-width, 100%), var(--size-popup-max));
+  max-height: var(--hover-height, 100%);
+  overflow-wrap: anywhere;
+}
+
+.workbench-hover-popup {
+  z-index: calc(var(--rvis-zIndex-popover) + 2);
+  pointer-events: auto;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.workbench-hover-popup > .workbench-tooltip {
+  box-sizing: border-box;
+}
+.workbench-hover-popup:not([data-activity-edge]) > .workbench-tooltip {
+  max-height: inherit;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.rvis-dialog-overlay {
+  box-sizing: border-box;
+}
+
+/* The on-screen keyboard can cover part of 85dvh even when the overlay has already resized. */
+.rvis-dialog-overlay .rvis-dialog-content:has(> .wb-dialog-form) {
+  box-sizing: border-box;
+  max-height: min(85dvh, 100%);
+}
+
+.rvis-dialog-overlay :is(.wb-dialog-form, .rvis-dialog-footer) {
+  overscroll-behavior: contain;
+}
+
+.rvis-help-sections:focus-visible {
+  outline: var(--border-indicator) solid var(--vscode-focusBorder);
+  outline-offset: calc(-1 * var(--border-indicator));
+}
+
+.rvis-dialog-overlay:has(.workbench-locked-hover, .workbench-reader) {
+  z-index: calc(var(--rvis-zIndex-popover) + 1) !important;
+}
+
+.rvis-dialog-overlay:has(.workbench-locked-hover) {
+  background: transparent;
+}
+
+.rvis-dialog-content:has(.workbench-locked-hover) {
+  color: var(--vscode-editorHoverWidget-foreground);
+  background-color: var(--vscode-editorHoverWidget-background);
+  border-color: var(--vscode-editorHoverWidget-border);
+  border-radius: var(--radius-hover);
+}
+
+.workbench-locked-text,
+.workbench-reader-instructions {
+  margin: 0 0 var(--space-3);
+  user-select: text;
+  white-space: pre-wrap;
+}
+
+.workbench-reader textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: min(45dvh, var(--size-popup-max));
+  overscroll-behavior: contain;
+  padding: var(--space-3);
+  resize: none;
+  color: var(--vscode-input-foreground);
+  background-color: var(--vscode-input-background);
+  font: inherit;
+  line-height: var(--line-body);
+  border: var(--border-width) solid var(--vscode-input-border);
+  border-radius: var(--radius);
+  user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.workbench-reader textarea:focus,
+.workbench-locked-hover button:focus-visible {
+  outline: var(--border-indicator) solid var(--vscode-focusBorder);
+  outline-offset: var(--border-width);
+}
+
+.workbench-activity-announcement {
+  position: absolute;
+  width: var(--border-width);
+  height: var(--border-width);
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  pointer-events: none;
+}

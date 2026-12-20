@@ -6,7 +6,7 @@ import type {
   Viewport2DVectorItem,
 } from "../../workbench/types.ts";
 import { geometryOutline, samePoint, triangulatePolygon } from "./polygon2d.ts";
-import { viewToWorld, worldToView } from "./viewport2dCamera.ts";
+import { positive, viewToWorld, worldToView } from "./viewport2dCamera.ts";
 
 export interface VectorDraw {
   markers: boolean;
@@ -25,6 +25,168 @@ function color(value: Rgba8, opacity: number) {
   return [value[0] / 255 * a, value[1] / 255 * a, value[2] / 255 * a, a];
 }
 
+function layerOpacities(state: Viewport2DState) {
+  const layers = new Map<string, number>();
+  for (const layer of state.layers) layers.set(layer.id, layer.visible ? Math.min(1, layer.opacity) : 0);
+  return layers;
+}
+
+interface VectorLabel extends Point2D {
+  width: number;
+  height: number;
+  label: string;
+  stroke: Rgba8;
+  opacity: number;
+}
+
+export function planVectorLabels(
+  state: Viewport2DState, width: number, height: number, lineHeight: number, dpr = 1,
+): VectorLabel[] {
+  const labels: VectorLabel[] = [];
+  if (!positive(width) || !positive(height) || !positive(lineHeight) || !positive(dpr) ||
+      !positive(state.camera.zoom) || !state.vectors.length) return labels;
+
+  // Share the native reservation, independent of glyph metrics. The DOM paints only the text's actual width.
+  const unit = lineHeight / 16;
+  if (width < 32 * unit) return labels;
+  const pixels = (value: number) => Math.floor(value * dpr + 0.5);
+  const widthPx = pixels(Math.min(width, 160 * unit)), heightPx = pixels(20 * unit);
+  const gapPx = pixels(4 * unit);
+  if (!positive(widthPx) || !positive(heightPx)) return labels;
+  const boxWidth = widthPx / dpr, boxHeight = heightPx / dpr;
+  const maxX = Math.max(0, width - boxWidth), offset = (heightPx + gapPx) / dpr;
+  if (height < offset) return labels;
+  const layers = layerOpacities(state);
+  const collides = (x: number, y: number) => {
+    for (const box of labels) {
+      if (Math.abs(x - box.x) < widthPx + gapPx && Math.abs(y - box.y) < heightPx + gapPx) return true;
+    }
+    return false;
+  };
+  for (const selected of [true, false]) {
+    for (const item of state.vectors) {
+      if (labels.length === 128) break;
+      if (!item.labelAnchor || !item.label || item.selected !== selected) continue;
+      const opacity = layers.get(item.layerId) ?? 1;
+      if (!(opacity > 0)) continue;
+      const anchor = worldToView(state.camera, item.labelAnchor, width, height);
+      if (!(anchor.x >= 0 && anchor.x < width && anchor.y >= 0 && anchor.y < height)) continue;
+      const above = anchor.y >= offset;
+      if (!above && anchor.y + offset > height) continue;
+      const x = pixels(Math.min(maxX, anchor.x));
+      const y = pixels(above ? anchor.y - offset : anchor.y + gapPx / dpr);
+      if (collides(x, y)) continue;
+      labels.push({
+        x, y, width: boxWidth, height: boxHeight, label: item.label,
+        stroke: selected ? item.selectedStroke : item.stroke, opacity,
+      });
+    }
+  }
+  // Keep exact-gap comparisons in device pixels even on fractional-DPR displays.
+  if (dpr !== 1) for (const label of labels) {
+    label.x /= dpr;
+    label.y /= dpr;
+  }
+  return labels;
+}
+
+interface WorldAabb {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+interface CachedPolygonMesh {
+  kind: Viewport2DGeometry["kind"];
+  points: readonly Point2D[];
+  holes: readonly (readonly Point2D[])[];
+  outline: readonly Point2D[];
+  bounds: WorldAabb;
+  triangles?: Point2D[][];
+}
+
+const MAX_POLYGON_CACHE_ENTRIES = 2048;
+const polygonCacheById = new Map<string, CachedPolygonMesh>();
+const polygonCacheByGeom = new WeakMap<Viewport2DGeometry, CachedPolygonMesh>();
+
+function equalPointArray(a: readonly Point2D[], b: readonly Point2D[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].x !== b[i].x || a[i].y !== b[i].y) return false;
+  }
+  return true;
+}
+
+function sameGeometryCoords(cached: CachedPolygonMesh, geometry: Viewport2DGeometry): boolean {
+  if (cached.kind !== geometry.kind || cached.holes.length !== geometry.holes.length) return false;
+  if (!equalPointArray(cached.points, geometry.points)) return false;
+  for (let i = 0; i < cached.holes.length; i++) {
+    if (!equalPointArray(cached.holes[i], geometry.holes[i])) return false;
+  }
+  return true;
+}
+
+function ringBounds(points: readonly Point2D[]): WorldAabb {
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const p of points) {
+    if (p.x < left) left = p.x;
+    if (p.y < top) top = p.y;
+    if (p.x > right) right = p.x;
+    if (p.y > bottom) bottom = p.y;
+  }
+  return { left, top, right, bottom };
+}
+
+function cachedPolygonData(
+  id: string,
+  geometry: Viewport2DGeometry,
+  needsFill: boolean,
+  cacheable: boolean,
+): CachedPolygonMesh {
+  if (!cacheable) {
+    const outline = geometryOutline(geometry);
+    const closed = geometry.kind !== "polyline";
+    return {
+      kind: geometry.kind,
+      points: geometry.points,
+      holes: geometry.holes,
+      outline,
+      bounds: ringBounds(outline),
+      triangles: closed && needsFill ? triangulatePolygon(outline, geometry.holes) : undefined,
+    };
+  }
+  let entry = id ? polygonCacheById.get(id) : polygonCacheByGeom.get(geometry);
+  if (entry && !sameGeometryCoords(entry, geometry)) entry = undefined;
+  if (!entry) {
+    const outline = geometryOutline(geometry);
+    entry = {
+      kind: geometry.kind,
+      points: geometry.points,
+      holes: geometry.holes,
+      outline,
+      bounds: ringBounds(outline),
+    };
+    if (id) {
+      if (polygonCacheById.size >= MAX_POLYGON_CACHE_ENTRIES) {
+        const oldest = polygonCacheById.keys().next().value;
+        if (oldest !== undefined) polygonCacheById.delete(oldest);
+      }
+      polygonCacheById.set(id, entry);
+    } else {
+      polygonCacheByGeom.set(geometry, entry);
+    }
+  } else if (id) {
+    polygonCacheById.delete(id);
+    polygonCacheById.set(id, entry);
+  }
+  if (needsFill && geometry.kind !== "polyline" && !entry.triangles) {
+    entry.triangles = triangulatePolygon(entry.outline, geometry.holes);
+  }
+  return entry;
+}
+
 export function vectorMesh(
   state: Viewport2DState,
   w: number,
@@ -35,7 +197,21 @@ export function vectorMesh(
   const draws: VectorDraw[] = [];
   const project = (p: Point2D) => worldToView(state.camera, p, w, h);
   const vertex = (array: number[], p: Point2D, paint: number[]) =>
-    array.push(2 * p.x / w - 1, 1 - 2 * p.y / h, ...paint);
+    array.push(2 * p.x / w - 1, 1 - 2 * p.y / h, paint[0], paint[1], paint[2], paint[3]);
+  const pushVertex = (array: number[], px: number, py: number, paint: number[]) =>
+    array.push(2 * px / w - 1, 1 - 2 * py / h, paint[0], paint[1], paint[2], paint[3]);
+  const worldBounds = (pad: number) => {
+    const c0 = viewToWorld(state.camera, { x: -pad, y: -pad }, w, h);
+    const c1 = viewToWorld(state.camera, { x: w + pad, y: -pad }, w, h);
+    const c2 = viewToWorld(state.camera, { x: -pad, y: h + pad }, w, h);
+    const c3 = viewToWorld(state.camera, { x: w + pad, y: h + pad }, w, h);
+    return {
+      left: Math.min(c0.x, c1.x, c2.x, c3.x),
+      top: Math.min(c0.y, c1.y, c2.y, c3.y),
+      right: Math.max(c0.x, c1.x, c2.x, c3.x),
+      bottom: Math.max(c0.y, c1.y, c2.y, c3.y),
+    };
+  };
   const record = (marker: boolean, first: number, end: number) => {
     if (first === end) return;
     const last = draws[draws.length - 1];
@@ -53,16 +229,7 @@ export function vectorMesh(
       const paint = fill[3] > 0 ? fill : stroke;
       if (paint[3] === 0 || radiusPx <= 0) return;
       const first = markers.length / 9;
-      const corners = [-radiusPx, w + radiusPx].flatMap((x) =>
-        [-radiusPx, h + radiusPx].map((y) =>
-          viewToWorld(state.camera, { x, y }, w, h)
-        )
-      );
-      const xs = corners.map((p) => p.x), ys = corners.map((p) => p.y);
-      const left = Math.min(...xs),
-        top = Math.min(...ys),
-        right = Math.max(...xs),
-        bottom = Math.max(...ys);
+      const { left, top, right, bottom } = worldBounds(radiusPx);
       for (const p of geometry.points) {
         if (!(p.x >= left && p.x <= right && p.y >= top && p.y <= bottom)) {
           continue;
@@ -78,10 +245,22 @@ export function vectorMesh(
       return;
     }
     const first = vertices.length / 6;
-    const ring = geometryOutline(geometry);
     const closed = geometry.kind !== "polyline";
-    if (closed && fill[3] > 0) {
-      for (const triangle of triangulatePolygon(ring, geometry.holes)) {
+    const { outline: ring, bounds, triangles } = cachedPolygonData(
+      item.id,
+      geometry,
+      closed && fill[3] > 0,
+      geometry !== preview,
+    );
+    const visibleBox = worldBounds(strokePx);
+    if (
+      bounds.right < visibleBox.left || bounds.left > visibleBox.right ||
+      bounds.bottom < visibleBox.top || bounds.top > visibleBox.bottom
+    ) {
+      return;
+    }
+    if (triangles) {
+      for (const triangle of triangles) {
         for (const p of triangle) vertex(vertices, project(p), fill);
       }
     }
@@ -94,16 +273,46 @@ export function vectorMesh(
         if (!Number.isFinite(length) || length <= 0) continue;
         const half = strokePx / (2 * length);
         const nx = (a.y - b.y) * half, ny = (b.x - a.x) * half;
-        const p = { x: a.x + nx, y: a.y + ny },
-          q = { x: a.x - nx, y: a.y - ny };
-        const r = { x: b.x + nx, y: b.y + ny },
-          s = { x: b.x - nx, y: b.y - ny };
-        for (const point of [p, q, r, r, q, s]) vertex(vertices, point, stroke);
+        const px = a.x + nx, py = a.y + ny;
+        const qx = a.x - nx, qy = a.y - ny;
+        const rx = b.x + nx, ry = b.y + ny;
+        const sx = b.x - nx, sy = b.y - ny;
+        pushVertex(vertices, px, py, stroke);
+        pushVertex(vertices, qx, qy, stroke);
+        pushVertex(vertices, rx, ry, stroke);
+        pushVertex(vertices, rx, ry, stroke);
+        pushVertex(vertices, qx, qy, stroke);
+        pushVertex(vertices, sx, sy, stroke);
       }
     };
     line(ring, closed);
     for (const hole of geometry.holes) line(hole, true);
     record(false, first, vertices.length / 6);
+  };
+  const appendHandles = (
+    geometry: Viewport2DGeometry,
+    handleColor: number[],
+    cull: boolean,
+  ) => {
+    if (geometry.kind === "rect" || geometry.kind === "ellipse") return;
+    const handleRadius = 4;
+    let left = -Infinity, top = -Infinity, right = Infinity, bottom = Infinity;
+    if (cull) {
+      ({ left, top, right, bottom } = worldBounds(handleRadius));
+    }
+    const first = markers.length / 9;
+    const appendRingHandles = (ring: readonly Point2D[]) => {
+      for (const p of ring) {
+        if (cull && !(p.x >= left && p.x <= right && p.y >= top && p.y <= bottom)) {
+          continue;
+        }
+        vertex(markers, project(p), handleColor);
+        markers.push(2 * handleRadius / w, 2 * handleRadius / h, 0);
+      }
+    };
+    appendRingHandles(geometry.points);
+    for (const hole of geometry.holes) appendRingHandles(hole);
+    record(true, first, markers.length / 9);
   };
   if (preview) {
     append({
@@ -111,21 +320,38 @@ export function vectorMesh(
       layerId: "",
       label: "",
       geometry: preview,
-      selected: true,
-      hitTestable: false,
       fill: [0, 0, 0, 0],
       stroke: [0, 0, 0, 0],
       selectedFill: [255, 200, 0, 64],
       selectedStroke: [255, 220, 0, 255],
       strokePx: 1.5,
       radiusPx: 3,
+      selected: true,
+      hitTestable: false,
     }, 1);
+    if (state.activeTool === "vertexEdit") {
+      appendHandles(preview, color([255, 220, 0, 255], 1), false);
+    }
   } else {
-    const layers = new Map(state.layers.map((layer) => [layer.id, layer]));
+    const layers = layerOpacities(state);
+    const visibleItems: Array<
+      { item: Viewport2DVectorItem; opacity: number }
+    > = [];
     for (const item of state.vectors) {
-      const layer = layers.get(item.layerId);
-      if (!layer || (layer.visible && layer.opacity > 0)) {
-        append(item, layer ? Math.min(1, layer.opacity) : 1);
+      const opacity = layers.get(item.layerId) ?? 1;
+      if (opacity > 0) {
+        append(item, opacity);
+        visibleItems.push({ item, opacity });
+      }
+    }
+    if (state.activeTool === "vertexEdit") {
+      for (const { item, opacity } of visibleItems) {
+        if (!item.hitTestable || item.editable === false) continue;
+        const handleColor = color(
+          item.selected ? [255, 220, 0, 255] : [255, 255, 255, 230],
+          opacity,
+        );
+        appendHandles(item.geometry, handleColor, true);
       }
     }
   }
@@ -149,6 +375,7 @@ const equalRing = (a: readonly Point2D[], b: readonly Point2D[]) =>
 
 export function sameOverlay(a: Viewport2DState, b: Viewport2DState) {
   return a.viewId === b.viewId &&
+    a.activeTool === b.activeTool &&
     (Object.keys(a.camera) as (keyof Viewport2DState["camera"])[]).every((
       key,
     ) => a.camera[key] === b.camera[key]) &&
@@ -163,6 +390,7 @@ export function sameOverlay(a: Viewport2DState, b: Viewport2DState) {
       b.vectors,
       (x, y) =>
         x.id === y.id && x.layerId === y.layerId && x.selected === y.selected &&
+        x.hitTestable === y.hitTestable && (x.editable !== false) === (y.editable !== false) &&
         x.radiusPx === y.radiusPx && x.strokePx === y.strokePx &&
         x.geometry.kind === y.geometry.kind &&
         equalColor(x.fill, y.fill) && equalColor(x.stroke, y.stroke) &&

@@ -1,0 +1,18 @@
+{
+  "themes": {
+    "Dark2026": "vs-dark",
+    "Light2026": "vs",
+    "HighContrastDark": "hc-black",
+    "HighContrastLight": "hc-light"
+  },
+  "viewport": { "width": 640, "height": 256 },
+  "minimumContrast": { "text": 4.5, "focus": 3, "boundary": 3 },
+  "collection": {
+    "action": { "id": "refresh", "label": "Refresh" },
+    "empty": "No sources.",
+    "loading": "Loading sources...",
+    "error": "The source is unavailable."
+  },
+  "table": { "placeholder": "Filter rows", "column": "Source", "row": "Sample" },
+  "job": { "label": "Import", "phase": "Reading", "fraction": 0.4, "action": "Cancel", "command": "cancel" }
+}

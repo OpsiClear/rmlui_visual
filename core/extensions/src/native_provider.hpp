@@ -1,6 +1,14 @@
 #pragma once
 
-#include <rmlui_visual/extensions.hpp>
+#include <rmlui_visual/extension_provider_types.hpp>
+
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
 
 namespace rmlui_visual::detail {
 

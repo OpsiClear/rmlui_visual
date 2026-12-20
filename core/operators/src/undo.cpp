@@ -193,7 +193,7 @@ void UndoStack::end_group() {
         return;
     }
     if (--group_depth_ > 0) return;
-    mergeable_ = false;
+    // A read-only group leaves the previous gesture open for merging.
     if (group_.segments.empty()) return;
     mergeable_ = !group_.merge_key.empty();
     push(std::move(group_));
@@ -250,7 +250,10 @@ bool UndoStack::redo() {
 }
 
 void UndoStack::clear() {
-    const auto saved = !modified();
+    const auto committed = (group_depth_ > 0 && group_.segments.empty())
+        ? (cursor_ == 0 ? base_ : steps_[cursor_ - 1].serial)
+        : state();
+    const auto saved = committed == saved_;
     ++clears_;
     steps_.clear();
     cursor_ = 0;

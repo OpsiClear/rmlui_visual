@@ -14,6 +14,7 @@ import type {
 export { VIEW_AREAS };
 const PANEL_POSITIONS = {
   bottom: "Bottom",
+  top: "Top",
   left: "Left",
   right: "Right",
 } as const;
@@ -26,6 +27,7 @@ const ALIGNMENTS = {
 const ACTIVITY_POSITIONS = {
   side: "Side",
   top: "Top",
+  bottom: "Bottom",
   hidden: "Hidden",
 } as const;
 const SIDEBAR_POSITIONS = { left: "Left", right: "Right" } as const;
@@ -91,8 +93,17 @@ function clamp(value: number, low: number, high: number): number {
   return Math.min(high, Math.max(low, value));
 }
 
+function sidebar(area: ViewArea): boolean {
+  return area === "PrimarySideBar" || area === "SecondarySideBar";
+}
+
 function collapsible(area: ViewArea): boolean {
-  return area !== "Editor" && area !== "Floating";
+  return sidebar(area) || area === "Panel";
+}
+
+function allowsArea(group: Container, area: ViewArea): boolean {
+  return ((!group.policy.fixedArea && !group.policy.hostManaged) || area === group.home) &&
+    (!group.policy.sidebarsOnly || sidebar(area));
 }
 
 function defaultExtent(): PanelSize {
@@ -266,7 +277,10 @@ export class ViewLayout {
       ? { id: contribution, defaultArea: area!, title, policy, stacked }
       : contribution;
     const { id, defaultArea } = definition;
-    if (!id || this.groups.has(id) || !this.regions.has(defaultArea)) {
+    if (
+      !id || this.groups.has(id) || !this.regions.has(defaultArea) ||
+      (definition.policy?.sidebarsOnly && !sidebar(defaultArea))
+    ) {
       throw new Error("Invalid or duplicate view container: " + id);
     }
     this.groups.set(id, {
@@ -330,8 +344,42 @@ export class ViewLayout {
     return this.groups.get(id)?.available ?? false;
   }
 
+  registeredContainers() {
+    return this.groups.keys();
+  }
+
+  canCloseContainer(id: string): boolean {
+    const group = this.groups.get(id);
+    return !!group?.available && !group.policy.hostManaged;
+  }
+
+  // Unlike drag placement, a dock command can bring back a closed provider.
+  // Test the proposed availability without temporarily changing live state.
+  canDockContainer(id: string, area: ViewArea): boolean {
+    const group = this.groups.get(id);
+    if (!group || group.policy.hostManaged || !collapsible(area) ||
+      !allowsArea(group, area) || (group.available && group.area === area)) {
+      return false;
+    }
+    return group.members.some((member) => {
+      const home = this.entries.get(member)!.home;
+      return home === id || this.containerAvailable(home);
+    });
+  }
+
+  canReopenView(id: string): boolean {
+    const view = this.entries.get(id);
+    return !!view && (view.home === view.container || this.containerAvailable(view.home)) &&
+      this.canDockContainer(view.container, this.area(id));
+  }
+
   containerArea(id: string): ViewArea | undefined {
     return this.groups.get(id)?.area;
+  }
+
+  isViewMount(id: string): boolean {
+    const group = this.groups.get(id);
+    return !!group?.policy.explicitMembers && group.nextHomePosition === 0;
   }
 
   hasView(id: string): boolean {
@@ -344,9 +392,21 @@ export class ViewLayout {
       this.containerAvailable(view.container);
   }
 
+  hostManaged(id: string): boolean {
+    const view = this.entries.get(id);
+    return !!view && !!this.groups.get(view.home)?.policy.hostManaged;
+  }
+
   viewTitle(id: string): string {
     const definition = this.entries.get(id)?.definition;
     return definition ? definition.title || id : "";
+  }
+
+  setViewTitle(id: string, title: string): boolean {
+    const view = this.entries.get(id);
+    if (!view || view.definition.title === title) return false;
+    view.definition = { ...view.definition, title };
+    return true;
   }
 
   containerTitle(id: string): string {
@@ -406,10 +466,7 @@ export class ViewLayout {
 
   moveContainer(id: string, area: ViewArea, position?: number): boolean {
     const group = this.groups.get(id);
-    if (
-      !group || !this.regions.has(area) ||
-      (group.policy.fixedArea && area !== group.home)
-    ) return false;
+    if (!group || !this.regions.has(area) || !allowsArea(group, area)) return false;
     if (group.area === area && position === undefined) return true;
     const source = this.region(group.area);
     const target = this.region(area);
@@ -424,10 +481,77 @@ export class ViewLayout {
     return true;
   }
 
+  private populated(group: Container): boolean {
+    if (!group.available) return false;
+    for (const member of group.members) {
+      if (group.policy.hostManaged ? this.open(member) : this.viewAvailable(member)) return true;
+    }
+    return false;
+  }
+
+  hasViews(area: ViewArea): boolean {
+    return this.region(area).containers.some((id) => this.populated(this.groups.get(id)!));
+  }
+
+  // Resolve in saved order, but crossing only dormant siblings is not a visible drop.
+  private insertionIndex(
+    kind: "container" | "view",
+    order: readonly string[],
+    id: string,
+    anchorId: string,
+    after: boolean,
+  ): number | undefined {
+    if (anchorId === id) return;
+    let position = order.length;
+    if (anchorId) {
+      position = order.indexOf(anchorId);
+      if (position < 0) return;
+      if (after) position++;
+    }
+    const from = order.indexOf(id);
+    if (from < 0) return position;
+    if (from < position) position--;
+    const first = from < position ? from + 1 : position;
+    const end = from < position ? position + 1 : from;
+    for (let i = first; i < end; i++) {
+      if (kind === "view" ? this.open(order[i]) : this.populated(this.groups.get(order[i])!)) return position;
+    }
+    return;
+  }
+
+  private containerPlacement(
+    id: string,
+    area: ViewArea,
+    anchorId: string | undefined,
+    after: boolean,
+  ): number | undefined {
+    const group = this.groups.get(id);
+    if (!group?.available || group.policy.hostManaged || !collapsible(area) || !allowsArea(group, area)) return;
+    if (anchorId) {
+      const anchor = this.groups.get(anchorId);
+      if (!anchor?.available || anchor.policy.hostManaged) return;
+    }
+    const order = this.region(area).containers;
+    if (anchorId === undefined) return order.length;
+    return this.insertionIndex("container", order, id, anchorId, after);
+  }
+
+  // Omit the anchor to query area eligibility; pass "" for an exact append.
+  canPlaceContainer(id: string, area: ViewArea, anchorId?: string, after = false): boolean {
+    return this.containerPlacement(id, area, anchorId, after) !== undefined;
+  }
+
+  placeContainer(id: string, area: ViewArea, anchorId = "", after = false): boolean {
+    const position = this.containerPlacement(id, area, anchorId, after);
+    if (position === undefined || !this.moveContainer(id, area, position)) return false;
+    this.selectContainer(area, id);
+    return true;
+  }
+
   canMoveView(id: string, container: string): boolean {
     const view = this.entries.get(id);
     const target = this.groups.get(container);
-    if (!view || !target) return false;
+    if (!view || !target || target.policy.hostManaged || this.hostManaged(id)) return false;
     if (container === view.container || container === view.home) return true;
     if (view.definition.fixedContainer || target.policy.privateViews) {
       return false;
@@ -439,6 +563,68 @@ export class ViewLayout {
         !this.groups.get(view.home)!.policy.privateViews;
   }
 
+  private acceptsView(view: View, target: Container): boolean {
+    return target.available && collapsible(target.area) &&
+      (target.area === this.containerArea(view.container) || !!view.definition.moveTargets?.length) &&
+      this.canMoveView(view.id, target.id);
+  }
+
+  viewDestinations(id: string): string[] {
+    const destinations: string[] = [];
+    const view = this.entries.get(id);
+    if (!view || !this.viewAvailable(id)) return destinations;
+    const add = (container: string) => {
+      const target = this.groups.get(container);
+      if (target && container !== view.container && this.acceptsView(view, target)) {
+        destinations.push(container);
+      }
+    };
+    if (view.definition.moveTargets?.length) {
+      add(view.home);
+      for (const target of view.definition.moveTargets) {
+        if (!destinations.includes(target)) add(target);
+      }
+    } else {
+      for (const target of this.region(this.area(id)).containers) add(target);
+    }
+    return destinations;
+  }
+
+  homeIn(id: string, area: ViewArea): string {
+    const view = this.entries.get(id);
+    return view && !this.hostManaged(id) && this.viewAvailable(id) &&
+        collapsible(area) && this.containerArea(view.home) === area
+      ? view.home
+      : "";
+  }
+
+  private viewPlacement(
+    id: string,
+    container: string,
+    anchorId: string,
+    after: boolean,
+  ): number | undefined {
+    const view = this.entries.get(id);
+    const target = this.groups.get(container);
+    if (!view || !target || !this.viewAvailable(id) || !this.acceptsView(view, target)) return;
+    if (anchorId && !this.open(anchorId)) return;
+    return this.insertionIndex("view", target.members, id, anchorId, after);
+  }
+
+  canPlaceView(id: string, container: string, anchorId = "", after = false): boolean {
+    return this.viewPlacement(id, container, anchorId, after) !== undefined;
+  }
+
+  placeView(id: string, container: string, anchorId = "", after = false): boolean {
+    const position = this.viewPlacement(id, container, anchorId, after);
+    if (position === undefined) return false;
+    const reorderStack = this.container(id) === container && this.stacked(container);
+    if (!this.moveView(id, container, position)) return false;
+    if (reorderStack) this.prefer(id);
+    else this.reveal(id);
+    return true;
+  }
+
   moveView(id: string, container: string, position = Infinity): boolean {
     if (!this.canMoveView(id, container)) return false;
     const view = this.entries.get(id)!;
@@ -448,46 +634,85 @@ export class ViewLayout {
     if (source !== target && source.preferred === id) source.preferred = "";
     target.members.splice(clamp(position, 0, target.members.length), 0, id);
     view.container = container;
+    for (const missing of this.missingContainers) {
+      const index = missing.members.findIndex(([, member]) => member === id);
+      if (index >= 0) missing.members.splice(index, 1);
+    }
     return true;
+  }
+
+  private containerHomePosition(group: Container): number {
+    let position = 0;
+    for (const sibling of this.groups.values()) {
+      if (sibling === group) break;
+      if (sibling.home === group.home && sibling.area === group.home) position++;
+    }
+    return position;
+  }
+
+  canResetContainerLocation(id: string): boolean {
+    const group = this.groups.get(id);
+    return !!group?.available && !group.policy.hostManaged && collapsible(group.home) &&
+      (group.area !== group.home ||
+        this.region(group.home).containers[this.containerHomePosition(group)] !== id);
+  }
+
+  resetContainerLocation(id: string): boolean {
+    const group = this.groups.get(id);
+    return !!group && this.moveContainer(id, group.home, this.containerHomePosition(group));
+  }
+
+  private viewHomePosition(view: View, home: Container): number {
+    let position = 0;
+    for (const id of home.members) {
+      const other = this.entries.get(id)!;
+      if (other.home === view.home && other.homePosition < view.homePosition) position++;
+    }
+    return position;
+  }
+
+  canResetViewLocation(id: string): boolean {
+    const view = this.entries.get(id);
+    if (!view || !this.viewAvailable(id) || this.hostManaged(id)) return false;
+    const home = this.groups.get(view.home)!;
+    const moved = home.id !== view.container;
+    if (home.loose && home.members.length === (moved ? 0 : 1)) {
+      return collapsible(home.home) && (moved || this.canResetContainerLocation(home.id));
+    }
+    return collapsible(home.area) && (moved || home.members[this.viewHomePosition(view, home)] !== id);
   }
 
   resetViewLocation(id: string): void {
     const view = this.entries.get(id);
     if (!view) return;
     const home = this.groups.get(view.home)!;
-    const before = home.members.filter((id) => {
-      const other = this.entries.get(id)!;
-      return other.home === view.home && other.homePosition < view.homePosition;
-    }).length;
-    this.moveView(id, home.id, before);
-    if (home.loose && home.members.length === 1) {
-      const keys = [...this.groups.keys()];
-      const earlier = new Set(keys.slice(0, keys.indexOf(home.id)));
-      const position = this.region(home.home).containers.filter((id) =>
-        earlier.has(id) && this.groups.get(id)!.home === home.home
-      ).length;
-      this.moveContainer(home.id, home.home, position);
-    }
+    if (!this.moveView(id, home.id, this.viewHomePosition(view, home))) return;
+    if (home.loose && home.members.length === 1) this.resetContainerLocation(home.id);
   }
 
   container(id: string): string {
     return this.entries.get(id)?.container ?? "";
   }
 
-  containers(area: ViewArea): string[] {
-    return this.region(area).containers.filter((id) =>
-      this.containerAvailable(id)
-    );
+  containers(area: ViewArea, populatedOnly = false): string[] {
+    return this.region(area).containers.filter((id) => {
+      const group = this.groups.get(id)!;
+      return populatedOnly || group.policy.hostManaged ? this.populated(group) : group.available;
+    });
   }
 
-  views(container: string): string[] {
+  views(container: string, openOnly = false): string[] {
     return this.groups.get(container)?.members.filter((id) =>
-      this.viewAvailable(id)
+      openOnly ? this.open(id) : this.viewAvailable(id)
     ) ?? [];
   }
 
   availableViews(): string[] {
-    return [...this.entries.keys()].filter((id) => this.viewAvailable(id));
+    const ids: string[] = [];
+    for (const [id, view] of this.entries) {
+      if (!this.groups.get(view.home)!.policy.hostManaged && this.viewAvailable(id)) ids.push(id);
+    }
+    return ids;
   }
 
   preferredView(container: string): string {
@@ -527,14 +752,18 @@ export class ViewLayout {
     this.prefer(id);
   }
 
-  revealContainer(id: string): string {
+  viewToReveal(id: string): string {
     const group = this.groups.get(id);
     if (!group?.available) return "";
-    const view = this.preferredView(id) ||
-      (this.viewAvailable(group.preferred)
-        ? group.preferred
-        : group.members.find((member) => this.viewAvailable(member)) ?? "");
-    this.reveal(view);
+    const view = this.preferredView(id);
+    if (view || group.policy.hostManaged) return view;
+    if (this.viewAvailable(group.preferred)) return group.preferred;
+    return group.members.find((member) => this.viewAvailable(member)) ?? "";
+  }
+
+  revealContainer(id: string): string {
+    const view = this.viewToReveal(id);
+    if (view) this.reveal(view);
     return view;
   }
 
@@ -575,20 +804,53 @@ export class ViewLayout {
     return this.entries.get(id)?.weight ?? 1;
   }
 
+  setStackFractions(fractions: Readonly<Record<string, number>>): void {
+    // Validate every affected stack before resizing any, including closed panes.
+    const pending: { members: string[]; scale: number; fallback: number }[] = [];
+    for (const { stacked, members } of this.groups.values()) {
+      if (!stacked || members.length < 2) continue;
+      let remaining = members.length;
+      let sum = 0;
+      for (const id of members) {
+        if (!Object.hasOwn(fractions, id)) continue;
+        const value = fractions[id];
+        if (!Number.isFinite(value) || value <= 0 || value > 1) {
+          throw new RangeError("Invalid stack fraction for " + id);
+        }
+        sum += value;
+        remaining--;
+      }
+      if (remaining === members.length) continue;
+      if (remaining && sum >= 1) throw new RangeError("No space for remaining stack members");
+      pending.push({
+        members,
+        scale: remaining ? members.length : members.length / sum,
+        fallback: remaining ? (1 - sum) / remaining : 0,
+      });
+    }
+    for (const { members, scale, fallback } of pending) {
+      for (const id of members) {
+        const share = Object.hasOwn(fractions, id) ? fractions[id] : fallback;
+        this.entries.get(id)!.weight = clamp(share * scale, MIN_WEIGHT, MAX_WEIGHT);
+      }
+    }
+  }
+
   resizeStackPair(first: string, second: string, fraction: number): boolean {
     const a = this.entries.get(first);
     const b = this.entries.get(second);
     if (
       !a || !b || a === b || a.container !== b.container ||
-      !Number.isFinite(fraction)
+      !Number.isFinite(fraction) || a.collapsed || !this.open(first)
     ) return false;
     const group = this.groups.get(a.container)!;
     if (!group.stacked || this.collapsed(group.area)) return false;
-    const expanded = group.members.filter((id) =>
-      this.open(id) && !this.viewCollapsed(id)
-    );
-    const index = expanded.indexOf(first);
-    if (index < 0 || expanded[index + 1] !== second) return false;
+    let next = group.members.indexOf(first) + 1;
+    for (; next < group.members.length; next++) {
+      const id = group.members[next];
+      if (this.open(id) && !this.viewCollapsed(id)) break;
+    }
+    if (group.members[next] !== second) return false;
     const total = a.weight + b.weight;
     a.weight = clamp(
       total * clamp(fraction, 0, 1),
@@ -653,7 +915,42 @@ export class ViewLayout {
   }
 
   clone(): ViewLayout {
-    return Object.assign(new ViewLayout(), structuredClone({ ...this }));
+    // Definitions, policies and extents are replaced, never edited in place.
+    const copy = Object.assign(new ViewLayout(), this);
+    copy.entries = new Map();
+    for (const [id, view] of this.entries) copy.entries.set(id, { ...view });
+    copy.groups = new Map();
+    for (const [id, group] of this.groups) {
+      copy.groups.set(id, { ...group, members: group.members.slice() });
+    }
+    copy.regions = new Map();
+    for (const [area, region] of this.regions) {
+      copy.regions.set(area, { ...region, containers: region.containers.slice() });
+    }
+    copy.missingContainers = this.missingContainers.map((group) => ({
+      ...group, members: group.members.slice(),
+    }));
+    copy.missingViews = this.missingViews.slice();
+    return copy;
+  }
+
+  // Identity within a fixed registration set. Portable snapshots round sizes
+  // and deliberately omit availability and the live/dormant selection split.
+  stateKey(): string {
+    return JSON.stringify([
+      this.panel, this.alignment, this.activity, this.sidebar,
+      Array.from(this.regions.values(), (area) => [
+        area.collapsed, area.extent.fraction, area.extent.maximized,
+        area.selected, area.missingSelection, area.containers,
+      ]),
+      Array.from(this.groups.values(), (group) => [
+        group.id, group.available, group.stacked, group.preferred, group.members,
+      ]),
+      Array.from(this.entries.values(), (view) => [
+        view.id, view.open, view.collapsed, view.weight,
+      ]),
+      this.missingContainers, this.missingViews,
+    ]);
   }
 
   serialize(): string {
@@ -683,6 +980,13 @@ export class ViewLayout {
       tokens.push("rmlui-visual-layout/2", alignment);
     } else tokens.push("rmlui-visual-layout/1");
 
+    // Keep a relocated view's saved mount while its provider is missing,
+    // even though its live presentation falls back to the home container.
+    let dormant: Set<string> | undefined;
+    for (const group of this.missingContainers) {
+      if (this.groups.has(group.id)) continue;
+      for (const [, id] of group.members) (dormant ??= new Set()).add(id);
+    }
     const groups = new Map<ViewArea, SavedContainer[]>();
     for (const area of VIEW_AREAS) {
       const region = this.region(area);
@@ -699,7 +1003,7 @@ export class ViewLayout {
           return {
             id,
             preferred: group.preferred,
-            members: [...group.members],
+            members: dormant ? group.members.filter((id) => !dormant.has(id)) : [...group.members],
             stacked: group.stacked,
           };
         }),
@@ -718,7 +1022,7 @@ export class ViewLayout {
         area.splice(missing.position, 0, group);
       }
       for (const [position, member] of missing.members) {
-        if (this.hasView(member)) continue;
+        if (this.groups.has(missing.id) && this.hasView(member)) continue;
         group.members.splice(position, 0, member);
         if (!group.preferred && missing.preferred === member) {
           group.preferred = member;
@@ -821,7 +1125,7 @@ export class ViewLayout {
       for (let j = 0; j < count; j++) {
         const member = uniqueId(reader.id(), assignedViews);
         if (group && this.moveView(member, id, position)) position++;
-        else if (!this.hasView(member)) missing.members.push([j, member]);
+        else if ((!group && !this.hostManaged(member)) || !this.hasView(member)) missing.members.push([j, member]);
       }
       if (!group || missing.members.length) {
         this.missingContainers.push(missing);

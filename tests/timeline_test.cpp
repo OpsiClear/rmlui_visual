@@ -14,6 +14,7 @@
 #include "cost.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -2639,7 +2640,7 @@ void diamonds_stand_for_keys_at_one_time() {
         clip.style.selected_stroke == "focusBorder", "the clip's colors");
     const auto& label = item_in(scene, "label/clip-1");
     check(label.shape == CanvasShape::Text && label.text == "Clip clip-1" && !label.hit_testable, "the clip's label");
-    check(label.style.fill == "editor.foreground", "the label's color");
+    check(label.text_inset_dp > timeline_clip_edge, "the clip name clears the trim handles");
     for (const auto& row : rows.rows)
         check(layer_of(scene, "separator/" + row.id) == "rows", "every row has a separator");
     Selection selection;
@@ -2703,6 +2704,10 @@ void muted_tracks_and_far_keys() {
     const auto scene = timeline_scene(s.document, "seq", timeline_rows(s.document, "seq", {}));
     check(item_in(scene, "clip/clip-1").style.fill == "charts.blue", "a clip");
     check(item_in(scene, "clip/clip-2").style.fill == "disabledForeground", "a muted track's clip");
+    const auto& label = item_in(scene, "label/clip-1").style;
+    const auto& muted_label = item_in(scene, "label/clip-2").style;
+    check(label.fill != muted_label.fill && !label.selected_fill.empty() &&
+        label.selected_fill == muted_label.selected_fill, "clip name ink follows the muted and selected fills");
     const auto muted = "keys/property/track-2/cube-1/transform/" + at(24);
     check(item_in(scene, muted).style.fill == "disabledForeground", "a muted track's key");
     check(item_in(scene, "summary/object/track-2/cube-1/" + at(24)).style.fill == "disabledForeground",
@@ -2789,7 +2794,7 @@ void scene_cost_follows_the_keys() {
     struct Sized {
         SceneDocument s;
         TimelineRows rows;
-        Selection all;
+        std::vector<std::string> ids;
         TimelineScene scene;
 
         explicit Sized(int keys) {
@@ -2797,7 +2802,7 @@ void scene_cost_follows_the_keys() {
             Change change;
             change.create_child("track-1", "clip-1", clip_type, {{start_property, Time{}},
                 {duration_property, frame(240)}});
-            std::vector<std::string> ids;
+            ids.reserve(keys + 1);
             for (int c = 0; c < keys / (2 * per_channel); ++c) {
                 const auto cube = "c-" + std::to_string(c);
                 change.create(cube, cube_object_type, {{object_transform_property, Transform{}}});
@@ -2822,18 +2827,12 @@ void scene_cost_follows_the_keys() {
             ids.push_back("f-1");
             s.clip("track-1", "far-before", Time{-time_limit}, second);
             rows = timeline_rows(s.document, "seq", {});
-            all.add_all(ids);
             scene = timeline_scene(s.document, "seq", rows);
         }
         void build() { scene = timeline_scene(s.document, "seq", rows); }
-        void select() {
-            const auto items = scene.selected_items(all);
-            check(items.size() > 1, "every item is selected");
-        }
     };
-    // 1,000 against 8,000 keys, so the large scene stays in the caches, with runs repeated to pass the 2 ms floor.
-    constexpr int keys = 1000, builds = 4, selects = 32;
-    Sized small(keys), large(8 * keys);
+    constexpr int keys = 1000, growth = 8, builds = 4;
+    Sized small(keys), large(growth * keys);
     check(large.scene.members.size() > 7 * small.scene.members.size(), "the large scene holds eight times the items");
     for (const auto* far : {"clip/far", "clip/far-before"})
         check(layer_of(small.scene, far) == "clips.outside", "far clips go to the outside clips layer");
@@ -2841,9 +2840,50 @@ void scene_cost_follows_the_keys() {
     const auto build_large = timed([] {}, [&] { for (int i = 0; i < builds; ++i) large.build(); });
     auto ratio = cost_ratio(build_small, build_large, linear_runs);
     check_that(ratio < linear_bound, "building the scene grows faster than the keys: " + std::to_string(ratio));
-    const auto select_small = timed([] {}, [&] { for (int i = 0; i < selects; ++i) small.select(); });
-    const auto select_large = timed([] {}, [&] { for (int i = 0; i < selects; ++i) large.select(); });
-    ratio = cost_ratio(select_small, select_large, linear_runs);
+
+    // Map the same 32,000 keys in eight independent selections or one. Reusing a single small selection would
+    // keep its index hot throughout the batch. Replicate only the IDs and membership, not the document or layers.
+    struct Mapping {
+        TimelineScene scene;
+        Selection all;
+        std::size_t diamonds;
+
+        Seconds select() const {
+            const auto start = std::chrono::steady_clock::now();
+            const auto items = scene.selected_items(all);
+            const auto elapsed = std::chrono::steady_clock::now() - start;
+            check(items.size() > 1 && items.size() == diamonds, "all diamonds and no clips are selected");
+            return elapsed;
+        }
+    };
+    const auto selection_batch = [&](int groups) -> Trial {
+        const int copies = 4 * growth / groups;
+        std::vector<Mapping> batch(groups);
+        for (int group = 0; group < groups; ++group) {
+            auto& mapping = batch[group];
+            mapping.diamonds = copies * (small.scene.keys->size() + small.scene.outside->size());
+            mapping.scene.members.reserve(copies * small.scene.members.size());
+            std::vector<std::string> ids;
+            ids.reserve(copies * small.ids.size());
+            for (int i = 0; i < copies; ++i) {
+                const auto prefix = std::to_string(group * copies + i) + "/";
+                for (const auto& id : small.ids) ids.push_back(prefix + id);
+                for (const auto& [item, objects] : small.scene.members) {
+                    auto& members = mapping.scene.members[prefix + item];
+                    members.reserve(objects.size());
+                    for (const auto& object : objects) members.push_back(prefix + object);
+                }
+            }
+            mapping.all.replace(std::move(ids));
+        }
+        return [batch = std::move(batch)] {
+            for (const auto& mapping : batch) mapping.select();
+            Seconds elapsed{};
+            for (const auto& mapping : batch) elapsed += mapping.select();
+            return elapsed;
+        };
+    };
+    ratio = growth * cost_ratio(selection_batch(growth), selection_batch(1), linear_runs);
     check_that(ratio < linear_bound, "mapping a selection grows faster than the keys: " + std::to_string(ratio));
 }
 
@@ -3203,11 +3243,11 @@ void scene_text_goes_through_translate() {
 GpuDevice* dawn_gpu = nullptr;
 #endif
 
-std::unique_ptr<CanvasHarness> view_harness(float ratio) {
+std::unique_ptr<CanvasHarness> view_harness(float ratio, int width = 1000, int height = 700) {
 #ifdef RMLUI_VISUAL_CANVAS_DAWN
-    if (dawn_gpu) return std::make_unique<CanvasHarness>(ratio, 1000, 700, *dawn_gpu);
+    if (dawn_gpu) return std::make_unique<CanvasHarness>(ratio, width, height, *dawn_gpu);
 #endif
-    return std::make_unique<CanvasHarness>(ratio, 1000, 700);
+    return std::make_unique<CanvasHarness>(ratio, width, height);
 }
 
 // A content element filling the harness's content document, which module panes mount under, with the timeline's
@@ -3430,7 +3470,13 @@ void the_view_draws_rows_and_follows_the_playhead() {
         // A drag on the ruler seeks as it goes, and Alt leaves the time unsnapped.
         f.move_to(f.ruler(), {f.x_of(10), 4});
         f.h->context().ProcessMouseButtonDown(0, 0);
-        f.move_to(f.ruler(), {f.x_of(30) + 0.4 * f.rows().view().scale_x, 4});
+        // Exercise both sides of the snap threshold on the actual device grid.
+        // At 2x a short pane's scrollbar can leave just 2.096 pixels per frame.
+        const auto half = (f.x_of(30) + 0.5 * f.rows().view().scale_x) * ratio;
+        f.move_to(f.ruler(), {std::ceil(half) / ratio, 4});
+        f.settle();
+        check(f.timeline.transport().playhead() == f.frame(31), "a ruler drag failed to round up");
+        f.move_to(f.ruler(), {(std::ceil(half) - 1) / ratio, 4});
         f.settle();
         check(f.timeline.transport().playhead() == f.frame(30), "a ruler drag did not seek to the frame");
         f.h->context().ProcessMouseButtonUp(0, 0);
@@ -3674,14 +3720,60 @@ void clip_focus_padding_stays_in_dp_after_zoom() {
         check(f.rows().focus_item(item), "focus the clip");
         f.settle();
         const auto padding_is_two = [&] {
-            const auto box = *f.rows().item_bounds(item), focus = *f.rows().item_bounds("focus");
-            return near_px(box.x - focus.x, 2, ratio) &&
-                near_px(focus.x + focus.width - box.x - box.width, 2, ratio);
+            const auto box = f.rows().item_bounds(item), focus = f.rows().item_bounds("focus");
+            return box && focus && near_px(box->x - focus->x, 2, ratio) &&
+                near_px(focus->x + focus->width - box->x - box->width, 2, ratio);
         };
         check(padding_is_two(), "the initial clip focus padding");
+        const double scale = f.rows().view().scale_x;
         f.wheel(f.rows(), {0, 10}, -8, Rml::Input::KM_CTRL);
+        check(f.rows().view().scale_x > scale, "the rows did not receive the zoom");
         check(padding_is_two(), "zoom scaled the clip focus padding");
     });
+}
+
+void fitted_ruler_and_playhead_keep_every_column() {
+    constexpr int width = 1084;
+    constexpr double first = 1, scale = width / 250.0;
+    auto h = view_harness(1, width, 64);
+    Canvas canvas(h->body(), "hairlines");
+    // The harness document shrinks to its content, so a percentage width on an empty canvas would resolve to zero.
+    canvas.element()->SetProperty("position", "absolute");
+    canvas.element()->SetProperty("left", "0px");
+    canvas.element()->SetProperty("top", "0px");
+    canvas.element()->SetProperty("width", std::to_string(width) + "px");
+    canvas.element()->SetProperty("height", "64px");
+    canvas.element()->SetProperty("background-color", "var(--vscode-editor-background)");
+    canvas.set_view({{first, 0}, scale, 1});
+    canvas.set_layer("ruler", 0, ruler_layer({first, 1 / scale, 0, width}, 24));
+    // Frame 15 is a minor tick. End the playhead inside it so the same frame shows both hairlines separately.
+    canvas.set_layer("playhead", 1, playhead_layer(15, 20));
+    h->frame();
+    const auto size = canvas.view_size();
+    check_that(size.x == width && size.y == 64, "fitted canvas expected 1084x64, observed " +
+        std::to_string(size.x) + "x" + std::to_string(size.y));
+    const auto pixels = h->pixels();
+    const auto at = [&](int x, int y) { return pixels.data() + (y * h->workbench_frame().width + x) * 4; };
+    const auto rgba = [](const std::uint8_t* p) {
+        return std::to_string(p[0]) + "," + std::to_string(p[1]) + "," + std::to_string(p[2]) + "," +
+            std::to_string(p[3]);
+    };
+    const auto tick = h->theme_color("editorRuler.foreground"), background = h->theme_color("editor.background");
+    std::array<bool, width> ticks{};
+    // The scene rounds each frame independently of its four-pixel translation for the origin at frame 1.
+    const auto base = std::lround(-first * scale);
+    for (int f = 5; f <= 250; f += 5) ticks[static_cast<std::size_t>(std::lround(f * scale) + base)] = true;
+    for (int x = 0; x < width; ++x) {
+        const auto* ruler = at(x, 22);
+        const auto& expected = ticks[static_cast<std::size_t>(x)] ? tick : background;
+        if (!std::equal(expected.begin(), expected.end(), ruler))
+            check_that(false, "fitted ruler x=" + std::to_string(x) + " expected " + rgba(expected.data()) +
+                " observed " + rgba(ruler));
+        const bool playhead = !std::equal(ruler, ruler + 4, at(x, 18));
+        if (playhead != (x == 61))
+            check_that(false, "fitted playhead x=" + std::to_string(x) + " expected " +
+                (x == 61 ? "playhead" : "ruler") + " observed " + rgba(at(x, 18)));
+    }
 }
 
 void hairlines_stay_one_device_pixel_at_maximum_zoom() {
@@ -5471,11 +5563,79 @@ Rml::ElementFormControl* form_control(ViewFixture& f, const char* id) {
     return dynamic_cast<Rml::ElementFormControl*>(f.element(id));
 }
 
+void the_strip_edits_or_deletes_one_key_at_the_playhead() {
+    ViewFixture f;
+    f.keyed();
+    const auto first = f.key_at(0), second = f.key_at(48), clip = f.clip();
+    const auto height = f.rows().view_size().y;
+    f.click_button("Collapse Track 1");
+    f.click_button("Edit key at playhead");
+    auto* value = form_control(f, "timeline-key-value");
+    check(value && f.h->context().GetFocusElement() == value && f.timeline.selection().primary() == first &&
+        !f.button("Delete key at playhead") && f.rows().view_size().y == height,
+        "Edit did not open the collapsed key's value in place");
+    value->SetValue("7");
+    f.timeline.selection().replace({std::string(f.document.parent(clip)), clip});
+    f.settle();
+    check(f.stored_number(first, value_property) == 7, "leaving the quick edit lost its draft");
+    const auto before = f.bytes();
+    f.click_button("Delete key at playhead");
+    check(!f.document.contains(first) && f.document.contains(second) && f.timeline.selection().contains(clip) &&
+        !f.button("Edit key at playhead") && !f.button("Delete key at playhead"),
+        "Delete took more than the playhead key or left its buttons behind");
+    check(f.undo.undo() && f.bytes() == before, "undo did not restore the playhead key in one step");
+}
+
+void playhead_buttons_never_guess_or_retarget() {
+    ViewFixture f;
+    f.keyed();
+    const auto queue_delete = [&] {
+        auto* button = f.button("Delete key at playhead");
+        check(button != nullptr, "no quick Delete for a lone key");
+        button->Click();
+    };
+    const auto no_buttons = [&] { return !f.button("Edit key at playhead") && !f.button("Delete key at playhead"); };
+    const auto sequence = f.timeline.sequence();
+    f.document.apply(Change().create("other", sequence_type, {{start_property, Time{}},
+        {duration_property, f.frame(240)}}));
+    f.settle();
+    auto* picker = form_control(f, "timeline-sequence");
+    queue_delete();
+    picker->SetValue("other");
+    f.settle();
+    check(f.timeline.sequence() == "other" && no_buttons() && f.key_count() == 2 && !f.undo.can_undo(),
+        "a queued Delete acted on the old sequence");
+    picker->SetValue(sequence);
+    f.settle();
+    queue_delete();
+    f.move_to(f.ruler(), {f.x_of(48), 4});
+    f.h->context().ProcessMouseButtonDown(0, 0);
+    f.h->context().ProcessMouseButtonUp(0, 0);
+    f.settle();
+    check(f.timeline.transport().playhead() == f.frame(48) && f.key_count() == 2 && !f.undo.can_undo(),
+        "a queued Delete survived a seek to a different key");
+    queue_delete();
+    const auto track = std::string(f.document.parent(f.clip()));
+    f.document.apply(Change().set(track, mute_property, true));
+    f.settle();
+    check(no_buttons() && f.key_count() == 2 && !f.undo.can_undo(), "a muted key was still a quick target");
+    f.click_button("Mute Track");
+    check(f.timeline.seek(Time{1}, false), "seek one flick past a key");
+    f.settle();
+    check(no_buttons(), "the strip rounded to a nearby key");
+    check(bool(f.key("cube-1", "translation.y", Time{})), "add a second component");
+    f.timeline.seek(Time{});
+    f.settle();
+    check(f.key_count() == 3 && no_buttons() && f.element("timeline-strip-caption")->GetInnerRML() == "No key selected.",
+        "the strip guessed a key in a compound diamond");
+}
+
 void the_key_strip_shows_and_commits() {
     ViewFixture f;
     f.keyed();
-    check(!f.element("timeline-key-time") && f.element("timeline-strip-caption")->GetInnerRML() == "No key selected." &&
-        f.element("timeline-strip")->IsVisible(), "the strip without a selected key");
+    check(!f.element("timeline-key-time") && f.element("timeline-strip-caption")->GetInnerRML() == "Key at playhead" &&
+        f.element("timeline-strip")->GetAttribute<Rml::String>("aria-label", "") == "Key at playhead" &&
+        f.element("timeline-strip")->IsVisible(), "the strip did not identify the editable playhead key");
     // The strip keeps its row while the pane has a sequence, so selecting a key moves no row.
     const double rows_height = f.rows().view_size().y;
     f.click_item(f.diamond(48));
@@ -5551,10 +5711,21 @@ void the_key_strip_shows_and_commits() {
     auto* left = form_control(f, "timeline-key-left-time");
     check(left && left->GetValue() == "-12" && f.undo_steps() == 3 && form_control(f, "timeline-key-right-value"),
         "a choice did not commit or show the handles");
-    // A clip selected shows no strip; a replace drops a draft without a commit.
+    check(left->GetAttribute<Rml::String>("aria-label", "") == "Left Handle Time",
+        "the compact handle caption lost its accessible name");
+    auto* strip = f.element("timeline-strip");
+    const auto edge = strip->GetAbsoluteOffset(Rml::BoxArea::Border).x + strip->GetBox().GetSize(Rml::BoxArea::Border).x;
+    for (const char* id : {"timeline-key-time", "timeline-key-value", "timeline-key-interpolation",
+            "timeline-key-left-time", "timeline-key-left-value", "timeline-key-right-time", "timeline-key-right-value"}) {
+        auto* control = f.element(id);
+        const auto size = control->GetBox().GetSize(Rml::BoxArea::Border);
+        check(size.x >= 2 * size.y && control->GetAbsoluteOffset(Rml::BoxArea::Border).x + size.x <= edge,
+            "the Bezier strip squeezed a control or let it escape the pane");
+    }
+    // A clip selected shows its name instead of fields; a replace drops a draft without a commit.
     f.click_item("clip/" + f.clip());
     check(!f.element("timeline-key-time") && f.rows().view_size().y == rows_height &&
-        f.element("timeline-strip-caption")->GetInnerRML() == "No key selected.", "a clip shows the strip's fields");
+        f.element("timeline-strip-caption")->GetInnerRML() == "Track 1 · Clip 1", "the strip did not show the clip");
     f.click_item(f.diamond(36));
     value = form_control(f, "timeline-key-value");
     value->Focus();
@@ -5819,6 +5990,8 @@ void the_strip_names_its_key() {
     f.timeline.selection().replace({y_key});
     f.settle();
     check_that(caption() == name + " · Transform · Location Y · 2 of 3", "the caption of y: " + caption());
+    // Scroll the property row into view after the Bezier handles take a second line in this short panel.
+    f.wheel(f.rows(), {f.x_of(24), f.rows().view_size().y / 2}, 1);
     f.click_item(f.diamond(0));
     check_that(caption() == name + " · Transform · Location X", "the caption of a lone key: " + caption());
     // A refused time leaves the field showing the key's time, focused or not.
@@ -5830,6 +6003,38 @@ void the_strip_names_its_key() {
     const auto refused = f.timeline.take_refusal();
     check(refused && refused->reason == "The time must lie inside the key's clip." && time->GetValue() == "0" &&
         f.undo_steps() == 2, "a time outside the clip was not refused, or the field kept it");
+}
+
+void the_strip_distinguishes_clips_on_different_tracks() {
+    ViewFixture f;
+    f.keyed();
+    const auto first = f.clip();
+    f.click_button("Add Track");
+    const auto track = f.document.children(f.timeline.sequence()).back();
+    f.click_button("Add Clip");
+    const auto second = f.document.children(track).back();
+    const auto expect = [&](const std::string& caption) {
+        f.settle();
+        check_that(f.element("timeline-strip-caption")->GetInnerRML() == caption &&
+            f.element("timeline-strip")->GetAttribute<Rml::String>("aria-label", "") == "Clip: " + caption,
+            "the strip did not identify " + caption);
+    };
+    expect("Track 2 · Clip 1");
+    check(f.button("Edit key at playhead") && f.button("Delete key at playhead"),
+        "the selected clip hid the lone playhead key's actions");
+    f.timeline.selection().select(first);
+    expect("Track 1 · Clip 1");
+    f.timeline.selection().replace({first, track, second}, first);
+    expect("Track 1 · Clip 1 · 1 of 2");
+    f.timeline.selection().replace({first, track, second}, second);
+    expect("Track 2 · Clip 1 · 2 of 2");
+    f.document.apply(Change().set(track, object_name_property, std::string("Overlays"))
+        .set(second, object_name_property, std::string("Intro")));
+    expect("Overlays · Intro · 2 of 2");
+    f.timeline.selection().replace({f.key_at(0), second}, second);
+    f.settle();
+    check(f.element("timeline-key-value") && !f.button("Delete key at playhead"),
+        "a primary clip displaced the selected key's fields");
 }
 
 // The anchor a view rectangle of the rows canvas gives, in logical coordinates.
@@ -6083,6 +6288,8 @@ bool invoke_from_menu(ViewFixture& f, std::string_view id, const ActionContext& 
 
 void a_right_click_raises_the_context_menu() {
     ViewFixture f;
+    // The pointer alternates between the clip and the property row as the handle fields appear and disappear.
+    f.layout.extent(ViewArea::Panel).resize(300, static_cast<float>(f.h->workbench_frame().height));
     f.keyed();
     const auto right_click = [&f](CanvasPoint point) {
         f.move_to(f.rows(), point);
@@ -6168,6 +6375,7 @@ std::vector<TestCase> view_cases() {
         {"picker_and_headers_distinguish_delimiters_in_names", picker_and_headers_distinguish_delimiters_in_names},
         {"extending_a_trim_previews_newly_visible_keys", extending_a_trim_previews_newly_visible_keys},
         {"clip_focus_padding_stays_in_dp_after_zoom", clip_focus_padding_stays_in_dp_after_zoom},
+        {"fitted_ruler_and_playhead_keep_every_column", fitted_ruler_and_playhead_keep_every_column},
         {"hairlines_stay_one_device_pixel_at_maximum_zoom", hairlines_stay_one_device_pixel_at_maximum_zoom},
         {"invalid_stored_rates_use_unsnapped_input", invalid_stored_rates_use_unsnapped_input},
         {"the_view_draws_rows_and_follows_the_playhead", the_view_draws_rows_and_follows_the_playhead},
@@ -6228,12 +6436,15 @@ std::vector<TestCase> view_cases() {
         {"a_preview_costs_the_dragged_keys", a_preview_costs_the_dragged_keys},
         {"a_marquee_over_many_keys_is_linear", a_marquee_over_many_keys_is_linear},
         {"edges_set_the_resize_cursor", edges_set_the_resize_cursor},
+        {"the_strip_edits_or_deletes_one_key_at_the_playhead", the_strip_edits_or_deletes_one_key_at_the_playhead},
+        {"playhead_buttons_never_guess_or_retarget", playhead_buttons_never_guess_or_retarget},
         {"the_key_strip_shows_and_commits", the_key_strip_shows_and_commits},
         {"commit_draft_commits_the_strip_now", commit_draft_commits_the_strip_now},
         {"a_draft_committed_in_the_sync_shows_at_once", a_draft_committed_in_the_sync_shows_at_once},
         {"a_pause_from_input_stops_on_the_frame_shown", a_pause_from_input_stops_on_the_frame_shown},
         {"a_change_asks_for_no_second_frame", a_change_asks_for_no_second_frame},
         {"the_strip_names_its_key", the_strip_names_its_key},
+        {"the_strip_distinguishes_clips_on_different_tracks", the_strip_distinguishes_clips_on_different_tracks},
         {"the_menu_key_raises_the_menu", the_menu_key_raises_the_menu},
         {"a_menu_anchor_follows_the_framebuffer_scale", a_menu_anchor_follows_the_framebuffer_scale},
         {"a_focused_draft_commits_before_a_hide_or_detach", a_focused_draft_commits_before_a_hide_or_detach},

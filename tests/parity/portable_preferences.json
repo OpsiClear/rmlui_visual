@@ -1,0 +1,31 @@
+{
+  "format": "rmlui_visual.user-data",
+  "version": 1,
+  "active": "Review Δ",
+  "profiles": [
+    { "name": "Default", "user": {}, "bindings": {} },
+    {
+      "name": "Review Δ",
+      "user": {
+        "density": "compact",
+        "zoom": 1.2,
+        "textSize": 1.1,
+        "dimInactive": true,
+        "reducedMotion": true,
+        "signals": true,
+        "quickInputPosition": "center",
+        "enablePreview": false,
+        "pinnedSizing": "compact",
+        "pinnedRow": true,
+        "compactRail": true,
+        "centeredLayout": true,
+        "statusBarVisible": false,
+        "doNotDisturb": true,
+        "hiddenTools": ["editor.toggle-grid"],
+        "hiddenStatus": ["status.selection"]
+      },
+      "bindings": { "edit.undo": "Ctrl+Shift+F11", "edit.redo": null },
+      "theme": "high-contrast-dark"
+    }
+  ]
+}

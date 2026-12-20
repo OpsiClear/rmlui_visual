@@ -5,8 +5,8 @@ export type ViewArea =
   | "Editor"
   | "Floating";
 export type PanelAlignment = "FullWidth" | "EditorWidth" | "Left" | "Right";
-export type PanelPosition = "Bottom" | "Left" | "Right";
-export type ActivityBarPosition = "Side" | "Top" | "Hidden";
+export type PanelPosition = "Bottom" | "Left" | "Right" | "Top";
+export type ActivityBarPosition = "Side" | "Top" | "Bottom" | "Hidden";
 export type SideBarPosition = "Left" | "Right";
 
 export interface ViewContribution {
@@ -22,6 +22,8 @@ export interface ContainerPolicy {
   fixedArea?: boolean;
   privateViews?: boolean;
   explicitMembers?: boolean;
+  sidebarsOnly?: boolean;
+  hostManaged?: boolean;
 }
 
 export interface ContainerContribution {
@@ -61,7 +63,15 @@ export interface EditorTabItem {
   kind: "viewport3d" | "collection" | "propertyPanel" | "log" | "custom" | "table" | "jobs" | "viewport2d";
   viewId?: string;
   dirty?: boolean;
+  viewDirty?: boolean;
+  // Closing a retained view leaves the document and any edits in its host.
+  retained?: boolean;
   closable?: boolean;
+  pinned?: boolean;
+  preview?: boolean;
+  split?: SplitOrientation;
+  source?: { view: string; item: string };
+  readonly breadcrumbLabels?: Readonly<Record<string, string>>;
 }
 
 export interface EditorGroupLeaf {
@@ -69,8 +79,11 @@ export interface EditorGroupLeaf {
   id: string;
   tabs: EditorTabItem[];
   activeTabId: string | null;
+  selectedTabIds?: readonly string[];
+  selectionAnchorId?: string;
   breadcrumbs: BreadcrumbItem[];
   showTabBar?: boolean;
+  locked?: boolean;
 }
 
 export type SplitOrientation = "horizontal" | "vertical";
@@ -128,6 +141,11 @@ export interface ActionPlacement {
   order: number;
 }
 
+export type ToolbarPresentation =
+  | { role: "command" }
+  | { role: "choice"; group: string }
+  | { role: "toggle"; uncheckedIcon?: string };
+
 export interface ActionDefinition {
   id: string;
   title: string;
@@ -137,6 +155,7 @@ export interface ActionDefinition {
   placements: ActionPlacement[];
   when?: string;
   enablement?: string;
+  toolbar?: ToolbarPresentation;
 }
 
 export interface ActionStatus {
@@ -193,12 +212,30 @@ export interface CollectionRow {
   color?: string;
   progress?: CollectionProgress;
   badge?: string;
+  disabledReason?: string;
 }
 
 export interface CollectionEmptyAction {
   id: string;
   label: string;
   enabled: boolean;
+}
+
+export interface CollectionThumbnail {
+  row: string;
+  width: number;
+  height: number;
+  rgba: Uint8Array;
+}
+
+export interface CollectionGallery {
+  title: string;
+  filterHint: string;
+  section: string;
+  detailsTitle: string;
+  details: [string, string][];
+  thumbnails: CollectionThumbnail[];
+  search: [string, string][];
 }
 
 export interface CollectionSnapshot {
@@ -213,6 +250,11 @@ export interface CollectionSnapshot {
   scope?: string;
   rowActions?: boolean;
   emptyAction?: CollectionEmptyAction;
+  selectedIds?: string[];
+  primaryId?: string;
+  gallery?: CollectionGallery;
+  activityBadge?: string;
+  activityBadgeAlert?: boolean;
 }
 
 export type PropertyKind =
@@ -223,8 +265,10 @@ export type PropertyKind =
   | "Choice"
   | "Vector"
   | "Color"
-  | "Time";
+  | "Time"
+  | "ImagePreview";
 export type PropertyKeyState = "None" | "Unkeyed" | "Animated" | "Keyed";
+export type PropertyPanelPresentation = "embedded" | "multiline";
 
 export interface PropertyChoice {
   value: string;
@@ -237,6 +281,13 @@ export interface PropertyComponent {
   draft: string;
   placeholder?: string;
   key?: PropertyKeyState;
+}
+
+export interface PropertyImagePreview {
+  width: number;
+  height: number;
+  rgb: Uint8Array;
+  alt: string;
 }
 
 export interface PropertyField {
@@ -252,6 +303,7 @@ export interface PropertyField {
   key?: PropertyKeyState;
   enabled?: boolean;
   placeholder?: string;
+  image?: PropertyImagePreview;
 }
 
 export interface TitleBarConfig {
@@ -338,6 +390,7 @@ export interface DialogState {
 
 export interface TableInteraction {
   viewId: string;
+  scope?: string;
   rowId?: string;
   ctrl?: boolean;
   shift?: boolean;
@@ -423,6 +476,9 @@ export interface Viewport2DLayerSpec {
   outlineWidthPx: number;
   tileUrlTemplate: string;
   revision: number;
+  overviewSourcePixelLimit?: number;
+  /** Full-layer RGBA8 preview and navigator at (0, 0, 0), scoped to the current plane and layer revision. */
+  overviewTileUrlTemplate?: string;
 }
 
 export interface Viewport2DVectorItem {
@@ -438,6 +494,9 @@ export interface Viewport2DVectorItem {
   radiusPx: number;
   selected: boolean;
   hitTestable: boolean;
+  editable?: boolean;
+  /** Opt in to a literal, non-interactive caption at this world-space point. */
+  labelAnchor?: Point2D;
 }
 
 export interface Viewport2DState {
@@ -447,8 +506,18 @@ export interface Viewport2DState {
   activeTool: Viewport2DTool;
   unitName: string;
   unitsPerWorld: number;
+  /** Physical spacing per world axis; scalar units remain the fallback for older clients. */
+  micronsPerWorld?: Point2D;
+  sourceScaleCaption?: string;
   layers: Viewport2DLayerSpec[];
   vectors: Viewport2DVectorItem[];
+  reportSize?: boolean;
+  readOnly?: boolean;
+  emptyMessage?: string;
+  fitLayerId?: string;
+  /** A changed host epoch supersedes any unacknowledged navigation on this surface. */
+  cameraEpoch?: number;
+  modified?: boolean;
 }
 
 export type Viewport2DBounds = { minX: number; minY: number; maxX: number; maxY: number };
@@ -472,11 +541,15 @@ export interface Viewport2DCommand {
   layerId?: string;
   itemId?: string;
   camera?: Viewport2DCamera;
+  cameraEpoch?: number;
+  stateRevision?: number;
   tool?: Viewport2DTool;
   geometry?: Pick<Viewport2DGeometry, "kind" | "points"> &
     Partial<Pick<Viewport2DGeometry, "holes" | "label">>;
   visible?: boolean;
   opacity?: number;
+  width?: number;
+  height?: number;
 }
 
 export interface WorkbenchViewInteractions {

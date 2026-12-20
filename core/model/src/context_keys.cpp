@@ -60,6 +60,12 @@ std::optional<ContextValue> ContextKeyService::get(std::string_view key) const {
     return std::nullopt;
 }
 
+std::map<std::string, ContextValue, std::less<>> ContextKeyService::flatten() const {
+    auto result = parent_ ? parent_->flatten() : std::map<std::string, ContextValue, std::less<>>{};
+    for (const auto& [key, value] : values_) result.insert_or_assign(key, value);
+    return result;
+}
+
 namespace {
 
 bool is_truthy(const ContextValue* value) {
@@ -103,7 +109,8 @@ bool ContextKeyService::truthy(std::string_view key) const {
 struct WhenClause::Node {
     enum class Kind { True, Or, And, Not, Key, Equals, NotEquals, Less, LessEqual, Greater, GreaterEqual, In, NotIn, Regex };
     Kind kind = Kind::True;
-    std::shared_ptr<const Node> left, right;
+    std::shared_ptr<const Node> left;
+    std::vector<std::shared_ptr<const Node>> children;
     std::string key;
     ContextValue value;
     std::vector<std::string> set_values;
@@ -112,8 +119,8 @@ struct WhenClause::Node {
     bool eval(const ContextKeyService& ctx) const {
         switch (kind) {
         case Kind::True: return true;
-        case Kind::Or: return left->eval(ctx) || right->eval(ctx);
-        case Kind::And: return left->eval(ctx) && right->eval(ctx);
+        case Kind::Or: return std::any_of(children.begin(), children.end(), [&](const auto& c) { return c->eval(ctx); });
+        case Kind::And: return std::all_of(children.begin(), children.end(), [&](const auto& c) { return c->eval(ctx); });
         case Kind::Not: return !left->eval(ctx);
         case Kind::Key: return ctx.truthy(key);
         case Kind::Equals: return values_equal(ctx.find(key), value);
@@ -148,8 +155,16 @@ struct WhenClause::Node {
 namespace {
 
 class Parser {
+    static constexpr int max_depth_ = 64;
     std::string_view src_;
     std::size_t pos_ = 0;
+    int depth_ = 0;
+
+    struct DepthGuard {
+        int& depth;
+        explicit DepthGuard(int& d) : depth(d) { ++depth; }
+        ~DepthGuard() { --depth; }
+    };
 
     void skip_ws() {
         while (pos_ < src_.size() && std::isspace(static_cast<unsigned char>(src_[pos_]))) ++pos_;
@@ -237,6 +252,8 @@ class Parser {
     std::shared_ptr<const WhenClause::Node> parse_primary() {
         skip_ws();
         if (consume("(")) {
+            if (depth_ >= max_depth_) return nullptr;
+            const DepthGuard guard{depth_};
             auto inner = parse_or();
             if (!inner || !consume(")")) return nullptr;
             return inner;
@@ -341,6 +358,8 @@ class Parser {
 
     std::shared_ptr<const WhenClause::Node> parse_unary() {
         if (consume("!")) {
+            if (depth_ >= max_depth_) return nullptr;
+            const DepthGuard guard{depth_};
             auto inner = parse_unary();
             if (!inner) return nullptr;
             auto node = std::make_shared<WhenClause::Node>();
@@ -352,33 +371,33 @@ class Parser {
     }
 
     std::shared_ptr<const WhenClause::Node> parse_and() {
-        auto left = parse_unary();
-        if (!left) return nullptr;
-        while (consume("&&")) {
-            auto right = parse_unary();
-            if (!right) return nullptr;
-            auto node = std::make_shared<WhenClause::Node>();
-            node->kind = WhenClause::Node::Kind::And;
-            node->left = std::move(left);
-            node->right = std::move(right);
-            left = std::move(node);
-        }
-        return left;
+        auto first = parse_unary();
+        if (!first) return nullptr;
+        if (!consume("&&")) return first;
+        auto node = std::make_shared<WhenClause::Node>();
+        node->kind = WhenClause::Node::Kind::And;
+        node->children.push_back(std::move(first));
+        do {
+            auto next = parse_unary();
+            if (!next) return nullptr;
+            node->children.push_back(std::move(next));
+        } while (consume("&&"));
+        return node;
     }
 
     std::shared_ptr<const WhenClause::Node> parse_or() {
-        auto left = parse_and();
-        if (!left) return nullptr;
-        while (consume("||")) {
-            auto right = parse_and();
-            if (!right) return nullptr;
-            auto node = std::make_shared<WhenClause::Node>();
-            node->kind = WhenClause::Node::Kind::Or;
-            node->left = std::move(left);
-            node->right = std::move(right);
-            left = std::move(node);
-        }
-        return left;
+        auto first = parse_and();
+        if (!first) return nullptr;
+        if (!consume("||")) return first;
+        auto node = std::make_shared<WhenClause::Node>();
+        node->kind = WhenClause::Node::Kind::Or;
+        node->children.push_back(std::move(first));
+        do {
+            auto next = parse_and();
+            if (!next) return nullptr;
+            node->children.push_back(std::move(next));
+        } while (consume("||"));
+        return node;
     }
 
 public:

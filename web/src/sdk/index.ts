@@ -5,6 +5,34 @@ export {
   RmluiVisualClient,
 } from "./client.ts";
 export {
+  AgentApi,
+  type AgentListener,
+  type AgentSendOptions,
+  type AgentToolOptions,
+  type AgentToolResult,
+} from "./agentApi.ts";
+export {
+  AGENT_MAX_IMAGE_BYTES,
+  AGENT_MAX_IMAGES,
+  AGENT_MAX_MODEL_BYTES,
+  AGENT_MAX_TEXT_BYTES,
+  AGENT_MAX_TOOLS,
+  AGENT_MAX_TOOL_ARGUMENT_BYTES,
+  AGENT_MAX_TOOL_DESCRIPTION_BYTES,
+  AGENT_MAX_TOOL_SCHEMA_BYTES,
+  type AgentAccess,
+  type AgentApproval,
+  type AgentCommand,
+  type AgentConversation,
+  type AgentMessage,
+  type AgentPhase,
+  type AgentProvider,
+  type AgentSnapshot,
+  type AgentToolInfo,
+  type AgentToolRule,
+  type AgentToolSource,
+} from "../protocol/agent.ts";
+export {
   decodeDocumentValue,
   GuiApi,
   GuiHandle,

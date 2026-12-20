@@ -11,11 +11,13 @@ class CollectionView {
         std::string control;
         Rml::Element* element = nullptr;
         Rml::Element* disclosure = nullptr;
+        Rml::Element* detail = nullptr;
     };
 
     std::shared_ptr<const CollectionSnapshot> snapshot_;
     std::string mount_, control_prefix_, action_control_, selected_, cursor_;
     std::optional<CollectionInteraction> interaction_;
+    std::vector<std::size_t> selection_changes_;
     std::optional<std::size_t> cursor_index_;
     std::map<std::size_t, Item> items_;
     Rml::Element *root_ = nullptr, *content_ = nullptr, *status_ = nullptr, *empty_action_ = nullptr;
@@ -24,12 +26,14 @@ class CollectionView {
     std::optional<float> restore_scroll_;
     std::optional<ViewArea> area_;
     float row_height_ = 0;
+    float detail_fit_width_ = -1.f;
     bool visible_ = false, blocked_ = false, pointer_down_ = false;
 
     bool ready() const { return snapshot_ && snapshot_->state == CollectionState::Ready; }
     float scroll_rows() const;
     void rebuild();
     void update_selection();
+    void fit_row_details(bool width_changed);
     std::optional<std::size_t> row_index(std::string_view id) const;
     std::optional<std::size_t> item_index(const Rml::Element* element) const;
     void position_row(std::size_t index, Rml::Element*);
@@ -39,6 +43,7 @@ class CollectionView {
     bool activate_empty();
     void remember_cursor(std::size_t index);
     std::string accessibility_id() const;
+    bool accessibility_request(const AccessibilityRequest&);
 
 public:
     static constexpr auto root_id = "rmlui-collection";
@@ -72,7 +77,7 @@ public:
     Rect bounds(float ratio) const;
     Rect bounds(std::string_view control, float ratio) const;
     void describe_accessibility(AccessibilityFrame&, float ratio, const Rml::Element* focus) const;
-    bool accessibility_request(const AccessibilityRequest&);
+    bool submit_accessibility(std::vector<AccessibilityRequest>& requests);
 };
 
 }

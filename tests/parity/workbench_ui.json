@@ -1,0 +1,32 @@
+{
+  "themes": ["Dark2026", "Light2026", "HighContrastDark", "HighContrastLight"],
+  "metrics": {
+    "tableRow": "--size-row",
+    "tableFilter": "--size-control",
+    "menuItem": "--size-menu-item",
+    "dialogInput": "--size-control",
+    "jobProgress": "--space-2"
+  },
+  "backgrounds": {
+    "tableFilter": "input.background",
+    "menu": "menu.background",
+    "dialogInput": "input.background",
+    "jobFill": "progressBar.background"
+  },
+  "menu": {
+    "items": [
+      { "id": "open", "label": "Open", "enabled": true },
+      { "id": "rename", "label": "Rename", "enabled": false },
+      { "id": "export", "label": "Export", "enabled": true }
+    ],
+    "initialFocus": "open",
+    "steps": [
+      { "key": "ArrowUp", "focus": "export" },
+      { "key": "ArrowDown", "focus": "open" },
+      { "key": "End", "focus": "export" },
+      { "key": "Home", "focus": "open" },
+      { "key": "ArrowDown", "focus": "export" }
+    ],
+    "accept": "export"
+  }
+}

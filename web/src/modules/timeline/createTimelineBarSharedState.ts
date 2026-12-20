@@ -12,70 +12,71 @@
  */
 
 import {
-  createEffect,
-  createMemo,
-  createSignal,
-  onCleanup,
-  untrack,
+    createEffect,
+    createMemo,
+    createSignal,
+    onCleanup,
+    onMount,
+    untrack,
 } from "solid-js";
 
-import { COLORS } from "../../workbench/ui/StyleConstants.ts";
 import {
-  clampTimelineTime,
-  createTimelineSeekFence,
-  shouldHoldTimelineSeekFence,
-  startTimelineClockLoop,
-  type TimelineSeekFence,
+    clampTimelineTime,
+    createTimelineSeekFence,
+    shouldHoldTimelineSeekFence,
+    startTimelineClockLoop,
+    type TimelineSeekFence,
 } from "./timelineClock.ts";
 import {
-  createTimelineRulerLabels,
-  formatTimelineDisplayTotal,
-  formatTimelineDisplayValue,
-  normalizeTimelineDisplayRate,
-  parseTimelineDisplayValue,
+    createTimelineRulerLabels,
+    formatTimelineDisplayTotal,
+    formatTimelineDisplayValue,
+    normalizeTimelineDisplayRate,
+    parseTimelineDisplayValue,
 } from "./timelineDisplay.ts";
 import {
-  collectTimelineLaneSnapTargets,
-  resolveTimelineLaneSegmentEdit,
-  type TimelineLaneEditMode,
-  type TimelineLaneEditResult,
-  timelineLanePointerDeltaTime,
-  timelineLaneSnapThresholdTime,
+    collectTimelineLaneSnapTargets,
+    resolveTimelineLaneSegmentEdit,
+    type TimelineLaneEditMode,
+    type TimelineLaneEditResult,
+    timelineLanePointerDeltaTime,
+    timelineLaneSnapThresholdTime,
 } from "./timelineLaneEditing.ts";
 import {
-  clampTimelineSequenceRange,
-  createDefaultTimelineSequenceRange,
-  resolveTimelineSequenceRangeHandleEdit,
-  type TimelineRangeAssetOption,
-  type TimelineSequenceRange,
-  type TimelineSequenceRangeEdge,
-  type TimelineSequenceRangeKind,
+    clampTimelineSequenceRange,
+    createDefaultTimelineSequenceRange,
+    resolveTimelineSequenceRangeHandleEdit,
 } from "./timelineRangeEditing.ts";
 import {
-  colorHexFromValue,
-  formatInterpolationLabel,
-  isVec3Value,
-  parseDraftKeyframeValue,
-  valueDraftFromKeyframeValue,
-  valueEditorFieldLabels,
+    colorHexFromValue,
+    formatInterpolationLabel,
+    isVec3Value,
+    parseDraftKeyframeValue,
+    valueDraftFromKeyframeValue,
+    valueEditorFieldLabels,
 } from "./timelineValueEditor.ts";
 import type {
-  TimelineBindingRow,
-  TimelineController,
-  TimelineLaneSegment,
-  TimelineLaneSegmentUpdate,
-} from "./TimelineBar.tsx";
+    TimelineBindingRow,
+    TimelineController,
+    TimelineLaneSegment,
+    TimelineLaneSegmentUpdate,
+    TimelineRangeAssetOption,
+    TimelineSequenceRange,
+    TimelineSequenceRangeEdge,
+    TimelineSequenceRangeKind,
+} from "../../session/timelineTypes.ts";
 import type { TimelineBarSharedState } from "./TimelineBarContext.ts";
+import { onEditorWindow } from "../../workbench/editorDocuments.ts";
 import {
-  type ActiveTimelineLaneEdit,
-  type ActiveTimelineRangeEdit,
-  CONTROL_OPTIMISM_TIMEOUT_MS,
-  CONTROL_VALUE_EPSILON,
-  laneSegmentKey,
-  parseFpsInput,
-  parseSpeedInput,
-  PLAYBACK_OPTIMISM_TIMEOUT_MS,
-  SEEK_FENCE_TIMEOUT_MS,
+    type ActiveTimelineLaneEdit,
+    type ActiveTimelineRangeEdit,
+    CONTROL_OPTIMISM_TIMEOUT_MS,
+    CONTROL_VALUE_EPSILON,
+    laneSegmentKey,
+    parseFpsInput,
+    parseSpeedInput,
+    PLAYBACK_OPTIMISM_TIMEOUT_MS,
+    SEEK_FENCE_TIMEOUT_MS,
 } from "./timelineBarHelpers.ts";
 
 export function createTimelineBarSharedState(
@@ -123,7 +124,7 @@ export function createTimelineBarSharedState(
     ActiveTimelineRangeEdit | null
   >(null);
 
-  let animationFrame: number | null = null;
+  const [ownerDocument, setOwnerDocument] = createSignal(document);
   let seekThrottleTimeout: number | null = null;
   let pendingSliderSeek: number | null = null;
   let pendingSeekFence: TimelineSeekFence | null = null;
@@ -166,27 +167,7 @@ export function createTimelineBarSharedState(
       ? "decimal"
       : "text";
   const playheadInputWidth = () =>
-    timeDisplayMode() === "timecode"
-      ? "8.6rem"
-      : timeDisplayMode() === "seconds"
-      ? "6.8rem"
-      : "3.85rem";
-  const playheadBadgeWidthRem = () =>
-    timeDisplayMode() === "timecode"
-      ? 7.4
-      : timeDisplayMode() === "seconds"
-      ? 4.9
-      : 2.2;
-  const playheadPercent = () => {
-    const duration = props.duration();
-    if (duration <= 0) {
-      return 0;
-    }
-    return Math.min(
-      100,
-      Math.max(0, (clampedDisplayTime() / duration) * 100),
-    );
-  };
+    `calc(${Math.max(3, totalDisplayLabel().length)}ch + var(--space-4))`;
   const rulerLabels = createMemo(() =>
     createTimelineRulerLabels(
       props.duration(),
@@ -274,6 +255,7 @@ export function createTimelineBarSharedState(
     }
   };
   const requestFps = (fps: number) => {
+    if (!props.setFps) return;
     setOptimisticFps(fps);
     clearFpsOptimismTimeout();
     fpsOptimismTimeout = globalThis.setTimeout(() => {
@@ -283,6 +265,7 @@ export function createTimelineBarSharedState(
     props.setFps(fps);
   };
   const requestSpeed = (speed: number) => {
+    if (!props.setSpeed) return;
     setOptimisticSpeed(speed);
     clearSpeedOptimismTimeout();
     speedOptimismTimeout = globalThis.setTimeout(() => {
@@ -390,8 +373,6 @@ export function createTimelineBarSharedState(
       ),
     );
   };
-  const sliderTrackBackground = () =>
-    `linear-gradient(90deg, ${COLORS.primary} 0%, ${COLORS.primary} ${progressPercent()}%, ${COLORS.gray3} ${progressPercent()}%, ${COLORS.gray3} 100%)`;
   const activeBindingValueType = () => props.activeBindingValueType?.() ?? null;
   const activeBindingEditorKind = () =>
     props.activeBindingEditorKind?.() ?? null;
@@ -411,7 +392,9 @@ export function createTimelineBarSharedState(
   const cameraEditorMode = () => editorMode() === "camera";
   const canSetKeyframeValue = () =>
     props.canSetKeyframeValue?.() ?? (props.setKeyframeValue !== undefined);
-  const bindingRowSections = () => props.bindingRowSections?.() ?? [];
+  const bindingRowSections = createMemo(() =>
+    props.bindingRowSections?.() ?? []
+  );
   const rangeAssets = () => props.rangeAssets?.() ?? [];
   const hasBindingRowSections = () =>
     bindingRowSections().some((section) => section.items.length > 0);
@@ -456,8 +439,9 @@ export function createTimelineBarSharedState(
         activeBindingValueType(),
         activeBindingValue(),
       );
-  const valueEditorFieldSet = () =>
-    valueEditorFieldLabels(activeBindingComponentLabels());
+  const valueEditorFieldSet = createMemo(() =>
+    valueEditorFieldLabels(activeBindingComponentLabels())
+  );
   const valueEditorHasInlineInputs = () => {
     const editorKind = activeBindingEditorKind();
     return editorKind !== null && editorKind !== "boolean" &&
@@ -999,7 +983,12 @@ export function createTimelineBarSharedState(
     laneElement: HTMLDivElement | undefined,
     mode: TimelineLaneEditMode,
   ) => {
-    if (props.updateLaneSegment === undefined || laneElement === undefined) {
+    if (
+      props.updateLaneSegment === undefined ||
+      laneElement === undefined ||
+      event.button !== 0 ||
+      (event.isTrusted && !event.isPrimary)
+    ) {
       return;
     }
     event.preventDefault();
@@ -1056,13 +1045,26 @@ export function createTimelineBarSharedState(
       finishLaneEdit(false);
     };
 
-    globalThis.addEventListener("pointermove", handlePointerMove);
-    globalThis.addEventListener("pointerup", handlePointerUp);
-    globalThis.addEventListener("pointercancel", handlePointerCancel);
+    const handleBlur = () => finishLaneEdit(false);
+    const handleKeyDown = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key !== "Escape") return;
+      keyEvent.preventDefault();
+      keyEvent.stopPropagation();
+      finishLaneEdit(false);
+    };
+
+    const view = laneElement.ownerDocument.defaultView!;
+    view.addEventListener("pointermove", handlePointerMove);
+    view.addEventListener("pointerup", handlePointerUp);
+    view.addEventListener("pointercancel", handlePointerCancel);
+    view.addEventListener("blur", handleBlur);
+    view.addEventListener("keydown", handleKeyDown, true);
     laneEditListenerCleanup = () => {
-      globalThis.removeEventListener("pointermove", handlePointerMove);
-      globalThis.removeEventListener("pointerup", handlePointerUp);
-      globalThis.removeEventListener("pointercancel", handlePointerCancel);
+      view.removeEventListener("pointermove", handlePointerMove);
+      view.removeEventListener("pointerup", handlePointerUp);
+      view.removeEventListener("pointercancel", handlePointerCancel);
+      view.removeEventListener("blur", handleBlur);
+      view.removeEventListener("keydown", handleKeyDown, true);
     };
   };
   const beginRangeEdit = (
@@ -1076,7 +1078,9 @@ export function createTimelineBarSharedState(
     if (
       asset === null ||
       rulerElement === undefined ||
-      props.setSequenceRange === undefined
+      props.setSequenceRange === undefined ||
+      event.button !== 0 ||
+      (event.isTrusted && !event.isPrimary)
     ) {
       return;
     }
@@ -1122,13 +1126,26 @@ export function createTimelineBarSharedState(
       finishRangeEdit(false);
     };
 
-    globalThis.addEventListener("pointermove", handlePointerMove);
-    globalThis.addEventListener("pointerup", handlePointerUp);
-    globalThis.addEventListener("pointercancel", handlePointerCancel);
+    const handleBlur = () => finishRangeEdit(false);
+    const handleKeyDown = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key !== "Escape") return;
+      keyEvent.preventDefault();
+      keyEvent.stopPropagation();
+      finishRangeEdit(false);
+    };
+
+    const view = rulerElement.ownerDocument.defaultView!;
+    view.addEventListener("pointermove", handlePointerMove);
+    view.addEventListener("pointerup", handlePointerUp);
+    view.addEventListener("pointercancel", handlePointerCancel);
+    view.addEventListener("blur", handleBlur);
+    view.addEventListener("keydown", handleKeyDown, true);
     rangeEditListenerCleanup = () => {
-      globalThis.removeEventListener("pointermove", handlePointerMove);
-      globalThis.removeEventListener("pointerup", handlePointerUp);
-      globalThis.removeEventListener("pointercancel", handlePointerCancel);
+      view.removeEventListener("pointermove", handlePointerMove);
+      view.removeEventListener("pointerup", handlePointerUp);
+      view.removeEventListener("pointercancel", handlePointerCancel);
+      view.removeEventListener("blur", handleBlur);
+      view.removeEventListener("keydown", handleKeyDown, true);
     };
   };
   const laneSegmentsWithPreview = (
@@ -1201,18 +1218,8 @@ export function createTimelineBarSharedState(
     }
   });
 
-  createEffect((previousSectionId: string | null | undefined) => {
-    const nextSectionId = selectedBindingSectionId();
-    if (nextSectionId !== null && nextSectionId !== previousSectionId) {
-      setExpandedBindingSectionId(nextSectionId);
-    } else if (
-      expandedBindingSectionId() === null &&
-      nextSectionId !== null
-    ) {
-      setExpandedBindingSectionId(nextSectionId);
-    }
-    return nextSectionId;
-  });
+  // Follow a change of target without reopening a manually collapsed group.
+  createEffect(() => setExpandedBindingSectionId(selectedBindingSectionId()));
 
   createEffect(() => {
     const selected = selectedLaneSegment();
@@ -1302,15 +1309,11 @@ export function createTimelineBarSharedState(
       setDisplayTime(nextTime);
     }
 
-    if (animationFrame !== null) {
-      globalThis.cancelAnimationFrame(animationFrame);
-      animationFrame = null;
-    }
-
     if (props.extrapolateTime?.() === false) {
       return;
     }
 
+    const view = ownerDocument().defaultView!;
     const stopClock = startTimelineClockLoop({
       time: nextTime,
       playing: displayPlaying(),
@@ -1323,16 +1326,8 @@ export function createTimelineBarSharedState(
           setDisplayTime(nextTime);
         }
       },
-      scheduleFrame: (callback) => {
-        animationFrame = globalThis.requestAnimationFrame(callback);
-        return animationFrame;
-      },
-      cancelFrame: (handle) => {
-        globalThis.cancelAnimationFrame(handle);
-        if (animationFrame === handle) {
-          animationFrame = null;
-        }
-      },
+      scheduleFrame: (callback) => view.requestAnimationFrame(callback),
+      cancelFrame: (handle) => view.cancelAnimationFrame(handle),
     });
 
     onCleanup(stopClock);
@@ -1341,10 +1336,6 @@ export function createTimelineBarSharedState(
   onCleanup(() => {
     clearLaneEditListeners();
     clearRangeEditListeners();
-    if (animationFrame !== null) {
-      globalThis.cancelAnimationFrame(animationFrame);
-      animationFrame = null;
-    }
     if (seekThrottleTimeout !== null) {
       globalThis.clearTimeout(seekThrottleTimeout);
       seekThrottleTimeout = null;
@@ -1359,8 +1350,26 @@ export function createTimelineBarSharedState(
   };
   void rangeRulerElement;
 
+  const attachSurface = (surface: HTMLElement) => {
+    onMount(() => {
+      onCleanup(onEditorWindow(surface, (view) => {
+        setOwnerDocument(view.document);
+        return () => {
+          clearLaneEditListeners();
+          clearRangeEditListeners();
+          setActiveLaneEdit(null);
+          setActiveRangeEdit(null);
+          isDragging = false;
+          setOwnerDocument(document);
+        };
+      }));
+    });
+  };
+
   return {
     props,
+    ownerDocument,
+    attachSurface,
     displayTime,
     playheadInputDraft,
     setPlayheadInputDraft,
@@ -1407,12 +1416,9 @@ export function createTimelineBarSharedState(
     totalDisplayLabel,
     playheadInputMode,
     playheadInputWidth,
-    playheadBadgeWidthRem,
-    playheadPercent,
     rulerLabels,
     markerPositions,
     progressPercent,
-    sliderTrackBackground,
     activeBindingValueType,
     activeBindingEditorKind,
     activeBindingComponentLabels,

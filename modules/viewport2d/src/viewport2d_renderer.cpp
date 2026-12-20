@@ -6,12 +6,16 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
 #include <limits>
 #include <map>
 #include <mutex>
 #include <set>
+#include <span>
+#include <thread>
 #include <tuple>
 #include <utility>
 
@@ -24,8 +28,11 @@ using viewport2d_detail::rgba;
 struct Key {
     std::string layer;
     TileCoord2D coord;
-    bool operator<(const Key& other) const { return std::tie(layer, coord) < std::tie(other.layer, other.coord); }
-    bool operator==(const Key& other) const { return layer == other.layer && coord == other.coord; }
+    bool overview = false;
+    bool operator<(const Key& other) const {
+        return std::tie(layer, coord, overview) < std::tie(other.layer, other.coord, other.overview);
+    }
+    bool operator==(const Key&) const = default;
 };
 
 struct PixelLayout {
@@ -83,6 +90,7 @@ Pipeline tile_pipeline(const wgpu::Device& device, Sampling sampling, bool addit
         entries[i].visibility = wgpu::ShaderStage::Fragment;
     }
     entries[0].buffer.type = wgpu::BufferBindingType::Uniform;
+    entries[0].buffer.hasDynamicOffset = true;
     entries[0].buffer.minBindingSize = sizeof(TileParams);
     entries[1].texture.viewDimension = wgpu::TextureViewDimension::e2D;
     using SampleType = wgpu::TextureSampleType;
@@ -152,6 +160,11 @@ double span_at(const Viewport2DLayerSpec& layer, int level) {
     return layer.tile_size * layer.pixel_size * scale_at(layer, level);
 }
 
+std::uint64_t overview_pixel_limit(const Viewport2DLayerSpec& layer) {
+    const auto limit = layer.overview_source_pixel_limit.value_or(4 * 1024 * 1024);
+    return limit <= 64 * 1024 * 1024 ? limit : 0;
+}
+
 Viewport2DBounds tile_bounds(const Viewport2DLayerSpec& layer, const TileCoord2D& coord) {
     const auto span = span_at(layer, coord.level);
     return {coord.tx * span, coord.ty * span, std::min((coord.tx + 1.0) * span, layer.width * layer.pixel_size),
@@ -196,9 +209,22 @@ bool nonempty(const Viewport2DBounds& box) {
     return box.min_x < box.max_x && box.min_y < box.max_y;
 }
 
+void append_uncovered(std::vector<Viewport2DBounds>& out, Viewport2DBounds box, Viewport2DBounds covered) {
+    for (const auto& rest : {Viewport2DBounds{box.min_x, box.min_y, box.max_x, covered.min_y},
+             {box.min_x, covered.max_y, box.max_x, box.max_y},
+             {box.min_x, covered.min_y, covered.min_x, covered.max_y},
+             {covered.max_x, covered.min_y, box.max_x, covered.max_y}}) {
+        if (nonempty(rest)) out.push_back(rest);
+    }
+}
+
 template<class Visitor>
 bool visit_parents(const Viewport2DLayerSpec& layer, TileCoord2D child, Viewport2DBounds bounds,
-        const std::vector<int>& levels, Visitor visit) {
+        const std::vector<int>& levels, Visitor visit, std::vector<Viewport2DBounds>* gaps = nullptr) {
+    if (levels.empty()) {
+        if (gaps) gaps->push_back(bounds);
+        return false;
+    }
     // Declared scales need not nest. Carve out each painted region before trying a coarser level.
     std::vector<Viewport2DBounds> remaining{bounds}, next;
     bool used = false;
@@ -213,17 +239,13 @@ bool visit_parents(const Viewport2DLayerSpec& layer, TileCoord2D child, Viewport
                     continue;
                 }
                 used = true;
-                for (const auto& rest : {Viewport2DBounds{box.min_x, box.min_y, box.max_x, covered.min_y},
-                         {box.min_x, covered.max_y, box.max_x, box.max_y},
-                         {box.min_x, covered.min_y, covered.min_x, covered.max_y},
-                         {covered.max_x, covered.min_y, box.max_x, covered.max_y}}) {
-                    if (nonempty(rest)) next.push_back(rest);
-                }
+                append_uncovered(next, box, covered);
             }
             remaining.swap(next);
             if (remaining.empty()) return true;
         }
     }
+    if (gaps) gaps->insert(gaps->end(), remaining.begin(), remaining.end());
     return used;
 }
 
@@ -260,6 +282,37 @@ struct Viewport2DRenderer::Impl {
         std::function<void()> wake;
         std::vector<Completion> completed;
     };
+    struct FirstFit {
+        using Clock = std::chrono::steady_clock;
+        std::string layer;
+        Viewport2DCamera camera;
+        std::optional<Clock::time_point> deadline = Clock::now() + std::chrono::seconds(10);
+        std::jthread alarm{};
+
+        bool expired() const { return deadline && Clock::now() >= *deadline; }
+
+        void watch(const std::shared_ptr<Mailbox>& mailbox) {
+            if (alarm.joinable() || !mailbox->wake) return;
+            // A stalled fetch may occupy the only worker. Wake event-driven hosts without polling or using that pool.
+            alarm = std::jthread([mailbox, until = *deadline](std::stop_token stop) {
+                std::condition_variable_any timer;
+                std::function<void()> wake;
+                {
+                    std::unique_lock lock(mailbox->mutex);
+                    timer.wait_until(lock, stop, until, [] { return false; });
+                    if (!stop.stop_requested()) wake = mailbox->wake;
+                }
+                if (wake) wake();
+            });
+        }
+    };
+    struct LayerPlan {
+        const Viewport2DLayerSpec* layer;
+        std::uint64_t revision;
+        std::vector<PlannedTile2D> plan;
+        std::vector<int> parents;
+        const Key* overview;
+    };
     struct CachedPalette {
         std::vector<Rgba8> colors;
         wgpu::Texture texture;
@@ -271,6 +324,7 @@ struct Viewport2DRenderer::Impl {
         TileParams params;
         wgpu::TextureView palette;
         std::array<wgpu::TextureView, 4> neighbors;
+        std::uint32_t vertex_count = 6;
     };
 
     wgpu::Device device;
@@ -279,12 +333,19 @@ struct Viewport2DRenderer::Impl {
     JobSystem& jobs;
     std::shared_ptr<Mailbox> mailbox = std::make_shared<Mailbox>();
     std::shared_ptr<TileSource2D> source;
+    std::shared_ptr<const FindOverview> find_overview;
     std::map<std::uint64_t, Request> requests;
     std::optional<std::string> current_view_id_;
+    std::optional<FirstFit> first_fit;
     Limits limits;
     Viewport2DRenderStats stats;
+    struct MissingTile {
+        std::size_t accessed = 0;
+        int attempts = 0;
+        std::chrono::steady_clock::time_point retry_after{};
+    };
     std::map<Key, CachedTile> tiles;
-    std::map<Key, std::size_t> missing;
+    std::map<Key, MissingTile> missing;
     std::set<Key> requested_view, budget_blocked;
     std::map<std::string, std::uint64_t, std::less<>> revisions, invalidations;
     std::map<std::string, CachedPalette, std::less<>> palettes;
@@ -292,10 +353,25 @@ struct Viewport2DRenderer::Impl {
     std::uint64_t next_request = 0;
     std::size_t access = 0;
     std::uint32_t max_dimension = 0;
-    bool dirty = true;
+    bool dirty = true, rendering = false;
     wgpu::Sampler sampler;
     wgpu::Texture overlay;
+    wgpu::TextureView overlay_view;
+    wgpu::Buffer tile_vbo, tile_ubo;
+    std::size_t tile_vbo_cap = 0, tile_ubo_cap = 0;
+    std::vector<std::uint8_t> tile_uniform_scratch, upload_staging;
+    struct TileBindKey {
+        const Pipeline* pipeline;
+        WGPUTextureView view;
+        WGPUTextureView palette;
+        std::array<WGPUTextureView, 4> neighbors;
+        bool operator<(const TileBindKey& o) const {
+            return std::tie(pipeline, view, palette, neighbors) < std::tie(o.pipeline, o.view, o.palette, o.neighbors);
+        }
+    };
     wgpu::RenderPipeline geometry_pipeline, marker_pipeline;
+    viewport2d_detail::VectorBuffers overlay_vector_buffers, preview_vector_buffers;
+    std::map<TileBindKey, wgpu::BindGroup> tile_bind_groups;
     Viewport2DState overlay_state;
     int overlay_width = 0, overlay_height = 0;
     float overlay_dpr = 0;
@@ -326,28 +402,54 @@ struct Viewport2DRenderer::Impl {
         return pipelines.emplace(key, tile_pipeline(device, sampling, additive)).first->second;
     }
 
-    void request(const Key& key, std::uint64_t revision) {
+    bool missing_blocked(const Key& key, std::chrono::steady_clock::time_point now) const {
+        const auto it = missing.find(key);
+        return it != missing.end() && (it->second.attempts >= 4 || now < it->second.retry_after);
+    }
+
+    void request(const Key& key, std::uint64_t revision, const std::set<Key>& desired,
+            std::chrono::steady_clock::time_point now) {
         auto& pending = requests;
-        if (!source || pending.size() >= limits.max_pending_jobs || missing.count(key) || tiles.count(key) ||
-                budget_blocked.count(key)) return;
+        if (!source || missing_blocked(key, now) || tiles.count(key) || budget_blocked.count(key)) return;
         if (std::any_of(pending.begin(), pending.end(), [&](const auto& entry) {
                 return !entry.second.abandoned && entry.second.key == key;
             })) return;
+        auto active_pending = static_cast<std::size_t>(std::count_if(pending.begin(), pending.end(),
+            [](const auto& entry) { return !entry.second.abandoned; }));
+        if (active_pending >= limits.max_pending_jobs) {
+            for (auto& [id, entry] : pending) {
+                if (!entry.abandoned && !entry.ready && !desired.count(entry.key)) {
+                    entry.abandoned = true;
+                    entry.job.cancel();
+                    --active_pending;
+                    break;
+                }
+            }
+        }
+        if (active_pending >= limits.max_pending_jobs) return;
         const auto id = ++next_request;
         const std::weak_ptr<Mailbox> weak = mailbox;
         auto& entry = pending.emplace(id, Request{key, revision, {}, {}, false, false}).first->second;
         auto result = std::make_shared<Completion>(Completion{id, {}, false});
         entry.job = jobs.submit<int>(
             [captured = source, key, result](JobProgress&) {
-                result->tile = captured->fetch_tile(key.layer, key.coord);
+                try {
+                    result->tile = captured->fetch_tile(key.layer, key.coord);
+                } catch (...) {
+                    result->tile.reset();
+                }
                 result->fetched = true;
                 return 0;
             }, {}, [weak, result] {
                 if (const auto state = weak.lock()) {
-                    const std::lock_guard lock(state->mutex);
-                    state->completed.push_back(std::move(*result));
-                    state->wake_pending = true;
-                    if (state->wake) state->wake();
+                    std::function<void()> wake;
+                    {
+                        const std::lock_guard lock(state->mutex);
+                        state->completed.push_back(std::move(*result));
+                        state->wake_pending = true;
+                        wake = state->wake;
+                    }
+                    if (wake) wake();
                 }
             });
     }
@@ -355,18 +457,43 @@ struct Viewport2DRenderer::Impl {
     void erase_tile(std::map<Key, CachedTile>::iterator entry) {
         stats.gpu_bytes -= entry->second.bytes;
         tiles.erase(entry);
+        tile_bind_groups.clear();
     }
 
-    void evict(const std::set<Key>& visible, std::size_t incoming) {
-        while (!tiles.empty() && stats.gpu_bytes > limits.max_gpu_bytes - incoming) {
-            const auto oldest = std::min_element(tiles.begin(), tiles.end(), [&](const auto& a, const auto& b) {
-                return std::make_pair(visible.count(a.first), a.second.accessed) <
-                    std::make_pair(visible.count(b.first), b.second.accessed);
-            });
-            if (visible.count(oldest->first)) budget_blocked.insert(oldest->first);
-            erase_tile(oldest);
+    bool evict(const std::set<Key>& visible, std::size_t incoming) {
+        const auto target = limits.max_gpu_bytes - incoming;
+        if (incoming && find_overview && stats.gpu_bytes > target) {
+            // Do not sacrifice useful detail if protected coverage will still prevent the upload.
+            auto needed = stats.gpu_bytes - target;
+            for (const auto& [key, tile] : tiles) {
+                if (key.overview && visible.count(key)) continue;
+                needed -= std::min(needed, tile.bytes);
+                if (!needed) break;
+            }
+            if (needed) return false;
+        }
+        struct EvictCandidate {
+            int rank;
+            std::size_t accessed;
+            std::map<Key, CachedTile>::iterator it;
+        };
+        std::vector<EvictCandidate> candidates;
+        candidates.reserve(tiles.size());
+        for (auto it = tiles.begin(); it != tiles.end(); ++it) {
+            const int rank = visible.count(it->first) ? (it->first.overview ? 2 : 1) : 0;
+            candidates.push_back({rank, it->second.accessed, it});
+        }
+        std::stable_sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
+            return std::tie(a.rank, a.accessed) < std::tie(b.rank, b.accessed);
+        });
+        for (const auto& candidate : candidates) {
+            if (stats.gpu_bytes <= target) break;
+            if (candidate.rank > 0) budget_blocked.insert(candidate.it->first);
+            else budget_blocked.clear();
+            erase_tile(candidate.it);
             ++stats.evictions;
         }
+        return true;
     }
 
     std::optional<CachedTile> upload(const TileData2D& data, const std::set<Key>& visible) {
@@ -378,11 +505,11 @@ struct Viewport2DRenderer::Impl {
         const auto bytes = std::size_t(row) * data.height;
         if (stride < row || bytes > limits.max_gpu_bytes ||
             data.pixels.size() < std::size_t(stride) * (data.height - 1) + row) return {};
-        evict(visible, bytes);
+        if (!evict(visible, bytes)) return {};
         const auto padded = (row + 255u) & ~255u;
-        std::vector<std::uint8_t> staging(std::size_t(padded) * data.height);
+        upload_staging.resize(std::size_t(padded) * data.height);
         for (std::uint32_t y = 0; y < data.height; ++y)
-            std::memcpy(staging.data() + std::size_t(y) * padded, data.pixels.data() + std::size_t(y) * stride, row);
+            std::memcpy(upload_staging.data() + std::size_t(y) * padded, data.pixels.data() + std::size_t(y) * stride, row);
         wgpu::TextureDescriptor desc;
         desc.size = {data.width, data.height, 1};
         desc.format = layout.format;
@@ -393,33 +520,65 @@ struct Viewport2DRenderer::Impl {
         wgpu::TexelCopyBufferLayout rows;
         rows.bytesPerRow = padded;
         rows.rowsPerImage = data.height;
-        queue.WriteTexture(&destination, staging.data(), staging.size(), &rows, &desc.size);
+        queue.WriteTexture(&destination, upload_staging.data(), upload_staging.size(), &rows, &desc.size);
         stats.gpu_bytes += bytes;
         ++stats.uploads_this_frame;
         return CachedTile{texture.CreateView(), layout.sampling, data.width, data.height, bytes, ++access};
     }
 
-    void consume(const std::set<Key>& visible) {
+    void prepare_overview(std::string_view view_id, const Key& key, const Viewport2DLayerSpec& layer,
+            std::uint64_t revision, const std::set<Key>& visible) {
+        const auto limit = overview_pixel_limit(layer);
+        const auto fits = [&](const auto& image) { return std::uint64_t(image.width) * image.height <= limit; };
+        const auto cached = tiles.find(key);
+        if (cached != tiles.end()) {
+            if (!fits(cached->second)) {
+                erase_tile(cached);
+                budget_blocked.clear();
+            }
+            return;
+        }
+        if (dirty || !limit || budget_blocked.count(key)) return;
+        if (stats.uploads_this_frame >= limits.max_uploads_per_frame) {
+            if (limits.max_uploads_per_frame) dirty = true;
+            return;
+        }
+        const auto find = find_overview;
+        const auto image = (*find)(view_id, key.layer, revision, key.coord.plane_z, key.coord.plane_t);
+        if (dirty || !image || image->revision != revision || image->format != TilePixelFormat::RGBA8 || !fits(*image))
+            return;
+        if (auto uploaded = upload(*image, visible)) tiles.emplace(key, std::move(*uploaded));
+    }
+
+    void consume(const std::set<Key>& visible, const std::set<Key>& desired,
+            std::chrono::steady_clock::time_point now) {
         auto& pending = requests;
         for (auto it = pending.begin(); it != pending.end();) {
             const auto& entry = it->second;
             if (!entry.ready) { ++it; continue; }
-            if (!entry.abandoned) {
+            if (!entry.abandoned && desired.count(entry.key)) {
                 if (stats.uploads_this_frame >= limits.max_uploads_per_frame) { ++it; continue; }
                 const auto& data = entry.tile;
-                std::optional<CachedTile> uploaded;
-                if (data && (!data->revision || data->revision == entry.revision))
-                    uploaded = upload(*data, visible);
-                if (uploaded) tiles.emplace(entry.key, std::move(*uploaded));
-                else if (entry.fetched && !data) {
-                    missing[entry.key] = ++access;
-                    if (missing.size() > 4096) {
-                        const auto oldest = std::min_element(missing.begin(), missing.end(),
-                            [](const auto& a, const auto& b) { return a.second < b.second; });
-                        missing.erase(oldest);
+                const bool revision_mismatch = data && data->revision && data->revision != entry.revision;
+                if (!revision_mismatch) {
+                    std::optional<CachedTile> uploaded;
+                    if (data) uploaded = upload(*data, visible);
+                    if (uploaded) {
+                        tiles.emplace(entry.key, std::move(*uploaded));
+                        missing.erase(entry.key);
+                    } else if (entry.fetched && !data) {
+                        auto& miss = missing[entry.key];
+                        miss.accessed = ++access;
+                        ++miss.attempts;
+                        miss.retry_after = now + std::chrono::seconds(2 << std::min(miss.attempts - 1, 2));
+                        if (missing.size() > 4096) {
+                            const auto oldest = std::min_element(missing.begin(), missing.end(),
+                                [](const auto& a, const auto& b) { return a.second.accessed < b.second.accessed; });
+                            missing.erase(oldest);
+                        }
+                    } else {
+                        budget_blocked.insert(entry.key);
                     }
-                } else {
-                    budget_blocked.insert(entry.key);
                 }
             }
             it = pending.erase(it);
@@ -427,6 +586,7 @@ struct Viewport2DRenderer::Impl {
     }
 
     void clear_layer(std::string_view layer) {
+        if (first_fit && first_fit->layer == layer) first_fit.reset();
         for (auto it = tiles.begin(); it != tiles.end();) {
             if (it->first.layer == layer) erase_tile(it++);
             else ++it;
@@ -446,6 +606,7 @@ struct Viewport2DRenderer::Impl {
     }
 
     void clear() {
+        first_fit.reset();
         for (auto& [id, entry] : requests) {
             entry.abandoned = true;
             entry.job.cancel();
@@ -455,8 +616,18 @@ struct Viewport2DRenderer::Impl {
         requested_view.clear();
         budget_blocked.clear();
         palettes.clear();
+        tile_bind_groups.clear();
         stats.cached_tiles = stats.gpu_bytes = 0;
         dirty = true;
+    }
+
+    void reset_view() {
+        clear();
+        current_view_id_.reset();
+        revisions.clear();
+        invalidations.clear();
+        overlay = nullptr;
+        overlay_state = {};
     }
 
     void quad(std::vector<TileVertex>& vertices, const Viewport2DCamera& camera, Viewport2DBounds box,
@@ -499,13 +670,14 @@ struct Viewport2DRenderer::Impl {
         rows.rowsPerImage = side;
         queue.WriteTexture(&destination, pixels.data(), pixels.size(), &rows, &desc.size);
         entry->second.colors = layer.palette;
+        tile_bind_groups.clear();
         return entry->second.view;
     }
 
     void tile_draw(std::vector<Draw>& draws, std::vector<TileVertex>& vertices, CachedTile& tile,
-            const Viewport2DLayerSpec& layer, const Viewport2DCamera& camera, Viewport2DBounds box,
+            const Viewport2DLayerSpec& layer, const Viewport2DCamera& camera, std::span<const Viewport2DBounds> boxes,
             Viewport2DBounds bounds, TileCoord2D coord, wgpu::TextureView& palette, double w, double h) {
-        if (!(box.min_x < box.max_x && box.min_y < box.max_y)) return;
+        if (boxes.empty() || !nonempty(boxes.front())) return;
         tile.accessed = ++access;
         TileParams params;
         params.range[3] = opacity(layer.opacity);
@@ -535,9 +707,9 @@ struct Viewport2DRenderer::Impl {
         }
         if (tile.sampling == Sampling::ScalarUInt) params.range[1] = 65535;
         const auto add = [&](TileParams next, bool plus) {
-            quad(vertices, camera, box, bounds, w, h);
+            for (const auto& box : boxes) quad(vertices, camera, box, bounds, w, h);
             draws.push_back({&pipeline(tile.sampling, plus), tile.view, next,
-                tile.sampling == Sampling::Label ? palette : nullptr, neighbors});
+                tile.sampling == Sampling::Label ? palette : nullptr, neighbors, std::uint32_t(6 * boxes.size())});
         };
         if (layer.channels.empty() || tile.sampling == Sampling::Label) {
             add(params, additive);
@@ -554,15 +726,83 @@ struct Viewport2DRenderer::Impl {
         }
     }
 
+    bool can_wait_for_fit(const LayerPlan& base, std::span<const LayerPlan> layers,
+            const Viewport2DState& state, double w, double h) const {
+        const auto& layer = *base.layer;
+        if (!source || !limits.max_pending_jobs || !limits.max_uploads_per_frame || base.overview ||
+                !overview_pixel_limit(layer) || base.plan.size() < 2 ||
+                (!state.fit_layer_id.empty() && state.fit_layer_id != layer.id)) return false;
+
+        // Only group ordinary display requests. Allow full-sized RGBA edge tiles and space for every visible layer.
+        std::size_t slots = 128, bytes = limits.max_gpu_bytes;
+        for (const auto& item : layers) {
+            const std::size_t side = item.layer->tile_size;
+            const auto count = item.plan.size();
+            if (!item.parents.empty() || count > slots || side > max_dimension || count > bytes / 4 / side / side)
+                return false;
+            bytes -= count * side * side * 4;
+            slots -= count;
+        }
+        const auto width = layer.width * layer.pixel_size, height = layer.height * layer.pixel_size;
+        const auto& camera = state.camera;
+        const auto& initial = first_fit->camera;
+        if (camera.center_x != initial.center_x || camera.center_y != initial.center_y ||
+                camera.rotation_deg != initial.rotation_deg) return false;
+        if (camera.zoom != initial.zoom) {
+            // Resizing an automatically fitted view changes zoom without user navigation.
+            if (state.fit_layer_id.empty()) return false;
+            auto fitted = initial;
+            fitted.fit_bounds({0, 0, width, height}, w, h);
+            if (camera.zoom != fitted.zoom) return false;
+        }
+        const auto span = span_at(layer, base.plan.front().level);
+        if (std::ceil(width / span) * std::ceil(height / span) != double(base.plan.size())) return false;
+        for (double x : {0.0, width}) {
+            for (double y : {0.0, height}) {
+                const auto p = camera.world_to_view(x, y, w, h);
+                constexpr double epsilon = 1e-7;
+                if (p.x < -epsilon || p.y < -epsilon || p.x > w + epsilon || p.y > h + epsilon) return false;
+            }
+        }
+        const auto now = std::chrono::steady_clock::now();
+        bool pending = false;
+        for (const auto& key : requested_view) {
+            if (key.layer != layer.id) continue;
+            if (missing_blocked(key, now) || budget_blocked.count(key)) return false;
+            if (!tiles.count(key)) pending = true;
+        }
+        return pending;
+    }
+
+    bool hold_first_fit(std::span<const LayerPlan> layers, const Viewport2DState& state, double w, double h) {
+        const auto base = std::find_if(layers.begin(), layers.end(),
+            [](const auto& item) { return item.layer->kind == Viewport2DLayerKind::Pyramid; });
+        const auto& camera = state.camera;
+        if (base != layers.end() && (!first_fit || first_fit->layer != base->layer->id ||
+                first_fit->camera.plane_z != camera.plane_z || first_fit->camera.plane_t != camera.plane_t))
+            first_fit.emplace(FirstFit{base->layer->id, camera});
+        if (!first_fit || !first_fit->deadline) return false;
+        if (base == layers.end() || first_fit->expired() || !can_wait_for_fit(*base, layers, state, w, h)) {
+            // Once detail is released, returning to fit must not hide the image again.
+            first_fit->deadline.reset();
+            first_fit->alarm = {};
+            return false;
+        }
+        first_fit->camera.zoom = camera.zoom;
+        if (!tiles.empty()) first_fit->watch(mailbox);
+        return true;
+    }
+
     void render(WGPUTexture target, const Viewport2DState& state, int width, int height, float dpr,
             const Viewport2DGeometry* preview) {
+        if (std::exchange(rendering, true)) return;
+        struct RenderGuard {
+            bool& active;
+            ~RenderGuard() { active = false; }
+        } guard{rendering};
         if (owned_jobs) owned_jobs->drain();
         if (current_view_id_ != state.view_id) {
-            if (current_view_id_) {
-                clear();
-                revisions.clear();
-                invalidations.clear();
-            }
+            if (current_view_id_) reset_view();
             current_view_id_ = state.view_id;
         }
         {
@@ -578,14 +818,10 @@ struct Viewport2DRenderer::Impl {
         }
         dirty = false;
         stats.uploads_this_frame = stats.parent_fallbacks = 0;
+        const auto now = std::chrono::steady_clock::now();
         std::set<Key> visible;
         std::set<Key> wanted;
-        struct LayerPlan {
-            const Viewport2DLayerSpec* layer;
-            std::uint64_t revision;
-            std::vector<PlannedTile2D> plan;
-            std::vector<int> parents;
-        };
+        std::set<Key> desired;
         std::vector<LayerPlan> layers;
         const double w = width / double(dpr), h = height / double(dpr);
         const bool has_camera = state.camera.zoom > 0 && std::isfinite(state.camera.zoom) &&
@@ -612,6 +848,7 @@ struct Viewport2DRenderer::Impl {
                 visible.insert(key);
                 wanted.insert(key);
                 if (tiles.count(key)) continue;
+                desired.insert(key);
                 const auto bounds = tile_bounds(layer, coord);
                 visit_parents(layer, coord, bounds, parents, [&](TileCoord2D parent, const auto&, const auto&) {
                     const Key key_parent{layer.id, parent};
@@ -619,8 +856,20 @@ struct Viewport2DRenderer::Impl {
                     visible.insert(key_parent);
                     return true;
                 });
+                visit_parents(layer, coord, bounds, parents, [&](TileCoord2D parent, const auto&, const auto&) {
+                    const Key key_parent{layer.id, parent};
+                    if (missing_blocked(key_parent, now) || budget_blocked.count(key_parent)) return false;
+                    if (!tiles.count(key_parent)) desired.insert(key_parent);
+                    return true;
+                });
             }
-            layers.push_back({&layer, revision, std::move(plan), std::move(parents)});
+            const Key* overview = nullptr;
+            if (find_overview && layer.kind == Viewport2DLayerKind::Pyramid) {
+                const TileCoord2D plane{0, 0, 0, state.camera.plane_z, state.camera.plane_t};
+                overview = &*visible.insert({layer.id, plane, true}).first;
+                desired.insert(*overview);
+            }
+            layers.push_back({&layer, revision, std::move(plan), std::move(parents), overview});
         }
         for (auto it = revisions.begin(); it != revisions.end();) {
             if (layer_ids.count(it->first)) { ++it; continue; }
@@ -633,40 +882,76 @@ struct Viewport2DRenderer::Impl {
             requested_view = std::move(wanted);
             budget_blocked.clear();
         }
+        for (auto& [id, entry] : requests) {
+            if (!entry.abandoned &&
+                    (entry.key.coord.plane_z != state.camera.plane_z ||
+                     entry.key.coord.plane_t != state.camera.plane_t)) {
+                entry.abandoned = true;
+                entry.job.cancel();
+            }
+        }
         evict(visible, 0);
-        consume(visible);
+        if (find_overview) {
+            // A host mutation during lookup marks the frame dirty again. Stop using its old plan for lookups.
+            const bool pending = std::exchange(dirty, false);
+            for (const auto& item : layers)
+                if (item.overview) prepare_overview(state.view_id, *item.overview, *item.layer, item.revision, visible);
+            dirty = dirty || pending;
+        }
+        consume(visible, desired, now);
+        const bool hold = hold_first_fit(layers, state, w, h);
 
         std::vector<TileVertex> vertices;
         std::vector<Draw> draws;
+        std::vector<Viewport2DBounds> gaps;
         for (const auto& item : layers) {
             const auto& layer = *item.layer;
+            const auto overview = item.overview ? tiles.find(*item.overview) : tiles.end();
+            const auto first_draw = draws.size();
+            const Viewport2DBounds full{0, 0, layer.width * layer.pixel_size, layer.height * layer.pixel_size};
+            Viewport2DBounds planned_area{full.max_x, full.max_y, 0, 0};
+            gaps.clear();
             wgpu::TextureView palette;
             for (const auto& planned : item.plan) {
                 const TileCoord2D coord{planned.level, planned.tx, planned.ty, state.camera.plane_z, state.camera.plane_t};
                 const Key key{layer.id, coord};
                 const auto bounds = tile_bounds(layer, coord);
+                if (overview != tiles.end()) {
+                    planned_area.min_x = std::min(planned_area.min_x, bounds.min_x);
+                    planned_area.min_y = std::min(planned_area.min_y, bounds.min_y);
+                    planned_area.max_x = std::max(planned_area.max_x, bounds.max_x);
+                    planned_area.max_y = std::max(planned_area.max_y, bounds.max_y);
+                }
                 const auto tile = tiles.find(key);
                 if (tile != tiles.end()) {
-                    tile_draw(draws, vertices, tile->second, layer, state.camera, bounds, bounds, coord, palette, w, h);
+                    if (hold) continue;
+                    tile_draw(draws, vertices, tile->second, layer, state.camera, {&bounds, 1}, bounds, coord, palette, w, h);
                     continue;
                 }
-                request(key, item.revision);
+                request(key, item.revision, desired, now);
                 const bool used = visit_parents(layer, coord, bounds, item.parents,
                     [&](TileCoord2D parent, const auto& box, const auto& area) {
                         const Key parent_key{layer.id, parent};
                         const auto cached = tiles.find(parent_key);
                         if (cached == tiles.end()) return false;
-                        tile_draw(draws, vertices, cached->second, layer, state.camera, box, area, parent, palette, w, h);
+                        tile_draw(draws, vertices, cached->second, layer, state.camera, {&box, 1}, area, parent, palette, w, h);
                         return true;
-                    });
+                    }, overview != tiles.end() ? &gaps : nullptr);
                 if (used) ++stats.parent_fallbacks;
                 visit_parents(layer, coord, bounds, item.parents,
                     [&](TileCoord2D parent, const auto&, const auto&) {
                         const Key parent_key{layer.id, parent};
-                        if (missing.count(parent_key) || budget_blocked.count(parent_key)) return false;
-                        request(parent_key, item.revision);
+                        if (missing_blocked(parent_key, now) || budget_blocked.count(parent_key)) return false;
+                        request(parent_key, item.revision, desired, now);
                         return true;
                     });
+            }
+            if (overview != tiles.end()) {
+                // The planner can cap the detail rectangle inside the viewport on very large layers.
+                if (draws.size() == first_draw) gaps.assign(1, full);
+                else append_uncovered(gaps, full, planned_area);
+                tile_draw(draws, vertices, overview->second, layer, state.camera, gaps, full,
+                    item.overview->coord, palette, w, h);
             }
         }
         const auto encoder = device.CreateCommandEncoder();
@@ -679,8 +964,10 @@ struct Viewport2DRenderer::Impl {
                     desc.size = {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 1};
                     desc.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
                     overlay = device.CreateTexture(&desc);
+                    overlay_view = overlay.CreateView();
+                    tile_bind_groups.clear();
                 }
-                auto pass = begin_pass(encoder, overlay.CreateView());
+                auto pass = begin_pass(encoder, overlay_view);
                 draw_vectors(pass, state, width, height, dpr, nullptr);
                 pass.End();
                 overlay_width = width;
@@ -691,10 +978,12 @@ struct Viewport2DRenderer::Impl {
             }
             vertices.insert(vertices.end(), {{-1, 1, 0, 0}, {1, 1, 1, 0}, {-1, -1, 0, 1},
                 {-1, -1, 0, 1}, {1, 1, 1, 0}, {1, -1, 1, 1}});
-            draws.push_back({&pipeline(Sampling::Overlay, false), overlay.CreateView(), {}});
+            draws.push_back({&pipeline(Sampling::Overlay, false), overlay_view, {}});
         } else if (overlay) {
             overlay = nullptr;
+            overlay_view = nullptr;
             overlay_state = {};
+            tile_bind_groups.clear();
         }
 
         auto pass = begin_pass(encoder, wgpu::Texture(target).CreateView());
@@ -705,7 +994,7 @@ struct Viewport2DRenderer::Impl {
         queue.Submit(1, &commands);
         stats.cached_tiles = tiles.size();
         stats.in_flight = std::count_if(requests.begin(), requests.end(),
-            [](const auto& entry) { return !entry.second.ready; });
+            [](const auto& entry) { return !entry.second.ready && !entry.second.abandoned; });
     }
 
     void draw_vectors(const wgpu::RenderPassEncoder& pass, const Viewport2DState& state,
@@ -713,51 +1002,76 @@ struct Viewport2DRenderer::Impl {
         if (!geometry_pipeline) geometry_pipeline = viewport2d_detail::vector_pipeline(device, false);
         if (!marker_pipeline) marker_pipeline = viewport2d_detail::vector_pipeline(device, true);
         const auto mesh = viewport2d_detail::vector_mesh(state, width, height, dpr, preview);
-        viewport2d_detail::draw_vectors(device, pass, geometry_pipeline, marker_pipeline, mesh);
+        auto& buffers = preview ? preview_vector_buffers : overlay_vector_buffers;
+        viewport2d_detail::draw_vectors(device, pass, geometry_pipeline, marker_pipeline, mesh, buffers);
     }
 
     void draw_tiles(const wgpu::RenderPassEncoder& pass, const std::vector<TileVertex>& vertices,
             const std::vector<Draw>& draws) {
-        wgpu::BufferDescriptor desc;
-        desc.size = vertices.size() * sizeof(TileVertex);
-        desc.usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::Vertex;
-        const auto geometry = device.CreateBuffer(&desc);
-        queue.WriteBuffer(geometry, 0, vertices.data(), desc.size);
-        pass.SetVertexBuffer(0, geometry);
+        const std::size_t vbo_bytes = vertices.size() * sizeof(TileVertex);
+        if (!tile_vbo || vbo_bytes > tile_vbo_cap) {
+            tile_vbo_cap = std::max(vbo_bytes, std::max<std::size_t>(tile_vbo_cap * 2, 64 * sizeof(TileVertex)));
+            wgpu::BufferDescriptor desc;
+            desc.size = tile_vbo_cap;
+            desc.usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::Vertex;
+            tile_vbo = device.CreateBuffer(&desc);
+        }
+        queue.WriteBuffer(tile_vbo, 0, vertices.data(), vbo_bytes);
+        pass.SetVertexBuffer(0, tile_vbo, 0, vbo_bytes);
         // Bindings use aligned offsets into a single upload for the frame.
         constexpr auto stride = (sizeof(TileParams) + 255) & ~std::size_t(255);
-        std::vector<std::uint8_t> uniforms(draws.size() * stride);
+        const std::size_t ubo_bytes = draws.size() * stride;
+        tile_uniform_scratch.resize(ubo_bytes);
         for (std::size_t i = 0; i < draws.size(); ++i)
-            std::memcpy(uniforms.data() + i * stride, &draws[i].params, sizeof(TileParams));
-        desc.size = uniforms.size();
-        desc.usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::Uniform;
-        const auto parameters = device.CreateBuffer(&desc);
-        queue.WriteBuffer(parameters, 0, uniforms.data(), uniforms.size());
+            std::memcpy(tile_uniform_scratch.data() + i * stride, &draws[i].params, sizeof(TileParams));
+        if (!tile_ubo || ubo_bytes > tile_ubo_cap) {
+            tile_ubo_cap = std::max(ubo_bytes, std::max<std::size_t>(tile_ubo_cap * 2, 16 * stride));
+            wgpu::BufferDescriptor desc;
+            desc.size = tile_ubo_cap;
+            desc.usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::Uniform;
+            tile_ubo = device.CreateBuffer(&desc);
+            tile_bind_groups.clear();
+        }
+        queue.WriteBuffer(tile_ubo, 0, tile_uniform_scratch.data(), ubo_bytes);
+        std::uint32_t first = 0;
         for (std::size_t i = 0; i < draws.size(); ++i) {
             const auto& draw = draws[i];
-            wgpu::BindGroupEntry entries[8]{};
-            entries[0].buffer = parameters;
-            entries[0].offset = i * stride;
-            entries[0].size = sizeof(TileParams);
-            entries[1].binding = 1;
-            entries[1].textureView = draw.view;
-            entries[2].binding = 2;
-            entries[2].sampler = sampler;
-            wgpu::BindGroupDescriptor bindings;
-            bindings.layout = draw.pipeline->bindings;
-            bindings.entryCount = draw.palette ? 8 : 3;
-            if (draw.palette) {
-                entries[3].binding = 3;
-                entries[3].textureView = draw.palette;
-                for (std::uint32_t n = 0; n < draw.neighbors.size(); ++n) {
-                    entries[4 + n].binding = 4 + n;
-                    entries[4 + n].textureView = draw.neighbors[n];
+            TileBindKey key{
+                draw.pipeline,
+                draw.view.Get(),
+                draw.palette.Get(),
+                {draw.neighbors[0].Get(), draw.neighbors[1].Get(), draw.neighbors[2].Get(), draw.neighbors[3].Get()},
+            };
+            auto it = tile_bind_groups.find(key);
+            if (it == tile_bind_groups.end()) {
+                if (tile_bind_groups.size() > 2048) tile_bind_groups.clear();
+                wgpu::BindGroupEntry entries[8]{};
+                entries[0].buffer = tile_ubo;
+                entries[0].offset = 0;
+                entries[0].size = sizeof(TileParams);
+                entries[1].binding = 1;
+                entries[1].textureView = draw.view;
+                entries[2].binding = 2;
+                entries[2].sampler = sampler;
+                wgpu::BindGroupDescriptor bindings;
+                bindings.layout = draw.pipeline->bindings;
+                bindings.entryCount = draw.palette ? 8 : 3;
+                if (draw.palette) {
+                    entries[3].binding = 3;
+                    entries[3].textureView = draw.palette;
+                    for (std::uint32_t n = 0; n < draw.neighbors.size(); ++n) {
+                        entries[4 + n].binding = 4 + n;
+                        entries[4 + n].textureView = draw.neighbors[n];
+                    }
                 }
+                bindings.entries = entries;
+                it = tile_bind_groups.emplace(key, device.CreateBindGroup(&bindings)).first;
             }
-            bindings.entries = entries;
+            const auto dyn_offset = static_cast<std::uint32_t>(i * stride);
             pass.SetPipeline(draw.pipeline->render);
-            pass.SetBindGroup(0, device.CreateBindGroup(&bindings));
-            pass.Draw(6, 1, static_cast<std::uint32_t>(i * 6));
+            pass.SetBindGroup(0, it->second, 1, &dyn_offset);
+            pass.Draw(draw.vertex_count, 1, first);
+            first += draw.vertex_count;
         }
     }
 };
@@ -777,13 +1091,22 @@ void Viewport2DRenderer::set_limits(Limits limits) {
 void Viewport2DRenderer::set_tile_source(std::shared_ptr<TileSource2D> source) {
     if (impl_->source == source) return;
     impl_->source = std::move(source);
-    impl_->revisions.clear();
-    impl_->invalidations.clear();
-    invalidate_all();
+    reset_view();
 }
 
 void Viewport2DRenderer::set_tile_callback(FetchTile fetch) {
     set_tile_source(fetch ? std::make_shared<CallbackSource>(std::move(fetch)) : nullptr);
+}
+
+void Viewport2DRenderer::set_overview_callback(FindOverview find) {
+    impl_->find_overview = find ? std::make_shared<const FindOverview>(std::move(find)) : nullptr;
+    for (auto it = impl_->tiles.begin(); it != impl_->tiles.end();) {
+        if (it->first.overview) impl_->erase_tile(it++);
+        else ++it;
+    }
+    impl_->stats.cached_tiles = impl_->tiles.size();
+    impl_->budget_blocked.clear();
+    impl_->dirty = true;
 }
 
 void Viewport2DRenderer::invalidate_layer(std::string_view layer_id, std::uint64_t revision) {
@@ -795,6 +1118,8 @@ void Viewport2DRenderer::invalidate_layer(std::string_view layer_id, std::uint64
 }
 
 void Viewport2DRenderer::invalidate_all() { impl_->clear(); }
+
+void Viewport2DRenderer::reset_view() { impl_->reset_view(); }
 
 void Viewport2DRenderer::render(WGPUTexture target, const Viewport2DState& state, int width, int height, float dpr) {
     render_with_preview(target, state, width, height, dpr, nullptr);
@@ -811,9 +1136,20 @@ const Viewport2DRenderStats& Viewport2DRenderer::stats() const { return impl_->s
 
 bool Viewport2DRenderer::needs_render() const {
     const auto& mailbox = *impl_->mailbox;
-    return impl_->dirty || mailbox.wake_pending ||
+    return impl_->dirty || mailbox.wake_pending || (impl_->first_fit && impl_->first_fit->expired()) ||
         (impl_->limits.max_uploads_per_frame && std::any_of(impl_->requests.begin(), impl_->requests.end(),
             [](const auto& entry) { return entry.second.ready; }));
+}
+
+bool Viewport2DRenderer::has_failed_tiles() const {
+    return std::any_of(impl_->requested_view.begin(), impl_->requested_view.end(),
+        [this](const auto& key) { return impl_->missing.count(key) != 0; });
+}
+
+bool Viewport2DRenderer::loading() const {
+    return (impl_->first_fit && impl_->first_fit->deadline) ||
+        std::any_of(impl_->requests.begin(), impl_->requests.end(),
+            [](const auto& entry) { return !entry.second.ready && !entry.second.abandoned; });
 }
 
 }

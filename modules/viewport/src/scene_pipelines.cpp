@@ -21,7 +21,7 @@ Matrix3 linear_part(const Matrix4& matrix) {
     return linear;
 }
 
-Matrix3 world_rotation(const EvaluatedView& view, std::string_view object, const StreamOverrides* streams) {
+Matrix3 world_rotation(const EvaluatedView& view, std::string_view object, const StreamOverrides* streams, bool axial) {
     const auto& document = view.document();
     Matrix4 turn = identity_matrix;
     for (auto at = object; !at.empty(); at = document.parent(at)) {
@@ -36,8 +36,15 @@ Matrix3 world_rotation(const EvaluatedView& view, std::string_view object, const
         }
         if (!value) value = view.get(at, object_transform_property);
         Transform rotation;
-        if (const auto* transform = value ? std::get_if<Transform>(value) : nullptr)
+        if (const auto* transform = value ? std::get_if<Transform>(value) : nullptr) {
             rotation.rotation_degrees = transform->rotation_degrees;
+            if (axial) {
+                // A reflection reverses handedness: an angular vector transforms by det(R) R.
+                const auto& s = transform->scale;
+                const double x = std::copysign(1., s.x), y = std::copysign(1., s.y), z = std::copysign(1., s.z);
+                rotation.scale = {y * z, z * x, x * y};
+            }
+        }
         turn = matrix_product(transform_matrix(rotation), turn);
     }
     return linear_part(turn);
@@ -131,8 +138,9 @@ std::optional<std::array<double, 2>> aabb_span(const Vec3& origin, const Vec3& d
 }
 
 wgpu::Buffer upload_buffer(const wgpu::Device& device, const wgpu::Queue& queue, wgpu::BufferUsage usage,
-        const void* data, std::size_t size) {
+        const void* data, std::size_t size, std::uint64_t max_size) {
     const std::size_t padded = std::max<std::size_t>(4, (size + 3) & ~std::size_t(3));
+    if (max_size && padded > max_size) return {};
     wgpu::BufferDescriptor descriptor;
     descriptor.usage = usage | wgpu::BufferUsage::CopyDst;
     descriptor.size = padded;
@@ -349,6 +357,35 @@ Pipelines create_pipelines(const wgpu::Device& device, const wgpu::BindGroupLayo
         desc.depthStencil = &depth_write;
         desc.fragment = &frag;
         out.line = device.CreateRenderPipeline(&desc);
+
+        wgpu::VertexAttribute endpoints[4] = {attrs[0], attrs[1], attrs[0], attrs[1]};
+        for (std::uint32_t i = 2; i < 4; ++i) {
+            endpoints[i].offset += sizeof(LineVertex);
+            endpoints[i].shaderLocation = i;
+        }
+        wgpu::VertexBufferLayout segment;
+        segment.stepMode = wgpu::VertexStepMode::Instance;
+        segment.arrayStride = 2 * sizeof(LineVertex);
+        segment.attributeCount = 4;
+        segment.attributes = endpoints;
+        desc.vertex.buffers = &segment;
+        desc.vertex.entryPoint = "stroke_vertex_main";
+        desc.primitive.topology = wgpu::PrimitiveTopology::TriangleStrip;
+        frag.targets = &target_alpha;
+        frag.entryPoint = "stroke_fragment_main";
+        desc.label = "Viewport guides";
+        desc.depthStencil = &depth_read_only;
+        out.guide = device.CreateRenderPipeline(&desc);
+        desc.label = "Viewport handle strokes";
+        desc.depthStencil = &depth_always;
+        out.handle_line = device.CreateRenderPipeline(&desc);
+
+        desc.label = "Viewport handle faces";
+        desc.vertex.buffers = &vlayout;
+        desc.vertex.entryPoint = "handle_face_vertex_main";
+        desc.primitive.topology = wgpu::PrimitiveTopology::TriangleList;
+        frag.entryPoint = "editor_fragment_main";
+        out.handle_face = device.CreateRenderPipeline(&desc);
     }
 
     // 3. Point cloud instanced billboard pipeline

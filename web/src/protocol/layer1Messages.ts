@@ -16,6 +16,19 @@ import {
   TIMELINE_COMMANDS,
   type TimelineCommandName,
 } from "./generated/contracts.ts";
+import type { ThemePresetColors } from "../theme/types.ts";
+import { record } from "./record.ts";
+import { type EditorSessionSnapshot, type EditorSessionUpdate, isEditorLayout } from "./editorSession.ts";
+import {
+  type AgentCommand,
+  type AgentSnapshot,
+  type AgentToolMessage,
+  isAgentCommand,
+  isAgentSnapshot,
+  isAgentToolMessage,
+  isWorkbenchAgentToolMessage,
+  type WorkbenchAgentToolMessage,
+} from "./agent.ts";
 
 export type { BlobDType, TimelineCommandName };
 export type { DialogState, JobsSnapshot, TableSnapshot, Viewport2DInvalidation, Viewport2DState };
@@ -71,6 +84,7 @@ export interface ThemeTokensMessage {
     name?: string;
     type?: "dark" | "light" | "hc" | "hcLight";
     colors: Record<string, string>;
+    presetColors?: ThemePresetColors;
   };
   customizations?: Record<string, string | null>;
 }
@@ -78,6 +92,9 @@ export interface ThemeTokensMessage {
 export interface LayoutSnapshotMessage {
   type: "LayoutSnapshotMessage";
   snapshot: string;
+  // Present only on the requesting connection, never in replay or peer broadcasts.
+  requestId?: string;
+  editorSession?: EditorSessionSnapshot | null;
 }
 
 export interface DocumentSnapshotMessage {
@@ -126,6 +143,8 @@ export interface TimelineStateMessage {
   playing: boolean;
   loop: boolean;
   keyTimesFlicks: number[];
+  // Only hosts sharing an editable sequence expose a timeline selection.
+  selection?: { primary: string; objects: string[] };
 }
 
 export interface EvaluatedValuesMessage {
@@ -171,10 +190,33 @@ export interface DialogStateMessage extends DialogState {
 
 export interface Viewport2DStateMessage extends Viewport2DState {
   type: "Viewport2DStateMessage";
+  removed?: boolean;
 }
 
 export interface Viewport2DInvalidateMessage extends Viewport2DInvalidation {
   type: "Viewport2DInvalidateMessage";
+}
+
+export interface ActionStateEntryJson {
+  visible: boolean;
+  enabled: boolean;
+  checked: boolean;
+  disabledReason?: string;
+}
+
+export interface ActionStateSnapshotMessage {
+  type: "ActionStateSnapshotMessage";
+  states: Record<string, ActionStateEntryJson>;
+}
+
+export interface ContextKeysSnapshotMessage {
+  type: "ContextKeysSnapshotMessage";
+  keys: Record<string, boolean | number | string>;
+}
+
+export interface AgentSnapshotMessage {
+  type: "AgentSnapshotMessage";
+  state: AgentSnapshot;
 }
 
 export type Layer1ViewMessage =
@@ -198,7 +240,11 @@ export type Layer1InboundMessage =
   | EvaluatedValuesMessage
   | StatusBarSnapshotMessage
   | StreamFrameMessage
-  | WorkbenchOperatorResultMessage;
+  | WorkbenchOperatorResultMessage
+  | ActionStateSnapshotMessage
+  | ContextKeysSnapshotMessage
+  | AgentSnapshotMessage
+  | AgentToolMessage;
 
 export interface WorkbenchActionInvokeMessage {
   type: "WorkbenchActionInvokeMessage";
@@ -217,6 +263,8 @@ export interface WorkbenchOperatorInvokeMessage {
 export interface WorkbenchLayoutUpdateMessage {
   type: "WorkbenchLayoutUpdateMessage";
   snapshot: string;
+  requestId?: string;
+  editorSession?: EditorSessionUpdate;
 }
 
 export interface WorkbenchUndoRedoMessage {
@@ -238,6 +286,8 @@ export interface WorkbenchCollectionInteractionMessage {
   viewId: string;
   rowId: string;
   expandToggle?: boolean;
+  ctrl?: boolean;
+  shift?: boolean;
 }
 
 export interface WorkbenchSelectionUpdateMessage {
@@ -251,6 +301,8 @@ export interface WorkbenchTimelineCommandMessage {
   command: TimelineCommandName;
   timeFlicks?: number;
   frames?: number;
+  sequenceId?: string;
+  selection?: { primary: string; objects: readonly string[] };
 }
 
 export interface WorkbenchStreamOverrideMessage {
@@ -259,6 +311,11 @@ export interface WorkbenchStreamOverrideMessage {
   property?: string;
   value?: DocumentValueJson | null;
   clear?: boolean;
+}
+
+export interface WorkbenchAgentCommandMessage {
+  type: "WorkbenchAgentCommandMessage";
+  command: AgentCommand;
 }
 
 export interface WorkbenchTableInteractionMessage extends TableInteraction {
@@ -277,7 +334,7 @@ export interface WorkbenchViewport2DCommandMessage extends Viewport2DCommand {
   type: "WorkbenchViewport2DCommandMessage";
 }
 
-export type Layer1OutboundMessage =
+export type Layer1OutboundMessage = { editorId?: string } & (
   | WorkbenchTableInteractionMessage
   | WorkbenchJobCommandMessage
   | WorkbenchDialogResponseMessage
@@ -290,18 +347,17 @@ export type Layer1OutboundMessage =
   | WorkbenchCollectionInteractionMessage
   | WorkbenchSelectionUpdateMessage
   | WorkbenchTimelineCommandMessage
-  | WorkbenchStreamOverrideMessage;
-
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null &&
-    (Object.getPrototypeOf(value) === Object.prototype ||
-      Object.getPrototypeOf(value) === null);
-}
+  | WorkbenchStreamOverrideMessage
+  | WorkbenchAgentCommandMessage
+  | WorkbenchAgentToolMessage
+);
 
 const string = (value: unknown) => typeof value === "string";
 const number = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value);
 const strings = (value: unknown) => Array.isArray(value) && value.every(string);
+const themeColors = (value: unknown): value is Record<string, string> =>
+  record(value) && Object.values(value).every(string);
 const vec3 = (value: unknown) =>
   Array.isArray(value) && value.length === 3 && value.every(number);
 
@@ -363,6 +419,11 @@ const oneOf = (...options: string[]): Check => (value) => typeof value === "stri
 const shape = (fields: Record<string, Check>): Check => (value) =>
   record(value) && Object.entries(fields).every(([key, check]) => check(value[key]));
 
+const timelineSelection = (value: unknown) =>
+  record(value) && typeof value.primary === "string" && Array.isArray(value.objects) &&
+  value.objects.every((id) => typeof id === "string" && id !== "") &&
+  (value.objects.length === 0 ? value.primary === "" : value.objects.includes(value.primary));
+
 const queryFields = {
   sortColumn: string, filterText: string, ascending: bool, offset: isNonNegativeInt, limit: isNonNegativeInt,
 };
@@ -378,6 +439,10 @@ const jobEntry = shape({
 });
 const dialogAction = shape({ id: string, label: string, primary: bool, destructive: bool });
 const viewportTool = oneOf("select", "rect", "ellipse", "polygon", "polyline", "points", "brush", "vertexEdit", "measure");
+const cameraEpoch = optional((value) =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff);
+const stateRevision = optional((value) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0);
 const viewportCamera = shape({
   centerX: number, centerY: number, zoom: positive, rotationDeg: number, planeZ: int32, planeT: int32,
 });
@@ -393,16 +458,24 @@ const color = (value: unknown) =>
 const channel = shape({
   id: string, label: string, minVal: number, maxVal: number, gamma: number, opacity: number, tint: color, visible: bool,
 });
+
+export function isViewport2DOverviewSourcePixelLimit(value: unknown): boolean {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 64 * 1024 * 1024;
+}
+
 const layer = shape({
   id: string, label: string, kind: oneOf("pyramid", "labelMask", "vector"), visible: bool, opacity: number,
   blend: oneOf("normal", "additive"), width: number, height: number, pixelSize: number,
   tileSize: int32, levelScales: arrayOf(number), maxLevel: int32,
   channels: arrayOf(channel), palette: arrayOf(color), outlineWidthPx: number, tileUrlTemplate: string,
   revision: isNonNegativeInt,
+  overviewSourcePixelLimit: optional(isViewport2DOverviewSourcePixelLimit),
+  overviewTileUrlTemplate: optional(string),
 });
 const vector = shape({
   id: string, layerId: string, label: string, geometry, fill: color, stroke: color, selectedFill: color,
   selectedStroke: color, strokePx: number, radiusPx: number, selected: bool, hitTestable: bool,
+  labelAnchor: optional(point),
 });
 const versionedView = { viewId: string, revision: isNonNegativeInt };
 
@@ -420,8 +493,11 @@ const viewChecks: Record<Layer1ViewMessage["type"], Check> = {
     revision: isNonNegativeInt, open: bool,
   }),
   Viewport2DStateMessage: shape({
-    ...versionedView, camera: viewportCamera, activeTool: viewportTool, unitName: string, unitsPerWorld: number,
+    ...versionedView, camera: viewportCamera, cameraEpoch, activeTool: viewportTool, unitName: string, unitsPerWorld: number,
+    micronsPerWorld: optional(shape({ x: positive, y: positive })), sourceScaleCaption: optional(string),
     layers: arrayOf(layer), vectors: arrayOf(vector),
+    reportSize: optional(bool), readOnly: optional(bool), emptyMessage: optional(string), fitLayerId: optional(string),
+    modified: optional(bool), removed: optional(bool),
   }),
   Viewport2DInvalidateMessage: shape({
     ...versionedView, layerId: string,
@@ -446,14 +522,16 @@ export function isLayer1InboundMessage(msg: unknown): msg is Layer1InboundMessag
           ["dark", "light", "hc", "hcLight"].includes(
             msg.theme.type as string,
           )) &&
-        record(msg.theme.colors) &&
-        Object.values(msg.theme.colors).every(string) &&
+        themeColors(msg.theme.colors) &&
+        (msg.theme.presetColors === undefined || record(msg.theme.presetColors) &&
+          Object.values(msg.theme.presetColors).every(themeColors)) &&
         (msg.customizations === undefined || record(msg.customizations) &&
             Object.values(msg.customizations).every((value) =>
               value === null || string(value)
             ));
     case "LayoutSnapshotMessage":
-      return string(msg.snapshot);
+      return string(msg.snapshot) && (msg.requestId === undefined || string(msg.requestId)) &&
+        (msg.editorSession == null || isEditorLayout(msg.editorSession, true));
     case "DocumentSnapshotMessage":
       return documentState(msg);
     case "DocumentPatchMessage":
@@ -490,7 +568,8 @@ export function isLayer1InboundMessage(msg: unknown): msg is Layer1InboundMessag
         typeof msg.playing === "boolean" &&
         typeof msg.loop === "boolean" &&
         Array.isArray(msg.keyTimesFlicks) &&
-        msg.keyTimesFlicks.every((item) => Number.isInteger(item));
+        msg.keyTimesFlicks.every((item) => Number.isInteger(item)) &&
+        (msg.selection === undefined || timelineSelection(msg.selection));
     case "EvaluatedValuesMessage":
       return typeof msg.revision === "number" &&
         Number.isInteger(msg.revision) &&
@@ -517,48 +596,82 @@ export function isLayer1InboundMessage(msg: unknown): msg is Layer1InboundMessag
         string(msg.reason) &&
         string(msg.error) &&
         strings(msg.created);
+    case "ActionStateSnapshotMessage":
+      return record(msg.states) &&
+        Object.values(msg.states).every((entry) =>
+          record(entry) && bool(entry.visible) && bool(entry.enabled) &&
+          bool(entry.checked) && optional(string)(entry.disabledReason)
+        );
+    case "ContextKeysSnapshotMessage":
+      return record(msg.keys) &&
+        Object.values(msg.keys).every((val) =>
+          bool(val) || number(val) || string(val)
+        );
+    case "AgentSnapshotMessage":
+      return isAgentSnapshot(msg.state);
+    case "AgentToolMessage":
+      return isAgentToolMessage(msg);
     default:
       return isLayer1ViewMessage(msg);
   }
 }
+
+export function isViewport2DDimension(value: unknown): boolean {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 65535;
+}
+
+const viewportCommand = shape({
+  viewId: string, command: string, layerId: optional(string), itemId: optional(string),
+  camera: optional(viewportCamera), cameraEpoch, stateRevision, tool: optional(viewportTool), visible: optional(bool), opacity: optional(number),
+  geometry: optional(shape({ ...geometryFields, holes: optional(holes), label: optional(string) })),
+  width: optional(isViewport2DDimension), height: optional(isViewport2DDimension),
+});
+
+const timelineCommand = shape({
+  command: oneOf(...TIMELINE_COMMANDS), timeFlicks: optional(Number.isInteger), frames: optional(Number.isInteger),
+  sequenceId: optional(string), selection: optional(timelineSelection),
+});
 
 const outboundChecks: Record<Layer1OutboundMessage["type"], Check> = {
   WorkbenchActionInvokeMessage: shape({ id: string, context: optional(record) }),
   WorkbenchOperatorInvokeMessage: shape({
     id: string, context: optional(record), params: optional(record), requestId: optional(string),
   }),
-  WorkbenchLayoutUpdateMessage: shape({ snapshot: string }),
+  WorkbenchLayoutUpdateMessage: shape({
+    snapshot: string, requestId: optional(string), editorSession: optional((value) => isEditorLayout(value, false)),
+  }),
   WorkbenchUndoRedoMessage: shape({ operation: oneOf("undo", "redo"), requestId: optional(string) }),
   WorkbenchPropertyChangeMessage: shape({ viewId: string, fieldId: string, draft: optional(string) }),
   WorkbenchCollectionInteractionMessage: shape({
-    viewId: string, rowId: string, expandToggle: optional(bool),
+    viewId: string, rowId: string, expandToggle: optional(bool), ctrl: optional(bool), shift: optional(bool),
   }),
   WorkbenchSelectionUpdateMessage: shape({ primary: string, objects: strings }),
-  WorkbenchTimelineCommandMessage: shape({
-    command: oneOf(...TIMELINE_COMMANDS), timeFlicks: optional(Number.isInteger), frames: optional(Number.isInteger),
-  }),
+  WorkbenchTimelineCommandMessage: (msg) => record(msg) && timelineCommand(msg) &&
+    (msg.command !== "selectItems" || msg.selection !== undefined) &&
+    (msg.command !== "selectItems" && msg.command !== "chooseSequence" || Boolean(msg.sequenceId)),
   WorkbenchStreamOverrideMessage: shape({
     object: string, property: optional(string), clear: optional(bool),
     value: optional((value) => value === null || documentValue(value)),
   }),
+  WorkbenchAgentCommandMessage: shape({ command: isAgentCommand }),
+  WorkbenchAgentToolMessage: isWorkbenchAgentToolMessage,
   WorkbenchTableInteractionMessage: (msg) => record(msg) &&
     (Boolean(msg.rowId) || msg.query !== undefined) && shape({
-      viewId: string, rowId: optional(string), ctrl: optional(bool), shift: optional(bool), query: optional(tableQueryPatch),
+      viewId: string, scope: optional(string), rowId: optional(string),
+      ctrl: optional(bool), shift: optional(bool), query: optional(tableQueryPatch),
     })(msg),
   WorkbenchJobCommandMessage: shape({ viewId: string, jobId: string, command: string }),
   WorkbenchDialogResponseMessage: shape({
     dialogId: string, revision: optional(isNonNegativeInt), actionId: optional(string), inputText: optional(string),
     selectedPath: optional(string), cancelled: optional(bool),
   }),
-  WorkbenchViewport2DCommandMessage: shape({
-    viewId: string, command: string, layerId: optional(string), itemId: optional(string),
-    camera: optional(viewportCamera), tool: optional(viewportTool), visible: optional(bool), opacity: optional(number),
-    geometry: optional(shape({ ...geometryFields, holes: optional(holes), label: optional(string) })),
-  }),
+  WorkbenchViewport2DCommandMessage: (msg) => record(msg) && viewportCommand(msg) &&
+    (msg.command !== "resize" || (msg.width !== undefined && msg.height !== undefined)),
 };
 
 export function isLayer1Message(msg: unknown): msg is Layer1InboundMessage | Layer1OutboundMessage {
   return isLayer1InboundMessage(msg) ||
-    (record(msg) && typeof msg.type === "string" && Object.hasOwn(outboundChecks, msg.type) &&
+    (record(msg) && typeof msg.type === "string" && (msg.editorId === undefined || string(msg.editorId)) &&
+      Object.hasOwn(outboundChecks, msg.type) &&
       outboundChecks[msg.type as Layer1OutboundMessage["type"]](msg));
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <rmlui_visual/scene.hpp>
+#include <rmlui_visual/scene_renderer.hpp>
 #include <rmlui_visual/viewport.hpp>
 
 #include <array>
@@ -22,5 +23,11 @@ struct CameraAxes {
 CameraAxes camera_axes(const ViewportCamera& camera);
 // The inverse of the column-major matrix's upper 3x3, row-major, or nothing when it is singular.
 std::optional<std::array<double, 9>> inverse_linear(const Matrix4& matrix);
+
+namespace viewport_detail {
+using Matrix3 = std::array<std::array<double, 3>, 3>;
+Matrix3 world_rotation(const EvaluatedView& view, std::string_view object, const StreamOverrides* streams,
+    bool axial = false);
+}
 
 }

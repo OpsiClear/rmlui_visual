@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 namespace rmlui_visual {
 
@@ -27,9 +28,13 @@ std::string write_project_binary(const Document& document);
 // nothing, for a damaged, foreign, older-unsupported or newer file. Reading is strict: an unknown key or tag, a wrong
 // JSON type, a duplicate key, a duplicate object ID, or a corrupted/missing blob fails the whole read.
 Document read_project(std::string_view text);
-// Writes a new temporary file beside the path, flushes it to the disk and moves it over the path, so the path
-// holds the old file or all of the new one. A failed save removes the temporary file. Throws std::runtime_error
-// with the operating system's reason on an I/O failure, and writes nothing when write_project() throws.
+// Writes a new temporary file beside the path, flushes it to disk and moves it over the path. Returns the OS
+// error on failure, removing the temporary file and leaving the previous file intact.
+std::error_code save_file_atomically(const std::filesystem::path& path, std::string_view bytes);
+// As above, but never replaces an existing file or link, even if it appeared during the write.
+std::error_code create_file_atomically(const std::filesystem::path& path, std::string_view bytes);
+// Saves write_project() atomically. Throws std::runtime_error with the operating system's reason on an I/O
+// failure, and writes nothing when write_project() throws.
 void save_project(const Document& document, const std::filesystem::path& path);
 // read_project() on the file's bytes. Throws std::runtime_error when the file cannot be read.
 Document load_project(const std::filesystem::path& path);

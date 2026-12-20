@@ -3,6 +3,7 @@ import {
   DESIGN_SHADOW_TOKENS,
 } from "../src/theme/generated/designTokens.generated.ts";
 
+// These must still be read even if a file disappears from discovery.
 export const STRICT_WORKBENCH_SHEETS: readonly string[] = [
   "src/icons/workbenchIcon.css",
   "src/workbench/workbenchChrome.css",
@@ -10,6 +11,30 @@ export const STRICT_WORKBENCH_SHEETS: readonly string[] = [
   "src/workbench/views/workbenchViews.css",
   "src/modules/viewport2d/viewport2d.css",
 ];
+
+export async function discoverStrictSheets(root: URL): Promise<string[]> {
+  const sheets: string[] = [];
+  async function visit(dir: string): Promise<void> {
+    for await (const entry of Deno.readDir(new URL(`${dir}/`, root))) {
+      const path = `${dir}/${encodeURIComponent(entry.name)}`;
+      if (entry.isDirectory) await visit(path);
+      else if (entry.isFile && /\.css$/i.test(entry.name)) sheets.push(path);
+    }
+  }
+  for (
+    const dir of [
+      "src/workbench",
+      "src/visual",
+      "src/modules/node_graph",
+      "src/app/chrome",
+      "src/modules/viewport2d",
+      "src/icons",
+    ]
+  ) {
+    await visit(dir);
+  }
+  return sheets.sort();
+}
 
 function mask(source: string): string {
   return source.replace(/[^\n]/g, " ");
@@ -85,11 +110,12 @@ export function lintDesignTokenSource(
 }
 
 if (import.meta.main) {
+  const root = new URL("../", import.meta.url);
   const errors: string[] = [];
   const filename = "src/theme/generated/designTokens.generated.css";
   try {
     const css =
-      (await Deno.readTextFile(new URL(`../${filename}`, import.meta.url)))
+      (await Deno.readTextFile(new URL(filename, root)))
         .replace(/\/\*[\s\S]*?\*\//g, mask);
     const definitions = new Set(
       Array.from(css.matchAll(/(?:^|[;{}])\s*(--[\w-]+)\s*:/g), (m) => m[1]),
@@ -105,11 +131,11 @@ if (import.meta.main) {
   } catch (error) {
     errors.push(`${filename}: ${error}`);
   }
-  for (const sheet of STRICT_WORKBENCH_SHEETS) {
+  const sheets = new Set(STRICT_WORKBENCH_SHEETS);
+  for (const sheet of await discoverStrictSheets(root)) sheets.add(sheet);
+  for (const sheet of sheets) {
     try {
-      const source = await Deno.readTextFile(
-        new URL(`../${sheet}`, import.meta.url),
-      );
+      const source = await Deno.readTextFile(new URL(sheet, root));
       errors.push(
         ...lintDesignTokenSource(source, sheet, { checkLengths: true }),
       );

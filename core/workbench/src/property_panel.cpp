@@ -32,19 +32,21 @@ std::string key_button_markup(const std::string& id, const std::string& label, P
         key == PropertyKeyState::Keyed ? " property-keyed" : "";
     const auto name = escaped(accessible_icon_name(property_key_icon, "Key " + label));
     return "<button id=\"" + escaped(id + "-key") + "\" class=\"property-key" + state + " has-icon\" title=\"" +
-        name + "\" aria-label=\"" + name + "\"" + (enabled ? "" : " disabled=\"disabled\" aria-disabled=\"true\"") +
-        ">" + glyph_markup(property_key_icon) + "</button>";
+        name + "\" aria-label=\"" + name + "\" aria-pressed=\"" + (key == PropertyKeyState::Keyed ? "true" : "false") +
+        "\"" + (enabled ? "" : " disabled=\"disabled\" aria-disabled=\"true\"") + ">" +
+        glyph_markup(property_key_icon) + "</button>";
 }
 
-} // namespace
-
-std::string property_field_markup(const PropertyField& field) {
+std::string field_markup(const PropertyField& field, PropertyPanelLabels labels) {
+    const bool explicit_labels = labels == PropertyPanelLabels::Explicit;
+    const auto accessible_label = explicit_labels ? std::string_view(field.label) : std::string_view{};
     const auto id = escaped(field.id);
     const auto disabled = field.enabled ? "" : " disabled=\"disabled\"";
     const bool vector = field.kind == PropertyKind::Vector;
     const auto target = vector && !field.components.empty() ?
         escaped(field.id + "-" + field.components.front().suffix) : id;
-    std::string label = "<label for=\"" + target + "\">" + escaped(field.label) + "</label>";
+    const auto caption = escaped(field.label);
+    std::string label = "<label for=\"" + target + "\">" + caption + "</label>";
     if (field.inclusion) {
         const auto& inclusion = *field.inclusion;
         label = "<div class=\"field-label" + std::string(inclusion.selected ? " included" : "") + "\">"
@@ -59,12 +61,19 @@ std::string property_field_markup(const PropertyField& field) {
     std::string markup = "<div class=\"" + std::string(row) + "\">" + label;
     if (vector) {
         const auto title = property_range_label(field.range);
-        markup += "<div class=\"property-controls\">";
+        markup += "<div class=\"property-controls\"";
+        if (explicit_labels) markup += " role=\"group\" aria-label=\"" + caption + "\"";
+        markup += ">";
         for (const auto& component : field.components) {
             const auto component_id = field.id + "-" + component.suffix;
             const auto component_label = field.label + " " + component.label;
+            if (explicit_labels)
+                markup += "<div class=\"property-component\"><label class=\"property-axis\" for=\"" +
+                    escaped(component_id) + "\">" + escaped(component.label) + "</label>";
             markup += text_input_markup(component_id, component.draft, component.placeholder, title, component_label,
-                    field.enabled) + key_button_markup(component_id, component_label, component.key, field.enabled);
+                field.enabled);
+            markup += key_button_markup(component_id, component_label, component.key, field.enabled);
+            if (explicit_labels) markup += "</div>";
         }
         return markup + "</div></div>";
     }
@@ -74,14 +83,18 @@ std::string property_field_markup(const PropertyField& field) {
         const auto color = normalized_property_color(field.draft);
         return markup + "<div class=\"property-controls\"><span class=\"property-swatch\" aria-hidden=\"true\" "
             "style=\"background-color: " + color.value_or("transparent") + "\"></span>" +
-            text_input_markup(field.id, field.draft, field.placeholder, {}, {}, field.enabled) + key + "</div></div>";
+            text_input_markup(field.id, field.draft, field.placeholder, {}, accessible_label, field.enabled) +
+            key + "</div></div>";
     }
     // A key button shares a row with the control it keys.
     const std::string controls = key.empty() ? "" : "<div class=\"property-controls\">";
     const std::string end = key + (key.empty() ? "" : "</div>") + "</div>";
     if (field.kind == PropertyKind::Choice || field.kind == PropertyKind::Boolean) {
         const bool mixed = !field.placeholder.empty() && field.draft.empty();
-        markup += controls + "<select id=\"" + id + "\"" + disabled + ">";
+        markup += controls + "<select id=\"" + id + "\"";
+        if (explicit_labels) markup += " aria-label=\"" + caption + "\"";
+        markup += disabled;
+        markup += ">";
         if (mixed)
             markup += "<option value=\"\" selected=\"selected\" disabled=\"disabled\">" +
                 escaped(field.placeholder) + "</option>";
@@ -97,13 +110,23 @@ std::string property_field_markup(const PropertyField& field) {
 
     auto title = property_range_label(field.range);
     if (title.empty() && field.draft.size() > 40) title = field.draft;
-    return markup + controls + text_input_markup(field.id, field.draft, field.placeholder, title, {}, field.enabled) +
-        end;
+    return markup + controls +
+        text_input_markup(field.id, field.draft, field.placeholder, title, accessible_label, field.enabled) + end;
+}
+
+} // namespace
+
+std::string property_field_markup(const PropertyField& field) {
+    return field_markup(field, PropertyPanelLabels::Standard);
 }
 
 std::string property_panel_markup(const std::vector<PropertyField>& fields) {
+    return property_panel_markup(fields, PropertyPanelLabels::Standard);
+}
+
+std::string property_panel_markup(const std::vector<PropertyField>& fields, PropertyPanelLabels labels) {
     std::string markup;
-    for (const auto& field : fields) markup += property_field_markup(field);
+    for (const auto& field : fields) markup += field_markup(field, labels);
     return markup;
 }
 

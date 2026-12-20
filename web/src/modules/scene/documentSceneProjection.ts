@@ -8,7 +8,12 @@ import type {
   DocumentObjectJson,
   DocumentValueJson,
 } from "../../protocol/layer1Messages.ts";
-import type { PropertyField } from "../../workbench/types.ts";
+import {
+  parseDocumentColor,
+  readRealValue,
+  readVec3Value,
+  resolveDocumentProperties,
+} from "./documentValues.ts";
 
 export interface ProjectedDocumentObject {
   id: string;
@@ -47,28 +52,10 @@ const NON_SPATIAL_TYPES = new Set([
   "key",
 ]);
 
-const DEFAULT_COLOR = "#c7c7c7";
-
-export function parseDocumentColor(
-  value: DocumentValueJson | undefined,
-): { color: string; opacity: number } {
-  const raw = typeof value === "string"
-    ? value
-    : value && typeof value === "object" && !Array.isArray(value) &&
-        value.$type === "color"
-    ? value.value
-    : undefined;
-  if (raw) {
-    const match = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(raw);
-    if (match) {
-      return {
-        color: `#${match[1].toLowerCase()}`,
-        opacity: match[2] ? parseInt(match[2], 16) / 255 : 1,
-      };
-    }
-  }
-  return { color: DEFAULT_COLOR, opacity: 1 };
-}
+const scratchEuler = new THREE.Euler(0, 0, 0, "ZYX");
+const scratchQuat = new THREE.Quaternion();
+const scratchPos = new THREE.Vector3();
+const scratchScale = new THREE.Vector3();
 
 export function localTransformMatrix(
   value: DocumentValueJson | undefined,
@@ -80,17 +67,17 @@ export function localTransformMatrix(
     const [tx, ty, tz] = value.translation;
     const [rx, ry, rz] = value.rotation;
     const [sx, sy, sz] = value.scale;
-    const euler = new THREE.Euler(
+    scratchEuler.set(
       THREE.MathUtils.degToRad(rx),
       THREE.MathUtils.degToRad(ry),
       THREE.MathUtils.degToRad(rz),
       "ZYX",
     );
-    const quat = new THREE.Quaternion().setFromEuler(euler);
+    scratchQuat.setFromEuler(scratchEuler);
     return new THREE.Matrix4().compose(
-      new THREE.Vector3(tx, ty, tz),
-      quat,
-      new THREE.Vector3(sx, sy, sz),
+      scratchPos.set(tx, ty, tz),
+      scratchQuat,
+      scratchScale.set(sx, sy, sz),
     );
   }
   return new THREE.Matrix4();
@@ -122,23 +109,6 @@ export function projectDocumentScene(
     return Object.hasOwn(obj.properties, property)
       ? obj.properties[property]
       : undefined;
-  }
-
-  function resolveAllProperties(
-    obj: DocumentObjectJson,
-  ): Record<string, DocumentValueJson> {
-    const evaluated = Object.hasOwn(input.evaluatedValues, obj.id)
-      ? input.evaluatedValues[obj.id]
-      : undefined;
-    const streamed = input.streamValues &&
-        Object.hasOwn(input.streamValues, obj.id)
-      ? input.streamValues[obj.id]
-      : undefined;
-    return {
-      ...obj.properties,
-      ...(evaluated ?? {}),
-      ...(streamed ?? {}),
-    };
   }
 
   function visit(
@@ -178,7 +148,7 @@ export function projectDocumentScene(
         visible,
         selected: input.selectedIds.has(obj.id),
         primary: input.primaryId === obj.id,
-        properties: resolveAllProperties(obj),
+        properties: resolveDocumentProperties(obj, input.evaluatedValues, input.streamValues),
       });
     }
 
@@ -192,176 +162,6 @@ export function projectDocumentScene(
   }
 
   return result;
-}
-
-function guiResolvedProps(
-  obj: DocumentObjectJson,
-  evaluatedValues: Record<string, Record<string, DocumentValueJson>>,
-  streamValues?: Record<string, Record<string, DocumentValueJson>>,
-): Record<string, DocumentValueJson> {
-  return {
-    ...obj.properties,
-    ...(Object.hasOwn(evaluatedValues, obj.id) ? evaluatedValues[obj.id] : {}),
-    ...(streamValues && Object.hasOwn(streamValues, obj.id)
-      ? streamValues[obj.id]
-      : {}),
-  };
-}
-
-function readRealValue(val: DocumentValueJson | undefined): number | undefined {
-  if (typeof val === "number" && Number.isFinite(val)) return val;
-  if (
-    val && typeof val === "object" && !Array.isArray(val) &&
-    val.$type === "int" && Number.isFinite(val.value)
-  ) {
-    return val.value;
-  }
-  return undefined;
-}
-
-function readVec3Value(
-  val: DocumentValueJson | undefined,
-): [number, number, number] {
-  if (Array.isArray(val) && val.length >= 3) {
-    return [Number(val[0]) || 0, Number(val[1]) || 0, Number(val[2]) || 0];
-  }
-  if (
-    val && typeof val === "object" && !Array.isArray(val) &&
-    val.$type === "vec3"
-  ) {
-    return val.value;
-  }
-  return [0, 0, 0];
-}
-
-export function projectDocumentGuiFields(
-  objects: Record<string, DocumentObjectJson>,
-  evaluatedValues: Record<string, Record<string, DocumentValueJson>> = {},
-  streamValues?: Record<string, Record<string, DocumentValueJson>>,
-): PropertyField[] {
-  const guiObjects = Object.values(objects).filter((obj) =>
-    GUI_CONTROL_TYPES.has(obj.type)
-  );
-  const resolvedMap = new Map<string, Record<string, DocumentValueJson>>();
-  for (const obj of guiObjects) {
-    resolvedMap.set(
-      obj.id,
-      guiResolvedProps(obj, evaluatedValues, streamValues),
-    );
-  }
-
-  const isVisible = (obj: DocumentObjectJson): boolean => {
-    const visited = new Set<string>();
-    let cur: DocumentObjectJson | undefined = obj;
-    while (cur) {
-      if (visited.has(cur.id)) break;
-      visited.add(cur.id);
-      const props = resolvedMap.get(cur.id);
-      if (props && props.visible === false) return false;
-      cur = cur.parent && Object.hasOwn(objects, cur.parent)
-        ? objects[cur.parent]
-        : undefined;
-    }
-    return true;
-  };
-
-  const items = guiObjects
-    .filter((obj) => obj.type !== "gui_folder" && isVisible(obj))
-    .sort((a, b) => {
-      const oa = readRealValue(resolvedMap.get(a.id)?.order) ?? 0;
-      const ob = readRealValue(resolvedMap.get(b.id)?.order) ?? 0;
-      return oa !== ob ? oa - ob : a.id.localeCompare(b.id);
-    });
-
-  return items.map((obj): PropertyField => {
-    const props = resolvedMap.get(obj.id) ?? obj.properties;
-    const label = typeof props.label === "string" && props.label
-      ? props.label
-      : obj.id;
-    const enabled = props.disabled === true ? false : undefined;
-    const placeholder = typeof props.hint === "string" && props.hint
-      ? props.hint
-      : undefined;
-    const base = {
-      id: obj.id,
-      label,
-      ...(enabled === undefined ? {} : { enabled }),
-      ...(placeholder === undefined ? {} : { placeholder }),
-    };
-
-    switch (obj.type) {
-      case "gui_checkbox": {
-        const checked = props.value === true;
-        return {
-          ...base,
-          kind: "Boolean",
-          value: checked,
-          draft: String(checked),
-        };
-      }
-      case "gui_button":
-        return { ...base, kind: "Boolean", value: false, draft: "false" };
-      case "gui_number":
-      case "gui_slider": {
-        const num = readRealValue(props.value) ?? 0;
-        const min = readRealValue(props.min);
-        const max = readRealValue(props.max);
-        return {
-          ...base,
-          kind: "Real",
-          value: num,
-          draft: String(num),
-          ...(min === undefined ? {} : { min }),
-          ...(max === undefined ? {} : { max }),
-        };
-      }
-      case "gui_vector3": {
-        const vec = readVec3Value(props.value);
-        const axes = ["X", "Y", "Z"];
-        return {
-          ...base,
-          kind: "Vector",
-          value: vec,
-          draft: "",
-          components: vec.map((n, index) => ({
-            suffix: axes[index].toLowerCase(),
-            label: axes[index],
-            draft: String(n),
-          })),
-        };
-      }
-      case "gui_dropdown": {
-        const val = typeof props.value === "string" ? props.value : "";
-        const rawOptions = typeof props.options === "string"
-          ? props.options
-          : "";
-        const choices = rawOptions
-          .split(/\r?\n/)
-          .filter((line) => line.length > 0)
-          .map((line) => ({ value: line, label: line }));
-        return {
-          ...base,
-          kind: "Choice",
-          value: val,
-          draft: val,
-          choices,
-        };
-      }
-      case "gui_color": {
-        const { color } = parseDocumentColor(props.value);
-        return { ...base, kind: "Color", value: color, draft: color };
-      }
-      case "gui_markdown": {
-        const text = typeof props.content === "string" ? props.content : "";
-        return { ...base, kind: "Text", value: text, draft: text, enabled: false };
-      }
-      case "gui_text":
-      default: {
-        const text = typeof props.value === "string" ? props.value : "";
-    return { ...base, kind: "Text", value: text, draft: text };
-      }
-    }
-  });
 }
 
 export interface ProjectedViewportEnvironment {
@@ -404,18 +204,6 @@ export interface ProjectedViewportSettings {
   activeCamera: ProjectedViewportCamera | null;
 }
 
-export interface ProjectedGuiNode {
-  id: string;
-  type: string;
-  label: string;
-  hint: string;
-  order: number;
-  visible: boolean;
-  disabled: boolean;
-  properties: Record<string, DocumentValueJson>;
-  children: ProjectedGuiNode[];
-}
-
 function asBlobValue(
   val: DocumentValueJson | undefined,
 ): DocumentBlobValueJson | null {
@@ -438,11 +226,52 @@ export function projectDocumentViewportSettings(
     postFx: null,
     activeCamera: null,
   };
+  let hasSettingsNode = false;
+  let hasCameraNode = false;
+  for (const id in input.objects) {
+    if (!Object.hasOwn(input.objects, id)) continue;
+    const t = input.objects[id].type;
+    if (t === "scene_camera") {
+      hasSettingsNode = true;
+      hasCameraNode = true;
+      break;
+    }
+    if (
+      t.startsWith("light_") ||
+      t === "scene_environment" ||
+      t === "scene_fog" ||
+      t === "viewport_post_fx"
+    ) {
+      hasSettingsNode = true;
+    }
+  }
+  if (!hasSettingsNode) return settings;
+
   const seen = new Set<string>();
+  const parentOf = new Map<string, string>();
+  const resolveProperty = (
+    obj: DocumentObjectJson,
+    property: string,
+  ): DocumentValueJson | undefined => {
+    const streamed = input.streamValues && Object.hasOwn(input.streamValues, obj.id)
+      ? input.streamValues[obj.id]
+      : undefined;
+    if (streamed && Object.hasOwn(streamed, property)) {
+      return streamed[property];
+    }
+    const evaluated = Object.hasOwn(input.evaluatedValues, obj.id)
+      ? input.evaluatedValues[obj.id]
+      : undefined;
+    if (evaluated && Object.hasOwn(evaluated, property)) {
+      return evaluated[property];
+    }
+    return Object.hasOwn(obj.properties, property) ? obj.properties[property] : undefined;
+  };
+
+  let activeCameraNode: { obj: DocumentObjectJson; props: Record<string, DocumentValueJson> } | undefined;
 
   function visit(
     id: string,
-    parentWorld: THREE.Matrix4 | null,
     parentVisible: boolean,
   ) {
     if (seen.has(id) || !Object.hasOwn(input.objects, id)) return;
@@ -452,16 +281,21 @@ export function projectDocumentViewportSettings(
       return;
     }
 
-    const props = guiResolvedProps(
-      obj,
-      input.evaluatedValues,
-      input.streamValues,
-    );
-    const visible = parentVisible && props.visible !== false;
-    const local = localTransformMatrix(props.transform);
-    const worldMatrix = parentWorld ? parentWorld.clone().multiply(local) : local;
+    const isSettingsType =
+      obj.type.startsWith("light_") ||
+      obj.type === "scene_environment" ||
+      obj.type === "scene_fog" ||
+      obj.type === "viewport_post_fx" ||
+      obj.type === "scene_camera";
+    const visibleVal = resolveProperty(obj, "visible");
+    const visible = parentVisible && visibleVal !== false;
 
-    if (visible) {
+    if (visible && isSettingsType) {
+      const props = resolveDocumentProperties(
+        obj,
+        input.evaluatedValues,
+        input.streamValues,
+      );
       if (obj.type.startsWith("light_")) {
         settings.hasSceneLights = true;
       } else if (obj.type === "scene_environment") {
@@ -488,79 +322,108 @@ export function projectDocumentViewportSettings(
           bloomIntensity: readRealValue(props.bloom_intensity) ?? 0,
         };
       } else if (obj.type === "scene_camera" && props.active === true) {
-        const pos = new THREE.Vector3().setFromMatrixPosition(worldMatrix);
-        settings.activeCamera = {
-          id: obj.id,
-          position: [pos.x, pos.y, pos.z],
-          target: readVec3Value(props.target),
-          fov: readRealValue(props.fov) ?? 50,
-          near: readRealValue(props.near) ?? 0.1,
-          far: readRealValue(props.far) ?? 1000,
-        };
+        activeCameraNode = { obj, props };
       }
     }
 
     for (const childId of obj.children) {
-      visit(childId, worldMatrix, visible);
+      if (hasCameraNode && !seen.has(childId) && !parentOf.has(childId)) {
+        parentOf.set(childId, id);
+      }
+      visit(childId, visible);
     }
   }
 
   for (const rootId of input.roots) {
-    visit(rootId, null, true);
+    visit(rootId, true);
+  }
+  if (activeCameraNode) {
+    const chain: DocumentObjectJson[] = [];
+    let cur: string | undefined = activeCameraNode.obj.id;
+    while (cur !== undefined && Object.hasOwn(input.objects, cur)) {
+      chain.push(input.objects[cur]);
+      cur = parentOf.get(cur);
+    }
+    const world = new THREE.Matrix4();
+    for (let i = chain.length - 1; i >= 0; i--) {
+      world.multiply(localTransformMatrix(resolveProperty(chain[i], "transform")));
+    }
+    scratchPos.setFromMatrixPosition(world);
+    settings.activeCamera = {
+      id: activeCameraNode.obj.id,
+      position: [scratchPos.x, scratchPos.y, scratchPos.z],
+      target: readVec3Value(activeCameraNode.props.target),
+      fov: readRealValue(activeCameraNode.props.fov) ?? 50,
+      near: readRealValue(activeCameraNode.props.near) ?? 0.1,
+      far: readRealValue(activeCameraNode.props.far) ?? 1000,
+    };
   }
   return settings;
 }
 
-export function projectDocumentGuiTree(
-  roots: readonly string[],
-  objects: Record<string, DocumentObjectJson>,
-  evaluatedValues: Record<string, Record<string, DocumentValueJson>> = {},
-  streamValues?: Record<string, Record<string, DocumentValueJson>>,
-): ProjectedGuiNode[] {
-  const seen = new Set<string>();
+function sameBlobValue(
+  a: DocumentBlobValueJson | null,
+  b: DocumentBlobValueJson | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.hash === b.hash && a.dtype === b.dtype && a.byteSize === b.byteSize &&
+    a.mime === b.mime && a.shape.length === b.shape.length &&
+    a.shape.every((v, i) => v === b.shape[i]);
+}
 
-  function buildNode(id: string): ProjectedGuiNode | null {
-    if (seen.has(id) || !Object.hasOwn(objects, id)) return null;
-    const obj = objects[id];
-    if (!GUI_CONTROL_TYPES.has(obj.type)) return null;
-    seen.add(id);
-
-    const props = guiResolvedProps(obj, evaluatedValues, streamValues);
-    if (props.visible === false) return null;
-
-    const children: ProjectedGuiNode[] = [];
-    for (const childId of obj.children) {
-      const child = buildNode(childId);
-      if (child) children.push(child);
-    }
-    children.sort((a, b) =>
-      a.order !== b.order ? a.order - b.order : a.id.localeCompare(b.id)
-    );
-
-    return {
-      id: obj.id,
-      type: obj.type,
-      label: typeof props.label === "string" && props.label
-        ? props.label
-        : obj.id,
-      hint: typeof props.hint === "string" ? props.hint : "",
-      order: readRealValue(props.order) ?? 0,
-      visible: true,
-      disabled: props.disabled === true,
-      properties: props,
-      children,
-    };
+export function sameProjectedViewportSettings(
+  a: ProjectedViewportSettings | null,
+  b: ProjectedViewportSettings | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.hasSceneLights !== b.hasSceneLights) return false;
+  if (a.environment !== b.environment) {
+    if (!a.environment || !b.environment) return false;
+    if (
+      a.environment.hdri !== b.environment.hdri ||
+      a.environment.background !== b.environment.background ||
+      a.environment.backgroundColor !== b.environment.backgroundColor ||
+      a.environment.backgroundBlurriness !== b.environment.backgroundBlurriness ||
+      a.environment.backgroundIntensity !== b.environment.backgroundIntensity ||
+      a.environment.environmentIntensity !== b.environment.environmentIntensity ||
+      a.environment.enableDefaultLights !== b.environment.enableDefaultLights ||
+      !sameBlobValue(a.environment.backgroundImage, b.environment.backgroundImage)
+    ) return false;
   }
-
-  const rootNodes: ProjectedGuiNode[] = [];
-  for (const rootId of roots) {
-    const node = buildNode(rootId);
-    if (node) rootNodes.push(node);
+  if (a.fog !== b.fog) {
+    if (!a.fog || !b.fog) return false;
+    if (
+      a.fog.enabled !== b.fog.enabled ||
+      a.fog.color !== b.fog.color ||
+      a.fog.near !== b.fog.near ||
+      a.fog.far !== b.fog.far
+    ) return false;
   }
-  rootNodes.sort((a, b) =>
-    a.order !== b.order ? a.order - b.order : a.id.localeCompare(b.id)
-  );
-  return rootNodes;
+  if (a.postFx !== b.postFx) {
+    if (!a.postFx || !b.postFx) return false;
+    if (
+      a.postFx.exposure !== b.postFx.exposure ||
+      a.postFx.bloomIntensity !== b.postFx.bloomIntensity
+    ) return false;
+  }
+  if (a.activeCamera !== b.activeCamera) {
+    if (!a.activeCamera || !b.activeCamera) return false;
+    if (
+      a.activeCamera.id !== b.activeCamera.id ||
+      a.activeCamera.fov !== b.activeCamera.fov ||
+      a.activeCamera.near !== b.activeCamera.near ||
+      a.activeCamera.far !== b.activeCamera.far ||
+      a.activeCamera.position[0] !== b.activeCamera.position[0] ||
+      a.activeCamera.position[1] !== b.activeCamera.position[1] ||
+      a.activeCamera.position[2] !== b.activeCamera.position[2] ||
+      a.activeCamera.target[0] !== b.activeCamera.target[0] ||
+      a.activeCamera.target[1] !== b.activeCamera.target[1] ||
+      a.activeCamera.target[2] !== b.activeCamera.target[2]
+    ) return false;
+  }
+  return true;
 }
 
 const finiteOr = (value: number, fallback: number) =>

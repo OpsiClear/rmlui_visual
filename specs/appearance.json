@@ -1,0 +1,58 @@
+{
+  "settings": {
+    "appearance.theme": {
+      "title": "Color Theme",
+      "category": "Appearance",
+      "default": "dark",
+      "choices": ["dark", "light"],
+      "system": "system",
+      "highContrast": ["hc-dark", "hc-light"],
+      "keywords": "color colour dark light system",
+      "followHost": "Follow host or built-in default",
+      "presets": [
+        "dark-2026", "light-2026", "high-contrast-light", "monokai", "solarized-dark",
+        "solarized-light", "high-contrast-dark", "dracula", "one-dark-pro", "github-dark",
+        "nord", "catppuccin-mocha", "gruvbox-dark"
+      ]
+    },
+    "appearance.density": {
+      "title": "Workbench Density",
+      "webTitle": "Workbench density",
+      "category": "Appearance",
+      "default": "default",
+      "choices": ["default", "compact"]
+    },
+    "appearance.scale": {
+      "title": "Interface Scale",
+      "workbenchTitle": "Window Zoom",
+      "webTitle": "Workbench zoom",
+      "category": "Appearance",
+      "default": 1,
+      "range": { "minimum": 0.5, "maximum": 3, "step": 0.25 },
+      "choices": [0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2],
+      "keywords": "size zoom dpi"
+    },
+    "appearance.textSize": {
+      "title": "UI Text Size",
+      "webTitle": "UI text size",
+      "category": "Appearance",
+      "default": 1,
+      "choices": [0.9, 1, 1.1, 1.2, 1.3],
+      "keywords": "font size"
+    },
+    "accessibility.reducedMotion": {
+      "title": "Reduce Motion",
+      "webTitle": "Reduce motion",
+      "category": "Accessibility",
+      "default": false,
+      "choices": [false, true]
+    },
+    "accessibility.signals": {
+      "title": "Accessibility Signals",
+      "webTitle": "Accessibility signals",
+      "category": "Accessibility",
+      "default": false,
+      "choices": [false, true]
+    }
+  }
+}

@@ -32,6 +32,15 @@ Deno.test("createViewerAppearanceStorageScope falls back to the default websocke
   );
 });
 
+Deno.test("workspace preferences survive connection token changes without merging servers", () => {
+  const scope = (server: string) => createViewerAppearanceStorageScope({
+    path: "/studio", messageSource: "websocket", server,
+  });
+  assertEquals(scope("ws://one?token=first"), scope("ws://one?token=second"));
+  assertEquals(scope("ws://one?token=first"), scope("ws://one"));
+  assertEquals(scope("ws://one") === scope("ws://two"), false);
+});
+
 Deno.test("createViewerAppearanceStorageScope omits server for standalone mode", () => {
   assertEquals(
     createViewerAppearanceStorageScope({

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <rmlui_visual/appearance_contract.hpp>
+
 #include <array>
 #include <functional>
 #include <map>
@@ -24,10 +26,10 @@ struct SettingDefinition {
     std::string keywords;
 };
 
-inline constexpr auto theme_setting = "appearance.theme";
-inline constexpr auto scale_setting = "appearance.scale";
-
+// System theme, continuous scale and text size for hosts implementing just these controls.
 std::vector<SettingDefinition> appearance_settings();
+// Built-in themes, stepped zoom, text size, density, reduced motion and signals.
+std::vector<SettingDefinition> workbench_appearance_settings();
 
 class Settings {
     using Values = std::map<std::string, SettingValue, std::less<>>;
@@ -56,5 +58,7 @@ public:
     // A rejected payload leaves the layer intact.
     bool restore(SettingScope, std::string_view);
 };
+
+float ui_text_scale(const Settings&);
 
 }

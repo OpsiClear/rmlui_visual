@@ -1,12 +1,5 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  onCleanup,
-  Show,
-} from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { useViewer } from "../../session/ViewerContext.tsx";
-import { TYPOGRAPHY } from "../../workbench/ui/StyleConstants.ts";
 import HoverTooltip from "../../workbench/ui/HoverTooltip.tsx";
 import { useUiDebugLabel } from "../../session/uiDebugLabel.ts";
 import { useNotifications } from "../../session/stores/NotificationProvider.tsx";
@@ -14,6 +7,7 @@ import {
   type ConnectionDisplay,
   deriveConnectionDisplay,
   DISCONNECT_NOTIFICATION_ID,
+  sanitizeDisplayServerUrl,
 } from "./connectionStatus.ts";
 
 export function ConnectionStatus() {
@@ -44,17 +38,24 @@ export function ConnectionStatus() {
   //   - set `hasEverConnected` after the first successful connect
   //   - raise a persistent toast when an established session drops
   //   - dismiss the toast as soon as the session is restored
-  createEffect((prevConnected: boolean | undefined) => {
+  createEffect((prev: { connected: boolean; server: string | undefined } | undefined) => {
     const isConnected = connected();
+    const server = serverUrl();
+    if (prev && prev.server !== server) {
+      setHasEverConnected(false);
+      notifications.hide(DISCONNECT_NOTIFICATION_ID);
+      if (isConnected) setHasEverConnected(true);
+      return { connected: isConnected, server };
+    }
     if (isConnected) {
       setHasEverConnected(true);
-      if (prevConnected === false) {
+      if (prev?.connected === false) {
         // Reconnect: dismiss any "Disconnected" toast that may still be up.
         notifications.hide(DISCONNECT_NOTIFICATION_ID);
       }
-    } else if (prevConnected === true) {
+    } else if (prev?.connected === true) {
       // Established session dropped — show a persistent notification.
-      const url = serverUrl();
+      const url = sanitizeDisplayServerUrl(server);
       notifications.show({
         id: DISCONNECT_NOTIFICATION_ID,
         title: "Disconnected",
@@ -67,7 +68,7 @@ export function ConnectionStatus() {
         autoClose: false,
       });
     }
-    return isConnected;
+    return { connected: isConnected, server };
   }, undefined);
 
   onCleanup(() => {
@@ -75,70 +76,19 @@ export function ConnectionStatus() {
     notifications.hide(DISCONNECT_NOTIFICATION_ID);
   });
 
-  const tooltipText = () =>
-    debug.appendClientSuffix(
-      display().phase === "connected" ? "Connected" : "Disconnected",
-    );
-
   return (
-    <HoverTooltip text={tooltipText()}>
-      <div
-        style={{
-          display: "flex",
-          "align-items": "center",
-          gap: "var(--viser-spacing-sm)",
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            "align-items": "center",
-            "justify-content": "center",
-            width: "14px",
-            height: "14px",
-            "flex-shrink": "0",
-          }}
-        >
-          <Show when={display().showGreenDot}>
-            <div
-              style={{
-                width: "6px",
-                height: "6px",
-                "border-radius": "50%",
-                background: "var(--vscode-testing-iconPassed, #89d185)",
-              }}
-            />
-          </Show>
-          <Show when={display().showRedDot}>
-            {
-              /*
-               * The pulsing animation is defined as a global keyframe +
-               * class (`viser-connection-pulse`) in `App.css` — see the
-               * comment there for the rationale. Keeping the keyframes out of
-               * the JSX prevents a leaked inline `<style>` element from being
-               * injected on every mount.
-               */
-            }
-            <div
-              class="viser-connection-pulse"
-              style={{
-                width: "6px",
-                height: "6px",
-                "border-radius": "50%",
-                background: "var(--vscode-errorForeground)",
-              }}
-            />
-          </Show>
-        </div>
+    <HoverTooltip text={debug.appendClientSuffix(display().label)} popup>
+      <span class="workbench-status-item workbench-connection" role="status" aria-label={display().label}>
         <span
-          style={{
-            "letter-spacing": TYPOGRAPHY.letterSpacingTight,
-            color: "inherit",
+          aria-hidden="true"
+          class="workbench-connection-dot"
+          classList={{
+            connected: display().showGreenDot,
+            "rvis-connection-pulse": display().showRedDot,
           }}
-        >
-          {display().label}
-        </span>
-      </div>
+        />
+        <span class="workbench-connection-label">{display().label}</span>
+      </span>
     </HoverTooltip>
   );
 }

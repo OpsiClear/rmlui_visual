@@ -14,36 +14,30 @@ body.contrast { color: var(--vscode-foreground); }
 /* The hovered, selected or checked item gets a contrastActiveBorder outline, drawn on the border it already has. */
 body.contrast button:hover, body.contrast button.selected,
 body.contrast .workbench-view-header button:hover, body.contrast .workbench-view-header button.selected,
+body.contrast .workbench-view-header button.view-toggle.checked,
 body.contrast .workbench-collection .collection-row:hover, body.contrast .workbench-collection .collection-row.selected,
 body.contrast #quick-pick .quick-pick-row.available:hover, body.contrast #quick-pick .quick-pick-row.selected {
     border-color: var(--vscode-contrastActiveBorder);
 }
-/* The active tab's close button closes the tab's outline. */
-body.contrast .workbench-view-header button.view-close.active-tab {
-    border-top-color: var(--vscode-contrastActiveBorder); border-right-color: var(--vscode-contrastActiveBorder);
-    border-bottom-color: var(--vscode-contrastActiveBorder);
-}
+/* Tabs already mark selection with the accent. Reserve their outline for pointer and keyboard navigation. */
+body.contrast .workbench-view-header button.view-tab, body.contrast .workbench-view-header button.view-close {
+    color: var(--vscode-foreground); }
+body.contrast .workbench-view-header button.view-tab.selected { border-color: transparent; }
+body.contrast.keyboard-navigation .workbench-view-header button:focus { border-color: var(--vscode-focusBorder); }
 /* High contrast gives focus, hover, selection and checks one color, so keyboard focus draws at the indicator width. */
 body.contrast.keyboard-navigation button:focus,
 body.contrast.keyboard-navigation .workbench-collection .collection-status:focus {
     border-width: var(--border-indicator);
 }
-body.contrast button:disabled, body.contrast button:disabled:hover, body.contrast button:disabled:active {
+body.contrast button:disabled, body.contrast button:disabled:hover, body.contrast button:disabled:active,
+body.contrast .workbench-view-header button:disabled {
     opacity: 1; color: var(--vscode-disabledForeground); background-color: transparent; border-color: transparent;
 }
-/* Activity items take a border for their outlines, and focus draws the indicator in contrastActiveBorder, or in
-   activityBar.activeFocusBorder on the selected item. Light high contrast shows the selected item's indicator only
-   while it has focus, as VS Code's hc-light does. */
-body.contrast .activity button { border-width: var(--border-width); line-height: var(--line-rail); }
-body.contrast .activity.top button { line-height: var(--line-control); }
-body.contrast.keyboard-navigation .activity button:focus .active-indicator {
-    background-color: var(--vscode-contrastActiveBorder);
+/* Widen the inset focus ring instead of moving the activity indicator or the glyph. */
+body.contrast.keyboard-navigation .activity button:focus { border-width: 0; }
+body.contrast.keyboard-navigation .activity button:focus .focus-ring {
+    border: var(--border-indicator) var(--vscode-contrastActiveBorder);
 }
-body.contrast.keyboard-navigation .activity button.selected:focus .active-indicator {
-    background-color: var(--vscode-activityBar-activeFocusBorder);
-}
-body.hc-light .activity button.selected .active-indicator { display: none; }
-body.hc-light.keyboard-navigation .activity button:focus .active-indicator { display: block; }
 body.contrast .activity .activity-badge { border-color: var(--vscode-contrastBorder); }
 body.contrast .workbench-collection .collection-detail { opacity: 1; }
 body.contrast #quick-pick .quick-pick-match { text-decoration: underline; }

@@ -31,10 +31,16 @@ struct VectorMesh {
     std::vector<VectorDraw> draws;
 };
 
+struct VectorBuffers {
+    wgpu::Buffer geometry, markers;
+    std::size_t geometry_capacity = 0, marker_capacity = 0;
+};
+
 std::array<float, 4> rgba(Rgba8 color);
 wgpu::RenderPipeline vector_pipeline(const wgpu::Device& device, bool markers);
 void draw_vectors(const wgpu::Device& device, const wgpu::RenderPassEncoder& pass,
-    const wgpu::RenderPipeline& geometry, const wgpu::RenderPipeline& markers, const VectorMesh& mesh);
+    const wgpu::RenderPipeline& geometry, const wgpu::RenderPipeline& markers, const VectorMesh& mesh,
+    VectorBuffers& buffers);
 VectorMesh vector_mesh(const Viewport2DState& state, int width, int height, float dpr,
     const Viewport2DGeometry* preview = nullptr);
 bool same_overlay(const Viewport2DState& a, const Viewport2DState& b);

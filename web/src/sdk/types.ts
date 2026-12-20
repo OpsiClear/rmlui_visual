@@ -3,6 +3,7 @@ import type {
   DocumentObjectJson,
   DocumentValueJson,
 } from "../protocol/layer1Messages.ts";
+import type { AgentSnapshot } from "../protocol/agent.ts";
 import type { SceneTypeSchema } from "../protocol/generated/sceneTypes.ts";
 import type { Layer1ViewState } from "../protocol/layer1ViewState.ts";
 
@@ -64,6 +65,7 @@ export interface ClientOptions {
 }
 
 export interface ClientStateSnapshot extends Layer1ViewState {
+  agent: AgentSnapshot | null;
   documentRevision: number;
   streamSequence: number;
   roots: string[];

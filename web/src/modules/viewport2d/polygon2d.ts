@@ -16,6 +16,10 @@ function onSegment(p: Point2D, a: Point2D, b: Point2D) {
 }
 
 function intersects(a: Point2D, b: Point2D, c: Point2D, d: Point2D) {
+  if (
+    Math.max(a.x, b.x) < Math.min(c.x, d.x) || Math.min(a.x, b.x) > Math.max(c.x, d.x) ||
+    Math.max(a.y, b.y) < Math.min(c.y, d.y) || Math.min(a.y, b.y) > Math.max(c.y, d.y)
+  ) return false;
   const abc = cross(a, b, c),
     abd = cross(a, b, d),
     cda = cross(c, d, a),
@@ -44,12 +48,16 @@ function clean(source: Ring, ccw: boolean): Point2D[] | null {
   if (!source.every(finite)) return null;
   const ring = source.filter((p, i) => !i || !samePoint(p, source[i - 1]));
   if (ring.length > 1 && samePoint(ring[0], ring[ring.length - 1])) ring.pop();
-  for (let i = 0; ring.length >= 3 && i < ring.length;) {
-    const n = ring.length;
-    if (onSegment(ring[i], ring[(i + n - 1) % n], ring[(i + 1) % n])) {
-      ring.splice(i, 1);
-      i = 0;
-    } else i++;
+  for (let changed = true; changed && ring.length >= 3;) {
+    changed = false;
+    for (let i = 0; ring.length >= 3 && i < ring.length;) {
+      const n = ring.length;
+      if (onSegment(ring[i], ring[(i + n - 1) % n], ring[(i + 1) % n])) {
+        ring.splice(i, 1);
+        if (i === 0 || i >= ring.length) changed = true;
+        else i--;
+      } else i++;
+    }
   }
   const area = signedArea(ring);
   if (ring.length < 3 || !Number.isFinite(area) || area === 0) return null;
@@ -192,8 +200,11 @@ export function triangulatePolygon(
         break;
       }
       if (cross(a, b, c) <= 0) continue;
+      const minX = Math.min(a.x, b.x, c.x), maxX = Math.max(a.x, b.x, c.x);
+      const minY = Math.min(a.y, b.y, c.y), maxY = Math.max(a.y, b.y, c.y);
       if (
         ring.some((p) =>
+          p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY &&
           !samePoint(p, a) && !samePoint(p, b) && !samePoint(p, c) &&
           cross(a, b, p) >= 0 && cross(b, c, p) >= 0 && cross(c, a, p) >= 0
         )

@@ -1,0 +1,361 @@
+import {
+  clamp,
+  type GraphNavigation,
+  minimapPadding,
+  overview,
+  project,
+  unproject,
+} from "./camera.ts";
+import { drawEdge } from "./edges.ts";
+import type { LinkPresentation } from "./geometry.ts";
+import {
+  backgroundGuide,
+  drawGroup,
+  foregroundGuide,
+  gridLayer,
+} from "./layers.ts";
+import { drawNode } from "./nodes.ts";
+import { Paint } from "./paint.ts";
+import { graphPalette } from "./palette.ts";
+import type { GraphRoute } from "./routing.ts";
+import type {
+  GraphCamera,
+  GraphGrid,
+  GraphNode,
+  GraphPoint,
+  GraphRect,
+  NodeGraphSnapshot,
+} from "./types.ts";
+
+function context(canvas: HTMLCanvasElement) {
+  const c = canvas.getContext("2d");
+  if (!c) throw new Error("Node graph requires a 2D canvas context");
+  return c;
+}
+
+// Native canvas_placement uses std::round, including for negative half pixels.
+function roundPixel(value: number) {
+  return value < 0 ? -Math.round(-value) : Math.round(value);
+}
+
+function onScreen(rect: GraphRect, view: GraphRect) {
+  return rect.x + rect.width >= view.x - 120 &&
+    rect.y + rect.height >= view.y - 120 &&
+    rect.x <= view.x + view.width + 120 && rect.y <= view.y + view.height + 120;
+}
+
+// The native overview uses pixel-aligned rectangles and a one-pixel inside border.
+function minimapRect(
+  c: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  color: string,
+  fillAlpha: number,
+  borderAlpha = 0,
+) {
+  const left = Math.round(x), top = Math.round(y);
+  const w = Math.round(x + width) - left, h = Math.round(y + height) - top;
+  c.fillStyle = color;
+  c.globalAlpha = fillAlpha / 255;
+  c.fillRect(left, top, w, h);
+  if (borderAlpha) {
+    c.globalAlpha = borderAlpha / 255;
+    c.lineWidth = 1;
+    c.strokeStyle = color;
+    c.strokeRect(left + 0.5, top + 0.5, w - 1, h - 1);
+  }
+}
+
+/** Keep only the handles painted in the last frame. Input, accessibility and
+ * projected overlays then agree even during a camera transition. */
+export class GraphRenderer {
+  private paint: Paint;
+  private readonly mini?: CanvasRenderingContext2D;
+  private miniFrame?: GraphRect;
+  private readonly camera: GraphCamera = { x: 0, y: 0, zoom: 1 };
+  private width = 0;
+  private height = 0;
+  private animating = false;
+  private links?: LinkPresentation;
+  private readonly labels: GraphRect[] = [];
+  private readonly drawnNodes: GraphNode[] = [];
+  private readonly drawnEdges: GraphRoute[] = [];
+  private readonly activeNodes: GraphNode[] = [];
+  private readonly activeEdges: GraphRoute[] = [];
+
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    minimap?: HTMLCanvasElement,
+  ) {
+    this.paint = new Paint(
+      context(canvas),
+      graphPalette(getComputedStyle(canvas)),
+    );
+    if (minimap) this.mini = context(minimap);
+  }
+
+  refreshTheme() {
+    this.paint = new Paint(
+      this.paint.ctx,
+      graphPalette(getComputedStyle(this.canvas)),
+    );
+  }
+
+  private minimap(
+    links: LinkPresentation,
+    view: GraphRect,
+    canvas: DOMRectReadOnly,
+  ) {
+    const c = this.mini;
+    if (!c) return;
+    const { nodes, scene, bounds, groups } = links.geometry;
+    const { width, height } = c.canvas;
+    const fits = scene.hideMinimapWhenFit !== false && view.x <= bounds.x &&
+      view.y <= bounds.y &&
+      view.x + view.width >= bounds.x + bounds.width &&
+      view.y + view.height >= bounds.y + bounds.height;
+    let hidden = fits || nodes.length < 6 || this.width < 440 ||
+      this.height < 260 ||
+      bounds.width <= 1 || bounds.height <= 1 || width <= 2 * minimapPadding ||
+      height <= 2 * minimapPadding;
+    if (!hidden && (links.selected !== null || scene.guides?.length)) {
+      // The host positions the overview. Measure its footprint once per layout,
+      // including when it is hidden to reveal the selected card or a chart mark.
+      if (!this.miniFrame) {
+        if (c.canvas.hidden) c.canvas.hidden = false;
+        const map = c.canvas.getBoundingClientRect();
+        const left = Math.max(canvas.left, map.left),
+          top = Math.max(canvas.top, map.top);
+        this.miniFrame = {
+          x: (left - canvas.left) / canvas.width,
+          y: (top - canvas.top) / canvas.height,
+          width: (Math.min(canvas.right, map.right) - left) / canvas.width,
+          height: (Math.min(canvas.bottom, map.bottom) - top) / canvas.height,
+        };
+      }
+      const frame = this.miniFrame;
+      hidden = frame.width > 0 && frame.height > 0 &&
+        links.geometry.minimapOccludes({
+          x: view.x + view.width * frame.x,
+          y: view.y + view.height * frame.y,
+          width: view.width * frame.width,
+          height: view.height * frame.height,
+        }, links.selected);
+    }
+    if (c.canvas.hidden !== hidden) c.canvas.hidden = hidden;
+    if (hidden) return;
+    const camera = overview(bounds, width, height, minimapPadding);
+    const scale = camera.zoom,
+      x = width / 2 - camera.x * scale,
+      y = height / 2 - camera.y * scale;
+    const p = this.paint, { palette } = p;
+    const radius = p.radius(7) * p.zoom, stroke = p.stroke(1.1) * p.zoom;
+    c.clearRect(0, 0, width, height);
+    c.save();
+    c.beginPath();
+    c.roundRect(0, 0, width, height, radius);
+    c.fillStyle = palette.alt;
+    c.globalAlpha = 224 / 255;
+    c.fill();
+    c.beginPath();
+    c.roundRect(
+      stroke / 2,
+      stroke / 2,
+      width - stroke,
+      height - stroke,
+      radius - stroke / 2,
+    );
+    c.lineWidth = stroke;
+    c.strokeStyle = palette.border;
+    c.globalAlpha = 235 / 255;
+    c.stroke();
+    for (const g of groups) {
+      minimapRect(
+        c,
+        x + g.x * scale,
+        y + g.y * scale,
+        Math.max(2, g.width * scale),
+        Math.max(2, g.height * scale),
+        palette.color(g.color ?? "neutral"),
+        34,
+        95,
+      );
+    }
+    for (const n of nodes) {
+      const selected = links.selected === n.id;
+      minimapRect(
+        c,
+        x + n.x * scale,
+        y + n.y * scale,
+        Math.max(2.5, n.width * scale),
+        Math.max(2, n.height * scale),
+        selected ? palette.selection : palette.color(n.color ?? "blue"),
+        selected ? 245 : 190,
+      );
+    }
+    const left = clamp(x + view.x * scale, 2, width - 6),
+      top = clamp(y + view.y * scale, 2, height - 6);
+    const right = clamp(x + (view.x + view.width) * scale, left + 4, width - 2);
+    const bottom = clamp(
+      y + (view.y + view.height) * scale,
+      top + 4,
+      height - 2,
+    );
+    minimapRect(
+      c,
+      left,
+      top,
+      right - left,
+      bottom - top,
+      palette.colors.accent,
+      34,
+      215,
+    );
+    c.restore();
+  }
+
+  render(
+    nav: GraphNavigation,
+    links: LinkPresentation,
+    grid: GraphGrid,
+    step: number,
+    phase: number,
+    dpr: number,
+  ) {
+    const { width, height, view } = nav;
+    const { geometry } = links;
+    const { groups, nodes, scene } = geometry;
+    const {
+      canvas,
+      paint: p,
+      labels,
+      drawnEdges,
+      drawnNodes,
+      activeEdges,
+      activeNodes,
+    } = this;
+    const { ctx: c, palette } = p;
+    const { zoom } = view;
+    const visible = {
+      x: view.x - width / (2 * zoom),
+      y: view.y - height / (2 * zoom),
+      width: width / zoom,
+      height: height / zoom,
+    };
+    // Snap the absolute device-space origin once for all layers, then express it
+    // relative to the canvas clip. Keep navigation and hit testing in world space.
+    const frame = canvas.getBoundingClientRect();
+    const left = frame.left * dpr, top = frame.top * dpr, scale = zoom * dpr;
+    const tx = roundPixel(left - visible.x * scale) - roundPixel(left);
+    const ty = roundPixel(top - visible.y * scale) - roundPixel(top);
+    const w = Math.round(width * dpr), h = Math.round(height * dpr);
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.fillStyle = palette.background;
+    c.fillRect(0, 0, width, height);
+    c.save();
+    c.setTransform(scale, 0, 0, scale, tx, ty);
+    p.begin(zoom, dpr);
+    gridLayer(p, visible, grid, step);
+    for (const g of groups) if (onScreen(g, visible)) drawGroup(p, g);
+    const guideAlpha = (palette.light ? 110 : 96) / 255;
+    if (scene.lifelines) {
+      const dash = clamp(zoom, 0.35, 1.35), stroke = p.stroke(1.3);
+      c.save();
+      c.setLineDash([
+        Math.max(1.5, 5 * dash) / zoom,
+        Math.max(1.5, 4 * dash) / zoom,
+      ]);
+      c.globalAlpha = guideAlpha;
+      for (const n of nodes) {
+        const x = n.x + n.width / 2, y = n.y + n.height;
+        p.line(x, y, x, geometry.lifelineEnd(n), palette.muted, stroke);
+      }
+      c.restore();
+    }
+    if (scene.guides) {
+      for (const guide of scene.guides) {
+        backgroundGuide(p, guide, scale, guideAlpha);
+      }
+    }
+    let pulsing = false;
+    labels.length =
+      drawnEdges.length =
+      drawnNodes.length =
+      activeEdges.length =
+      activeNodes.length =
+        0;
+    // Paint active wires over crossings, keeping the input order used for picking.
+    for (const route of links.visible) {
+      if (!onScreen(route.bounds, visible)) continue;
+      drawnEdges.push(route);
+      if (links.active.has(route.edge.id)) activeEdges.push(route);
+      else drawEdge(p, links, route, phase, labels);
+    }
+    for (const route of activeEdges) {
+      if (drawEdge(p, links, route, phase, labels)) pulsing = true;
+    }
+    for (const n of nodes) {
+      if (!onScreen(n, visible)) continue;
+      if (
+        n.id === links.selected || n.id === links.hover || n.id === links.focus
+      ) activeNodes.push(n);
+      else drawnNodes.push(n);
+    }
+    drawnNodes.push(...activeNodes);
+    for (const n of drawnNodes) {
+      drawNode(p, n, links, phase);
+      if (n.id === links.focus || links.state.pulses?.has(n.id)) pulsing = true;
+    }
+    if (scene.guides) {
+      for (const guide of scene.guides) foregroundGuide(p, guide);
+    }
+    c.restore();
+    if (
+      width !== this.width || height !== this.height ||
+      geometry !== this.links?.geometry
+    ) this.miniFrame = undefined;
+    this.width = width;
+    this.height = height;
+    this.minimap(links, visible, frame);
+    this.animating = !!nav.target;
+    Object.assign(this.camera, view);
+    this.links = links;
+    return pulsing;
+  }
+
+  pick(at: GraphPoint) {
+    if (!this.links) return null;
+    const world = unproject(this.camera, this.width, this.height, at);
+    return this.links.geometry.pick(
+      world,
+      this.camera.zoom,
+      this.drawnEdges,
+      this.links.hover,
+    );
+  }
+
+  snapshot(): NodeGraphSnapshot | null {
+    if (!this.links) return null;
+    const { camera, width, height, animating, links } = this;
+    return {
+      camera: { ...camera },
+      width,
+      height,
+      animating,
+      selectedId: links.selected,
+      hoverId: links.hover,
+      visibleEdgeIds: this.drawnEdges.map(({ edge }) => edge.id),
+      nodes: this.drawnNodes.map((n) => ({
+        id: n.id,
+        label: n.label,
+        ...project(camera, width, height, n),
+        width: n.width * camera.zoom,
+        height: n.height * camera.zoom,
+      })),
+    };
+  }
+}

@@ -1,7 +1,10 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 
 import * as THREE from "three";
-import type { TransformControls } from "three-stdlib";
+import { TransformControls } from "three-stdlib";
+import { Window as BrowserWindow } from "npm:happy-dom@20.8.9";
+import { asTransformControlsInternal } from "./gizmoTypes.ts";
+import { moveEditorRoot } from "../../workbench/editorDocuments.ts";
 
 import {
   cleanupGizmoControls,
@@ -42,29 +45,6 @@ function createTransformControlsHarness() {
   };
 
   return controls;
-}
-
-function createCanvasHarness() {
-  const listeners = new Map<string, (() => void)[]>();
-
-  return {
-    canvas: {
-      addEventListener(type: string, listener: () => void) {
-        listeners.set(type, [...(listeners.get(type) ?? []), listener]);
-      },
-      removeEventListener(type: string, listener: () => void) {
-        listeners.set(
-          type,
-          (listeners.get(type) ?? []).filter((candidate) => candidate !== listener),
-        );
-      },
-    },
-    fire(type: string) {
-      for (const listener of listeners.get(type) ?? []) {
-        listener();
-      }
-    },
-  };
 }
 
 Deno.test("setupGizmoDragHandlers toggles camera controls and resets hovered state", () => {
@@ -135,35 +115,54 @@ Deno.test("cleanupGizmoControls detaches before removing and disposing controls"
   assertEquals(calls, ["detach", "remove", "dispose"]);
 });
 
-Deno.test("installTransformControlsHoverBridge tracks hover and cleanup detaches listeners", () => {
-  const harness = createCanvasHarness();
+Deno.test("gizmo hover and drag release follow the canvas between windows", async () => {
+  const opener = new BrowserWindow();
+  const child = new BrowserWindow();
+  const doc = opener.document as unknown as Document;
+  const other = child.document as unknown as Document;
+  const canvas = doc.createElement("canvas");
+  doc.body.append(canvas);
+  const controls = new TransformControls(new THREE.PerspectiveCamera(), undefined);
+  const internal = asTransformControlsInternal(controls);
   const viewerMutable = { transformControlsHovered: false };
-  const controls = {
-    axis: "X",
-    dragging: false,
-  } as unknown as TransformControls;
+  const cleanup = installTransformControlsHoverBridge(canvas, controls, viewerMutable);
+  try {
+    internal.axis = "X";
+    canvas.dispatchEvent(new opener.PointerEvent("pointermove") as unknown as Event);
+    assertEquals(viewerMutable.transformControlsHovered, true);
+    canvas.dispatchEvent(new opener.PointerEvent("pointerleave") as unknown as Event);
+    assertEquals(internal.axis, null);
+    assertEquals(viewerMutable.transformControlsHovered, false);
+    internal.axis = "X";
+    internal.dragging = true;
+    canvas.dispatchEvent(new opener.PointerEvent("pointermove") as unknown as Event);
+    canvas.dispatchEvent(new opener.PointerEvent("pointerleave") as unknown as Event);
+    assertEquals(internal.axis, "X");
+    assertEquals(viewerMutable.transformControlsHovered, true);
+    opener.dispatchEvent(new opener.Event("pointercancel"));
+    assertEquals(internal.dragging, false);
+    assertEquals(viewerMutable.transformControlsHovered, false);
 
-  const cleanup = installTransformControlsHoverBridge(
-    harness.canvas as unknown as HTMLCanvasElement,
-    controls,
-    viewerMutable,
-  );
+    internal.axis = "X";
+    internal.dragging = true;
+    canvas.dispatchEvent(new opener.PointerEvent("pointermove") as unknown as Event);
+    moveEditorRoot(canvas, other.body);
+    assertEquals(internal.dragging, false);
+    assertEquals(viewerMutable.transformControlsHovered, false);
+    internal.axis = "Y";
+    canvas.dispatchEvent(new child.PointerEvent("pointermove") as unknown as Event);
+    opener.dispatchEvent(new opener.Event("blur"));
+    assertEquals(viewerMutable.transformControlsHovered, true);
+    child.dispatchEvent(new child.Event("blur"));
+    assertEquals(viewerMutable.transformControlsHovered, false);
 
-  harness.fire("pointermove");
-  assertEquals(viewerMutable.transformControlsHovered, true);
-
-  (controls as unknown as { dragging: boolean }).dragging = true;
-  globalThis.dispatchEvent(new Event("pointercancel"));
-  assertEquals(viewerMutable.transformControlsHovered, true);
-
-  (controls as unknown as { dragging: boolean }).dragging = false;
-  globalThis.dispatchEvent(new Event("blur"));
-  assertEquals(viewerMutable.transformControlsHovered, false);
-
-  cleanup();
-
-  viewerMutable.transformControlsHovered = true;
-  harness.fire("pointerleave");
-  globalThis.dispatchEvent(new Event("blur"));
-  assertEquals(viewerMutable.transformControlsHovered, true);
+    cleanup();
+    viewerMutable.transformControlsHovered = true;
+    canvas.dispatchEvent(new child.Event("pointerleave") as unknown as Event);
+    child.dispatchEvent(new child.Event("blur"));
+    assertEquals(viewerMutable.transformControlsHovered, true);
+  } finally {
+    controls.dispose();
+    await Promise.all([opener.happyDOM.close(), child.happyDOM.close()]);
+  }
 });

@@ -1,6 +1,8 @@
 export interface KeyboardEditableElementLike {
   getAttribute?: (qualifiedName: string) => string | null;
   isContentEditable?: boolean;
+  ownerDocument?: Document;
+  parentElement?: KeyboardEditableElementLike | null;
   tagName?: string | null;
 }
 
@@ -44,54 +46,78 @@ export function isEditableKeyboardContext(params: {
     isEditableKeyboardElement(params.activeElement);
 }
 
-function keyboardElementRole(
+const widgetRoles: Record<string, true> = {
+  alertdialog: true,
+  button: true,
+  checkbox: true,
+  columnheader: true,
+  combobox: true,
+  dialog: true,
+  grid: true,
+  gridcell: true,
+  link: true,
+  listbox: true,
+  menu: true,
+  menubar: true,
+  menuitem: true,
+  menuitemcheckbox: true,
+  menuitemradio: true,
+  option: true,
+  radio: true,
+  radiogroup: true,
+  row: true,
+  rowheader: true,
+  scrollbar: true,
+  searchbox: true,
+  separator: true,
+  slider: true,
+  spinbutton: true,
+  switch: true,
+  tab: true,
+  tablist: true,
+  textbox: true,
+  toolbar: true,
+  tree: true,
+  treegrid: true,
+  treeitem: true,
+};
+
+function isKeyboardWidget(
   element: KeyboardEditableElementLike | null | undefined,
 ) {
-  return element?.getAttribute?.("role")?.toLowerCase() ?? null;
+  for (let node = element; node; node = node.parentElement) {
+    if (
+      isEditableKeyboardElement(node) ||
+      /^(?:button|a|summary|dialog)$/i.test(node.tagName ?? "") ||
+      Object.hasOwn(widgetRoles, node.getAttribute?.("role")?.toLowerCase() ?? "")
+    ) return true;
+  }
+  return false;
 }
 
-function isInteractiveKeyboardElement(
-  element: KeyboardEditableElementLike | null | undefined,
-) {
-  if (!element) {
-    return false;
-  }
-
-  const tagName = element.tagName?.toLowerCase() ?? "";
-  if (
-    tagName === "button" ||
-    tagName === "a" ||
-    tagName === "summary"
-  ) {
-    return true;
-  }
-
-  const role = keyboardElementRole(element);
-  return role === "button" ||
-    role === "checkbox" ||
-    role === "combobox" ||
-    role === "link" ||
-    role === "listbox" ||
-    role === "menuitem" ||
-    role === "menuitemcheckbox" ||
-    role === "menuitemradio" ||
-    role === "option" ||
-    role === "radio" ||
-    role === "slider" ||
-    role === "spinbutton" ||
-    role === "switch" ||
-    role === "tab" ||
-    role === "textbox";
+// Portalled dialogs can be open before focus moves from the scene into them.
+export function hasOpenKeyboardDialog(doc: Document = globalThis.document) {
+  return !!doc?.querySelector(
+    '.rvis-dialog-overlay:not([data-closed]), [aria-modal="true"]:not([hidden], [data-closed]), dialog[open]',
+  );
 }
 
 export function shouldIgnoreKeyboardTargets(params: {
   activeElement?: KeyboardEditableElementLike | null;
   target?: KeyboardEditableElementLike | null;
 }) {
-  return isEditableKeyboardElement(params.target) ||
-    isEditableKeyboardElement(params.activeElement) ||
-    isInteractiveKeyboardElement(params.target) ||
-    isInteractiveKeyboardElement(params.activeElement);
+  const { activeElement, target } = params;
+  const doc = activeElement?.ownerDocument ?? target?.ownerDocument;
+  return isKeyboardWidget(target) ||
+    (activeElement !== target && isKeyboardWidget(activeElement)) ||
+    hasOpenKeyboardDialog(doc) ||
+    (doc !== undefined && doc !== globalThis.document && hasOpenKeyboardDialog(globalThis.document));
+}
+
+export function isPlainKeyboardShortcut(event: KeyboardEvent, allowShift = false) {
+  return !event.defaultPrevented && !event.isComposing &&
+    !event.altKey && !event.ctrlKey && !event.metaKey &&
+    (allowShift || !event.shiftKey);
 }
 
 export function shouldHandlePlaybackSpacebar(params: {

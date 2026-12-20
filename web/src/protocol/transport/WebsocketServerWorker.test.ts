@@ -1,20 +1,22 @@
 import {
-  assertEquals,
-  assertExists,
-  assertStringIncludes,
+    assertEquals,
+    assertExists,
+    assertStringIncludes,
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { encode } from "@msgpack/msgpack";
 
+import { WEBSOCKET_PROTOCOL } from "../version.ts";
+
 import {
-  __TRANSFERABLE_TOP_LEVEL_KEYS_FOR_TESTING,
-  collectArrayBuffers,
-  getWorkerRuntimeDeps,
-  getWorkerScope,
-  registerWebsocketServerWorker,
+    __TRANSFERABLE_TOP_LEVEL_KEYS_FOR_TESTING,
+    collectArrayBuffers,
+    getWorkerRuntimeDeps,
+    getWorkerScope,
+    registerWebsocketServerWorker,
 } from "./WebsocketServerWorker.ts";
 import type {
-  WsWorkerIncoming,
-  WsWorkerOutgoing,
+    WsWorkerIncoming,
+    WsWorkerOutgoing,
 } from "./websocketWorkerTypes.ts";
 
 type SerializedStruct = {
@@ -108,7 +110,9 @@ async function withWorkerHarness(
   callback: (harness: {
     dispatch: (data: WsWorkerIncoming) => void;
     errors: string[];
+    logs: string[];
     outgoing: OutgoingPost[];
+    pendingTimers: () => number;
     queueNow: (...values: number[]) => void;
     runNextTimer: () => void;
     sockets: () => MockWebSocket[];
@@ -116,13 +120,14 @@ async function withWorkerHarness(
 ) {
   const outgoing: OutgoingPost[] = [];
   const errors: string[] = [];
+  const logs: string[] = [];
   let nextTimerId = 1;
   let currentNow = 0;
   const nowQueue: number[] = [];
   const timers = new Map<number, MockTimer>();
 
   const mockSelf = {
-    location: { href: "https://viser.test/client" },
+    location: { href: "https://workbench.test/client" },
     onmessage: null as ((event: MessageEvent<WsWorkerIncoming>) => void) | null,
     postMessage(data: WsWorkerOutgoing, transfer?: Transferable[]) {
       outgoing.push({ data, transfer });
@@ -159,7 +164,9 @@ async function withWorkerHarness(
   console.error = (...args: unknown[]) => {
     errors.push(args.map(String).join(" "));
   };
-  console.log = () => {};
+  console.log = (...args: unknown[]) => {
+    logs.push(args.map(String).join(" "));
+  };
   console.warn = () => {};
 
   MockWebSocket.instances = [];
@@ -171,7 +178,9 @@ async function withWorkerHarness(
         mockSelf.onmessage?.({ data } as MessageEvent<WsWorkerIncoming>);
       },
       errors,
+      logs,
       outgoing,
+      pendingTimers: () => timers.size,
       queueNow: (...values) => {
         nowQueue.push(...values);
       },
@@ -193,6 +202,76 @@ async function withWorkerHarness(
     console.warn = originalConsoleWarn;
   }
 }
+
+Deno.test("worker offers the bridge protocol and stops on a protocol error", async () => {
+  await withWorkerHarness(({ dispatch, logs, outgoing, pendingTimers, sockets }) => {
+    dispatch({ type: "set_server", server: "ws://bridge.test?token=example" });
+    const socket = sockets()[0];
+    assertEquals(new URL(socket.url).searchParams.get("token"), "example");
+    assertEquals(socket.protocols, [WEBSOCKET_PROTOCOL]);
+    socket.open();
+    socket.onclose?.({ code: 1002, reason: "Invalid frame" } as CloseEvent);
+    assertEquals(outgoing.at(-1)?.data, {
+      type: "closed",
+      closeCode: 1002,
+      closeReason: "Invalid frame",
+    });
+    assertEquals(logs.some((line) => line.includes("token=example")), false);
+    assertEquals(pendingTimers(), 0);
+  });
+});
+
+Deno.test("worker retries network drops but not a later rejected connection", async () => {
+  await withWorkerHarness(({ dispatch, pendingTimers, runNextTimer, sockets }) => {
+    dispatch({ type: "set_server", server: "ws://first" });
+    sockets()[0].onclose?.({ code: 1006, reason: "" } as CloseEvent);
+    assertEquals(pendingTimers(), 1);
+    runNextTimer();
+    const retry = sockets()[1];
+    assertEquals(retry.url, "ws://first/");
+    retry.onclose?.({ code: 1006, reason: "" } as CloseEvent);
+    assertEquals(pendingTimers(), 1);
+
+    dispatch({ type: "set_server", server: "ws://second" });
+    sockets()[2].onclose?.({ code: 1002, reason: "" } as CloseEvent);
+    assertEquals(pendingTimers(), 0);
+    assertEquals(sockets().length, 3);
+  });
+});
+
+Deno.test("resume drops a direct dialog but keeps a shared one", async () => {
+  await withWorkerHarness(async ({ dispatch, sockets, outgoing, runNextTimer }) => {
+    dispatch({ type: "set_server", server: "ws://bridge.test" });
+    const owner = sockets()[0];
+    owner.open();
+    const dialog = { type: "DialogStateMessage", id: "confirm", revision: 1, open: true };
+    await owner.receive({
+      messages: [makeTestMessage("ThemeTokensMessage")],
+      timestampSec: 1,
+      replayBroadcast: true,
+      broadcastGeneration: 4,
+    });
+    await owner.receive({ messages: [dialog], timestampSec: 1, broadcastGeneration: 4 });
+    await owner.receive({
+      messages: [makeTestMessage("DocumentPatchMessage")],
+      timestampSec: 1,
+      broadcastGeneration: 5,
+    });
+    owner.onclose?.({ code: 1006, reason: "" } as CloseEvent);
+    assertEquals(outgoing.at(-2)?.data, {
+      type: "message_batch",
+      messages: [{ ...dialog, open: false }],
+    });
+    runNextTimer();
+    const resumed = sockets()[1];
+    assertEquals(new URL(resumed.url).searchParams.get("resume_broadcast_generation"), "5");
+    resumed.open();
+    await resumed.receive({ messages: [], timestampSec: 2, replayBroadcast: false, broadcastGeneration: 5 });
+    await resumed.receive({ messages: [dialog], timestampSec: 2, broadcastGeneration: 6 });
+    resumed.onclose?.({ code: 1006, reason: "" } as CloseEvent);
+    assertEquals(outgoing.at(-2)?.data, { type: "message_batch", messages: [dialog] });
+  });
+});
 
 Deno.test(
   "worker ignores stale delayed batches after reconnect and preserves resume generation",
@@ -225,10 +304,12 @@ Deno.test(
       });
 
       assertEquals(getOutgoingBatchTypes(harness.outgoing), ["FirstBatch"]);
+      assertEquals(harness.pendingTimers(), 1);
 
       harness.dispatch({ type: "set_server", server: "ws://second" });
       const secondSocket = harness.sockets()[1];
       secondSocket.open();
+      assertEquals(harness.pendingTimers(), 0);
 
       assertEquals(
         new URL(secondSocket.url).searchParams.get(
@@ -238,16 +319,11 @@ Deno.test(
       );
 
       harness.queueNow(2000, 2000);
-      const freshBatchPromise = secondSocket.receive({
+      await secondSocket.receive({
         messages: [makeTestMessage("FreshBatch")],
         timestampSec: 2.0,
         broadcastGeneration: 20,
       });
-
-      assertEquals(getOutgoingBatchTypes(harness.outgoing), ["FirstBatch"]);
-
-      harness.runNextTimer();
-      await freshBatchPromise;
 
       assertEquals(getOutgoingBatchTypes(harness.outgoing), [
         "FirstBatch",
@@ -351,6 +427,10 @@ Deno.test(
     const imageData = new Uint8Array([3, 3, 3]);
     const decoyBuffer = new Uint8Array([99]).buffer;
     const visitedTopLevelKey = new Uint8Array([4, 4]);
+    const livePixels = new Uint8Array([7, 9, 128, 255]);
+    const configPixels = new Uint8Array([0, 0, 255, 64]);
+    const panelRgb = new Uint8Array([1, 2, 3]);
+    const configRgb = new Uint8Array([3, 2, 1]);
 
     const sceneMessage = {
       type: "PointCloudMessage",
@@ -408,6 +488,27 @@ Deno.test(
         renderResponse,
         backgroundImage,
         imageViewerShow,
+        {
+          type: "CollectionSnapshotMessage",
+          snapshot: {
+            rows: [{ extra: decoyBuffer }],
+            gallery: { thumbnails: [{ rgba: livePixels }] },
+          },
+        },
+        {
+          type: "PropertyPanelMessage",
+          fields: [
+            { kind: "ImagePreview", image: { rgb: panelRgb } },
+            { kind: "Text", value: { unrelated: decoyBuffer } },
+          ],
+        },
+        {
+          type: "WorkbenchConfigMessage",
+          config: { views: {
+            assets: { collection: { gallery: { thumbnails: [{ rgba: configPixels }] } } },
+            panel: { fields: [{ kind: "ImagePreview", image: { rgb: configRgb } }] },
+          } },
+        },
         decoyMessage,
       ],
       new Set(),
@@ -423,6 +524,10 @@ Deno.test(
     assertEquals(buffers.has(bgRgb.buffer), true);
     assertEquals(buffers.has(bgDepth.buffer), true);
     assertEquals(buffers.has(imageData.buffer), true);
+    assertEquals(buffers.has(livePixels.buffer), true);
+    assertEquals(buffers.has(configPixels.buffer), true);
+    assertEquals(buffers.has(panelRgb.buffer), true);
+    assertEquals(buffers.has(configRgb.buffer), true);
 
     // Buffers parked under unlisted top-level keys are NOT collected.
     // Failing this assertion would mean the bounded walk regressed
@@ -460,7 +565,7 @@ Deno.test("getWorkerScope binds postMessage to the worker global", () => {
   const workerGlobal = {
     close() {},
     importScripts() {},
-    location: { href: "https://viser.test/client" },
+    location: { href: "https://workbench.test/client" },
     onmessage: null as ((event: MessageEvent<WsWorkerIncoming>) => void) | null,
     postMessage(
       this: typeof workerGlobal,
@@ -538,4 +643,110 @@ Deno.test("getWorkerRuntimeDeps binds timer functions to the worker global", () 
   assertEquals(timerCalls, [25]);
   assertEquals(timeoutCallbackCount, 1);
   assertEquals(clearedTimers, [9]);
+});
+
+Deno.test("worker propagates sessionId to resume_session_id and recovers from corrupt binary frame", async () => {
+  await withWorkerHarness(async (harness) => {
+    harness.dispatch({ type: "set_server", server: "ws://session" });
+    const first = harness.sockets()[0];
+    first.open();
+
+    harness.queueNow(100, 100);
+    await first.receive({
+      messages: [makeTestMessage("Hello")],
+      timestampSec: 0.1,
+      replayBroadcast: true,
+      broadcastGeneration: 5,
+      sessionId: "abc123session",
+    } as never);
+
+    // Deliver corrupt frame that rejects arrayBuffer() — must not deadlock orderLock.
+    await first.onmessage?.({
+      data: {
+        arrayBuffer: () => Promise.reject(new Error("corrupt frame")),
+      },
+    } as unknown as MessageEvent);
+
+    harness.queueNow(200, 200);
+    await first.receive({
+      messages: [makeTestMessage("Recovered")],
+      timestampSec: 0.2,
+      broadcastGeneration: 6,
+      sessionId: "abc123session",
+    } as never);
+    assertEquals(getOutgoingBatchTypes(harness.outgoing), ["Hello", "Recovered"]);
+
+    harness.dispatch({ type: "set_server", server: "ws://session-reconnected" });
+    const second = harness.sockets()[1];
+    const url = new URL(second.url);
+    assertEquals(url.searchParams.get("resume_broadcast_generation"), "6");
+    assertEquals(url.searchParams.get("resume_session_id"), "abc123session");
+  });
+});
+
+Deno.test("worker cancels deferred send and lock timeout timers cleanly on reconnect", async () => {
+  await withWorkerHarness(async (harness) => {
+    harness.dispatch({ type: "set_server", server: "ws://first" });
+    const firstSocket = harness.sockets()[0];
+    firstSocket.open();
+
+    harness.queueNow(900, 900);
+    await firstSocket.receive({
+      messages: [makeTestMessage("First")],
+      timestampSec: 0.9,
+      broadcastGeneration: 1,
+    });
+
+    harness.queueNow(901, 901);
+    await firstSocket.receive({
+      messages: [makeTestMessage("Delayed")],
+      timestampSec: 0.92,
+      broadcastGeneration: 2,
+    });
+
+    // Second frame arrives while "Delayed" holds the order lock with a deferred timer.
+    const queuedPromise = firstSocket.receive({
+      messages: [makeTestMessage("Queued")],
+      timestampSec: 0.93,
+      broadcastGeneration: 3,
+    });
+    assertEquals(harness.pendingTimers(), 2);
+
+    harness.dispatch({ type: "set_server", server: "ws://second" });
+    const secondSocket = harness.sockets()[1];
+    secondSocket.open();
+    await queuedPromise;
+
+    assertEquals(harness.pendingTimers(), 0);
+    assertEquals(getOutgoingBatchTypes(harness.outgoing), ["First"]);
+  });
+});
+
+Deno.test("worker closes socket and drops timed-out frame when order lock times out", async () => {
+  await withWorkerHarness(async (harness) => {
+    harness.dispatch({ type: "set_server", server: "ws://timeout" });
+    const socket = harness.sockets()[0];
+    socket.open();
+
+    const wedgedPromise = socket.onmessage?.({
+      data: {
+        arrayBuffer: () => new Promise<ArrayBuffer>(() => {}),
+      },
+    } as unknown as MessageEvent);
+
+    const secondFramePromise = socket.receive({
+      messages: [makeTestMessage("ShouldNotEmitOutOfOrder")],
+      timestampSec: 1.0,
+      broadcastGeneration: 1,
+    });
+
+    // 1 timer: the 10s orderLock wait timer for the second frame.
+    assertEquals(harness.pendingTimers(), 1);
+    harness.runNextTimer();
+    await secondFramePromise;
+
+    assertEquals(socket.readyState, MockWebSocket.CLOSED);
+    assertEquals(getOutgoingBatchTypes(harness.outgoing), []);
+    void wedgedPromise;
+  });
 });

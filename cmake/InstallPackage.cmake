@@ -15,7 +15,8 @@ install(DIRECTORY core/model/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_I
 rmlui_visual_install_target(jobs)
 install(DIRECTORY core/jobs/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 rmlui_visual_install_target(operators)
-install(DIRECTORY core/operators/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(DIRECTORY core/operators/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+  PATTERN "operator_json.hpp" EXCLUDE)
 rmlui_visual_install_target(animation)
 install(DIRECTORY core/animation/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 rmlui_visual_install_target(scene_model)
@@ -24,11 +25,14 @@ rmlui_visual_install_target(inspector_model)
 install(DIRECTORY core/inspector_model/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 rmlui_visual_install_target(timeline_model)
 install(DIRECTORY core/timeline_model/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+rmlui_visual_install_target(node_graph_model)
+install(DIRECTORY core/node_graph_model/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(FILES README.md DESTINATION "${rmlui_visual_resource_dir}")
 
 if(RMLUI_VISUAL_BUILD_WORKBENCH OR RMLUI_VISUAL_BUILD_WEB_BRIDGE)
   rmlui_visual_install_target(extensions)
-  install(DIRECTORY core/extensions/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+  install(DIRECTORY core/extensions/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+    PATTERN "ui_config_json.hpp" EXCLUDE)
   rmlui_visual_install_target(project)
   install(DIRECTORY core/project/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
   if(RMLUI_VISUAL_BUILD_WEB_BRIDGE)
@@ -37,6 +41,10 @@ if(RMLUI_VISUAL_BUILD_WORKBENCH OR RMLUI_VISUAL_BUILD_WEB_BRIDGE)
   endif()
   rmlui_visual_install_target(session)
   install(DIRECTORY core/session/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+  install(FILES cmake/AgentLocation.cmake core/session/src/agent_location.cpp DESTINATION "${rmlui_visual_config_dir}")
+  install(DIRECTORY core/session/agent DESTINATION "${rmlui_visual_resource_dir}"
+    FILES_MATCHING PATTERN "*.mjs" PATTERN "package*.json"
+    PATTERN "*.test.mjs" EXCLUDE PATTERN "node_modules" EXCLUDE)
 endif()
 
 if(RMLUI_VISUAL_BUILD_WORKBENCH)
@@ -44,6 +52,8 @@ if(RMLUI_VISUAL_BUILD_WORKBENCH)
   install(DIRECTORY core/workbench/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
   rmlui_visual_install_target(canvas)
   install(DIRECTORY core/canvas/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+  rmlui_visual_install_target(node_graph)
+  install(DIRECTORY core/node_graph/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
   if(RMLUI_VISUAL_BUILD_DAWN)
     rmlui_visual_install_target(gpu_dawn)
     install(DIRECTORY core/gpu_dawn/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
@@ -70,6 +80,7 @@ if(RMLUI_VISUAL_BUILD_WORKBENCH)
   install(DIRECTORY examples/notes/extensions DESTINATION "${notes_dir}"
     FILES_MATCHING PATTERN "*.rvis.json")
   install(FILES examples/notes/resources/IBMPlexSans-Regular.ttf
+    examples/notes/resources/IBMPlexSans-Semibold.ttf
     examples/notes/resources/IBMPlexSans-OFL.txt
     DESTINATION "${rmlui_visual_resource_dir}/fonts")
   set(bundled_pc_files "")

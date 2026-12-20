@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Sequence
+from os import PathLike
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 
+from ._agent import AgentApi, AgentDangerousAccess, AgentOptions, AgentToolPolicy, AgentViewportKind
 from ._backend import (
     BlobData,
     EmbeddedBackend,
@@ -60,7 +62,7 @@ def _encode_blob(value: Any, mime: str = "") -> BlobData:
     return to_blob_data(value, mime=mime)
 
 
-class ObjectHandle:
+class _Handle:
     def __init__(self, client: SessionClient, object_id: str) -> None:
         self._client = client
         self.id = object_id
@@ -78,26 +80,33 @@ class ObjectHandle:
     def visible(self, value: bool) -> None:
         self._client.scene.set_visible(self.id, bool(value))
 
+    def get_property(self, name: str) -> Any:
+        return _decode_value(self._client.effective_property(self.id, name))
+
+    def get_array(self, name: str) -> np.ndarray | bytes | None:
+        meta = self._client.effective_property(self.id, name)
+        if not isinstance(meta, dict) or meta.get("$type") != "blob":
+            return None
+        raw = self._client.get_property_blob(self.id, name)
+        if raw is None:
+            return None
+        return blob_bytes_to_numpy(raw, str(meta.get("dtype", "bytes")), meta.get("shape", ()))
+
+    def set_property(self, name: str, value: Any) -> None:
+        self._client.scene.set_property(self.id, name, value)
+
+    def remove(self) -> None:
+        self._client.scene.remove(self.id)
+
+
+class ObjectHandle(_Handle):
     @property
     def transform(self) -> dict[str, Any] | None:
         return self.get_property("transform")
 
     @transform.setter
     def transform(self, value: dict[str, Any]) -> None:
-        self._client.scene.set_property(self.id, "transform", value)
-
-    def get_property(self, name: str) -> Any:
-        return _decode_value(self._client.effective_property(self.id, name))
-
-    def get_array(self, name: str) -> np.ndarray | bytes | None:
-        meta = self._client.effective_property(self.id, name)
-        raw = self._client.get_property_blob(self.id, name)
-        if raw is None or not isinstance(meta, dict):
-            return None
-        return blob_bytes_to_numpy(raw, str(meta.get("dtype", "bytes")), meta.get("shape", ()))
-
-    def set_property(self, name: str, value: Any) -> None:
-        self._client.scene.set_property(self.id, name, value)
+        self.set_property("transform", value)
 
     def set_transform(
         self,
@@ -113,70 +122,33 @@ class ObjectHandle:
     def clear_stream(self, name: str | None = None) -> None:
         self._client.scene.clear_stream(self.id, name)
 
-    def remove(self) -> None:
-        self._client.scene.remove(self.id)
 
-
-class GuiHandle:
-    def __init__(self, client: SessionClient, object_id: str) -> None:
-        self._client = client
-        self.id = object_id
-
-    @property
-    def type(self) -> str:
-        return self._client.type_of(self.id)
-
+class GuiHandle(_Handle):
     @property
     def value(self) -> Any:
-        return _decode_value(self._client.effective_property(self.id, "value"))
+        return self.get_property("value")
 
     @value.setter
     def value(self, val: Any) -> None:
-        self._client.scene.set_property(self.id, "value", val)
-
-    @property
-    def visible(self) -> bool:
-        val = _decode_value(self._client.effective_property(self.id, "visible"))
-        return True if val is None else bool(val)
-
-    @visible.setter
-    def visible(self, val: bool) -> None:
-        self._client.scene.set_visible(self.id, bool(val))
+        self.set_property("value", val)
 
     @property
     def disabled(self) -> bool:
-        val = _decode_value(self._client.effective_property(self.id, "disabled"))
-        return False if val is None else bool(val)
+        return bool(self.get_property("disabled"))
 
     @disabled.setter
     def disabled(self, val: bool) -> None:
-        self._client.scene.set_property(self.id, "disabled", bool(val))
+        self.set_property("disabled", bool(val))
 
     @property
     def clicks(self) -> int:
-        val = _decode_value(self._client.effective_property(self.id, "clicks"))
+        val = self.get_property("clicks")
         return 0 if val is None else int(val)
 
     def click(self) -> int:
         next_clicks = self.clicks + 1
-        self._client.scene.set_property(self.id, "clicks", {"$type": "int", "value": next_clicks})
+        self.set_property("clicks", {"$type": "int", "value": next_clicks})
         return next_clicks
-
-    def get_property(self, name: str) -> Any:
-        return _decode_value(self._client.effective_property(self.id, name))
-
-    def get_array(self, name: str) -> np.ndarray | bytes | None:
-        meta = self._client.effective_property(self.id, name)
-        raw = self._client.get_property_blob(self.id, name)
-        if raw is None or not isinstance(meta, dict):
-            return None
-        return blob_bytes_to_numpy(raw, str(meta.get("dtype", "bytes")), meta.get("shape", ()))
-
-    def set_property(self, name: str, value: Any) -> None:
-        self._client.scene.set_property(self.id, name, value)
-
-    def remove(self) -> None:
-        self._client.scene.remove(self.id)
 
 
 class SceneApi(GeneratedSceneApiMixin):
@@ -315,6 +287,7 @@ class SessionClient:
         self._id_counter = 0
         self.scene = SceneApi(self)
         self.gui = GuiApi(self)
+        self.agent = AgentApi(backend)
 
     def _next_id(self, prefix: str) -> str:
         while True:
@@ -346,10 +319,14 @@ class SessionClient:
         return self._backend.objects()
 
     def view_state(self) -> dict[str, Any]:
-        """Return the current Layer 1 view state received by the remote client."""
+        """Return a copy of Layer 1 state, including 'agent' only when enabled or shared."""
         if isinstance(self._backend, RemoteBackend):
             return self._backend.view_state()
-        return {"tables": {}, "jobs": {}, "dialog": None, "viewport2d": {}, "viewport2dInvalidations": {}}
+        state: dict[str, Any] = {"tables": {}, "jobs": {}, "dialog": None, "viewport2d": {}, "viewport2dInvalidations": {}}
+        agent = self.agent.snapshot()
+        if agent is not None:
+            state["agent"] = agent
+        return state
 
     def effective_property(self, object_id: str, property_name: str) -> Any:
         return self._backend.effective_property(object_id, property_name)
@@ -386,6 +363,10 @@ class Server(SessionClient):
         static_dir: str = "",
         auth_token: str = "",
         serve: bool = False,
+        *,
+        agent: bool | AgentOptions = False,
+        share_agent: bool = False,
+        share_agent_tools: bool = False,
     ) -> None:
         self._embedded = EmbeddedBackend(
             host=host,
@@ -393,8 +374,35 @@ class Server(SessionClient):
             static_dir=static_dir,
             auth_token=auth_token,
             serve=serve,
+            agent=agent,
+            share_agent=share_agent,
+            share_agent_tools=share_agent_tools,
         )
         super().__init__(self._embedded)
+
+    def enable_agent(
+        self, *, history: str | PathLike[str] = "", runtime: str | PathLike[str] = "",
+        tool_policy: Mapping[str, AgentToolPolicy] | None = None,
+        dangerous_access: AgentDangerousAccess = "disabled",
+        render_project: bool = False,
+        viewport: AgentViewportKind = "none",
+        render_overlays: bool = False,
+    ) -> AgentApi:
+        """Enable local processing without granting access to any WebBridge client.
+
+        Use tool_policy to require review ("ask") or prohibit ("deny") named tools
+        for the lifetime of this host's assistant. Opt into dangerous_access only
+        if all clients sharing the assistant are trusted. Enable render_project
+        only if the host can fulfill pending_project_render() requests, and
+        render_overlays only if it supports both annotated and clean captures.
+        Set viewport independently for host-managed camera control. See AgentOptions.
+        """
+        self._embedded.enable_agent(AgentOptions(
+            history=history, runtime=runtime, tool_policy=tool_policy,
+            dangerous_access=dangerous_access, render_project=render_project,
+            viewport=viewport, render_overlays=render_overlays,
+        ))
+        return self.agent
 
     def start_web(
         self,
@@ -402,8 +410,14 @@ class Server(SessionClient):
         port: int = 0,
         static_dir: str = "",
         auth_token: str = "",
+        *,
+        share_agent: bool = False,
+        share_agent_tools: bool = False,
     ) -> str:
-        return self._embedded.start_web(host=host, port=port, static_dir=static_dir, auth_token=auth_token)
+        return self._embedded.start_web(
+            host=host, port=port, static_dir=static_dir, auth_token=auth_token,
+            share_agent=share_agent, share_agent_tools=share_agent_tools,
+        )
 
     def stop_web(self) -> None:
         self._embedded.stop_web()

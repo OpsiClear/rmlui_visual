@@ -72,6 +72,8 @@ Deno.test("ViewLayout reveals and closes views while preserving preference throu
   layout.close("layers");
   assertEquals(layout.selectedContainer("PrimarySideBar"), "scene");
   assertFalse(layout.selectContainer("PrimarySideBar", "tools"));
+  assertEquals(layout.viewToReveal("tools"), "details");
+  assertFalse(layout.open("details"));
   assertEquals(layout.revealContainer("tools"), "details");
   assertEquals(layout.selectedContainer("PrimarySideBar"), "tools");
   layout.setCollapsed("Editor", true);
@@ -113,6 +115,23 @@ Deno.test("ViewLayout moves views and containers and restores their declared loc
   assertEquals(layout.views("explicit"), []);
   layout.setContainerAvailable("private", true);
   assertEquals(layout.views("explicit"), ["declared"]);
+});
+
+Deno.test("stack defaults include closed panes and an invalid later stack leaves all weights intact", () => {
+  const layout = new ViewLayout(views, [
+    { id: "tools", defaultArea: "PrimarySideBar", stacked: true, views: ["scene", "details"] },
+    { id: "output", defaultArea: "Panel", stacked: true, views: ["layers", "console"] },
+  ]);
+  layout.setStackFractions({ details: 0.75, layers: 0.25, console: 0.25 });
+  assertFalse(layout.open("details"));
+  assertEquals(layout.stackWeight("details"), 1.5);
+  assertEquals(layout.stackWeight("scene"), 0.5);
+  assertEquals(layout.stackWeight("layers"), 1);
+  for (const layers of [0, 1, 1.25, NaN]) {
+    assertThrows(() => layout.setStackFractions({ scene: 0.75, layers }), RangeError);
+    assertEquals(layout.stackWeight("scene"), 0.5);
+    assertEquals(layout.stackWeight("layers"), 1);
+  }
 });
 
 Deno.test("ViewLayout resizes only neighboring visible stack members", () => {
@@ -158,9 +177,15 @@ Deno.test("ViewLayout preserves missing views, containers, selection, ordering a
     assert(restored.restore(reduced.serialize()));
     assertEquals(restored.containers("Panel"), ["tools", "output"]);
     assertEquals(restored.selectedContainer("Panel"), "tools");
+    assertEquals(restored.views("tools"), ["console", "layers", "details"]);
     assertEquals(restored.stackWeight("layers"), 0.5);
     assert(restored.viewCollapsed("layers"));
   }
+
+  assert(partial.moveView("console", "output"));
+  const relocated = new ViewLayout(views, groups);
+  assert(relocated.restore(partial.serialize()));
+  assertEquals(relocated.views("output"), ["console"]);
 
   const withoutMember = new ViewLayout(
     views.filter(({ id }) => id !== "layers"),

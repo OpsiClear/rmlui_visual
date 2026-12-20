@@ -1,128 +1,112 @@
 import {
+  assert,
   assertEquals,
-  assertStrictEquals,
+  assertFalse,
+  assertMatch,
+  assertNotMatch,
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
 
-import {
-  HELP_SECTIONS,
-  type HelpSection,
-  shouldOpenHelpDialog,
-} from "./helpDialog.ts";
+import { createWorkbenchStore } from "../workbenchStore.ts";
+import { helpSections } from "./helpDialog.ts";
 
-/**
- * The HelpDialog component itself wraps Kobalte's Dialog primitive — full
- * integration testing needs JSDOM, the mini-app registry, and a viewer
- * context tree, which is out of scope for a Deno unit test. The two public
- * surfaces with actual logic are:
- *
- *   1. HELP_SECTIONS — the static data the dialog renders. Tested for
- *      structure so the four-sections requirement (U2.5) does not silently
- *      regress.
- *   2. shouldOpenHelpDialog — the pure predicate the global "?" handler
- *      uses to decide whether to open the dialog. Tested for the two
- *      relevant edge cases (correct key match, suppression while typing).
- */
-
-function sectionByTitle(title: string): HelpSection | undefined {
-  return HELP_SECTIONS.find((s) => s.title === title);
-}
-
-Deno.test("HelpDialog mounts with all four sections (Mouse, Keyboard, Touch, Timeline)", () => {
-  assertEquals(HELP_SECTIONS.length, 4);
-  for (const title of ["Mouse", "Keyboard", "Touch", "Timeline"]) {
-    const section = sectionByTitle(title);
-    assertStrictEquals(
-      section?.title,
-      title,
-      `Expected a section titled "${title}" in HELP_SECTIONS`,
-    );
-    // Each section must have at least one row, otherwise rendering it is
-    // just dead space.
-    assertEquals(
-      (section?.rows.length ?? 0) > 0,
-      true,
-      `Section "${title}" must have at least one shortcut row`,
-    );
+Deno.test("Bare and 2D workbenches show current shortcuts, not scene gestures or host data", () => {
+  const store = createWorkbenchStore({ initialPrimaryViewport: false });
+  store.addAction({ id: "export", title: "Private document", shortcut: "Alt+X", placements: [] });
+  for (const live of [false, true]) {
+    if (live) store.setViewKinds({ image: "viewport2d" });
+    const sections = helpSections(store, live);
+    assertEquals(sections.map(({ title }) => title), ["Workbench", "Keyboard", "Accessibility"]);
+    const rows = sections.flatMap((section) => section.rows);
+    assertNotMatch(JSON.stringify(rows), /camera|3D|timeline|gizmo|Private document|Alt\+X/i);
+    assert(rows.some(({ keys }) => keys === "F6"));
+    assert(rows.some(({ keys }) => keys === "Shift + F6"));
+    assert(rows.some(({ keys }) => keys === "Esc"));
+    assert(rows.some(({ action, keys }) => action === "Command Palette" && keys.includes("F1")));
+    assert(rows.some(({ action, keys }) => action === "Quick Open" && keys.includes("Ctrl+P")));
   }
 });
 
-Deno.test("HelpDialog Keyboard section lists the real WASD + arrow shortcuts", () => {
-  const keyboard = sectionByTitle("Keyboard");
-  const allKeys = keyboard!.rows.map((r) => r.keys).join(" | ");
-  // Sourced from keyboardControlUtils.ts → CameraKeyboardCode.
-  assertEquals(allKeys.includes("W / A / S / D"), true);
-  assertEquals(allKeys.includes("Q / E"), true);
-  assertEquals(allKeys.includes("Arrow keys"), true);
-  // The Help-dialog hotkey itself must be documented.
-  assertEquals(allKeys.includes("?"), true);
+Deno.test("The reference follows registered bindings, remaps, unassignments and action availability", () => {
+  const store = createWorkbenchStore({ initialPrimaryViewport: false });
+  store.configureLayout([{ id: "output", title: "Output", defaultArea: "Panel" }]);
+  const unregister = store.registerLocalAction({
+    id: "local.chrome.help", title: "Help", shortcut: "Shift+/", placements: [],
+  }, () => store.setContextKey("helpOpen", true));
+  const prefs = store.preferences;
+  prefs.setShortcut("workbench.action.showCommands", "Alt+P");
+  prefs.setShortcut("workbench.action.togglePanel", "Alt+J");
+  prefs.setShortcut("local.chrome.help", null);
+  prefs.setShortcut("local.accessibleView", "Alt+F9");
+  prefs.setShortcut("local.lockHover", null);
+  const rows = helpSections(store, false).flatMap((section) => section.rows);
+  assertEquals(rows.filter((row) => row.action === "Command Palette"), [
+    { action: "Command Palette", keys: "Alt+P" },
+  ]);
+  assertEquals(rows.find((row) => row.action === "Toggle Panel")?.keys, "Alt+J");
+  assertEquals(rows.find((row) => row.action.startsWith("Read"))?.keys, "Alt+F9");
+  assertEquals(rows.find((row) => row.action.startsWith("Lock"))?.keys, "Unassigned");
+  assertEquals(rows.filter((row) => row.action === "Open this Help dialog"), [
+    { keys: "Unassigned", action: "Open this Help dialog" },
+  ]);
+  unregister();
+  store.setRemoteActionStatuses({ "workbench.action.togglePanel": { enabled: false } });
+  const updated = helpSections(store, true).flatMap((section) => section.rows);
+  assertFalse(updated.some((row) => row.action === "Open this Help dialog" || row.keys === "Alt+J"));
 });
 
-Deno.test("HelpDialog Timeline section lists the real Space + arrow shortcuts", () => {
-  const timeline = sectionByTitle("Timeline");
-  const allKeys = timeline!.rows.map((r) => r.keys).join(" | ");
-  // Sourced from TimelineBar.tsx → handleKeyDown.
-  assertEquals(allKeys.includes("Space"), true);
-  assertEquals(allKeys.includes("Arrow Left / Right"), true);
-  assertEquals(allKeys.includes("Shift"), true);
+Deno.test("Editor shortcuts describe available navigation, not the names of recent editors", () => {
+  const store = createWorkbenchStore({ initialPrimaryViewport: false });
+  store.preferences.setShortcut("local.editor.switchRecent", "Alt+R");
+  store.preferences.setShortcut("local.editor.switchRecentReverse", "Alt+Shift+R");
+  assertNotMatch(JSON.stringify(helpSections(store, false)), /Alt\+(Shift\+)?R/);
+  for (const id of ["first", "second", "third"]) {
+    store.openEditorTab({ id, title: `Private editor ${id}`, kind: "custom" });
+  }
+  const rows = helpSections(store, false).flatMap((section) => section.rows);
+  assert(rows.some(({ keys }) => keys === "Alt+R"));
+  assert(rows.some(({ keys }) => keys === "Alt+Shift+R"));
+  assertNotMatch(JSON.stringify(rows), /Private editor/);
 });
 
-Deno.test(
-  "HelpDialog Timeline Delete/Backspace row clarifies the selection requirement (R2-W3.6)",
-  () => {
-    // R2-W3.6: the row's action string was previously the unhelpful
-    // "Delete the selected lane segment", which left users wondering
-    // why the shortcut "didn't do anything" when no segment was
-    // selected. The new copy must mention both "timeline lane segment"
-    // and the selection precondition.
-    const timeline = sectionByTitle("Timeline");
-    const deleteRow = timeline!.rows.find((r) => r.keys.includes("Delete"));
-    assertEquals(
-      deleteRow !== undefined,
-      true,
-      "Timeline section must have a Delete/Backspace row",
-    );
-    assertEquals(
-      deleteRow!.action.includes("timeline lane segment"),
-      true,
-      "Delete row should mention 'timeline lane segment' (was: " +
-        JSON.stringify(deleteRow!.action) + ")",
-    );
-    assertEquals(
-      deleteRow!.action.toLowerCase().includes("selected"),
-      true,
-      "Delete row should mention the selection requirement (was: " +
-        JSON.stringify(deleteRow!.action) + ")",
-    );
-  },
-);
-
-Deno.test("shouldOpenHelpDialog returns true on ? key (Shift+/) when not in an editable target", () => {
-  assertEquals(
-    shouldOpenHelpDialog({ key: "?", inEditableTarget: false }),
-    true,
-  );
+Deno.test("Camera movement yields to live gizmos and follows their current assignments", () => {
+  const store = createWorkbenchStore({ initialPrimaryViewport: true });
+  const standalone = helpSections(store, false);
+  assert(standalone.some((section) => section.title === "Mouse"));
+  assert(standalone.some((section) => section.title === "Touch"));
+  const camera = standalone.find((section) => section.title === "Focused 3D view")!.rows;
+  for (const keys of ["W / A / S / D", "Q / E", "Arrow keys"]) {
+    assert(camera.some((row) => row.keys === keys));
+  }
+  assertNotMatch(JSON.stringify(standalone), /live|gizmo|timeline|key transform/i);
+  const live = helpSections(store, true).flatMap((section) => section.rows);
+  assert(live.some(({ keys, action }) => keys === "W" && action === "Move Gizmo"));
+  assert(live.some(({ keys }) => keys === "A / S / D"));
+  assertFalse(live.some(({ keys }) => keys === "Q / E"));
+  store.preferences.setShortcut("local.gizmo.translate", "Alt+M");
+  store.preferences.setShortcut("local.gizmo.rotate", null);
+  store.addAction({ id: "edit.undo", title: "Undo private change", shortcut: "Alt+U", placements: [] });
+  store.setRemoteActionStatuses({ "edit.undo": { visible: false } });
+  const changed = helpSections(store, true).flatMap((section) => section.rows);
+  assertEquals(changed.find((row) => row.action === "Move Gizmo")?.keys, "Alt+M");
+  assertEquals(changed.find((row) => row.action === "Rotate Gizmo")?.keys, "Unassigned");
+  assert(changed.some(({ keys }) => keys === "W / A / S / D"));
+  assert(changed.some(({ keys }) => keys === "Q / E"));
+  assertNotMatch(JSON.stringify(changed), /timeline|undo|Alt\+U/i);
 });
 
-Deno.test("shouldOpenHelpDialog suppresses the shortcut when the user is typing in an input", () => {
-  // Pressing "?" inside a text input or contenteditable should not hijack
-  // the keystroke.
-  assertEquals(
-    shouldOpenHelpDialog({ key: "?", inEditableTarget: true }),
-    false,
-  );
-});
-
-Deno.test("shouldOpenHelpDialog only matches '?'; other keys are ignored", () => {
-  assertEquals(
-    shouldOpenHelpDialog({ key: "h", inEditableTarget: false }),
-    false,
-  );
-  assertEquals(
-    shouldOpenHelpDialog({ key: "/", inEditableTarget: false }),
-    false,
-  );
-  assertEquals(
-    shouldOpenHelpDialog({ key: "Escape", inEditableTarget: false }),
-    false,
-  );
+Deno.test("Timeline hints follow transport bindings and require segment deletion support", () => {
+  const store = createWorkbenchStore({ initialPrimaryViewport: false });
+  const playback = helpSections(store, true, "playback").find((section) => section.title === "Timeline")!.rows;
+  assert(playback.some(({ keys }) => keys === "Space"));
+  for (const key of ["ArrowLeft", "ArrowRight"]) {
+    assertMatch(playback.find((row) => row.keys === key)!.action, /Shift.*ten frames/);
+  }
+  assertFalse(playback.some(({ keys }) => keys.includes("Delete")));
+  store.addAction({ id: "timeline.previous_frame", title: "Previous", shortcut: "ArrowLeft", placements: [] });
+  store.preferences.setShortcut("timeline.previous_frame", "Alt+B");
+  store.preferences.setShortcut("timeline.play_pause", null);
+  const edited = helpSections(store, true, "segments").find((section) => section.title === "Timeline")!.rows;
+  assertFalse(edited.some(({ keys }) => keys === "ArrowLeft" || keys === "Space"));
+  assertNotMatch(edited.find((row) => row.keys === "Alt+B")!.action, /Shift/);
+  assertMatch(edited.find((row) => row.keys.includes("Delete"))!.action, /selected timeline lane segment.*focus/);
 });

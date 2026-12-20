@@ -24,10 +24,13 @@
   --line-control: 20px;
   --size-header: 35px;
   --line-header: 33px;
+  --size-view-header: 32px;
+  --line-view-header: 30px;
   --size-input: 28px;
   --line-tab: 32px;
   --line-editor-tab: 33px;
   --size-rail: 48px;
+  --size-rail-compact: 36px;
   --line-rail: 46px;
   --size-icon-s: 16px;
   --size-icon-m: 20px;
@@ -54,6 +57,8 @@
   --size-quick-pick-separator: 30px;
   --size-window-control: 46px;
   --size-menubar-more: 38px;
+  --size-command-center-min: 104px;
+  --size-command-center-compact: 272px;
   --size-icon-search: 14px;
   --size-icon-toast: 18px;
   --size-toolbar-separator: 16px;

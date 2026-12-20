@@ -1,330 +1,205 @@
-import {
-  type Component,
-  createEffect,
-  createMemo,
-  onCleanup,
-} from "solid-js";
+import { type Component, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import * as THREE from "three";
-import { TransformControls } from "three-stdlib";
+import type { BlobCache } from "../../protocol/blobCache.ts";
 import { useViewer } from "../../session/ViewerContext.tsx";
 import { useThree } from "./three/index.ts";
 import {
-  type BlobCache,
-  createBlobCache,
-} from "../../protocol/blobCache.ts";
-import {
   buildLayer1TransformInvoke,
   decomposeLocalTransform,
+  type DocumentTransformValue,
   type ProjectedDocumentObject,
   projectDocumentScene,
 } from "../scene/documentSceneProjection.ts";
-import {
-  createLayer1ObjectEntry,
-  type Layer1ObjectEntry,
-} from "./layer1/renderers.ts";
+import { createLayer1ObjectEntry, type Layer1ObjectEntry } from "./layer1/renderers.ts";
 import { asTransformControlsInternal } from "./gizmoTypes.ts";
 import {
   cleanupGizmoControls,
   createRafThrottledCallback,
+  createViewportTransformControls,
   installTransformControlsHoverBridge,
   setupGizmoDragHandlers,
 } from "./gizmoUtils.ts";
 import { syncTransformControlsVisibility } from "./transformControlsVisibility.ts";
-
-const DRAG_SLOP_PX = 3;
+import { bindViewportSelection } from "./viewportSelection.ts";
 
 export const DocumentSceneLayer: Component = () => {
-  const three = useThree();
+  const { camera, scene, gl } = useThree();
+  const canvas = gl.domElement;
   const viewer = useViewer();
-
+  const { documentStore: store, mutable: { interaction, viewport } } = viewer;
   const group = new THREE.Group();
   group.name = "__rmlui_layer1_document_scene__";
-  three.scene.add(group);
+  scene.add(group);
 
-  const blobCache = createMemo<BlobCache | null>((prev) => {
-    prev?.clear();
-    const raw = viewer.serverUrl();
-    if (!raw) return null;
-    try {
-      const url = new URL(raw, globalThis.location?.href ?? "http://localhost");
-      if (url.protocol === "ws:") url.protocol = "http:";
-      else if (url.protocol === "wss:") url.protocol = "https:";
-      const token = url.searchParams.get("token") ?? undefined;
-      return createBlobCache({ baseUrl: url.origin, token });
-    } catch {
-      return null;
-    }
-  });
+  const blobCache = viewer.blobCache;
 
   const entries = new Map<string, Layer1ObjectEntry>();
-  let projectedById = new Map<string, ProjectedDocumentObject>();
+  const renderedState = new Map<string, { item: ProjectedDocumentObject; cache: BlobCache | null }>();
+  // Native drags count up from one. Keep browser IDs negative, exact in JS, and separate across clients.
+  const [seed] = crypto.getRandomValues(new BigUint64Array(1));
+  let gestureCounter = -(2 ** 51 + Number(seed >> 13n));
+  let dragObjectId: string | undefined;
+  const [moving, setMoving] = createSignal(false);
+  const projection = createMemo(() => {
+    const items = new Map<string, ProjectedDocumentObject>();
+    if (!viewer.layer1SessionActive()) return items;
+    for (const item of projectDocumentScene({
+      roots: store.roots(),
+      objects: store.objects(),
+      evaluatedValues: store.evaluatedValues(),
+      streamValues: store.streamValues(),
+      selectedIds: new Set(store.selectedObjectIds()),
+      primaryId: store.selectedObjectId(),
+    })) items.set(item.id, item);
+    return items;
+  });
 
-  const gizmoProxy = new THREE.Object3D();
-  gizmoProxy.name = "__rmlui_layer1_gizmo_proxy__";
-  three.scene.add(gizmoProxy);
-
-  const controls = new TransformControls(three.camera, three.gl.domElement);
-  three.scene.add(controls);
-  syncTransformControlsVisibility(controls, false);
-
-  let isDragging = false;
-  let gestureCounter = 0;
-  let activeGestureId = 0;
-  let dragObjectId: string | null = null;
-  let dragParentWorldMatrix: THREE.Matrix4 | null = null;
-
-  function commitProxyTransform() {
-    if (!dragObjectId || !viewer.layer1SessionActive()) return;
-    gizmoProxy.updateMatrixWorld(true);
-    const transform = decomposeLocalTransform(
-      gizmoProxy.matrixWorld,
-      dragParentWorldMatrix,
-    );
-    const timeFlicks =
-      viewer.documentStore.timelineState()?.timeFlicks ??
-      viewer.documentStore.evaluatedTimeFlicks();
+  function commit(objectId: string, transform: DocumentTransformValue, gesture: number) {
     const cmd = buildLayer1TransformInvoke({
-      objectId: dragObjectId,
-      transform,
-      gesture: activeGestureId,
-      evaluatedValues: viewer.documentStore.evaluatedValues(),
-      timeFlicks,
+      objectId, transform, gesture,
+      evaluatedValues: store.evaluatedValues(),
+      timeFlicks: store.timelineState()?.timeFlicks ?? store.evaluatedTimeFlicks(),
     });
     viewer.layer1Sender.invokeOperator(cmd.id, cmd.params);
   }
-
-  const throttledCommit = createRafThrottledCallback(commitProxyTransform);
-
-  const cleanupHoverBridge = installTransformControlsHoverBridge(
-    three.gl.domElement,
-    controls,
-    viewer.mutable.interaction,
-  );
-  const dragHandlers = setupGizmoDragHandlers({
-    controls,
-    getCameraControl: () => viewer.mutable.viewport.cameraControl,
-    resetHoveredOnEnd: true,
-    viewerMutable: viewer.mutable.interaction,
-    onDragStart: () => {
-      const selectedId = viewer.documentStore.selectedObjectId();
-      if (!selectedId) return;
-      isDragging = true;
-      activeGestureId = ++gestureCounter;
-      dragObjectId = selectedId;
-      dragParentWorldMatrix =
-        projectedById.get(selectedId)?.parentWorldMatrix?.clone() ?? null;
-    },
-    onDragEnd: () => {
-      throttledCommit.cancel();
-      commitProxyTransform();
-      isDragging = false;
-      dragObjectId = null;
-      dragParentWorldMatrix = null;
-    },
+  const selection = bindViewportSelection({
+    viewer, canvas, camera, group, projection, entries, setMoving, nextGesture: () => ++gestureCounter, commit,
   });
-
-  const handleGizmoChange = () => {
-    if (!dragHandlers.isDragging() || !dragObjectId) return;
-    gizmoProxy.updateMatrixWorld(true);
-    const entry = entries.get(dragObjectId);
-    if (entry) {
-      entry.object.matrix.copy(gizmoProxy.matrixWorld);
-      entry.object.matrixWorldNeedsUpdate = true;
-    }
-    throttledCommit.trigger();
-  };
-  const internalControls = asTransformControlsInternal(controls);
-  internalControls.addEventListener("change", handleGizmoChange);
-
-  function clearMeshes() {
-    for (const entry of entries.values()) {
+  createEffect(() => {
+    canvas.classList.toggle("box-select", viewer.boxSelectArmed());
+  });
+  createEffect(() => {
+    const items = projection();
+    const cache = blobCache();
+    for (const [id, entry] of entries) {
+      if (items.get(id)?.type === entry.type) continue;
       group.remove(entry.object);
       entry.dispose();
+      entries.delete(id);
+      renderedState.delete(id);
     }
-    entries.clear();
-  }
-
-  createEffect(() => {
-    const active = viewer.layer1SessionActive();
-    const mode = viewer.layer1GizmoMode();
-    const cache = blobCache();
-    controls.setMode(mode);
-    controls.setSpace(mode === "scale" ? "local" : "world");
-
-    if (!active) {
-      group.visible = false;
-      projectedById = new Map();
-      clearMeshes();
-      controls.detach();
-      syncTransformControlsVisibility(controls, false);
-      return;
-    }
-
-    group.visible = true;
-    const primaryId = viewer.documentStore.selectedObjectId();
-    const projected = projectDocumentScene({
-      roots: viewer.documentStore.roots(),
-      objects: viewer.documentStore.objects(),
-      evaluatedValues: viewer.documentStore.evaluatedValues(),
-      streamValues: viewer.documentStore.streamValues(),
-      selectedIds: new Set(viewer.documentStore.selectedObjectIds()),
-      primaryId,
-    });
-    projectedById = new Map(projected.map((item) => [item.id, item]));
-
-    const activeIds = new Set(projected.map((item) => item.id));
-    for (const [id, entry] of entries) {
-      if (!activeIds.has(id)) {
-        group.remove(entry.object);
-        entry.dispose();
-        entries.delete(id);
-      }
-    }
-
-    for (const item of projected) {
+    for (const item of items.values()) {
       let entry = entries.get(item.id);
-      if (entry && entry.type !== item.type) {
-        group.remove(entry.object);
-        entry.dispose();
-        entries.delete(item.id);
-        entry = undefined;
-      }
       if (!entry) {
         entry = createLayer1ObjectEntry(item, cache);
         group.add(entry.object);
         entries.set(item.id, entry);
+        renderedState.set(item.id, { item, cache });
       } else {
-        entry.update(item);
+        const prev = renderedState.get(item.id);
+        if (!prev || prev.item !== item || prev.cache !== cache) {
+          entry.update(item, cache);
+          renderedState.set(item.id, { item, cache });
+        }
       }
-
       entry.object.visible = item.visible;
-      if (!(isDragging && item.id === dragObjectId)) {
+      if (item.id !== dragObjectId && !entry.object.matrix.equals(item.worldMatrix)) {
         entry.object.matrix.copy(item.worldMatrix);
         entry.object.matrixWorldNeedsUpdate = true;
       }
     }
+    selection.refresh();
+  });
 
-    const primaryItem = primaryId !== null
-      ? projectedById.get(primaryId) ?? null
-      : null;
-    if (!primaryItem) {
-      if (!isDragging) {
+  // TransformControls raycasts even when invisible. In Select, the canvas must not have a gizmo listener.
+  const manipulating = createMemo(() => viewer.layer1SessionActive() && viewer.layer1GizmoMode() !== "select" &&
+    !viewer.showOrbitOriginTool() && !viewer.boxSelectArmed() && !moving());
+  createEffect(() => {
+    if (!manipulating()) return;
+    const proxy = new THREE.Object3D();
+    proxy.name = "__rmlui_layer1_gizmo_proxy__";
+    const controls = createViewportTransformControls(camera, canvas);
+    const internal = asTransformControlsInternal(controls);
+    scene.add(proxy, controls);
+    let gesture = 0;
+    let parent: THREE.Matrix4 | null = null;
+    let changed = false;
+    function commitProxy() {
+      if (!dragObjectId || !changed || !viewer.layer1SessionActive()) return;
+      changed = false;
+      commit(dragObjectId, decomposeLocalTransform(proxy.matrixWorld, parent), gesture);
+    }
+    const throttled = createRafThrottledCallback(commitProxy, canvas);
+    const stopHover = installTransformControlsHoverBridge(canvas, controls, interaction);
+    const handlers = setupGizmoDragHandlers({
+      controls,
+      getCameraControl: () => viewport.cameraControl,
+      resetHoveredOnEnd: true,
+      viewerMutable: interaction,
+      onDragStart() {
+        dragObjectId = store.selectedObjectId() ?? undefined;
+        if (!dragObjectId) return;
+        gesture = ++gestureCounter;
+        parent = projection().get(dragObjectId)?.parentWorldMatrix ?? null;
+      },
+      onDragEnd() {
+        throttled.cancel();
+        commitProxy();
+        internal.worldPositionStart.copy(proxy.position);
+        dragObjectId = undefined;
+        parent = null;
+      },
+    });
+    function change() {
+      if (!dragObjectId) return;
+      proxy.updateMatrixWorld(true);
+      const entry = entries.get(dragObjectId);
+      if (entry) {
+        entry.object.matrix.copy(proxy.matrixWorld);
+        entry.object.matrixWorldNeedsUpdate = true;
+      }
+      changed = true;
+      throttled.trigger();
+    }
+    internal.addEventListener("objectChange", change);
+    let attached: string | undefined;
+    createEffect(() => {
+      const mode = viewer.layer1GizmoMode();
+      const primary = store.selectedObjectId();
+      const item = primary && projection().get(primary);
+      if (mode === "select") return;
+      if (handlers.isDragging()) {
+        if (item && item.visible && item.id === dragObjectId) return;
+        changed = false;
+        internal.dragging = false;
+      }
+      if (!item || !item.visible) {
         controls.detach();
         syncTransformControlsVisibility(controls, false);
+        interaction.transformControlsHovered = false;
+        attached = undefined;
+        return;
       }
-      return;
-    }
-
-    if (!isDragging) {
-      primaryItem.worldMatrix.decompose(
-        gizmoProxy.position,
-        gizmoProxy.quaternion,
-        gizmoProxy.scale,
-      );
-      gizmoProxy.updateMatrixWorld(true);
-      controls.attach(gizmoProxy);
-      syncTransformControlsVisibility(controls, true);
-    }
-  });
-
-  const domElement = three.gl.domElement;
-  const raycaster = new THREE.Raycaster();
-  const ndc = new THREE.Vector2();
-  let pointerDownPos: { x: number; y: number } | null = null;
-
-  const handlePointerDown = (event: PointerEvent) => {
-    if (event.button === 0 && viewer.layer1SessionActive()) {
-      pointerDownPos = { x: event.clientX, y: event.clientY };
-    } else {
-      pointerDownPos = null;
-    }
-  };
-
-  const handlePointerUp = (event: PointerEvent) => {
-    const start = pointerDownPos;
-    pointerDownPos = null;
-    if (!start || event.button !== 0 || !viewer.layer1SessionActive()) return;
-    if (
-      Math.hypot(event.clientX - start.x, event.clientY - start.y) >
-        DRAG_SLOP_PX
-    ) {
-      return;
-    }
-    if (
-      viewer.mutable.interaction.transformControlsHovered ||
-      viewer.mutable.interaction.scenePointerInfo.enabled ||
-      isDragging
-    ) {
-      return;
-    }
-
-    const rect = domElement.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    ndc.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-    ndc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-
-    group.updateWorldMatrix(true, true);
-    three.camera.updateMatrixWorld();
-    raycaster.setFromCamera(ndc, three.camera);
-    const hits = raycaster.intersectObjects(group.children, true).filter((hit) => {
-      let cur: THREE.Object3D | null = hit.object;
-      while (cur && cur !== group) {
-        if (!cur.visible) return false;
-        cur = cur.parent;
+      if (attached !== item.id || controls.getMode() !== mode) {
+        internal.axis = null;
+        interaction.transformControlsHovered = false;
+        controls.setMode(mode);
+        controls.setSpace(mode === "scale" ? "local" : "world");
+        controls.attach(proxy);
+        syncTransformControlsVisibility(controls, true);
+        attached = item.id;
       }
-      return true;
+      item.worldMatrix.decompose(proxy.position, proxy.quaternion, proxy.scale);
+      // Three uses the last drag's origin for the rotation-axis helper even on hover.
+      internal.worldPositionStart.copy(proxy.position);
+      proxy.updateMatrixWorld(true);
     });
-    const additive = event.ctrlKey || event.metaKey || event.shiftKey;
-
-    if (hits.length > 0) {
-      const hitId = hits[0].object.userData.documentObjectId;
-      if (typeof hitId === "string" && hitId) {
-        let nextIds: string[];
-        let nextPrimary: string | null;
-        if (additive) {
-          const current = viewer.documentStore.selectedObjectIds();
-          if (current.includes(hitId)) {
-            nextIds = current.filter((id) => id !== hitId);
-            nextPrimary = nextIds.at(-1) ?? null;
-          } else {
-            nextIds = [...current, hitId];
-            nextPrimary = hitId;
-          }
-        } else {
-          nextIds = [hitId];
-          nextPrimary = hitId;
-        }
-        viewer.documentStore.setSelection(nextPrimary, nextIds);
-        viewer.layer1Sender.updateSelection(nextPrimary ?? "", nextIds);
-      }
-      return;
-    }
-
-    if (
-      !additive &&
-      viewer.documentStore.selectedObjectIds().length > 0
-    ) {
-      viewer.documentStore.setSelection(null, []);
-      viewer.layer1Sender.updateSelection("", []);
-    }
-  };
-
-  domElement.addEventListener("pointerdown", handlePointerDown);
-  domElement.addEventListener("pointerup", handlePointerUp);
+    onCleanup(() => {
+      throttled.cancel();
+      dragObjectId = undefined;
+      handlers.cleanup();
+      stopHover();
+      internal.removeEventListener("objectChange", change);
+      cleanupGizmoControls(controls, scene);
+      scene.remove(proxy);
+    });
+  });
 
   onCleanup(() => {
-    throttledCommit.cancel();
-    dragHandlers.cleanup();
-    cleanupHoverBridge();
-    internalControls.removeEventListener("change", handleGizmoChange);
-    cleanupGizmoControls(controls, three.scene);
-    three.scene.remove(gizmoProxy);
-    domElement.removeEventListener("pointerdown", handlePointerDown);
-    domElement.removeEventListener("pointerup", handlePointerUp);
-    clearMeshes();
-    blobCache()?.clear();
-    three.scene.remove(group);
+    selection.dispose();
+    canvas.classList.remove("box-select");
+    for (const entry of entries.values()) entry.dispose();
+    scene.remove(group);
   });
-
   return null;
 };

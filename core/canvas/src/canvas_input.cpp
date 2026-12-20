@@ -1,6 +1,6 @@
 #include <rmlui_visual/canvas.hpp>
 
-#include "canvas_element.hpp"
+#include "canvas_impl.hpp"
 #include "canvas_scene.hpp"
 
 #include <RmlUi/Core/Context.h>
@@ -263,24 +263,24 @@ std::optional<std::string> CanvasScene::neighbor(std::string_view from, CanvasKe
     }
 }
 
-std::optional<CanvasPlacement> Canvas::Impl::placement() const {
+std::optional<CanvasPlacement> CanvasImpl::placement() const {
     if (!element || !element->IsVisible(true)) return {};
     return canvas_placement(*element, view);
 }
 
-CanvasPoint Canvas::Impl::view_point(CanvasPoint framebuffer) const {
+CanvasPoint CanvasImpl::view_point(CanvasPoint framebuffer) const {
     const auto* context = element->GetContext();
     const double ratio = context ? context->GetDensityIndependentPixelRatio() : 1;
     const auto offset = element->GetAbsoluteOffset(Rml::BoxArea::Content);
     return {(framebuffer.x - offset.x) / ratio, (framebuffer.y - offset.y) / ratio};
 }
 
-double Canvas::Impl::slop_px() const {
+double CanvasImpl::slop_px() const {
     const auto* context = element->GetContext();
     return canvas_drag_slop * (context ? context->GetDensityIndependentPixelRatio() : 1);
 }
 
-CanvasEvent Canvas::Impl::pointer_event(CanvasEventType type, CanvasPoint point, const Rml::Event& event) const {
+CanvasEvent CanvasImpl::pointer_event(CanvasEventType type, CanvasPoint point, const Rml::Event& event) const {
     CanvasEvent out;
     out.type = type;
     out.view = point;
@@ -293,7 +293,7 @@ CanvasEvent Canvas::Impl::pointer_event(CanvasEventType type, CanvasPoint point,
 
 // RmlUi sends mousedown to the topmost element under the pointer, so a press on a widget or on another element over
 // the canvas has another target and never gets here.
-void Canvas::Impl::begin_press(Rml::Event& event) {
+void CanvasImpl::begin_press(Rml::Event& event) {
     const int button = event.GetParameter<int>("button", 0);
     if (press.active && press.button == 0 && button != 0) return;
     const auto at = placement();
@@ -314,7 +314,7 @@ void Canvas::Impl::begin_press(Rml::Event& event) {
 }
 
 // RmlUi sends drag events to the element the primary press started on, wherever the pointer is, until the release.
-void Canvas::Impl::move(Rml::Event& event) {
+void CanvasImpl::move(Rml::Event& event) {
     if (!element->IsVisible(true)) return cancel_press();
     const auto framebuffer = pointer(event);
     press.last = last_pointer = view_point(framebuffer);
@@ -328,7 +328,7 @@ void Canvas::Impl::move(Rml::Event& event) {
     events.push_back(std::move(drag));
 }
 
-void Canvas::Impl::release(Rml::Event& event) {
+void CanvasImpl::release(Rml::Event& event) {
     if (!element->IsVisible(true)) return cancel_press();
     const auto framebuffer = pointer(event);
     auto up = pointer_event(CanvasEventType::Up, view_point(framebuffer), event);
@@ -350,7 +350,7 @@ void Canvas::Impl::release(Rml::Event& event) {
     leave_after_press();
 }
 
-void Canvas::Impl::cancel_press() {
+void CanvasImpl::cancel_press() {
     if (!press.active) return;
     CanvasEvent up;
     up.type = CanvasEventType::Up;
@@ -368,11 +368,11 @@ void Canvas::Impl::cancel_press() {
 }
 
 // RmlUi sends dblclick to the element under the pointer during the second press, after its mousedown.
-void Canvas::Impl::double_click(Rml::Event&) {
+void CanvasImpl::double_click(Rml::Event&) {
     if (press.active && press.button == 0 && last_click && *last_click == press.item) press.double_click = true;
 }
 
-void Canvas::Impl::queue_move(CanvasEvent move) {
+void CanvasImpl::queue_move(CanvasEvent move) {
     if (!events.empty() && events.back().type == CanvasEventType::Move && !events.back().left)
         events.back() = std::move(move);
     else
@@ -380,7 +380,7 @@ void Canvas::Impl::queue_move(CanvasEvent move) {
 }
 
 // A move over the canvas with no press in progress; Drag reports the moves of a press.
-void Canvas::Impl::hover(Rml::Event& event) {
+void CanvasImpl::hover(Rml::Event& event) {
     if (press.active) return;
     const auto framebuffer = pointer(event);
     const auto at = placement();
@@ -392,7 +392,7 @@ void Canvas::Impl::hover(Rml::Event& event) {
     queue_move(std::move(move));
 }
 
-void Canvas::Impl::leave(Rml::Event& event) {
+void CanvasImpl::leave(Rml::Event& event) {
     leave_point = view_point(pointer(event));
     // RmlUi sends the release of a button other than the primary one to the element under the pointer, which may lie
     // outside the canvas or its context, so that press ends where the pointer leaves.
@@ -405,7 +405,7 @@ void Canvas::Impl::leave(Rml::Event& event) {
 }
 
 // RmlUi sends mouseout only at the next pointer move, so a hide reports the leave itself, where the pointer was last.
-void Canvas::Impl::check_visibility() {
+void CanvasImpl::check_visibility() {
     if (!element || element->IsVisible(true)) return;
     cancel_press();
     if (!hovering) return;
@@ -414,7 +414,7 @@ void Canvas::Impl::check_visibility() {
     leave_after_press();
 }
 
-void Canvas::Impl::leave_after_press() {
+void CanvasImpl::leave_after_press() {
     if (!std::exchange(pending_leave, false) || !hovering) return;
     hovering = false;
     CanvasEvent move;
@@ -427,7 +427,7 @@ void Canvas::Impl::leave_after_press() {
 
 // The canvas never scrolls: RmlUi scrolls the closest scrollable container only while the event propagates, and it
 // asks the same way before a middle press starts autoscrolling.
-void Canvas::Impl::wheel(Rml::Event& event) {
+void CanvasImpl::wheel(Rml::Event& event) {
     event.StopPropagation();
     if (event.GetParameter<bool>("autoscroll", false)) return;
     const auto at = placement();
@@ -439,12 +439,12 @@ void Canvas::Impl::wheel(Rml::Event& event) {
     events.push_back(std::move(wheel));
 }
 
-const CanvasItem* Canvas::Impl::focused_target() const {
+const CanvasItem* CanvasImpl::focused_target() const {
     const auto* item = scene.find(focused);
     return item && !item->accessible_name.empty() ? item : nullptr;
 }
 
-CanvasEvent Canvas::Impl::item_event(CanvasEventType type, const CanvasItem* item) const {
+CanvasEvent CanvasImpl::item_event(CanvasEventType type, const CanvasItem* item) const {
     CanvasEvent out;
     out.type = type;
     if (!item) return out;
@@ -455,7 +455,7 @@ CanvasEvent Canvas::Impl::item_event(CanvasEventType type, const CanvasItem* ite
     return out;
 }
 
-void Canvas::Impl::key(Rml::Event& event) {
+void CanvasImpl::key(Rml::Event& event) {
     const auto* item = focused_target();
     const auto key = canvas_key(event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN));
     auto out = item_event(key == CanvasKey::Enter && item ? CanvasEventType::Activate : CanvasEventType::Key, item);
@@ -466,7 +466,7 @@ void Canvas::Impl::key(Rml::Event& event) {
     events.push_back(std::move(out));
 }
 
-void Canvas::Impl::set_element_focused(bool focused) {
+void CanvasImpl::set_element_focused(bool focused) {
     if (!element || focused == element_focused) return;
     // Focus that moves to a widget on the canvas sends the canvas no blur, so the loss ends the press here.
     if (!focused) cancel_press();
@@ -479,13 +479,13 @@ void Canvas::Impl::set_element_focused(bool focused) {
 // The canvas compares the context's focus element before it queues an event and when the host takes them, so a Focus
 // event keeps its place among the others. Listening to focus would not do: RmlUi sends it only to the elements that
 // enter the focus chain, so focus moving from a widget on the canvas to the canvas sends the canvas nothing.
-void Canvas::Impl::sync_focus() {
+void CanvasImpl::sync_focus() {
     if (!element) return;
     auto* context = element->GetContext();
     set_element_focused(context && context->GetFocusElement() == element);
 }
 
-void Canvas::Impl::process(Rml::Event& event) {
+void CanvasImpl::process(Rml::Event& event) {
     if (!element) return;
     // A widget's own events bubble through the canvas and stay the widget's, except that a release anywhere ends the
     // canvas's press.

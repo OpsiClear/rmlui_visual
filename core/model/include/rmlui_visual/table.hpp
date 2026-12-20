@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 namespace rmlui_visual {
@@ -54,6 +55,8 @@ public:
     void set_columns(std::vector<TableColumn> columns);
     void set_rows(std::vector<TableRow> rows);
     void set_query(TableQuery query);
+    // Replace in host order, ignoring repeats and missing rows. The primary (or last remaining ID) anchors Shift.
+    void set_selection(const std::vector<std::string>& ids, std::string_view primary);
     // Shift uses the complete filtered and sorted order. Ctrl+Shift adds that range.
     void select(std::string_view row_id, bool ctrl = false, bool shift = false);
     void clear_selection();
@@ -66,6 +69,7 @@ private:
     std::string view_id_;
     std::vector<TableColumn> columns_;
     std::vector<TableRow> rows_;
+    std::unordered_set<std::string> row_ids_;
     TableQuery query_;
     std::vector<std::size_t> order_;
     std::vector<std::string> selected_ids_;

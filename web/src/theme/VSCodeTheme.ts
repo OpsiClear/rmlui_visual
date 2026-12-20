@@ -9,7 +9,7 @@
  * 4. Provide default colors matching VS Code's defaults
  */
 
-import type { VSCodeTheme, VSCodeThemeColors } from "./types.ts";
+import type { ThemePresetColors, VSCodeTheme, VSCodeThemeColors } from "./types.ts";
 import {
   type ColorCustomizations,
   formatCssColor,
@@ -98,20 +98,17 @@ export function clearThemeColors(
   target: HTMLElement = document.documentElement,
 ): void {
   const style = target.style;
-  const toRemove: string[] = [];
-
-  for (let i = 0; i < style.length; i++) {
-    const prop = style[i];
+  // Removing a declaration renumbers the live CSSOM list.
+  for (let i = style.length - 1; i >= 0; i--) {
+    const prop = style.item(i);
     if (
       prop.startsWith("--vscode-") ||
       prop.startsWith("--workbench-contrast-") ||
       prop === "--window-control-hover" || prop === "--window-close-hover"
     ) {
-      toRemove.push(prop);
+      style.removeProperty(prop);
     }
   }
-
-  toRemove.forEach((prop) => style.removeProperty(prop));
 }
 
 // =============================================================================
@@ -168,18 +165,56 @@ function stripJsonc(text: string): string {
   return output.join("");
 }
 
-function parseThemeEntry(json: string): {
+function normalizeThemeType(value: unknown): VSCodeTheme["type"] {
+  if (value === undefined) return "dark";
+  switch (value) {
+    case "dark":
+    case "vs-dark":
+      return "dark";
+    case "light":
+    case "vs":
+      return "light";
+    case "hc":
+    case "hc-black":
+      return "hc";
+    case "hcLight":
+    case "hc-light":
+      return "hcLight";
+    default:
+      throw new Error(`Unsupported theme type: ${String(value)}`);
+  }
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function parseThemeEntry(json: string): {
   theme: VSCodeTheme;
   include?: string;
+  presetColors?: ThemePresetColors;
 } {
-  const parsed = JSON.parse(stripJsonc(json));
+  const parsed: unknown = JSON.parse(stripJsonc(json));
+  if (!isPlainRecord(parsed)) {
+    throw new Error("Theme JSON must be an object");
+  }
+  const colors: Record<string, string> = {};
+  if (parsed.colors !== undefined) {
+    if (!isPlainRecord(parsed.colors)) {
+      throw new Error("Theme colors must be an object");
+    }
+    for (const [key, val] of Object.entries(parsed.colors)) {
+      if (typeof val === "string") colors[key] = val;
+    }
+  }
   return {
     theme: {
-      name: parsed.name || "Imported Theme",
-      type: parsed.type || "dark",
-      colors: parsed.colors || {},
+      name: typeof parsed.name === "string" && parsed.name ? parsed.name : "Imported Theme",
+      type: normalizeThemeType(parsed.type),
+      colors,
     },
     include: typeof parsed.include === "string" ? parsed.include : undefined,
+    presetColors: isPlainRecord(parsed.presetColors) ? (parsed.presetColors as ThemePresetColors) : undefined,
   };
 }
 

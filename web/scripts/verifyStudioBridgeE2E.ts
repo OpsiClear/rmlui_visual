@@ -7,7 +7,7 @@ import {
 } from "npm:solid-js@^1.9.10/dist/solid.js";
 import * as THREE from "three";
 import { parseUiConfig } from "../src/protocol/config/index.ts";
-import { VISER_VERSION } from "../src/protocol/version.ts";
+import { WEBSOCKET_PROTOCOL } from "../src/protocol/version.ts";
 import { createWorkbenchStore } from "../src/workbench/index.ts";
 import {
   createDocumentStore,
@@ -101,7 +101,7 @@ function decodeBatch(data: unknown) {
   };
 }
 
-async function verifySession(ws: WebSocket, expectedTitle: string) {
+async function openPeer(ws: WebSocket) {
   ws.binaryType = "arraybuffer";
   const frames = new ReadableStream<unknown>({
     start(controller) {
@@ -126,10 +126,9 @@ async function verifySession(ws: WebSocket, expectedTitle: string) {
     ]),
     "the Studio WebSocket handshake",
   );
-  const protocol = "viser-v" + VISER_VERSION;
   assert(
-    ws.protocol === protocol,
-    `Expected ${protocol}, got "${ws.protocol}"`,
+    ws.protocol === WEBSOCKET_PROTOCOL,
+    `Expected ${WEBSOCKET_PROTOCOL}, got "${ws.protocol}"`,
   );
 
   const readBatch = async () => {
@@ -138,6 +137,26 @@ async function verifySession(ws: WebSocket, expectedTitle: string) {
     return decodeBatch(value);
   };
 
+  return {
+    readBatch,
+    sender: createLayer1Sender((message) => ws.send(encode(message))),
+    close: async () => {
+      ws.close(1000);
+      const close = await withTimeout(closed, "the WebSocket close handshake");
+      assert(
+        close.wasClean && close.code === 1000,
+        `WebSocket did not close cleanly (code ${close.code})`,
+      );
+    },
+  };
+}
+
+async function verifySession(
+  ws: WebSocket,
+  expectedTitle: string,
+  phase: "initial" | "reconnect",
+) {
+  const { readBatch, sender, close } = await openPeer(ws);
   await createRoot(async (dispose: () => void) => {
     try {
       const workbenchStore = createWorkbenchStore({}, { createSignal });
@@ -154,9 +173,6 @@ async function verifySession(ws: WebSocket, expectedTitle: string) {
         setColorCustomizations: () => {},
         onDiagnostic: (message) => diagnostics.push(message),
       };
-      const sender = createLayer1Sender((message) => {
-        ws.send(encode(message));
-      });
       const views = createLayer1ViewInteractions(
         workbenchStore,
         documentStore,
@@ -172,7 +188,33 @@ async function verifySession(ws: WebSocket, expectedTitle: string) {
       });
 
       const applyBatch = (messages: Layer1InboundMessage[]) => {
-        for (const message of messages) handleLayer1Message(message, deps);
+        for (const message of messages) {
+          assert(message.type !== "WorkbenchConfigMessage" || !state.hasConfig,
+            "Studio replaced the workbench config while editing");
+          if (message.type === "ContextKeysSnapshotMessage") {
+            const keys = message.keys;
+            const modified = keys["workbench.documentModified"];
+            assert(
+              Object.keys(keys).length === 2 && typeof modified === "boolean" &&
+                keys["workbench.documentTitle"] === (modified ? "• Untitled" : "Untitled"),
+              "Studio published private context keys or an inconsistent document title",
+            );
+          }
+          handleLayer1Message(message, deps);
+        }
+      };
+      const showsDocument = (modified: boolean) =>
+        workbenchStore.documentTitle() === (modified ? "• Untitled" : "Untitled") &&
+        workbenchStore.documentModified() === modified;
+      const lastOperation = () =>
+        workbenchStore.statusBarItems().find((item) => item.id === "studio.last_operator");
+      const noChanges = () => {
+        const item = lastOperation();
+        return item?.text === "No changes" && !item.command && !item.tooltip;
+      };
+      const addedCube = () => {
+        const item = lastOperation();
+        return item?.text === "Add Cube" && item.command === "edit.undo" && item.tooltip === "Undo";
       };
 
       const waitUntil = async (
@@ -195,9 +237,25 @@ async function verifySession(ws: WebSocket, expectedTitle: string) {
         }
       };
 
+      const requestNew = async () => {
+        sender.invokeAction("studio.new");
+        await waitUntil("New Document confirmation", () => !!workbenchStore.dialog()?.open);
+        const dialog = workbenchStore.dialog();
+        assert(
+          dialog?.kind === "confirm" && dialog.actions.length === 2 &&
+            dialog.actions[0].id === "cancel" && dialog.actions[0].label === "Cancel" &&
+            dialog.actions[0].primary && !dialog.actions[0].destructive &&
+            dialog.actions[1].id === "discard" && dialog.actions[1].label === "Discard" &&
+            dialog.actions[1].destructive,
+          "New must offer Cancel by default and require an explicit Discard",
+        );
+        return { dialogId: dialog.id, revision: dialog.revision };
+      };
+
       const replay = await withTimeout(readBatch(), "the initial Studio replay");
       assert(replay.replay === true, "First batch is missing replayBroadcast");
       applyBatch(replay.messages);
+      assert(!workbenchStore.dialog(), "Studio replayed a disconnected peer's confirmation");
       assert(diagnostics.length === 0, diagnostics.join("\n"));
 
       for (
@@ -205,6 +263,8 @@ async function verifySession(ws: WebSocket, expectedTitle: string) {
           "WorkbenchConfigMessage",
           "ThemeTokensMessage",
           "LayoutSnapshotMessage",
+          "ActionStateSnapshotMessage",
+          "ContextKeysSnapshotMessage",
           "DocumentSnapshotMessage",
           "CollectionSnapshotMessage",
           "PropertyPanelMessage",
@@ -220,15 +280,57 @@ async function verifySession(ws: WebSocket, expectedTitle: string) {
         );
       }
       assert(
-        workbenchStore.statusBarItems().some((item) =>
-          item.id === "studio.last_operator" && item.text === "No changes"
-        ),
-        "Initial status bar did not report No changes",
+        state.hasConfig && workbenchStore.titleBar().title === expectedTitle && workbenchStore.editorToolbar(),
+        "Studio replay did not apply its application title and editor toolbar",
       );
-      assert(
-        state.hasConfig && workbenchStore.titleBar().title === expectedTitle,
-        "Studio replay did not apply WorkbenchConfigMessage",
-      );
+      assert(showsDocument(phase === "reconnect"), "Replay lost the current document title or modified state");
+      if (phase === "reconnect") {
+        assert(
+          addedCube() && workbenchStore.describeAction("edit.undo")?.status.enabled === true &&
+            workbenchStore.describeAction("edit.redo")?.status.enabled === false &&
+            workbenchStore.describeAction("object.set_parent")?.status.enabled === true,
+          "Studio replay lost the latest undo history or multi-selection action state",
+        );
+        assert(
+          !workbenchStore.describeAction("object.rename") &&
+            !workbenchStore.describeAction("object.set_color"),
+          "Studio replay exposed an action requiring a native-only prompt",
+        );
+        const before = documentStore.revision();
+        const cancelled = await requestNew();
+        sender.respondDialog({ ...cancelled, actionId: "cancel", cancelled: true });
+        await waitUntil("Cancel closes New", () => !workbenchStore.dialog());
+        sender.respondDialog({ ...cancelled, actionId: "discard" });
+        const stale = await requestNew();
+        assert(documentStore.revision() === before && showsDocument(true), "Cancel discarded changes");
+
+        // Undo returns to the same history entry, but it cannot revive an old confirmation.
+        sender.invokeAction("object.add");
+        await waitUntil("edit during confirmation", () => documentStore.revision() > before);
+        const edited = documentStore.revision();
+        sender.invokeAction("edit.undo");
+        await waitUntil("undo during confirmation", () => documentStore.revision() > edited);
+        const afterUndo = documentStore.revision();
+        sender.respondDialog({ ...stale, actionId: "discard" });
+        await waitUntil("stale confirmation closes", () => !workbenchStore.dialog());
+        const current = await requestNew();
+        assert(
+          documentStore.revision() === afterUndo && showsDocument(true),
+          "Stale confirmation discarded the edited document",
+        );
+        sender.respondDialog({ ...current, actionId: "discard" });
+        await waitUntil(
+          "explicit Discard resets the document, selection and history",
+          () =>
+            !workbenchStore.dialog() && documentStore.revision() > afterUndo &&
+            documentStore.roots().length === 0 && documentStore.selectedObjectIds().length === 0 &&
+            !workbenchStore.describeAction("edit.undo")?.status.enabled &&
+            !workbenchStore.describeAction("edit.redo")?.status.enabled &&
+            showsDocument(false) && noChanges(),
+        );
+        return;
+      }
+      assert(noChanges(), "Initial status bar did not report No changes");
       assert(
         theme() !== null && state.hasTheme,
         "Studio replay did not apply ThemeTokensMessage",
@@ -243,6 +345,60 @@ async function verifySession(ws: WebSocket, expectedTitle: string) {
         ) &&
           workbenchStore.viewLayout().hasView("inspector.controls"),
         "Studio replay did not register inspector.controls in SecondarySideBar",
+      );
+
+      assert(
+        workbenchStore.panelPosition() === "Bottom" &&
+          !workbenchStore.panelCollapsed() &&
+          workbenchStore.selectedContainer("Panel") === "timeline" &&
+          !workbenchStore.containerStacked("timeline") &&
+          workbenchStore.viewLayout().open("timeline") &&
+          workbenchStore.viewKinds().timeline === "custom",
+        "Studio did not open the Timeline in the bottom Panel",
+      );
+      const toolbar = workbenchStore.actionsAt("toolbar");
+      assert(
+        toolbar.map(({ definition }) => definition.id).join(",") ===
+            "object.add,edit.undo,edit.redo" &&
+          toolbar.map(({ definition }) => definition.title).join(",") === "Add Cube,Undo,Redo" &&
+          toolbar[0].status.enabled && !toolbar[1].status.enabled &&
+          !toolbar[2].status.enabled,
+        "Studio toolbar order or initial undo/redo availability differs from native",
+      );
+      for (const surface of ["menubar.view", "palette"]) {
+        assert(
+          workbenchStore.actionsAt(surface).some(({ definition, status }) =>
+            definition.id === "studio.timeline" && status.enabled
+          ),
+          `Missing Timeline command on ${surface}`,
+        );
+      }
+
+      workbenchStore.setAreaCollapsed("Panel", true);
+      sender.updateLayout(workbenchStore.serializeLayout());
+      sender.invokeAction("studio.timeline");
+      await waitUntil(
+        "studio.timeline reopens the collapsed Panel",
+        () =>
+          !workbenchStore.panelCollapsed() &&
+          workbenchStore.selectedContainer("Panel") === "timeline",
+      );
+
+      // Undo the explicit sequence to also exercise automatic creation on first key.
+      sender.invokeAction("sequence.add");
+      await waitUntil(
+        "sequence creation and live Undo availability",
+        () =>
+          !!documentStore.timelineState()?.sequenceId && showsDocument(true) &&
+          lastOperation()?.text === "Add Sequence" && workbenchStore.describeAction("edit.undo")?.status.enabled === true,
+      );
+      sender.invokeAction("edit.undo");
+      await waitUntil(
+        "empty timeline and live Redo availability",
+        () =>
+          documentStore.timelineState()?.sequenceId === "" && showsDocument(false) && noChanges() &&
+          workbenchStore.describeAction("edit.undo")?.status.enabled === false &&
+          workbenchStore.describeAction("edit.redo")?.status.enabled === true,
       );
 
       // Verify invoking studio.controls switches SecondarySideBar to inspector.controls via Studio LayoutSnapshot.
@@ -260,23 +416,25 @@ async function verifySession(ws: WebSocket, expectedTitle: string) {
 
       // Add a cube, wait for document + outliner sync, then select it via the outliner interaction.
       const prevRev = documentStore.revision();
+      const findCube = () => Object.values(documentStore.objects()).find((obj) => obj.type === "cube");
+      const cubeCreated = () => {
+        if (documentStore.revision() <= prevRev || !showsDocument(true) || !addedCube()) return false;
+        return workbenchStore.describeAction("edit.undo")?.status.enabled === true &&
+          workbenchStore.describeAction("edit.redo")?.status.enabled === false && !!findCube();
+      };
       sender.invokeAction("object.add");
+      await waitUntil("cube creation and status bar update in Studio", cubeCreated);
+      sender.invokeAction("edit.undo");
       await waitUntil(
-        "cube creation and status bar update in Studio",
+        "clean title and empty history after undoing Add Cube",
         () =>
-          documentStore.revision() > prevRev &&
-          Object.values(documentStore.objects()).some((obj) =>
-            obj.type === "cube"
-          ) &&
-          workbenchStore.statusBarItems().some((item) =>
-            item.id === "studio.last_operator" &&
-            item.text.includes("Add Cube") &&
-            item.command === "edit.undo"
-          ),
+          showsDocument(false) && noChanges() && !findCube() &&
+          workbenchStore.describeAction("edit.undo")?.status.enabled === false &&
+          workbenchStore.describeAction("edit.redo")?.status.enabled === true,
       );
-      const cubeId = Object.values(documentStore.objects()).find((obj) =>
-        obj.type === "cube"
-      )!.id;
+      sender.invokeAction("edit.redo");
+      await waitUntil("restored cube, title and operation after redo", cubeCreated);
+      const cubeId = findCube()!.id;
       views.interact("inspector.outliner", cubeId, false);
       await waitUntil(
         "cube selection and inspector fields in Studio",
@@ -474,6 +632,122 @@ async function verifySession(ws: WebSocket, expectedTitle: string) {
         },
       );
 
+      const animation = activeTimeline.animation;
+      assert(animation, "Studio did not expose the editable timeline");
+      const marker = animation.tracks().flatMap((track) => track.targets)
+        .find((target) => target.id === cubeId)?.markers.find((m) => m.time === tl0.startFlicks);
+      assert(marker && marker.keys.length >= 2, "Expected a grouped transform marker");
+      const ids = marker.keys.slice(0, 2).map((key) => key.id);
+      const sequenceId = tl0.sequenceId;
+      const beforePick = documentStore.revision();
+      animation.select(ids, ids[0]);
+      await waitUntil("timeline pick without an edit", () =>
+        documentStore.timelineState()?.selection?.primary === ids[0]);
+      assert(
+        documentStore.revision() === beforePick && documentStore.selectedObjectId() === cubeId,
+        "Timeline selection edited the scene",
+      );
+
+      const peer = await openPeer(new WebSocket(ws.url, WEBSOCKET_PROTOCOL));
+      try {
+        const remote = createDocumentStore({ batch, createSignal });
+        const peerDeps: Layer1HandlerDeps = {
+          ...deps,
+          state: createLayer1BridgeState(),
+          workbenchStore: createWorkbenchStore({}, { createSignal }),
+          documentStore: remote,
+        };
+        const receive = async (description: string) => {
+          const next = await withTimeout(peer.readBatch(), description);
+          for (const message of next.messages) handleLayer1Message(message, peerDeps);
+          return next.replay;
+        };
+        const both = async (description: string, ready: (store: typeof remote) => boolean) => {
+          await waitUntil(description, () => ready(documentStore));
+          while (!ready(remote)) await receive(`second peer: ${description}`);
+          for (const store of [remote, documentStore]) {
+            assert(
+              store.selectedObjectId() === cubeId && store.selectedObjectIds().length === 1,
+              `${description} changed the scene selection`,
+            );
+          }
+        };
+        assert(await receive("late peer replay"), "Missing second peer replay");
+        const replayed = remote.timelineState()?.selection;
+        assert(
+          replayed?.primary === ids[0] && replayed.objects.length === 2 &&
+            replayed.objects.every((id, i) => id === ids[i]) && remote.selectedObjectId() === cubeId,
+          "Late peer lost ordered timeline or scene selection",
+        );
+        peer.sender.timelineCommand("selectItems", { sequenceId, selection: { primary: "", objects: [] } });
+        await both("peer timeline clear", (store) => store.timelineState()?.selection?.objects.length === 0);
+
+        const delta = frame5Flicks - tl0.startFlicks;
+        const keyTime = (store: typeof remote, id: string, property = "time") => {
+          const time = store.objects()[id]?.properties[property];
+          return time && typeof time === "object" && "$type" in time && time.$type === "time"
+            ? time.flicks : undefined;
+        };
+        const handle = marker.keys.find((key) => key.interpolation === "bezier");
+        assert(handle, "Expected a Bezier transform key");
+        // Send both drafts from the same snapshot, without handling an echo between them.
+        animation.setKeyHandle(handle.id, "leftTime", -delta);
+        animation.setKeyHandle(handle.id, "leftValue", 2.5);
+        await both("retain both consecutive handle edits", (store) =>
+          keyTime(store, handle.id, "left_time") === -delta &&
+          store.objects()[handle.id].properties.left_value === 2.5);
+        const moved = ids.map((id) => {
+          const time = keyTime(documentStore, id);
+          assert(time !== undefined, "Missing key content time");
+          return time + delta;
+        });
+        animation.moveKeys(ids, delta);
+        await both("move both selected keys", (store) =>
+          ids.every((id, i) => keyTime(store, id) === moved[i] && store.timelineState()?.selection?.objects.includes(id)) &&
+          !!store.timelineState()?.keyTimesFlicks.includes(frame5Flicks));
+        animation.remove(ids);
+        await both("delete and prune both selected keys", (store) =>
+          ids.every((id) => !store.objects()[id]) && store.timelineState()?.selection?.objects.length === 0 &&
+          !store.timelineState()?.keyTimesFlicks.includes(frame5Flicks));
+        peer.sender.undoRedo("undo");
+        await both("undo restores the moved keys", (store) =>
+          ids.every((id, i) => keyTime(store, id) === moved[i]) &&
+          !!store.timelineState()?.keyTimesFlicks.includes(frame5Flicks));
+        sender.undoRedo("undo");
+        await both("undo restores both original times", (store) =>
+          ids.every((id, i) => keyTime(store, id) === moved[i] - delta) &&
+          !store.timelineState()?.keyTimesFlicks.includes(frame5Flicks));
+
+        animation.addSequence();
+        await both("choose the new sequence and its first track", (store) => {
+          const state = store.timelineState();
+          const track = store.objects()[state?.selection?.primary ?? ""];
+          return !!state?.sequenceId && state.sequenceId !== sequenceId && track?.type === "track" &&
+            track.parent === state.sequenceId && !state.keyTimesFlicks.length && !store.evaluatedValues()[cubeId];
+        });
+        const secondSequence = animation.sequenceId();
+        const firstTrack = animation.primary();
+        animation.addTrack();
+        await both("select the appended track", (store) => {
+          const track = store.objects()[store.timelineState()?.selection?.primary ?? ""];
+          return track?.type === "track" && track.id !== firstTrack && track.parent === secondSequence;
+        });
+        const addedTrack = animation.primary();
+        animation.addClip();
+        await both("create a clip on the chosen track", (store) => {
+          const clip = store.objects()[store.timelineState()?.selection?.primary ?? ""];
+          return clip?.type === "clip" && clip.parent === addedTrack;
+        });
+        animation.chooseSequence(sequenceId);
+        await both("switch back to the keyed sequence", (store) => {
+          const state = store.timelineState();
+          return state?.sequenceId === sequenceId && state.selection?.objects.length === 0 &&
+            state.keyTimesFlicks.includes(frame10Flicks) && !!store.evaluatedValues()[cubeId];
+        });
+      } finally {
+        await peer.close();
+      }
+
       // Clear selection and restore selection over WebSocket.
       sender.updateSelection("", []);
       await waitUntil(
@@ -490,18 +764,34 @@ async function verifySession(ws: WebSocket, expectedTitle: string) {
           documentStore.selectedObjectIds().includes(cubeId),
       );
 
+      const beforeSecondCube = documentStore.revision();
+      sender.invokeAction("object.add");
+      await waitUntil(
+        "a second cube for multi-selection",
+        () => documentStore.revision() > beforeSecondCube,
+      );
+      const secondId = Object.values(documentStore.objects()).find((obj) =>
+        obj.type === "cube" && obj.id !== cubeId
+      )?.id;
+      assert(secondId, "Studio did not create a second cube");
+      sender.updateSelection(secondId, [cubeId, secondId]);
+      await waitUntil(
+        "both selected cubes and the new primary from Studio",
+        () =>
+          documentStore.selectedObjectId() === secondId &&
+          documentStore.selectedObjectIds().length === 2 &&
+          documentStore.selectedObjectIds().includes(cubeId) &&
+          documentStore.selectedObjectIds().includes(secondId),
+      );
+
+      await requestNew();
       setConnected(false);
     } finally {
       dispose();
     }
   });
 
-  ws.close(1000);
-  const close = await withTimeout(closed, "the WebSocket close handshake");
-  assert(
-    close.wasClean && close.code === 1000,
-    `WebSocket did not close cleanly (code ${close.code})`,
-  );
+  await close();
 }
 
 async function verify(executable: string) {
@@ -567,15 +857,59 @@ async function verify(executable: string) {
       Object.hasOwn(config.views ?? {}, "inspector.outliner") &&
         Object.hasOwn(config.views ?? {}, "inspector.properties") &&
         Object.hasOwn(config.views ?? {}, "inspector.controls") &&
+        config.views?.timeline?.kind === "custom" &&
         Object.hasOwn(config.views ?? {}, "viewport"),
       "Studio UiConfig is missing expected views",
     );
 
-    ws = new WebSocket(`ws://127.0.0.1:${port}/`, ["viser-v" + VISER_VERSION]);
-    await verifySession(
-      ws,
-      config.workbench?.titleBar?.title ?? config.title ?? "Studio",
+    const contributions = config.contributions;
+    assert(
+      contributions?.views?.some((view) =>
+        view.id === "timeline" && view.defaultArea === "Panel" &&
+        view.container === "timeline" && view.openByDefault !== false
+      ) && contributions.containers?.some((container) =>
+        container.id === "timeline" && container.defaultArea === "Panel" &&
+        !container.stacked && container.views?.includes("timeline")
+      ),
+      "Studio UiConfig did not contribute a flat Timeline panel",
     );
+    const actions = contributions?.actions ?? [];
+    for (const id of ["sequence.add", "studio.new", "object.set_parent", "object.clear_parent"]) {
+      assert(actions.some((action) => action.id === id), `Missing Studio action: ${id}`);
+    }
+    for (
+      const id of [
+        "studio.open",
+        "studio.save",
+        "studio.save_as",
+        "studio.exit",
+        "studio.ui.open-view",
+        "studio.ui.reopen-closed-editor",
+        "studio.ui.close-right",
+        "studio.ui.close-saved",
+        "studio.ui.close-all",
+        "studio.toggle-primary-side-bar",
+        "studio.toggle-secondary-side-bar",
+        "studio.ui.panel.toggle",
+        "object.rename",
+        "object.set_color",
+      ]
+    ) {
+      assert(!actions.some((action) => action.id === id), `Native-only Studio action: ${id}`);
+    }
+
+    const title = config.workbench?.titleBar;
+    assert(
+      title?.title === "Studio" && title.appIcon === "$(deployed_code)" &&
+        title.commandCenter && title.layoutControls && config.workbench?.editorToolbar &&
+        title.menus?.map((menu) => `${menu.title}:${menu.surface}`).join(",") ===
+          "File:menubar.file,Edit:menubar.edit,View:menubar.view",
+      "Studio did not advertise the native title bar, menus and editor toolbar",
+    );
+    for (const phase of ["initial", "reconnect"] as const) {
+      ws = new WebSocket(`ws://127.0.0.1:${port}/`, WEBSOCKET_PROTOCOL);
+      await verifySession(ws, title.title, phase);
+    }
     await child.stdin.close();
     const result = await withTimeout(
       status,
@@ -616,7 +950,7 @@ if (import.meta.main) {
     );
     await verify(Deno.args[0] ?? defaultBin);
     console.log(
-      "Studio bridge E2E passed (HTTP, replay, cube add, property edit, keyframes/interpolation, selection, clean exit).",
+      "Studio bridge E2E passed (HTTP, replay, cube edit, two-peer timeline selection, edits, undo, sequences, clean exit).",
     );
   } catch (error) {
     console.error("Studio bridge E2E failed:", error);

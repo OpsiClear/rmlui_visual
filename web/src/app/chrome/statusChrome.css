@@ -1,0 +1,138 @@
+/* The retained fitter reserves one physical pixel after each complete reading. */
+.workbench-status-bar {
+  --status-pixel: calc(var(--border-width) / max(1, var(--workbench-zoom, 1)));
+}
+.workbench-status-bar:focus-visible {
+  outline: var(--border-width) solid var(--vscode-statusBarItem-focusBorder);
+  outline-offset: calc(-1 * var(--border-width));
+}
+.workbench-status-items {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow: clip;
+}
+.workbench-status-slot:not([hidden]) {
+  display: flex;
+  flex: none;
+  width: max-content;
+  height: 100%;
+}
+/* Keep the same intrinsic box (including item margins) under observation off the row. */
+.workbench-status-slot[inert] {
+  position: absolute;
+  inset-inline-end: 100%;
+  visibility: hidden;
+}
+.workbench-status-bar .workbench-status-item {
+  flex: none;
+  max-width: none;
+}
+.workbench-status-bar .workbench-status-item[hidden] {
+  display: none;
+}
+/* Center the line in the full strip, including its top rule. */
+.workbench-status-bar.workbench-status-bar--menu-controls {
+  border-top-width: var(--workbench-border-width, var(--border-width));
+}
+.workbench-status-bar--menu-controls .workbench-status-item {
+  margin: 0;
+  padding-inline: calc(var(--space-status) + var(--space-status-margin));
+  padding-block-end: var(--status-pixel);
+  /* The native fitter measures each already-snapped border, not the rounded sum. */
+  border-width: var(--workbench-border-width, var(--border-width));
+}
+.workbench-status-bar--menu-controls .workbench-status-slot:not(:has(+ .workbench-status-joined)) {
+  padding-inline-end: var(--status-pixel);
+}
+/* Adjacent readings of equal priority share one visual line, but retain their own actions. */
+.workbench-status-slot:has(+ .workbench-status-joined) .workbench-status-item {
+  padding-inline-end: 0;
+  margin-inline-end: 0;
+  border-inline-end-width: 0;
+}
+.workbench-status-joined .workbench-status-item {
+  padding-inline-start: 0;
+  margin-inline-start: 0;
+  border-inline-start-width: 0;
+}
+.workbench-status-divider {
+  align-self: center;
+  padding-block-end: var(--status-pixel);
+  white-space: pre;
+}
+.workbench-status-slot[inert] + .workbench-status-joined .workbench-status-divider {
+  visibility: hidden;
+}
+.workbench-status-bar .workbench-notification-trigger {
+  gap: var(--space-2);
+  font-variant-numeric: tabular-nums;
+}
+.workbench-status-bar--editor-toolbar {
+  container: status-bar / inline-size;
+}
+@supports (width: round(nearest, 100%, 1%)) {
+  .app-shell--editor-toolbar .workbench-status-bar--editor-toolbar:not(.workbench-status-bar--menu-controls) {
+    --status-pixel: var(--chrome-pixel);
+    border-top-width: var(--chrome-rule);
+    /* Keep the centered baseline at an exact half pixel on odd inner strips. */
+    line-height: round(nearest, var(--line-tight), var(--chrome-pixel));
+    & .workbench-status-item {
+      border-width: var(--chrome-rule);
+    }
+  }
+}
+.workbench-status-bar--editor-toolbar .workbench-connection-slot {
+  max-width: min(100%, max(50%, 12ch), var(--size-popup-max));
+}
+.workbench-status-bar--editor-toolbar .workbench-connection {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.workbench-status-bar--editor-toolbar button.workbench-status-item {
+  gap: var(--space-1);
+  padding-inline-end: calc(var(--space-status) + var(--status-pixel));
+}
+.workbench-status-bar--editor-toolbar .workbench-notification-quiet {
+  display: none;
+}
+@container status-bar (inline-size < 60ch) {
+  .workbench-notification-label {
+    display: none;
+  }
+  .workbench-status-bar--editor-toolbar .workbench-notification-quiet {
+    display: inline;
+  }
+}
+.workbench-notification-center,
+.workbench-notification-history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.workbench-notification-center .workbench-toast {
+  box-shadow: none;
+}
+.workbench-notification-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.workbench-notification-controls .workbench-toast-action {
+  gap: var(--space-2);
+  margin-block-start: 0;
+}
+.workbench-notification-controls [aria-pressed="true"] {
+  border-color: var(--vscode-focusBorder);
+}
+.workbench-notification-controls button:disabled {
+  cursor: default;
+  opacity: var(--opacity-disabled);
+}
+.workbench-toast-action .workbench-icon-label {
+  min-width: 0;
+  white-space: normal;
+}

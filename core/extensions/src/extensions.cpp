@@ -400,6 +400,16 @@ void parse_package(Package& package, std::string_view manifest) {
     }
 }
 
+Package read_package(const std::filesystem::path& manifest) {
+    Package package;
+    package.info.manifest = manifest;
+    try {
+        package.record.current = detail::read_extension_file(manifest, detail::manifest_limit);
+        parse_package(package, *package.record.current);
+    } catch (const std::exception& error) { package.info.error = error.what(); }
+    return package;
+}
+
 std::vector<Package> scan_directory(const std::filesystem::path& directory) {
     if (directory.empty()) return {};
     if (!directory.is_absolute()) throw std::runtime_error("UI extension directory must be an absolute path");
@@ -408,14 +418,7 @@ std::vector<Package> scan_directory(const std::filesystem::path& directory) {
     for (const auto& entry : std::filesystem::directory_iterator(directory)) {
         if (!manifest_path(entry.path())) continue;
         if (packages.size() >= max_packages) throw std::runtime_error("UI extension directory exceeds 32 manifests");
-        Package package;
-        package.info.manifest = entry.path();
-        try {
-            package.record.current = detail::read_extension_file(entry.path(), detail::manifest_limit);
-            parse_package(package, *package.record.current);
-        }
-        catch (const std::exception& error) { package.info.error = error.what(); }
-        packages.push_back(std::move(package));
+        packages.push_back(read_package(entry.path()));
     }
     std::sort(packages.begin(), packages.end(), [](const auto& a, const auto& b) {
         return a.info.manifest < b.info.manifest;
@@ -514,7 +517,7 @@ struct Extensions::State : std::enable_shared_from_this<Extensions::State> {
         ShortcutDefinition definition;
     };
     struct Bindings {
-        std::vector<std::string> reveals;
+        std::vector<RevealCommand> reveals;
         std::vector<ContextCommand> contextual;
         std::vector<SettingDefinition> settings;
     };
@@ -549,14 +552,16 @@ struct Extensions::State : std::enable_shared_from_this<Extensions::State> {
 
     std::shared_ptr<const CollectionSnapshot> snapshot(std::string_view view) const;
 
-    ActionContext action_context(std::string_view view) const {
+    ActionContext action_context(std::string_view view, bool external = false) const {
         if (view == editor_action_view)
             return {editor.view, editor.scope, editor.item, editor.scope, editor.item};
-        if (!layout.visible(view) || layout.view_collapsed(view)) return {};
-        const auto area = layout.area(view);
-        const auto group = layout.container(view);
-        if (layout.selected_container(area) != group ||
-            (!layout.stacked(group) && layout.selected(area) != view)) return {};
+        if (!external) {
+            if (!layout.visible(view) || layout.view_collapsed(view)) return {};
+            const auto area = layout.area(view);
+            const auto group = layout.container(view);
+            if (layout.selected_container(area) != group ||
+                (!layout.stacked(group) && layout.selected(area) != view)) return {};
+        }
         const auto current = snapshot(view);
         if (!current) return {};
         const auto active = providers.at(current->id).active;
@@ -607,10 +612,29 @@ struct Extensions::State : std::enable_shared_from_this<Extensions::State> {
         };
     }
 
+    ActionStatus command_status(const ContextCommand& command, const ActionContext& context,
+            const ActionContext& current, const ActionRegistry::Availability& status) const {
+        const bool in_editor = context.view == editor_action_view;
+        const detail::ProviderValues* values = nullptr;
+        const auto found = providers.find(command.view);
+        const auto active = found == providers.end() ? std::shared_ptr<Activation>{} : found->second.active;
+        if (active && active->context) {
+            if (in_editor) snapshot(command.view);
+            values = &active->context();
+        }
+        if (current.view.empty() || !matches(command.when, current, values)) return ActionStatus{false, false};
+        if (current != context) return ActionStatus{true, false, false, "The action target changed. Reopen the menu."};
+        if (blocked) return ActionStatus{true, false, false, "Finish the current dialog first."};
+        if (in_editor && (context.scope.empty() || context.item.empty()))
+            return ActionStatus{true, false, false, "Open a document to use this action."};
+        if (!in_editor && context.scope.empty() && providers.at(command.view).live())
+            return ActionStatus{true, false, false, "This view has no active data."};
+        if (!matches(command.enablement, current, values))
+            return ActionStatus{true, false, false, command.disabled_reason};
+        return status ? status(context) : ActionStatus{};
+    }
+
     void bind(const ExtensionInfo& info, const ContextCommand& command, ActionRegistry& registry) {
-        const auto found = host_actions.find(command.handler);
-        if (!command.native && found == host_actions.end())
-            throw std::runtime_error("Host does not provide action " + command.handler);
         const auto active_provider = [view = command.view](const State& state) {
             const auto entry = state.providers.find(view);
             return entry == state.providers.end() ? std::shared_ptr<Activation>{} : entry->second.active;
@@ -631,36 +655,21 @@ struct Extensions::State : std::enable_shared_from_this<Extensions::State> {
                 return ActionStatus{false, false};
             };
         } else {
-            invoke = found->second.invoke;
-            status = found->second.status;
+            const auto& host = host_actions.at(command.handler);
+            invoke = host.invoke;
+            status = host.status;
         }
         std::vector<ActionPlacement> placements;
         if (command.palette) placements.push_back({"palette", 3, 1});
         if (command.editor) placements.push_back({editor_title_actions, 0, 0});
         if (!command.view.empty()) placements.push_back({view_title_actions, 0, 0});
         registry.add_contextual({command.id, command.title, info.title, {}, {}, std::move(placements)}, std::move(invoke),
-            [owner, package = info.id, command, status = std::move(status), active_provider](const ActionContext& context) {
+            [owner, package = info.id, command, status = std::move(status)](const ActionContext& context) {
                 const auto state = owner.lock();
                 const bool in_editor = context.view == editor_action_view;
                 if (!state || !state->layout.container_available(package) || context.view.empty() ||
                     (in_editor ? !command.editor : context.view != command.view)) return ActionStatus{false, false};
-                const auto current = state->action_context(context.view);
-                const auto active = active_provider(*state);
-                const detail::ProviderValues* values = nullptr;
-                if (active && active->context) {
-                    if (in_editor) state->snapshot(command.view);
-                    values = &active->context();
-                }
-                if (current.view.empty() || !state->matches(command.when, current, values)) return ActionStatus{false, false};
-                if (current != context) return ActionStatus{true, false, false, "The action target changed. Reopen the menu."};
-                if (state->blocked) return ActionStatus{true, false, false, "Finish the current dialog first."};
-                if (in_editor && (context.scope.empty() || context.item.empty()))
-                    return ActionStatus{true, false, false, "Open a document to use this action."};
-                if (!in_editor && context.scope.empty() && state->providers.at(command.view).live())
-                    return ActionStatus{true, false, false, "This view has no active data."};
-                if (!state->matches(command.enablement, current, values))
-                    return ActionStatus{true, false, false, command.disabled_reason};
-                return status ? status(context) : ActionStatus{};
+                return state->command_status(command, context, state->action_context(context.view), status);
             }, shortcut_label(command.id));
     }
 
@@ -723,7 +732,7 @@ struct Extensions::State : std::enable_shared_from_this<Extensions::State> {
         void remove(std::string_view id) {
             const auto found = bindings.find(id);
             if (found == bindings.end()) return;
-            for (const auto& action : found->second.reveals) actions.remove(action);
+            for (const auto& action : found->second.reveals) actions.remove(action.id);
             for (const auto& command : found->second.contextual) actions.remove(command.id);
             bindings.erase(found);
             for (auto at = providers.begin(); at != providers.end();) {
@@ -756,10 +765,86 @@ struct Extensions::State : std::enable_shared_from_this<Extensions::State> {
             }, available, shortcut_label(command.id));
     }
 
-    void contribute(Staged& staged, Package& package) {
+    void check_capabilities(const Package& package) const {
         const auto& info = package.info;
         if (info.area != panel && !sidebars.count(info.area))
             throw std::runtime_error("The host does not provide the declared extension sidebar");
+        for (const auto& view : package.views) {
+            if (view.native) {
+                const auto binding = native_bindings.find(info.id);
+                if (binding == native_bindings.end())
+                    throw std::runtime_error("The host has not authorized a native provider for " + info.id);
+                if (binding->second.source_id != view.native->source)
+                    throw std::runtime_error("Host does not provide native provider source " + view.native->source);
+            } else if (!view.provider.empty() && !factories.count(view.provider)) {
+                throw std::runtime_error("Host does not provide " + view.provider);
+            }
+        }
+        for (const auto& command : package.contextual)
+            if (!command.native && !host_actions.count(command.handler))
+                throw std::runtime_error("Host does not provide action " + command.handler);
+    }
+
+    const ExtensionInfo* check_update(const ExtensionInfo& candidate, bool unchanged) const {
+        const auto installed = std::find_if(packages.begin(), packages.end(), [&](const auto& info) {
+            return info.id == candidate.id && info.error.empty() && info.present;
+        });
+        if (installed == packages.end()) return nullptr;
+        if (!unchanged && !installed->version.empty() &&
+                (candidate.version.empty() || package_version(candidate.version) <= package_version(installed->version)))
+            throw std::runtime_error("Choose a newer extension version or use Roll Back");
+        return &*installed;
+    }
+
+    ExtensionPreview inspect(Package&& package, bool details) const {
+        ExtensionPreview preview;
+        const auto append = [](std::string& names, const std::string& name) {
+            if (!names.empty()) names += ", ";
+            names += name;
+        };
+        const auto shortcut = [&](const auto& command) {
+            if (!details) return;
+            const auto key = package.shortcuts.find(command.id);
+            if (key != package.shortcuts.end()) preview.commands += " [" + key->second + "]";
+        };
+        if (package.info.error.empty()) {
+            try {
+                check_capabilities(package);
+                const auto record = records.find(package.info.id);
+                const auto existing = std::find_if(packages.begin(), packages.end(), [&](const auto& info) {
+                    return info.id == package.info.id;
+                });
+                preview.current = record != records.end() && record->second.current == package.record.current &&
+                    bindings.count(package.info.id) && (existing == packages.end() || existing->error.empty());
+                if (const auto* installed = check_update(package.info, preview.current))
+                    preview.installed_version = installed->version;
+                for (const auto& view : package.views) {
+                    append(preview.views, view.initial.label);
+                    if (details && !view.provider.empty()) preview.views += " (" + view.provider + ")";
+                    if (details && view.native) preview.views += " (native: " + view.native->source + ")";
+                }
+                for (const auto& command : package.commands) {
+                    append(preview.commands, command.title);
+                    if (details) preview.commands += " (show " + command.view + ")";
+                    shortcut(command);
+                }
+                for (const auto& command : package.contextual) {
+                    append(preview.commands, command.title);
+                    if (details) preview.commands += " (" + command.handler + ")";
+                    shortcut(command);
+                }
+                for (const auto& setting : package.settings) append(preview.settings, setting.title);
+                preview.baseline_ = next_package_revision;
+                if (!preview.current) preview.bytes_ = std::move(*package.record.current);
+            } catch (const std::exception& error) { package.info.error = error.what(); }
+        }
+        preview.info = std::move(package.info);
+        return preview;
+    }
+
+    void contribute(Staged& staged, Package& package) {
+        const auto& info = package.info;
+        check_capabilities(package);
         if (staged.bindings.size() >= max_packages) throw std::runtime_error("The workbench already has 32 UI extensions");
         const bool enabled = !disabled.count(info.id);
         staged.layout.add_container(info.id, info.area, info.title, {true, true}, package.stacked);
@@ -771,15 +856,6 @@ struct Extensions::State : std::enable_shared_from_this<Extensions::State> {
             staged.layout.add_view({id, info.area, true, view.initial.label, std::move(destinations)}, info.id);
             Provider provider{info.id, std::move(view.provider),
                 std::make_shared<const CollectionSnapshot>(std::move(view.initial)), std::move(view.native)};
-            if (provider.native) {
-                const auto binding = native_bindings.find(info.id);
-                if (binding == native_bindings.end())
-                    throw std::runtime_error("The host has not authorized a native provider for " + info.id);
-                if (binding->second.source_id != provider.native->source)
-                    throw std::runtime_error("Host does not provide native provider source " + provider.native->source);
-            } else if (!provider.binding.empty() && !factories.count(provider.binding)) {
-                throw std::runtime_error("Host does not provide " + provider.binding);
-            }
             if (enabled && provider.live())
                 provider.active = activate(provider, info, staged.actions, package.contextual);
             staged.providers.emplace(id, std::move(provider));
@@ -796,8 +872,8 @@ struct Extensions::State : std::enable_shared_from_this<Extensions::State> {
         for (const auto& command : package.commands) {
             key(command, {}, info.title);
             add_reveal(info, command, staged.actions);
-            declared.reveals.push_back(command.id);
         }
+        declared.reveals = std::move(package.commands);
         for (const auto& command : package.contextual) {
             std::vector<std::string> views;
             auto category = info.title;
@@ -922,7 +998,7 @@ Extensions::~Extensions() {
     auto& state = *state_;
     for (auto& [view, entry] : state.providers) state.deactivate(entry);
     for (const auto& [id, binding] : state.bindings) {
-        for (const auto& command : binding.reveals) state.actions.remove(command);
+        for (const auto& command : binding.reveals) state.actions.remove(command.id);
         for (const auto& command : binding.contextual) state.actions.remove(command.id);
         state.layout.set_container_available(id, false);
     }
@@ -1009,12 +1085,56 @@ void Extensions::discover(const std::filesystem::path& directory) {
 
 bool Extensions::can_manage() const { return state_->can_manage(); }
 
+std::uint64_t Extensions::revision() const { return state_->next_package_revision; }
+
+std::vector<ExtensionPreview> Extensions::inspect_catalog(const std::filesystem::path& directory) const {
+    std::vector<ExtensionPreview> result;
+    std::vector<Package> packages;
+    try {
+        if (!directory.is_absolute() || !std::filesystem::is_directory(std::filesystem::symlink_status(directory)))
+            throw std::runtime_error("Expected an absolute UI extension catalog directory");
+        packages = scan_directory(directory);
+    } catch (const std::exception& error) {
+        result.emplace_back().info = {directory, {}, {}, error.what()};
+        return result;
+    }
+    result.reserve(packages.size());
+    for (auto& package : packages) result.push_back(state_->inspect(std::move(package), false));
+    return result;
+}
+
+ExtensionPreview Extensions::inspect_manifest(const std::filesystem::path& manifest) const {
+    try {
+        if (!manifest.is_absolute() || !manifest_path(manifest) ||
+                !std::filesystem::is_directory(std::filesystem::symlink_status(manifest.parent_path())))
+            throw std::runtime_error("Choose a local .rvis.json manifest");
+        return state_->inspect(read_package(manifest), true);
+    } catch (const std::exception& error) {
+        ExtensionPreview preview;
+        preview.info = {manifest, {}, {}, error.what()};
+        return preview;
+    }
+}
+
+ExtensionChange Extensions::install_preview(const ExtensionPreview& preview) {
+    return install_manifest(preview.info.manifest, &preview);
+}
+
 ExtensionChange Extensions::install(const std::filesystem::path& manifest) {
+    return install_manifest(manifest, nullptr);
+}
+
+ExtensionChange Extensions::install_manifest(const std::filesystem::path& manifest, const ExtensionPreview* preview) {
     auto& state = *state_;
     return state.apply([&] {
         if (!manifest.is_absolute() || !manifest_path(manifest))
             throw std::runtime_error("Choose a local .rvis.json manifest");
+        if (preview && (preview->bytes_.empty() || preview->baseline_ != revision() ||
+                !std::filesystem::is_directory(std::filesystem::symlink_status(manifest.parent_path()))))
+            throw std::runtime_error("The selected UI extension changed. Choose it again.");
         auto bytes = detail::read_extension_file(manifest, detail::manifest_limit);
+        if (preview && bytes != preview->bytes_)
+            throw std::runtime_error("The selected UI extension changed. Choose it again.");
         Package package;
         parse_package(package, bytes);
         const auto previous = state.records.find(package.info.id);
@@ -1022,19 +1142,17 @@ ExtensionChange Extensions::install(const std::filesystem::path& manifest) {
             const auto& record = previous->second;
             package.record = record;
             const auto same_bytes = record.current == bytes;
-            if (same_bytes && record.disk && state.bindings.count(package.info.id)) {
+            const auto existing = std::find_if(state.packages.begin(), state.packages.end(), [&](const auto& info) {
+                return info.id == package.info.id;
+            });
+            if (same_bytes && record.disk && state.bindings.count(package.info.id) &&
+                    (existing == state.packages.end() || existing->error.empty())) {
                 const auto current = detail::extension_record_directory(state.directory) / (package.info.id + ".json");
                 if (detail::read_extension_record(current) != record.disk)
                     throw std::runtime_error("This extension changed in another workbench. Reopen before updating it.");
                 return;
             }
-            const auto installed = std::find_if(state.packages.begin(), state.packages.end(),
-                [&](const auto& info) { return info.id == package.info.id && info.error.empty() && info.present; });
-            if (!same_bytes && installed != state.packages.end() && !installed->version.empty()) {
-                if (package.info.version.empty() ||
-                    package_version(package.info.version) <= package_version(installed->version))
-                    throw std::runtime_error("Choose a newer extension version or use Roll Back");
-            }
+            state.check_update(package.info, same_bytes);
             if (!same_bytes && record.current) package.record.previous = record.current;
         }
         package.record.current = std::move(bytes);
@@ -1082,6 +1200,31 @@ std::vector<ExtensionInfo> Extensions::installed() const {
         package.can_remove = record != state_->records.end() && record->second.current.has_value();
     }
     return packages;
+}
+
+ExtensionContributions Extensions::contributions(std::string_view id, std::string_view view) const {
+    ExtensionContributions result;
+    const auto& state = *state_;
+    const auto binding = state.bindings.find(id);
+    if (binding == state.bindings.end() || !state.layout.container_available(id)) return result;
+    for (const auto& [key, provider] : state.providers) {
+        if (provider.owner != id || !state.layout.view_available(key)) continue;
+        result.views.push_back({key, provider.initial->label, provider.binding});
+    }
+    if (view != editor_action_view && std::none_of(result.views.begin(), result.views.end(),
+            [&](const auto& entry) { return entry.id == view; })) return result;
+    result.context = state.action_context(view, true);
+    for (const auto& command : binding->second.reveals) {
+        auto status = state.actions.status(command.id);
+        if (status.visible) result.commands.push_back({command.id, command.title, command.view, {}, std::move(status)});
+    }
+    for (const auto& command : binding->second.contextual) {
+        // Only host handlers have equivalents in an alternate presentation.
+        if (command.native || (view == editor_action_view ? !command.editor : command.view != view)) continue;
+        auto status = state.command_status(command, result.context, result.context, state.host_actions.at(command.handler).status);
+        if (status.visible) result.commands.push_back({command.id, command.title, {}, command.handler, std::move(status)});
+    }
+    return result;
 }
 
 std::vector<ActivityDestination> Extensions::activity_destinations() const {
@@ -1171,12 +1314,17 @@ void Extensions::restore_disabled(const std::vector<std::string>& ids) {
     std::set<std::string, std::less<>> disabled;
     for (const auto& id : ids) if (valid_id(id, true)) disabled.insert(id);
     state.disabled = std::move(disabled);
-    for (auto& package : state.packages) if (package.present && package.error.empty()) {
+    for (auto& package : state.packages) if (package.present && (package.error.empty() || state.bindings.count(package.id))) {
         const bool enabled = !state.disabled.count(package.id);
         const bool changed = state.layout.container_available(package.id) != enabled;
+        const std::string previous_error = package.error;
         try {
-            if (state.enable(package, enabled) && changed) package.revision = ++state.next_package_revision;
+            if (state.enable(package, enabled)) {
+                package.error.clear();
+                if (changed || !previous_error.empty()) package.revision = ++state.next_package_revision;
+            }
         } catch (const std::exception& error) {
+            state.disabled.insert(package.id);
             package.error = error.what();
             package.revision = ++state.next_package_revision;
         }
@@ -1188,15 +1336,17 @@ const std::set<std::string, std::less<>>& Extensions::disabled_ids() const { ret
 bool Extensions::set_enabled(std::string_view id, bool enabled) {
     auto& state = *state_;
     const auto package = std::find_if(state.packages.begin(), state.packages.end(), [&](const auto& info) {
-        return info.present && info.error.empty() && info.id == id;
+        return info.present && (info.error.empty() || state.bindings.count(info.id)) && info.id == id;
     });
     if (package == state.packages.end() || state.blocked || state.changing) return false;
     try {
         const bool changed = state.layout.container_available(id) != enabled;
+        const std::string previous_error = package->error;
         if (!state.enable(*package, enabled)) return false;
+        package->error.clear();
         if (enabled) state.disabled.erase(package->id);
         else state.disabled.insert(package->id);
-        if (changed) package->revision = ++state.next_package_revision;
+        if (changed || !previous_error.empty()) package->revision = ++state.next_package_revision;
         return true;
     } catch (const std::exception& error) {
         package->error = error.what();
@@ -1229,11 +1379,13 @@ std::shared_ptr<const CollectionSnapshot> Extensions::collection_snapshot(std::s
 std::shared_ptr<const CollectionSnapshot> Extensions::State::snapshot(std::string_view view) const {
     const auto found = providers.find(view);
     if (found == providers.end() || !layout.view_available(view)) return {};
-    const auto& entry = found->second;
-    const auto active = entry.active;
-    if (!active) return entry.initial;
+    const std::string view_id = found->first;
+    const auto active = found->second.active;
+    if (!active) return found->second.initial;
     const auto source = active->read();
-    if (active != entry.active) return {};
+    const auto refreshed = providers.find(view_id);
+    if (refreshed == providers.end() || !layout.view_available(view_id) || refreshed->second.active != active) return {};
+    const auto& entry = refreshed->second;
     if (!source) {
         active->source.reset();
         active->rendered.reset();
@@ -1241,7 +1393,7 @@ std::shared_ptr<const CollectionSnapshot> Extensions::State::snapshot(std::strin
     }
     if (active->source != source) {
         auto snapshot = std::make_shared<CollectionSnapshot>(*source);
-        snapshot->id = found->first;
+        snapshot->id = refreshed->first;
         snapshot->label = entry.initial->label;
         if (snapshot->state == CollectionState::Empty && snapshot->message.empty())
             snapshot->message = entry.initial->message;

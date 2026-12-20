@@ -169,6 +169,10 @@ struct TimelineModule::Impl final : TimelineViewHost {
 
     bool run_action(std::string_view id) override { return controller.run_action(id); }
 
+    void run_shortcut(std::string_view id) override {
+        if (!options.use_default_shortcut || options.use_default_shortcut(id)) controller.run_action(id);
+    }
+
     ActionStatus action_status(std::string_view id) const override { return controller.action_status(id); }
 
     Selection& timeline_selection() override { return controller.selection(); }
@@ -270,6 +274,8 @@ bool TimelineModule::tick(ModuleContext&) {
     impl.controller.publish();
     return impl.controller.take_pushed_refusal() || impl.controller.transport().playing() || shown_changed || ran;
 }
+
+TimelineController& TimelineModule::controller() { return impl_->controller; }
 
 const std::string& TimelineModule::sequence() const { return impl_->controller.sequence(); }
 

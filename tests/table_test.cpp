@@ -58,6 +58,34 @@ int main() {
             model.set_query({"score", "", true, std::numeric_limits<std::size_t>::max(), 0});
             check(model.snapshot().rows.empty(), "out of range page");
         }},
+        {"external_selection_preserves_query_and_sets_range_anchor", [] {
+            auto model = example();
+            model.set_query({"score", "alpha", true, 1, 1});
+            model.select("a");
+            const auto before = model.snapshot();
+            model.set_selection({"missing", "b", "d", "b", "a"}, "b");
+            const auto page = model.snapshot();
+            check(page.revision > before.revision && page.selected_ids == std::vector<std::string>({"b", "d", "a"}) &&
+                page.primary_id == "b" && page.anchor_id == "b", "external order includes filtered and off-page rows");
+            check(page.total_rows == 2 && page.query.offset == 1 && page.query.filter_text == "alpha" &&
+                page.query.sort_column == "score" && ids(page) == std::vector<std::string>{"a"} && page.rows[0].selected,
+                "selection updates the sorted page without replacing the query");
+            model.set_selection({"b", "d", "a", "missing"}, "b");
+            check(model.snapshot().revision == page.revision, "unchanged effective selection does not echo a revision");
+            model.select("a", false, true);
+            const auto range = model.snapshot();
+            check(range.selected_ids == std::vector<std::string>({"b", "a"}) && range.anchor_id == "b" &&
+                range.primary_id == "a", "Shift uses the external primary in filtered order, not the current page");
+            model.set_selection(range.selected_ids, range.primary_id);
+            check(model.snapshot().anchor_id == "a", "an external change can reset only the range anchor");
+            model.set_selection({"a", "b"}, "missing");
+            const auto fallback = model.snapshot();
+            check(fallback.primary_id == "b" && fallback.anchor_id == "b", "last present ID replaces a missing primary");
+            model.set_selection({"missing"}, "missing");
+            const auto cleared = model.snapshot();
+            check(cleared.primary_id.empty() && cleared.anchor_id.empty() && cleared.selected_ids.empty() &&
+                !cleared.rows[0].selected, "a selection outside the table clears every selection indicator");
+        }},
         {"range_selection_across_pages", [] {
             auto model = example();
             model.set_query({"label", "", true, 0, 2});

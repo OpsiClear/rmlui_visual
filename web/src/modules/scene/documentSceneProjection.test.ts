@@ -8,12 +8,11 @@ import {
   buildLayer1TransformInvoke,
   decomposeLocalTransform,
   localTransformMatrix,
-  parseDocumentColor,
-  projectDocumentGuiFields,
-  projectDocumentGuiTree,
   projectDocumentScene,
   projectDocumentViewportSettings,
 } from "./documentSceneProjection.ts";
+import { projectDocumentGuiFields, projectDocumentGuiTree } from "./documentGuiProjection.ts";
+import { parseDocumentColor } from "./documentValues.ts";
 
 Deno.test("parseDocumentColor defaults to #c7c7c7 and parses 6-digit and 8-digit hex colors", () => {
   assertEquals(parseDocumentColor(undefined), { color: "#c7c7c7", opacity: 1 });

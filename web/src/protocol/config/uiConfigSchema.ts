@@ -1,24 +1,35 @@
 import {
   ACTIVITY_BAR_POSITIONS,
   COLLECTION_STATES,
+  COLLECTION_THUMBNAIL_LIMIT,
+  COLLECTION_THUMBNAIL_MAX_EXTENT,
   PANEL_ALIGNMENTS,
   PANEL_POSITIONS,
+  PROPERTY_IMAGE_LIMIT,
+  PROPERTY_IMAGE_MAX_HEIGHT,
+  PROPERTY_IMAGE_MAX_WIDTH,
   PROPERTY_KEY_STATES,
   PROPERTY_KINDS,
   SIDE_BAR_POSITIONS,
   STATUS_BAR_ALIGNMENTS,
+  STATUS_BAR_MIN_HEIGHT_DP,
+  TITLE_BAR_MIN_HEIGHT_DP,
+  TOOLBAR_ROLES,
   UI_BUILTIN_THEMES,
   UI_CONFIG_SCHEMA_VERSION,
   UI_DEPLOYMENT_MODES,
   UI_THEME_TYPES,
   UI_VIEW_KINDS,
   VIEW_AREAS,
+  WORKBENCH_BAR_MAX_HEIGHT_DP,
 } from "../generated/contracts.ts";
+import { record as isRecord } from "../record.ts";
 import type {
   ActionDefinition,
   ActionPlacement,
   ActivityBarPosition,
   CollectionSnapshot,
+  CollectionThumbnail,
   ContainerContribution,
   PanelAlignment,
   PanelPosition,
@@ -26,8 +37,10 @@ import type {
   SideBarPosition,
   StatusBarItem,
   TitleBarConfig,
+  ToolbarPresentation,
   ViewContribution,
 } from "../../workbench/types.ts";
+import { isValidIconName } from "../../icons/iconNames.ts";
 
 export type UiDeploymentMode = "native" | "web" | "headless" | "hybrid";
 export type UiBuiltinThemeId =
@@ -46,11 +59,17 @@ export interface UiThemeConfig {
 export type UiTitleBarConfig = Partial<TitleBarConfig>;
 export interface UiWorkbenchConfig {
   titleBar?: UiTitleBarConfig;
+  titleBarHeightDp?: number;
+  statusBarHeightDp?: number;
   activityBarPosition?: ActivityBarPosition;
   sideBarPosition?: SideBarPosition;
   panelPosition?: PanelPosition;
   panelAlignment?: PanelAlignment;
   layoutSnapshot?: string;
+  menuControls?: boolean;
+  insetSidebars?: boolean;
+  quickOpenCollection?: string;
+  editorToolbar?: boolean;
 }
 export interface UiContainerConfig
   extends Omit<ContainerContribution, "views"> {
@@ -68,12 +87,18 @@ export type UiActionConfig = Omit<ActionDefinition, "placements"> & {
 };
 export type UiViewKind = typeof UI_VIEW_KINDS[number];
 export type UiViewBinding =
-  & { title?: string; tableBinding?: string; jobsBinding?: string; viewport2dBinding?: string }
+  & {
+    title?: string;
+    tableBinding?: string;
+    jobsBinding?: string;
+    viewport2dBinding?: string;
+    toolbarTools?: string[];
+  }
   & (
-    | { kind: "collection"; collection?: CollectionSnapshot }
+    | { kind: "collection" | "table" | "jobs"; collection?: CollectionSnapshot }
     | { kind: "propertyPanel"; fields?: PropertyField[] }
     | { kind: "log"; lines?: string[] }
-    | { kind: Exclude<UiViewKind, "collection" | "propertyPanel" | "log"> }
+    | { kind: Exclude<UiViewKind, "collection" | "table" | "jobs" | "propertyPanel" | "log"> }
   );
 export interface UiConfig {
   schemaVersion: 1;
@@ -109,14 +134,8 @@ function invalid(path: string, expected: string): never {
 }
 
 function record(value: unknown, path: string): Record<string, unknown> {
-  if (value === null || typeof value !== "object") {
-    invalid(path, "an object");
-  }
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) {
-    invalid(path, "an object");
-  }
-  return value as Record<string, unknown>;
+  if (!isRecord(value)) invalid(path, "an object");
+  return value;
 }
 
 function object<T extends Shape>(
@@ -155,9 +174,10 @@ function defaulted<T>(read: Read<T>, fallback: T): Read<T> {
   return (value, path) => value === undefined ? fallback : read(value, path);
 }
 
-function array<T>(read: Read<T>): Read<T[]> {
+function array<T>(read: Read<T>, limit = Infinity): Read<T[]> {
   return (value, path) => {
     if (!Array.isArray(value)) invalid(path, "an array");
+    if (value.length > limit) invalid(path, `at most ${limit} items`);
     return Array.from(
       value,
       (item, index) => read(item, path + "[" + index + "]"),
@@ -207,11 +227,103 @@ const count: Read<number> = (value, path) =>
     ? value as number
     : invalid(path, "a nonnegative integer");
 
+function barHeight(minimum: number): Read<number | undefined> {
+  return optional((value, path) => {
+    const dp = number(value, path);
+    if (dp !== 0 && (dp < minimum || dp > WORKBENCH_BAR_MAX_HEIGHT_DP)) {
+      invalid(path, `0 or between ${minimum} and ${WORKBENCH_BAR_MAX_HEIGHT_DP} dp`);
+    }
+    return dp;
+  });
+}
+
+function validateToolbarTools(value: unknown, path: string): asserts value is string[] {
+  if (!Array.isArray(value)) invalid(path, "an array");
+  const seen = new Set<string>();
+  for (let i = 0; i < value.length; i++) {
+    const tool = id(value[i], `${path}[${i}]`);
+    if (seen.has(tool)) invalid(path, "a list of unique tool IDs");
+    seen.add(tool);
+  }
+}
+
+const toolbarRole = oneOf(...TOOLBAR_ROLES);
+const readToolbar: Read<ToolbarPresentation> = (value, path) => {
+  const item = record(value, path);
+  const role = toolbarRole(item.role, `${path}.role`);
+  if (role !== "choice" && item.group !== undefined) invalid(`${path}.group`, "omitted for non-choices");
+  if (item.uncheckedIcon !== undefined) {
+    const icon = id(item.uncheckedIcon, `${path}.uncheckedIcon`);
+    if (role !== "toggle" || !isValidIconName(icon)) {
+      invalid(`${path}.uncheckedIcon`, "a toggle's Material Symbol");
+    }
+    return { role, uncheckedIcon: icon };
+  }
+  return role === "choice" ? { role, group: id(item.group, `${path}.group`) } : { role };
+};
+
+const titleBarHeight = barHeight(TITLE_BAR_MIN_HEIGHT_DP);
+const statusBarHeight = barHeight(STATUS_BAR_MIN_HEIGHT_DP);
 const text = optional(string);
 const flag = optional(bool);
 const area = oneOf(...VIEW_AREAS);
 const propertyKey = optional(oneOf(...PROPERTY_KEY_STATES));
 const hex = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
+function stringPair(key: Read<string>): Read<[string, string]> {
+  return (value, path) => {
+    if (!Array.isArray(value) || value.length !== 2) {
+      invalid(path, "a pair of strings");
+    }
+    return [key(value[0], path + "[0]"), string(value[1], path + "[1]")];
+  };
+}
+
+function imageExtent(value: unknown, path: string, maximum: number) {
+  const extent = integer(value, path);
+  if (extent < 1 || extent > maximum) invalid(path, `between 1 and ${maximum}`);
+  return extent;
+}
+
+function imageBytes(pixels: unknown, path: string, size: number) {
+  if (
+    (!(pixels instanceof Uint8Array) && !Array.isArray(pixels)) ||
+    pixels.length !== size
+  ) invalid(path, `${size} bytes`);
+  // MessagePack already supplies a byte view. Only JSON arrays need conversion.
+  if (pixels instanceof Uint8Array) return pixels;
+  const result = new Uint8Array(size);
+  for (let i = 0; i < size; i++) {
+    const byte = pixels[i];
+    if (!Number.isInteger(byte) || byte < 0 || byte > 255) {
+      invalid(`${path}[${i}]`, "a byte");
+    }
+    result[i] = byte;
+  }
+  return result;
+}
+
+const thumbnail: Read<CollectionThumbnail> = (value, path) => {
+  const image = record(value, path);
+  const row = id(image.row, path + ".row");
+  const width = imageExtent(image.width, path + ".width", COLLECTION_THUMBNAIL_MAX_EXTENT);
+  const height = imageExtent(image.height, path + ".height", COLLECTION_THUMBNAIL_MAX_EXTENT);
+  const rgba = imageBytes(image.rgba, path + ".rgba", width * height * 4);
+  return { row, width, height, rgba };
+};
+
+function readPropertyImage(field: PropertyField, value: unknown, path: string, count: number) {
+  if (field.kind !== "ImagePreview") invalid(path, "omitted for non-image fields");
+  if (count >= PROPERTY_IMAGE_LIMIT) invalid(path, `at most ${PROPERTY_IMAGE_LIMIT} previews per panel`);
+  if (field.enabled || (field.key && field.key !== "None")) invalid(path, "read-only");
+  const image = record(value, path);
+  const width = imageExtent(image.width, path + ".width", PROPERTY_IMAGE_MAX_WIDTH);
+  const height = imageExtent(image.height, path + ".height", PROPERTY_IMAGE_MAX_HEIGHT);
+  const alt = string(image.alt, path + ".alt");
+  if (!/[^ \t\r\n\f\v]/.test(alt)) invalid(path + ".alt", "nonblank alternative text");
+  const rgb = imageBytes(image.rgb, path + ".rgb", width * height * 3);
+  return { width, height, rgb, alt };
+}
 
 const statusBarItemShape = {
   id,
@@ -225,14 +337,15 @@ const statusBarItemShape = {
 const readStatusBarItems = array(object(statusBarItemShape));
 const readStrictStatusBarItems = array(object(statusBarItemShape, true));
 
-function readConfig(input: unknown, diagnostics: string[]): UiConfig {
-  const color: Read<string | undefined> = (value, path) => {
-    const raw = string(value, path);
-    if (hex.test(raw)) return raw.toLowerCase();
-    diagnostics.push(path + " contains an invalid hex color");
-  };
+function readColor(value: unknown, path: string, diagnostics: string[]) {
+  const raw = string(value, path);
+  if (hex.test(raw)) return raw.toLowerCase();
+  diagnostics.push(path + " contains an invalid hex color");
+}
+
+function bindingReader(diagnostics: string[]): Read<UiViewBinding> {
   const rowColor: Read<string | undefined> = (value, path) => {
-    const raw = color(value, path);
+    const raw = readColor(value, path, diagnostics);
     if (raw === undefined) return;
     if (raw.length > 5) return raw.slice(0, 7);
     return "#" +
@@ -245,6 +358,10 @@ function readConfig(input: unknown, diagnostics: string[]): UiConfig {
     tableBinding: optional(string),
     jobsBinding: optional(string),
     viewport2dBinding: optional(string),
+    toolbarTools: optional((value, path) => {
+      validateToolbarTools(value, path);
+      return [...value];
+    }),
   };
   const collection = object({
     id,
@@ -257,6 +374,7 @@ function readConfig(input: unknown, diagnostics: string[]): UiConfig {
         detail: text,
         parent: text,
         badge: text,
+        disabledReason: optional(string),
         depth: defaulted(count, 0),
         expanded: flag,
         color: optional(rowColor),
@@ -278,6 +396,19 @@ function readConfig(input: unknown, diagnostics: string[]): UiConfig {
     emptyAction: optional(
       object({ id, label: string, enabled: defaulted(bool, true) }),
     ),
+    selectedIds: optional(array(string)),
+    primaryId: text,
+    gallery: optional(object({
+      title: defaulted(string, ""),
+      filterHint: defaulted(string, ""),
+      section: defaulted(string, ""),
+      detailsTitle: defaulted(string, ""),
+      details: defaulted(array(stringPair(string)), []),
+      thumbnails: defaulted(array(thumbnail, COLLECTION_THUMBNAIL_LIMIT), []),
+      search: defaulted(array(stringPair(id)), []),
+    })),
+    activityBadge: text,
+    activityBadgeAlert: flag,
   });
   const field = object({
     id,
@@ -299,20 +430,32 @@ function readConfig(input: unknown, diagnostics: string[]): UiConfig {
       key: propertyKey,
     }))),
   });
-  const binding: Read<UiViewBinding> = (value, path) => {
-    const base = object(bindingShape)(value, path);
-    switch (base.kind) {
+  const fields: Read<PropertyField[]> = (value, path) => {
+    let previews = 0;
+    return array((item, entry) => {
+      const result: PropertyField = field(item, entry);
+      if (result.kind === "ImagePreview" || Object.hasOwn(item as object, "image")) {
+        result.image = readPropertyImage(result, record(item, entry).image, entry + ".image", previews++);
+        result.enabled = false;
+      }
+      return result;
+    })(value, path);
+  };
+  return (value, path) => {
+    switch (record(value, path).kind) {
       case "collection":
+      case "table":
+      case "jobs":
         return object({
           ...bindingShape,
-          kind: oneOf("collection"),
+          kind: oneOf("collection", "table", "jobs"),
           collection: optional(collection),
         })(value, path);
       case "propertyPanel":
         return object({
           ...bindingShape,
           kind: oneOf("propertyPanel"),
-          fields: optional(array(field)),
+          fields: optional(fields),
         })(value, path);
       case "log":
         return object({
@@ -321,9 +464,13 @@ function readConfig(input: unknown, diagnostics: string[]): UiConfig {
           lines: optional(array(string)),
         })(value, path);
       default:
-        return { ...base, kind: base.kind };
+        return object(bindingShape)(value, path);
     }
   };
+}
+
+function readConfig(input: unknown, diagnostics: string[]): UiConfig {
+  const color: Read<string | undefined> = (value, path) => readColor(value, path, diagnostics);
   return object({
     schemaVersion: oneOf(UI_CONFIG_SCHEMA_VERSION),
     title: text,
@@ -349,11 +496,17 @@ function readConfig(input: unknown, diagnostics: string[]): UiConfig {
         layoutControls: flag,
         menus: optional(array(object({ id, title: string, surface: id }))),
       })),
+      titleBarHeightDp: titleBarHeight,
+      statusBarHeightDp: statusBarHeight,
       activityBarPosition: optional(oneOf(...ACTIVITY_BAR_POSITIONS)),
       sideBarPosition: optional(oneOf(...SIDE_BAR_POSITIONS)),
       panelPosition: optional(oneOf(...PANEL_POSITIONS)),
       panelAlignment: optional(oneOf(...PANEL_ALIGNMENTS)),
       layoutSnapshot: text,
+      menuControls: flag,
+      insetSidebars: flag,
+      quickOpenCollection: text,
+      editorToolbar: flag,
     })),
     contributions: optional(object({
       containers: optional(array(object({
@@ -368,6 +521,8 @@ function readConfig(input: unknown, diagnostics: string[]): UiConfig {
             fixedArea: flag,
             privateViews: flag,
             explicitMembers: flag,
+            sidebarsOnly: flag,
+            hostManaged: flag,
           }),
         ),
       }))),
@@ -388,6 +543,7 @@ function readConfig(input: unknown, diagnostics: string[]): UiConfig {
         keywords: text,
         when: text,
         enablement: text,
+        toolbar: optional(readToolbar),
         placements: optional(
           array(
             object({
@@ -400,7 +556,7 @@ function readConfig(input: unknown, diagnostics: string[]): UiConfig {
       }))),
       statusBar: optional(readStatusBarItems),
     })),
-    views: optional(dictionary(binding)),
+    views: optional(dictionary(bindingReader(diagnostics))),
   })(input, "UI config");
 }
 
@@ -436,6 +592,10 @@ export function resolveUiConfigContributions(config: UiConfig) {
   }
   const homes = new Map<string, string>();
   for (const container of containers) {
+    if (container.policy?.sidebarsOnly && container.defaultArea !== "PrimarySideBar" &&
+      container.defaultArea !== "SecondarySideBar") {
+      throw new Error("Sidebar container needs a sidebar home: " + container.id);
+    }
     for (const member of container.views) {
       if (!viewIds.has(member) || homes.has(member)) {
         throw new Error("Unknown or multiply assigned view: " + member);
@@ -478,6 +638,23 @@ export function parseUiConfig(input: unknown): {
   }
 }
 
+export function parseUiViewBinding(input: unknown, viewId: string): {
+  binding?: UiViewBinding;
+  error?: string;
+  diagnostics: string[];
+} {
+  const diagnostics: string[] = [];
+  try {
+    const binding = bindingReader(diagnostics)(input, "UI config.views." + viewId);
+    return { binding, diagnostics };
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : "Invalid UI config",
+      diagnostics,
+    };
+  }
+}
+
 export function parseUiStatusBarItems(input: unknown, path = "statusBar"): {
   items?: UiStatusBarItemConfig[];
   diagnostics: string[];
@@ -496,5 +673,73 @@ export function parseUiStatusBarItems(input: unknown, path = "statusBar"): {
 }
 
 export function serializeUiConfig(config: UiConfig): string {
-  return JSON.stringify(config, null, 2);
+  const containers = config.contributions?.containers;
+  if (containers?.some(({ policy }) => policy?.sidebarsOnly === false || policy?.hostManaged === false)) {
+    config = {
+      ...config,
+      contributions: {
+        ...config.contributions,
+        containers: containers.map((group) => {
+          const policy = group.policy;
+          if (!policy || (policy.sidebarsOnly !== false && policy.hostManaged !== false)) return group;
+          return {
+            ...group,
+            policy: {
+              ...policy,
+              sidebarsOnly: policy.sidebarsOnly || undefined,
+              hostManaged: policy.hostManaged || undefined,
+            },
+          };
+        }),
+      },
+    };
+  }
+  config.contributions?.actions?.forEach((action, index) => {
+    if (action.toolbar !== undefined) readToolbar(action.toolbar, `contributions.actions[${index}].toolbar`);
+  });
+  const workbench = config.workbench;
+  if (workbench) {
+    titleBarHeight(workbench.titleBarHeightDp, "workbench.titleBarHeightDp");
+    statusBarHeight(workbench.statusBarHeightDp, "workbench.statusBarHeightDp");
+    flag(workbench.menuControls, "workbench.menuControls");
+    flag(workbench.insetSidebars, "workbench.insetSidebars");
+    text(workbench.quickOpenCollection, "workbench.quickOpenCollection");
+    flag(workbench.editorToolbar, "workbench.editorToolbar");
+    if (
+      workbench.menuControls === false || workbench.insetSidebars === false ||
+      workbench.quickOpenCollection === "" || workbench.editorToolbar === false
+    ) {
+      config = {
+        ...config,
+        workbench: {
+          ...workbench,
+          menuControls: workbench.menuControls || undefined,
+          insetSidebars: workbench.insetSidebars || undefined,
+          quickOpenCollection: workbench.quickOpenCollection || undefined,
+          editorToolbar: workbench.editorToolbar || undefined,
+        },
+      };
+    }
+  }
+  if (config.views) {
+    for (const [view, binding] of Object.entries(config.views)) {
+      if (binding.toolbarTools !== undefined) {
+        validateToolbarTools(binding.toolbarTools, `views.${view}.toolbarTools`);
+      }
+      if (binding.kind === "propertyPanel" && binding.fields) {
+        let previews = 0;
+        binding.fields.forEach((field, index) => {
+          if (field.kind === "ImagePreview" || field.image !== undefined) {
+            readPropertyImage(field, field.image, `views.${view}.fields[${index}].image`, previews++);
+          }
+        });
+      }
+    }
+  }
+  return JSON.stringify(
+    config,
+    (key, value: unknown) =>
+      (key === "rgba" || key === "rgb") && value instanceof Uint8Array ? Array.from(value) : value,
+    2,
+  );
 }

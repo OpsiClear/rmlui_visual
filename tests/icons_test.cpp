@@ -2,9 +2,68 @@
 
 #include <rmlui_visual/icons.hpp>
 
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <iostream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+
 using namespace rmlui_visual;
 
-int main() {
+namespace {
+
+void icon_alpha(std::string_view name, int size, std::vector<std::uint8_t>& alpha) {
+    const auto spans = icon_spans(name, size);
+    check(!spans.empty(), "An icon would render blank");
+    alpha.assign(std::size_t(size) * size, 0);
+    for (const auto& span : spans) {
+        check(span.x >= 0 && span.width > 0 && span.x + span.width <= size &&
+            span.y >= 0 && span.y < size && span.alpha > 0, "Invalid icon coverage");
+        auto* row = alpha.data() + std::size_t(span.y) * size + span.x;
+        for (int x = 0; x < span.width; ++x) {
+            check(!row[x], "Overlapping icon spans");
+            row[x] = span.alpha;
+        }
+    }
+}
+
+// checkSymbolParity.ts requests row-major alpha bytes in size, then name order.
+int write_alpha(int argc, char** argv) {
+    const auto end = argv + argc;
+    const auto separator = std::find(argv + 2, end, std::string_view("--"));
+    check(separator != argv + 2 && separator != end && separator + 1 != end,
+        "Usage: icons_test --alpha <sizes...> -- <names...>");
+#ifdef _WIN32
+    check(_setmode(_fileno(stdout), _O_BINARY) != -1, "Cannot set binary stdout");
+#endif
+    std::vector<std::uint8_t> alpha;
+    for (auto arg = argv + 2; arg != separator; ++arg) {
+        const int size = std::stoi(*arg);
+        check(size > 0, "Expected positive icon size");
+        for (auto name = separator + 1; name != end; ++name) {
+            try {
+                icon_alpha(*name, size, alpha);
+            } catch (const std::exception& error) {
+                std::cerr << *name << " at " << size << "px: " << error.what() << '\n';
+                return 1;
+            }
+            std::cout.write(reinterpret_cast<const char*>(alpha.data()), static_cast<std::streamsize>(alpha.size()));
+        }
+    }
+    return std::cout.flush() ? 0 : 1;
+}
+
+}
+
+int main(int argc, char** argv) {
+    if (argc > 1 && std::string_view(argv[1]) == "--alpha") return write_alpha(argc, argv);
     return run_cases("icons_test", {
         {"known names", [] {
             check(icon_codepoint("search") == char32_t{0xEF7A}, "search codepoint");
@@ -17,6 +76,78 @@ int main() {
                     "shape_line", "donut_large", "image", "format_shapes", "check_circle", "biotech", "diamond",
                     "skip_previous", "skip_next", "repeat"})
                 check(icon_codepoint(name).has_value(), "A host icon name is not in the subset");
+        }},
+        {"small controls have scalable coverage without a font renderer", [] {
+            std::vector<std::uint8_t> alpha;
+            for (const char* name : {"save", "add", "edit", "delete", "filter_none", "info", "restart_alt", "view_sidebar",
+                    "arrow_back", "arrow_forward", "arrow_upward", "arrow_downward", "folder_open", "note_add", "link",
+                    "content_copy", "content_paste", "download", "upload", "select_all", "tune", "layers", "expand_less",
+                    "expand_more", "menu", "check", "account_tree", "folder_copy", "palette", "settings", "image",
+                    "polyline", "draw_select", "draw_rect", "draw_ellipse", "draw_polygon", "draw_polyline",
+                    "draw_points", "draw_vertices",
+                    "draw_hole", "diamond", "skip_previous", "play_arrow", "pause", "skip_next", "repeat"}) {
+                for (int size : {16, 18, 20, 24, 25, 30, 48}) icon_alpha(name, size, alpha);
+            }
+        }},
+        {"close has continuous crossing diagonals, not a plus or a hollow center", [] {
+            std::vector<std::uint8_t> alpha;
+            for (int size : {16, 20, 24, 25, 30}) {
+                icon_alpha("close", size, alpha);
+                const int arm = size / 3, middle = size / 2;
+                for (int y = arm; y < size - arm; ++y)
+                    check(alpha[y * size + y] > 127 && alpha[y * size + size - 1 - y] > 127,
+                        "A close-icon diagonal is broken");
+                check(!alpha[arm * size + middle] && !alpha[middle * size + arm],
+                    "The gap between the close-icon arms is filled");
+            }
+        }},
+        {"refresh and reset have single open arrows in opposite directions", [] {
+            std::vector<std::uint8_t> alpha;
+            const auto ink = [](std::uint8_t a) { return a >= 64; };
+            const auto check_arrow = [&](int size) {
+                const int mid = size / 2, inner = mid - size / 12;
+                for (int y = inner; y < size - inner; ++y) {
+                    const int end = y == (size - 1) / 2 || y == (size + 1) / 2 ? size : size - inner;
+                    for (int x = inner; x < end; ++x)
+                        check(!ink(alpha[y * size + x]), "Circular arrow center or aperture filled");
+                }
+
+                const auto runs = [&](int start, int step, int length) {
+                    int count = 0;
+                    for (int i = 0; i < length; ++i, start += step)
+                        if (ink(alpha[start]) && (!i || !ink(alpha[start - step]))) ++count;
+                    return count;
+                };
+                check(runs(mid * size, 1, size) == 1 && runs(mid, size, size) == 2, "Circular arrow missing arc");
+                // Near the crown the two sides of the arc can share a pixel.
+                // Look for separation from each arm in the tip's quadrant alone.
+                bool above = false, right = false;
+                for (int i = 0; i < mid; ++i) {
+                    const int opposite = size - 1 - i;
+                    above |= runs(i * size + size - mid, 1, mid) == 2;
+                    right |= runs(opposite, size, mid) == 2;
+                    check(runs(opposite * size, 1, size) <= 2 && runs(i, size, size) <= 2, "Second arrowhead");
+                }
+                check(above && right, "Missing open arrowhead or wrong direction");
+
+                const auto erase = [&](const auto& self, int x, int y) -> void {
+                    if (x < 0 || y < 0 || x >= size || y >= size || !ink(alpha[y * size + x])) return;
+                    alpha[y * size + x] = 0;
+                    for (int v = y - 1; v <= y + 1; ++v)
+                        for (int u = x - 1; u <= x + 1; ++u) self(self, u, v);
+                };
+                const int seed = static_cast<int>(std::find_if(alpha.begin(), alpha.end(), ink) - alpha.begin());
+                erase(erase, seed % size, seed / size);
+                check(std::none_of(alpha.begin(), alpha.end(), ink), "Disconnected arrow or stray dot");
+            };
+            for (int size : {16, 17, 18, 19, 20, 24, 25, 30}) {
+                icon_alpha("refresh", size, alpha);
+                check_arrow(size);
+                icon_alpha("restart_alt", size, alpha);
+                for (int row = 0; row < size * size; row += size)
+                    std::reverse(alpha.begin() + row, alpha.begin() + row + size);
+                check_arrow(size);
+            }
         }},
         {"timeline icons", [] {
             for (const char* name : {"diamond", "skip_previous", "skip_next", "repeat"})

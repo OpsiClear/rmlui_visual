@@ -5,6 +5,7 @@
 #include <rmlui_visual/color_theme.hpp>
 #include <rmlui_visual/views.hpp>
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -43,6 +44,11 @@ struct UiWorkbenchConfig {
     PanelPosition panel_position = PanelPosition::Bottom;
     PanelAlignment panel_alignment = PanelAlignment::FullWidth;
     std::string layout_snapshot;
+    // Zero keeps the theme's height. Overrides are logical heights before text scaling and zoom.
+    double title_bar_height_dp = 0, status_bar_height_dp = 0;
+    bool menu_controls = false, inset_sidebars = false;
+    std::string quick_open_collection;
+    bool editor_toolbar = false;
 };
 
 struct UiContainerConfig {
@@ -63,7 +69,7 @@ struct UiStatusBarItemConfig {
     bool warning = false;
 };
 
-enum class UiPropertyKind { Text, Integer, Real, Boolean, Choice, Vector, Color, Time };
+enum class UiPropertyKind { Text, Integer, Real, Boolean, Choice, Vector, Color, Time, ImagePreview };
 enum class UiPropertyKeyState { None, Unkeyed, Animated, Keyed };
 
 struct UiPropertyChoiceConfig {
@@ -73,6 +79,12 @@ struct UiPropertyChoiceConfig {
 struct UiPropertyComponentConfig {
     std::string suffix, label, draft, placeholder;
     UiPropertyKeyState key = UiPropertyKeyState::None;
+};
+
+struct UiPropertyImagePreview {
+    int width = 0, height = 0;
+    std::vector<std::uint8_t> rgb; // Interleaved RGB8, top row first.
+    std::string alt;
 };
 
 struct UiPropertyFieldConfig {
@@ -86,6 +98,8 @@ struct UiPropertyFieldConfig {
     std::vector<UiPropertyComponentConfig> components;
     UiPropertyKeyState key = UiPropertyKeyState::None;
     bool enabled = true;
+    // Required only for ImagePreview, a disabled, unkeyed field.
+    std::optional<UiPropertyImagePreview> image;
 };
 
 enum class UiViewKind { Collection, PropertyPanel, Log, Viewport3D, Custom, Table, Jobs, Viewport2D };
@@ -97,6 +111,8 @@ struct UiViewBinding {
     std::vector<UiPropertyFieldConfig> fields;
     std::vector<std::string> lines;
     std::optional<std::string> table_binding, jobs_binding, viewport2d_binding;
+    // Omitted uses renderer defaults; an empty list puts all local tools in More.
+    std::optional<std::vector<std::string>> toolbar_tools;
 };
 
 struct UiConfig {

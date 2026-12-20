@@ -21,7 +21,7 @@ Deno.test("resolveHdriAssetPath maps documented presets to shipped assets", () =
   assertEquals(resolveHdriAssetPath(null), null);
 });
 
-Deno.test("eulerFromWxyz converts viser quaternions to Three.js Euler rotations", () => {
+Deno.test("eulerFromWxyz preserves a half-turn around the Z axis", () => {
   const euler = eulerFromWxyz([0, 0, 0, 1]);
   assert(Math.abs(Math.abs(euler.z) - Math.PI) < 1e-6);
 });

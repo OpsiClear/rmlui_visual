@@ -1,16 +1,16 @@
 #include "icon_markup.hpp"
 
-#include <rmlui_visual/icon_names.hpp>
-
 #include "rml_document.hpp"
+#include "symbol_paths.hpp"
 
-#include <cstddef>
 #include <stdexcept>
 
 namespace rmlui_visual {
 namespace {
 
 std::string icon_span(std::string_view name) {
+    if (has_symbol_path(name))
+        return "<rv-symbol class=\"icon\" aria-hidden=\"true\" name=\"" + std::string(name) + "\" />";
     static constexpr char digits[] = "0123456789ABCDEF";
     std::string hex;
     for (auto value = static_cast<unsigned>(*icon_codepoint(name)); value; value >>= 4)
@@ -40,22 +40,12 @@ std::string label_markup(std::string_view label) {
     return markup;
 }
 
-std::string flex_label_markup(std::string_view label) {
+std::string flex_label_markup(const std::vector<IconSegment>& segments) {
     std::string markup;
-    for (const auto& segment : parse_icon_label(label))
+    for (const auto& segment : segments)
         markup += segment.icon.empty() ? "<span class=\"status-text\">" + escaped(segment.text) + "</span>"
                                        : icon_span(segment.icon);
     return markup;
-}
-
-std::string label_text(std::string_view label, std::size_t* icons) {
-    std::string text;
-    if (icons) *icons = 0;
-    for (const auto& segment : parse_icon_label(label)) {
-        text += segment.text;
-        if (icons && !segment.icon.empty()) ++*icons;
-    }
-    return text;
 }
 
 }

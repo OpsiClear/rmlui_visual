@@ -1,5 +1,5 @@
 /**
- * Structured logging service for the viser client.
+ * Structured logging service for the workbench client.
  *
  * Provides categorized logging.
  *

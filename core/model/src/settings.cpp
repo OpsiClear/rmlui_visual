@@ -2,6 +2,7 @@
 
 #include <rmlui_visual/search_text.hpp>
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -40,14 +41,62 @@ std::optional<std::string> decode(std::string_view hex) {
     return result;
 }
 
+std::vector<SettingDefinition> appearance_definitions(std::initializer_list<contract::AppearanceSetting> catalog) {
+    std::vector<SettingDefinition> definitions;
+    definitions.reserve(catalog.size());
+    for (const auto& spec : catalog) {
+        SettingDefinition item{spec.id, spec.title, spec.category};
+        if (const auto* scale = std::get_if<contract::ScaleRange>(&spec.initial)) {
+            item.initial = scale->initial;
+            item.range = SettingRange{scale->minimum, scale->maximum};
+        } else {
+            item.initial = std::get<const char*>(spec.initial);
+            item.choices.assign(spec.choices.begin(), spec.choices.end());
+        }
+        item.keywords = spec.keywords;
+        definitions.push_back(std::move(item));
+    }
+    return definitions;
+}
+
+bool matches_appearance(const SettingDefinition& item) {
+    // A host can select either supported representation, but cannot redefine an ID even in a partial catalog.
+    bool reserved = false;
+    for (const auto catalog : {contract::basic_appearance, contract::workbench_appearance}) {
+        for (const auto& spec : catalog) {
+            if (item.id != spec.id) continue;
+            reserved = true;
+            if (item.title != spec.title || item.category != spec.category || item.keywords != spec.keywords) continue;
+            if (const auto* scale = std::get_if<contract::ScaleRange>(&spec.initial)) {
+                const auto* value = std::get_if<double>(&item.initial);
+                if (value && *value == scale->initial && item.range && item.range->minimum == scale->minimum &&
+                    item.range->maximum == scale->maximum) return true;
+            } else {
+                const auto* value = std::get_if<std::string>(&item.initial);
+                if (value && *value == std::get<const char*>(spec.initial) &&
+                    std::equal(item.choices.begin(), item.choices.end(), spec.choices.begin(), spec.choices.end()))
+                    return true;
+            }
+        }
+    }
+    return !reserved;
+}
+
 }
 
 std::vector<SettingDefinition> appearance_settings() {
-    return {
-        {theme_setting, "Color Theme", "Appearance", std::string("dark"),
-            {"dark", "light", "system"}, {}, "color colour dark light system"},
-        {scale_setting, "Interface Scale", "Appearance", 1.0, {}, SettingRange{0.5, 3.0}, "size zoom dpi"}
-    };
+    return appearance_definitions(contract::basic_appearance);
+}
+
+std::vector<SettingDefinition> workbench_appearance_settings() {
+    return appearance_definitions(contract::workbench_appearance);
+}
+
+float ui_text_scale(const Settings& settings) {
+    const auto& value = std::get<std::string>(settings.value(text_size_setting));
+    int percent = 0;
+    std::from_chars(value.data(), value.data() + value.size(), percent);
+    return percent / 100.f;
 }
 
 Settings::Settings(std::vector<SettingDefinition> definitions) : definitions_(std::move(definitions)) {
@@ -56,7 +105,7 @@ Settings::Settings(std::vector<SettingDefinition> definitions) : definitions_(st
         if (item.id.empty() || item.id.size() > 256 || item.title.empty() ||
             !valid(item, item.initial) || std::any_of(item.choices.begin(), item.choices.end(), [](const auto& choice) {
                 return choice.size() > 1024 || choice.find('\0') != std::string::npos;
-            }) || !index_.emplace(item.id, i).second)
+            }) || !matches_appearance(item) || !index_.emplace(item.id, i).second)
             throw std::invalid_argument("Invalid setting definition: " + item.id);
     }
 }
@@ -120,6 +169,12 @@ std::vector<const SettingDefinition*> Settings::search(std::string_view query, s
         if (!category.empty() && item.category != category) continue;
         if (!words.empty()) {
             auto label = item.id + " " + item.title + " " + item.category + " " + item.keywords;
+            if (folded.find('@') != std::string::npos) {
+                label += " @id:" + item.id + " @category:" + item.category;
+                if (override_value(SettingScope::User, item.id) || override_value(SettingScope::Workspace, item.id))
+                    label += " @modified";
+                if (item.id.compare(0, 10, "extension.") == 0) label += " @extension";
+            }
             if (const auto* current = std::get_if<std::string>(&value(item.id))) label += " " + *current;
             if (translate) label += " " + translate(item.title) + " " + translate(item.category);
             const auto searchable = fold_search_text(label);

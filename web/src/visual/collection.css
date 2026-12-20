@@ -1,0 +1,105 @@
+.rvis-collection {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  color: var(--vscode-foreground);
+  background-color: var(--vscode-sideBar-background);
+}
+
+.app-workbench-panel-area .rvis-collection {
+  background-color: var(--vscode-panel-background);
+}
+
+.app-canvas-area .rvis-collection {
+  background-color: var(--vscode-editor-background);
+}
+
+.rvis-collection > .workbench-list {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.rvis-collection .workbench-collection-row {
+  box-sizing: border-box;
+  border: var(--border-width) solid transparent;
+  padding: 0 var(--space-3);
+  height: var(--size-row);
+  line-height: var(--line-row);
+  font-size: var(--font-body);
+  cursor: pointer;
+}
+
+.rvis-collection .workbench-collection-row[aria-disabled="true"] {
+  opacity: var(--opacity-disabled);
+  cursor: default;
+}
+
+:root:not(.contrast, .hc-black, .hc-light)
+  .rvis-collection
+  > .workbench-list[role="tree"]:not(:focus-within, .focused)
+  > .workbench-collection-row.selected {
+  border-radius: var(--radius-l);
+}
+
+.rvis-collection .workbench-collection-swatch {
+  border: 0;
+}
+
+:root:is(.contrast, .hc-black, .hc-light)
+  .rvis-collection
+  .workbench-collection-swatch {
+  border: var(--border-width) solid var(--vscode-contrastBorder);
+}
+
+.rvis-collection .workbench-collection-detail.rvis-collection-detail-hidden {
+  display: none;
+}
+
+.rvis-collection .workbench-collection-badge {
+  box-sizing: border-box;
+  border: var(--border-width) solid var(--vscode-contrastBorder, transparent);
+}
+
+.rvis-collection > .workbench-view-empty {
+  padding: var(--space-3);
+  color: var(--vscode-foreground);
+  font-size: var(--font-body);
+  line-height: var(--line-body);
+}
+
+.rvis-status-strip {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.rvis-status-strip > .workbench-status-spacer {
+  flex: 1;
+  min-width: 0;
+}
+
+.rvis-status-strip > .workbench-status-item {
+  flex-shrink: 0;
+  padding-block-end: var(--border-width);
+  /* Native StatusBarView reserves a trailing pixel beyond the label ink. */
+  padding-inline-end: calc(var(--space-status) + var(--border-width));
+}
+
+.rvis-collection .workbench-collection-detail {
+  margin-inline-start: var(--space-2);
+  padding-block-end: var(--border-width);
+}
+
+.rvis-collection .workbench-collection-badge {
+  margin-inline-end: var(--border-width);
+  line-height: calc(var(--line-badge) - var(--border-width));
+}

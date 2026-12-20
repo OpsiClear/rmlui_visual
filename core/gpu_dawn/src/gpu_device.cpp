@@ -140,16 +140,7 @@ wgpu::PresentMode present_mode(const wgpu::SurfaceCapabilities& capabilities, bo
     return wgpu::PresentMode::Fifo;
 }
 
-}
-
-struct GpuDevice::Impl {
-    // Declared first, so it outlives the device and the instance whose callbacks write to it.
-    ErrorLog errors;
-    wgpu::Instance instance;
-    wgpu::Adapter adapter;
-    wgpu::Device device;
-    wgpu::Queue queue;
-    std::uint32_t max_texture_dimension = 0;
+struct FrameTarget {
     wgpu::Surface surface;
     wgpu::TextureFormat format = wgpu::TextureFormat::BGRA8Unorm;
     wgpu::PresentMode present_mode = wgpu::PresentMode::Fifo;
@@ -158,8 +149,37 @@ struct GpuDevice::Impl {
     // The frame's texture: the offscreen texture, or the surface texture until it is presented.
     wgpu::Texture current;
     GpuFrame frame;
+    wgpu::Texture stencil;
+    wgpu::TextureView stencil_view;
 
-    void configure(int width, int height) {
+    void initialize(const wgpu::Adapter& adapter, bool vsync,
+            wgpu::TextureFormat shared_format = wgpu::TextureFormat::Undefined) {
+        if (shared_format != wgpu::TextureFormat::Undefined) format = shared_format;
+        if (!surface) return;
+        wgpu::SurfaceCapabilities capabilities;
+        if (surface.GetCapabilities(adapter, &capabilities) != wgpu::Status::Success)
+            throw std::runtime_error("Dawn surface capability query failed");
+        if (shared_format == wgpu::TextureFormat::Undefined) format = surface_format(capabilities);
+        else if (!contains(capabilities.formats, capabilities.formatCount, format))
+            throw std::runtime_error("The window does not support the device's frame format");
+        present_mode = rmlui_visual::present_mode(capabilities, vsync);
+    }
+
+    // Keep a clip mask with each target, so alternating windows of different sizes never resize each other's mask.
+    WGPUTextureView mask(const wgpu::Device& device) {
+        const auto w = static_cast<std::uint32_t>(frame.width), h = static_cast<std::uint32_t>(frame.height);
+        if (!stencil || stencil.GetWidth() != w || stencil.GetHeight() != h) {
+            wgpu::TextureDescriptor descriptor;
+            descriptor.usage = wgpu::TextureUsage::RenderAttachment;
+            descriptor.size = {w, h, 1};
+            descriptor.format = wgpu::TextureFormat::Stencil8;
+            stencil = device.CreateTexture(&descriptor);
+            stencil_view = stencil.CreateView();
+        }
+        return stencil_view.Get();
+    }
+
+    void configure(const wgpu::Device& device, int width, int height) {
         wgpu::SurfaceConfiguration configuration;
         configuration.device = device;
         configuration.format = format;
@@ -171,13 +191,13 @@ struct GpuDevice::Impl {
         surface_height = height;
     }
 
-    wgpu::Texture acquire(int width, int height) {
-        if (width != surface_width || height != surface_height) configure(width, height);
+    wgpu::Texture acquire(const wgpu::Device& device, int width, int height) {
+        if (width != surface_width || height != surface_height) configure(device, width, height);
         wgpu::SurfaceTexture acquired;
         surface.GetCurrentTexture(&acquired);
         if (acquired.status == wgpu::SurfaceGetCurrentTextureStatus::Outdated ||
                 acquired.status == wgpu::SurfaceGetCurrentTextureStatus::Lost) {
-            configure(width, height);
+            configure(device, width, height);
             acquired = {};
             surface.GetCurrentTexture(&acquired);
         }
@@ -187,7 +207,7 @@ struct GpuDevice::Impl {
         return acquired.texture;
     }
 
-    wgpu::Texture offscreen_texture(int width, int height) {
+    wgpu::Texture offscreen_texture(const wgpu::Device& device, int width, int height) {
         const auto w = static_cast<std::uint32_t>(width), h = static_cast<std::uint32_t>(height);
         if (!offscreen || offscreen.GetWidth() != w || offscreen.GetHeight() != h) {
             wgpu::TextureDescriptor descriptor;
@@ -198,6 +218,44 @@ struct GpuDevice::Impl {
             offscreen = device.CreateTexture(&descriptor);
         }
         return offscreen;
+    }
+};
+
+}
+
+struct GpuDevice::Impl {
+    // Declared first, so it outlives the device and the instance whose callbacks write to it.
+    ErrorLog errors;
+    wgpu::Instance instance;
+    wgpu::Adapter adapter;
+    wgpu::Device device;
+    wgpu::Queue queue;
+    std::uint32_t max_texture_dimension = 0;
+    FrameTarget primary;
+
+    bool begin(FrameTarget& target, int width, int height, const std::array<float, 4>& clear) {
+        instance.ProcessEvents();
+        target.frame = {};
+        target.current = nullptr;
+        if (width <= 0 || height <= 0 || static_cast<std::uint32_t>(width) > max_texture_dimension ||
+                static_cast<std::uint32_t>(height) > max_texture_dimension) return false;
+        target.current = target.surface ? target.acquire(device, width, height) :
+            target.offscreen_texture(device, width, height);
+        if (!target.current) return false;
+        submit_clear(target.current, clear);
+        target.frame = {target.current.Get(), static_cast<WGPUTextureFormat>(target.current.GetFormat()),
+            static_cast<int>(target.current.GetWidth()), static_cast<int>(target.current.GetHeight())};
+        return true;
+    }
+
+    void end(FrameTarget& target) {
+        if (!target.frame.texture) return;
+        if (target.surface) {
+            target.surface.Present();
+            target.frame = {};
+            target.current = nullptr;
+        }
+        instance.ProcessEvents();
     }
 
     void submit_clear(const wgpu::Texture& texture, const std::array<float, 4>& color) {
@@ -219,21 +277,15 @@ struct GpuDevice::Impl {
 GpuDevice::GpuDevice(GpuDeviceOptions options) : impl_(std::make_unique<Impl>()) {
     auto& impl = *impl_;
     impl.instance = create_instance();
-    if (options.window) impl.surface = create_surface(impl.instance, options.window);
-    impl.adapter = request_adapter(impl.instance, impl.surface);
+    if (options.window) impl.primary.surface = create_surface(impl.instance, options.window);
+    impl.adapter = request_adapter(impl.instance, impl.primary.surface);
     impl.device = request_device(impl.instance, impl.adapter, impl.errors);
     wgpu::Limits limits;
     if (impl.device.GetLimits(&limits) != wgpu::Status::Success)
         throw std::runtime_error("Dawn device limit query failed");
     impl.max_texture_dimension = limits.maxTextureDimension2D;
     impl.queue = impl.device.GetQueue();
-    if (impl.surface) {
-        wgpu::SurfaceCapabilities capabilities;
-        if (impl.surface.GetCapabilities(impl.adapter, &capabilities) != wgpu::Status::Success)
-            throw std::runtime_error("Dawn surface capability query failed");
-        impl.format = surface_format(capabilities);
-        impl.present_mode = present_mode(capabilities, options.vsync);
-    }
+    impl.primary.initialize(impl.adapter, options.vsync);
 }
 
 GpuDevice::~GpuDevice() = default;
@@ -241,37 +293,43 @@ GpuDevice::~GpuDevice() = default;
 WGPUInstance GpuDevice::instance() const { return impl_->instance.Get(); }
 WGPUDevice GpuDevice::device() const { return impl_->device.Get(); }
 WGPUQueue GpuDevice::queue() const { return impl_->queue.Get(); }
-WGPUTextureFormat GpuDevice::frame_format() const { return static_cast<WGPUTextureFormat>(impl_->format); }
+WGPUTextureFormat GpuDevice::frame_format() const { return static_cast<WGPUTextureFormat>(impl_->primary.format); }
+WGPUTextureView GpuDevice::stencil_view() { return impl_->primary.mask(impl_->device); }
 
 bool GpuDevice::begin_frame(int width, int height, std::array<float, 4> clear) {
-    auto& impl = *impl_;
-    impl.instance.ProcessEvents();
-    impl.frame = {};
-    impl.current = nullptr;
-    if (width <= 0 || height <= 0 || static_cast<std::uint32_t>(width) > impl.max_texture_dimension ||
-            static_cast<std::uint32_t>(height) > impl.max_texture_dimension) return false;
-    impl.current = impl.surface ? impl.acquire(width, height) : impl.offscreen_texture(width, height);
-    if (!impl.current) return false;
-    impl.submit_clear(impl.current, clear);
-    impl.frame.texture = impl.current.Get();
-    impl.frame.format = static_cast<WGPUTextureFormat>(impl.current.GetFormat());
-    impl.frame.width = static_cast<int>(impl.current.GetWidth());
-    impl.frame.height = static_cast<int>(impl.current.GetHeight());
-    return true;
+    return impl_->begin(impl_->primary, width, height, clear);
 }
 
-const GpuFrame& GpuDevice::frame() const { return impl_->frame; }
+const GpuFrame& GpuDevice::frame() const { return impl_->primary.frame; }
 
-void GpuDevice::end_frame() {
-    auto& impl = *impl_;
-    if (!impl.frame.texture) return;
-    if (impl.surface) {
-        impl.surface.Present();
-        impl.frame = {};
-        impl.current = nullptr;
-    }
-    impl.instance.ProcessEvents();
+void GpuDevice::end_frame() { impl_->end(impl_->primary); }
+
+struct GpuSurface::Impl {
+    GpuDevice::Impl& gpu;
+    FrameTarget target;
+
+    explicit Impl(GpuDevice::Impl& gpu) : gpu(gpu) {}
+};
+
+GpuSurface::GpuSurface(GpuDevice& gpu, GpuDeviceOptions options) : impl_(std::make_unique<Impl>(*gpu.impl_)) {
+    auto& owner = impl_->gpu;
+    auto& target = impl_->target;
+    if (options.window) target.surface = create_surface(owner.instance, options.window);
+    target.initialize(owner.adapter, options.vsync, owner.primary.format);
 }
+
+GpuSurface::~GpuSurface() = default;
+
+WGPUDevice GpuSurface::device() const { return impl_->gpu.device.Get(); }
+WGPUTextureView GpuSurface::stencil_view() { return impl_->target.mask(impl_->gpu.device); }
+
+bool GpuSurface::begin_frame(int width, int height, std::array<float, 4> clear) {
+    return impl_->gpu.begin(impl_->target, width, height, clear);
+}
+
+const GpuFrame& GpuSurface::frame() const { return impl_->target.frame; }
+
+void GpuSurface::end_frame() { impl_->gpu.end(impl_->target); }
 
 std::vector<std::uint8_t> GpuDevice::read_pixels(WGPUTexture texture, int x, int y, int width, int height) {
     auto& impl = *impl_;
@@ -337,7 +395,13 @@ std::vector<std::uint8_t> GpuDevice::read_pixels(WGPUTexture texture, int x, int
         throw std::runtime_error("Timed out reading pixels");
     if (!result->mapped) throw std::runtime_error("Reading pixels failed: " + result->message);
 
+    struct UnmapGuard {
+        const wgpu::Buffer& buffer;
+        ~UnmapGuard() { buffer.Unmap(); }
+    } unmap{buffer};
+
     const auto* mapped = static_cast<const std::uint8_t*>(buffer.GetConstMappedRange(0, bytes));
+    if (!mapped) throw std::runtime_error("Mapped pixel range unavailable");
     std::vector<std::uint8_t> pixels(row_bytes * rows);
     const bool bgra = format == wgpu::TextureFormat::BGRA8Unorm;
     for (std::size_t row = 0; row < rows; ++row) {
@@ -346,7 +410,6 @@ std::vector<std::uint8_t> GpuDevice::read_pixels(WGPUTexture texture, int x, int
         if (bgra)
             for (std::size_t i = 0; i < row_bytes; i += 4) std::swap(out[i], out[i + 2]);
     }
-    buffer.Unmap();
     return pixels;
 }
 

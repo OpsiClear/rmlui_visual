@@ -155,6 +155,7 @@ void EvaluatedView::report(const EvaluationProvider& provider, std::string messa
 void EvaluatedView::evaluate() const {
     const auto now = revision();
     if (evaluated_ == now) return;
+    std::size_t high_water = staged_count_;
     staged_count_ = 0;
     state_failed_.assign(providers_.size(), false);
     for (const auto index : ordered_) {
@@ -165,13 +166,24 @@ void EvaluatedView::evaluate() const {
         try {
             Busy busy(busy_);
             provider.evaluate(document_, time_, staging);
+            high_water = std::max(high_water, staged_count_);
         } catch (const std::exception& error) {
+            high_water = std::max(high_water, staged_count_);
             staged_count_ = start;
             report(provider, error.what());
         } catch (...) {
+            high_water = std::max(high_water, staged_count_);
             staged_count_ = start;
             report(provider, unknown_exception);
         }
+    }
+    for (std::size_t i = staged_count_; i < std::min(high_water, staged_.size()); ++i) {
+        staged_[i].value = false;
+        staged_[i].checked = false;
+    }
+    if (staged_.size() > staged_count_ * 4 + 256) {
+        staged_.resize(staged_count_);
+        staged_.shrink_to_fit();
     }
     this->index();
     evaluated_ = now;

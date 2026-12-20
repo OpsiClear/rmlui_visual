@@ -1,396 +1,208 @@
-/**
- * SynchronizedCameraControls for SolidJS
- *
- * Trackball rotation (left-drag), pan/truck (right-drag / shift+left-drag),
- * roll (middle-drag), and wheel dolly via camera-controls.
- */
-
-import { onCleanup, onMount } from "solid-js";
+import { createEffect, onCleanup, onMount } from "solid-js";
+import CameraControls from "camera-controls";
+import * as THREE from "three";
+import { onEditorWindow } from "../../workbench/editorDocuments.ts";
 import {
   useViewer,
   useViewerInteractionMutable,
   useViewerViewportMutable,
 } from "../../session/ViewerContext.tsx";
-import CameraControlsLib from "camera-controls";
+import type { ViewerInteractionMutable } from "../../session/viewerMutable.ts";
+import type { ProjectedViewportCamera } from "../scene/documentSceneProjection.ts";
 import { useThree } from "./three/useThree.ts";
 import { useFrame } from "./three/useFrame.ts";
-import { PerspectiveCamera } from "three";
-import * as THREE from "three";
-import type { ViewerMutable } from "../../session/viewerMutable.ts";
 import { useKeyboardControls } from "./useKeyboardControls.ts";
 import {
   bindCameraControlToViewerMutable,
   clearCameraControlFromViewerMutable,
-  type ViewerCameraControlBindings,
 } from "./three/viewerMutableBindings.ts";
+import {
+  createViewportCamera,
+  viewportWorldPerPixel,
+  zoomViewport,
+} from "./viewportCamera.ts";
 
-CameraControlsLib.install({ THREE });
-
-const ROTATE_SPEED = 0.002;
+const ORBIT_PER_PIXEL = THREE.MathUtils.degToRad(0.4);
 const ROLL_SPEED = 0.0025;
-const POINTER_LOCK_THRESHOLD = 5;
+const DRAG_SLOP_PX = 3;
 
-type CameraControlsInteractionMutable = Pick<
-  ViewerMutable["interaction"],
-  "scenePointerInfo" | "transformControlsHovered" | "cameraInteracting"
->;
-
-type CameraControlsBindingMutable = {
-  viewport: Pick<
-    ViewerMutable["viewport"],
-    "cameraControl" | "resetCameraView"
-  >;
-};
-
-function installCameraPointerHandlers(params: {
-  canvas: HTMLElement;
-  interaction: CameraControlsInteractionMutable;
-  getControls: () => CameraControlsLib | null;
-  setInteractionActive: (active: boolean) => void;
-  applyTrackballRotation: (movementX: number, movementY: number) => void;
-  applyTruck: (
-    movementX: number,
-    movementY: number,
-    canvas: HTMLElement,
-  ) => void;
-  applyRoll: (movementX: number) => void;
-}) {
-  let dragStart: { x: number; y: number } | null = null;
+function installCameraPointerHandlers(
+  canvas: HTMLCanvasElement,
+  camera: THREE.PerspectiveCamera,
+  controls: CameraControls,
+  interaction: ViewerInteractionMutable,
+) {
+  let drag: {
+    id: number;
+    mode: "orbit" | "pan" | "roll";
+    x: number;
+    y: number;
+    engaged: boolean;
+  } | null = null;
+  let suppressContextMenu = false;
+  const eye = new THREE.Vector3();
+  const target = new THREE.Vector3();
+  const axis = new THREE.Vector3();
 
   const handlePointerDown = (event: PointerEvent) => {
-    const pointerInfo = params.interaction.scenePointerInfo;
-    if (pointerInfo?.enabled) return;
-    if (params.interaction.transformControlsHovered) return;
-    if (event.button !== 0 && event.button !== 1 && event.button !== 2) {
-      return;
-    }
-    dragStart = { x: event.clientX, y: event.clientY };
-  };
-
-  const handlePointerMove = (event: PointerEvent) => {
-    const controls = params.getControls();
-    if (!controls || !controls.enabled) return;
-
-    const { movementX, movementY } = event;
-    const isLeft = (event.buttons & 1) !== 0;
-    const isMiddle = (event.buttons & 4) !== 0;
-    const isRight = (event.buttons & 2) !== 0;
-
-    const applyMovement = () => {
-      if (movementX === 0 && movementY === 0) return;
-
-      if (isRight || (isLeft && event.shiftKey)) {
-        params.applyTruck(movementX, movementY, params.canvas);
-      } else if (isMiddle) {
-        params.applyRoll(movementX);
-      } else if (isLeft) {
-        params.applyTrackballRotation(movementX, movementY);
-      }
+    if (event.button === 2) suppressContextMenu = false;
+    if (
+      drag || event.defaultPrevented || event.pointerType === "touch" ||
+      !controls.enabled || interaction.scenePointerInfo.enabled ||
+      interaction.transformControlsHovered || event.button > 2 ||
+      (event.button === 0 && (event.ctrlKey || event.metaKey))
+    ) return;
+    drag = {
+      id: event.pointerId,
+      mode: event.button === 1
+        ? "roll"
+        : event.button === 2 || event.shiftKey
+        ? "pan"
+        : "orbit",
+      x: event.clientX,
+      y: event.clientY,
+      engaged: false,
     };
+  };
 
-    if (document.pointerLockElement === params.canvas) {
-      applyMovement();
+  const endDrag = () => {
+    if (drag && canvas.hasPointerCapture(drag.id)) {
+      canvas.releasePointerCapture(drag.id);
+    }
+    drag = null;
+    interaction.cameraInteracting = false;
+  };
+  const cancelDrag = (event: PointerEvent) => {
+    if (drag?.id === event.pointerId) endDrag();
+  };
+  const move = (event: PointerEvent) => {
+    if (!drag || drag.id !== event.pointerId) return;
+    if (
+      !controls.enabled || interaction.scenePointerInfo.enabled ||
+      (event.type === "pointermove" && !event.buttons)
+    ) {
+      endDrag();
       return;
     }
-
-    if (params.interaction.transformControlsHovered) return;
-
-    if (dragStart) {
-      applyMovement();
-
-      const dist = Math.sqrt(
-        Math.pow(event.clientX - dragStart.x, 2) +
-          Math.pow(event.clientY - dragStart.y, 2),
-      );
-      if (dist > POINTER_LOCK_THRESHOLD) {
-        try {
-          params.canvas.requestPointerLock();
-          params.setInteractionActive(true);
-          dragStart = null;
-        } catch {
-          dragStart = null;
-        }
-      }
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (dx === 0 && dy === 0) return;
+    if (!drag.engaged) {
+      // Count the entire motion from the press, but leave small clicks stationary.
+      if (Math.hypot(dx, dy) <= DRAG_SLOP_PX) return;
+      if (event.type === "pointermove") canvas.setPointerCapture(drag.id);
+      if (drag.mode === "pan") suppressContextMenu = true;
+      interaction.cameraInteracting = true;
+      drag.engaged = true;
+    }
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    if (drag.mode === "orbit") {
+      controls.rotate(-dx * ORBIT_PER_PIXEL, -dy * ORBIT_PER_PIXEL, false);
+    } else if (drag.mode === "pan") {
+      const scale = viewportWorldPerPixel(camera, controls.distance, canvas.clientHeight);
+      controls.truck(-dx * scale, -dy * scale, false);
+    } else if (dx !== 0) {
+      controls.getPosition(eye);
+      controls.getTarget(target);
+      axis.subVectors(target, eye).normalize();
+      camera.up.applyAxisAngle(axis, -dx * ROLL_SPEED).normalize();
+      controls.updateCameraUp();
+      controls.setLookAt(eye.x, eye.y, eye.z, target.x, target.y, target.z, false);
     }
   };
-
-  const handlePointerUp = () => {
-    dragStart = null;
-    if (document.pointerLockElement === params.canvas) {
-      document.exitPointerLock();
-      params.setInteractionActive(false);
-    }
+  const handlePointerUp = (event: PointerEvent) => {
+    move(event);
+    cancelDrag(event);
+  };
+  const wheel = (event: WheelEvent) => {
+    if (!controls.enabled || event.defaultPrevented || !event.deltaY) return;
+    // A conventional wheel detent is three lines or 100 CSS pixels. Preserve
+    // fractional trackpad deltas instead of rounding every event to a step.
+    const perStep = event.deltaMode === 1 ? 3 : event.deltaMode === 2 ? 1 : 100;
+    zoomViewport(controls, -event.deltaY / perStep);
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const handleContextMenu = (event: Event) => {
+    if (!suppressContextMenu) return;
+    suppressContextMenu = false;
+    event.preventDefault();
   };
 
-  const handleContextMenu = (event: Event) => event.preventDefault();
-
-  params.canvas.addEventListener("pointerdown", handlePointerDown);
-  document.addEventListener("pointermove", handlePointerMove);
-  document.addEventListener("pointerup", handlePointerUp);
-  params.canvas.addEventListener("contextmenu", handleContextMenu);
+  canvas.addEventListener("pointerdown", handlePointerDown);
+  canvas.addEventListener("lostpointercapture", cancelDrag);
+  canvas.addEventListener("contextmenu", handleContextMenu);
+  canvas.addEventListener("wheel", wheel, { passive: false });
+  const detach = onEditorWindow(canvas, (view) => {
+    const doc = view.document;
+    doc.addEventListener("pointermove", move);
+    doc.addEventListener("pointerup", handlePointerUp);
+    doc.addEventListener("pointercancel", cancelDrag);
+    view.addEventListener("blur", endDrag);
+    return () => {
+      doc.removeEventListener("pointermove", move);
+      doc.removeEventListener("pointerup", handlePointerUp);
+      doc.removeEventListener("pointercancel", cancelDrag);
+      view.removeEventListener("blur", endDrag);
+      endDrag();
+    };
+  });
 
   return () => {
-    params.canvas.removeEventListener("pointerdown", handlePointerDown);
-    document.removeEventListener("pointermove", handlePointerMove);
-    document.removeEventListener("pointerup", handlePointerUp);
-    params.canvas.removeEventListener("contextmenu", handleContextMenu);
+    detach();
+    canvas.removeEventListener("pointerdown", handlePointerDown);
+    canvas.removeEventListener("lostpointercapture", cancelDrag);
+    canvas.removeEventListener("contextmenu", handleContextMenu);
+    canvas.removeEventListener("wheel", wheel);
   };
 }
 
-export function SynchronizedCameraControls() {
+export function SynchronizedCameraControls(props: {
+  activeCamera: ProjectedViewportCamera | null;
+}) {
   const viewer = useViewer();
   const viewport = useViewerViewportMutable();
   const interaction = useViewerInteractionMutable();
-  const three = useThree();
+  const { camera, gl } = useThree();
+  let cameraControls: CameraControls | null = null;
 
-  let cameraControlsRef: CameraControlsLib | null = null;
-  let initialCameraRef:
-    | { camera: PerspectiveCamera; lookAt: THREE.Vector3 }
-    | undefined;
-
-  useKeyboardControls(() => cameraControlsRef);
-
-  let canvasElement: HTMLElement | null = null;
-  let installedBindings: ViewerCameraControlBindings | null = null;
-  let cleanupControlsRuntime: (() => void) | null = null;
-
-  const bindingMutable: CameraControlsBindingMutable = {
-    viewport,
-  };
-
-  const logCameraIfEnabled = () => {
-    const camera = three.camera;
-    const controls = cameraControlsRef;
-    if (!controls || !initialCameraRef) {
-      if (controls) {
-        initialCameraRef = {
-          camera: camera.clone() as PerspectiveCamera,
-          lookAt: controls.getTarget(new THREE.Vector3()),
-        };
-      }
-      return;
-    }
-    if (viewer.devSettingsStore.state.logCamera) {
-      const lookAt = controls.getTarget(new THREE.Vector3());
-      console.log("Camera:", {
-        position: camera.position.toArray(),
-        lookAt: lookAt.toArray(),
-        fov: (camera.fov * Math.PI) / 180.0,
-      });
-    }
-  };
-
-  const resetCameraView = () => {
-    if (!initialCameraRef || !cameraControlsRef) return;
-    three.camera.up.copy(initialCameraRef.camera.up);
-    cameraControlsRef.updateCameraUp();
-    cameraControlsRef.setLookAt(
-      initialCameraRef.camera.position.x,
-      initialCameraRef.camera.position.y,
-      initialCameraRef.camera.position.z,
-      initialCameraRef.lookAt.x,
-      initialCameraRef.lookAt.y,
-      initialCameraRef.lookAt.z,
-      true,
-    );
-  };
-
-  const applyTrackballRotation = (movementX: number, movementY: number) => {
-    if (!cameraControlsRef || (movementX === 0 && movementY === 0)) return;
-
-    const cam = cameraControlsRef.camera as PerspectiveCamera;
-    const target = new THREE.Vector3();
-    cameraControlsRef.getTarget(target);
-    const cameraPos = new THREE.Vector3();
-    cameraControlsRef.getPosition(cameraPos);
-
-    const forward = new THREE.Vector3();
-    cam.getWorldDirection(forward);
-    const up = cam.up.clone();
-    const right = new THREE.Vector3().crossVectors(forward, up).normalize();
-
-    const rotX = new THREE.Quaternion().setFromAxisAngle(
-      up.normalize(),
-      -movementX * ROTATE_SPEED,
-    );
-    const rotY = new THREE.Quaternion().setFromAxisAngle(
-      right,
-      -movementY * ROTATE_SPEED,
-    );
-    const rotation = rotX.multiply(rotY);
-
-    const offset = cameraPos.clone().sub(target);
-    offset.applyQuaternion(rotation);
-    const newPos = target.clone().add(offset);
-
-    const newForward = target.clone().sub(newPos).normalize();
-    const newRight = new THREE.Vector3().crossVectors(newForward, up)
-      .normalize();
-    const newUp = new THREE.Vector3().crossVectors(newRight, newForward)
-      .normalize();
-
-    cam.up.copy(newUp);
-    cameraControlsRef.setPosition(newPos.x, newPos.y, newPos.z, true);
-    cameraControlsRef.setLookAt(
-      newPos.x,
-      newPos.y,
-      newPos.z,
-      target.x,
-      target.y,
-      target.z,
-      true,
-    );
-  };
-
-  const applyTruck = (
-    movementX: number,
-    movementY: number,
-    canvas: HTMLElement,
-  ) => {
-    if (!cameraControlsRef || (movementX === 0 && movementY === 0)) return;
-
-    const cam = cameraControlsRef.camera as PerspectiveCamera;
-    const target = new THREE.Vector3();
-    cameraControlsRef.getTarget(target);
-    const dist = cam.position.distanceTo(target);
-
-    const fovRad = THREE.MathUtils.DEG2RAD * cam.getEffectiveFOV();
-    const visibleHeight = 2 * dist * Math.tan(fovRad / 2);
-    const worldPerPixel = visibleHeight / Math.max(canvas.clientHeight, 1);
-
-    cameraControlsRef.truck(
-      -movementX * worldPerPixel,
-      -movementY * worldPerPixel,
-      true,
-    );
-  };
-
-  const applyRoll = (movementX: number) => {
-    if (!cameraControlsRef || movementX === 0) return;
-
-    const cam = cameraControlsRef.camera as PerspectiveCamera;
-    const target = new THREE.Vector3();
-    cameraControlsRef.getTarget(target);
-    const cameraPos = new THREE.Vector3();
-    cameraControlsRef.getPosition(cameraPos);
-
-    const forward = target.clone().sub(cameraPos).normalize();
-    const rollQuat = new THREE.Quaternion().setFromAxisAngle(
-      forward,
-      -movementX * ROLL_SPEED,
-    );
-
-    cam.applyQuaternion(rollQuat);
-    cam.up.applyQuaternion(rollQuat).normalize();
-    cameraControlsRef.updateCameraUp();
-    cameraControlsRef.setLookAt(
-      cameraPos.x,
-      cameraPos.y,
-      cameraPos.z,
-      target.x,
-      target.y,
-      target.z,
-      true,
-    );
-  };
+  useKeyboardControls(() => cameraControls?.enabled ? cameraControls : null);
+  useFrame((_, delta) => cameraControls?.update(delta));
 
   onMount(() => {
-    const { camera, gl } = three;
-    if (!camera || !gl) {
-      console.error("[CameraControls] Camera or renderer not available");
-      return;
-    }
-
-    const controls = new CameraControlsLib(camera);
-    controls.minDistance = 0.01;
-    controls.dollySpeed = 0.3;
-    controls.smoothTime = 0.05;
-    controls.draggingSmoothTime = 0.0;
-    controls.minPolarAngle = -Infinity;
-    controls.maxPolarAngle = Infinity;
-    controls.azimuthRotateSpeed = -0.5;
-    controls.polarRotateSpeed = -0.5;
-
-    if ("restrictToUpAxis" in controls) {
-      controls.restrictToUpAxis = false;
-    }
-
-    controls.mouseButtons.left = CameraControlsLib.ACTION.NONE;
-    controls.mouseButtons.right = CameraControlsLib.ACTION.NONE;
-    controls.mouseButtons.middle = CameraControlsLib.ACTION.NONE;
-    controls.mouseButtons.wheel = CameraControlsLib.ACTION.DOLLY;
-
-    cameraControlsRef = controls;
+    const { controls, reset, sync } = createViewportCamera(camera);
+    cameraControls = controls;
     controls.connect(gl.domElement);
-    initialCameraRef = {
-      camera: camera.clone() as PerspectiveCamera,
-      lookAt: controls.getTarget(new THREE.Vector3()),
-    };
+    createEffect(() => sync(props.activeCamera));
+    const bindings = { cameraControl: controls, resetCameraView: reset };
+    bindCameraControlToViewerMutable({ viewport }, bindings);
 
-    const setInteractionActive = (active: boolean) => {
-      interaction.cameraInteracting = active;
-    };
-    const handleControlStart = () => {
-      setInteractionActive(true);
-    };
-    const handleControlEnd = () => {
-      setInteractionActive(false);
-    };
-
-    controls.addEventListener("update", logCameraIfEnabled);
-    controls.addEventListener("controlstart", handleControlStart);
-    controls.addEventListener("controlend", handleControlEnd);
-
-    const canvas = gl.domElement;
-    canvasElement = canvas;
-    const cleanupPointerHandlers = installCameraPointerHandlers({
-      canvas,
-      interaction,
-      getControls: () => cameraControlsRef,
-      setInteractionActive,
-      applyTrackballRotation,
-      applyTruck,
-      applyRoll,
+    controls.addEventListener("update", () => {
+      if (viewer.devSettingsStore.state.logCamera) {
+        console.log("Camera:", {
+          position: camera.position.toArray(),
+          lookAt: controls.getTarget(new THREE.Vector3()).toArray(),
+          fov: THREE.MathUtils.degToRad(camera.fov),
+        });
+      }
     });
-
-    cleanupControlsRuntime = () => {
-      controls.removeEventListener("update", logCameraIfEnabled);
-      controls.removeEventListener("controlstart", handleControlStart);
-      controls.removeEventListener("controlend", handleControlEnd);
-      cleanupPointerHandlers();
-    };
-
-    installedBindings = {
-      cameraControl: controls,
-      resetCameraView,
-    };
-    bindCameraControlToViewerMutable(bindingMutable, installedBindings);
-  });
-
-  onCleanup(() => {
-    if (document.pointerLockElement === canvasElement) {
-      document.exitPointerLock();
-    }
-    if (cleanupControlsRuntime) {
-      cleanupControlsRuntime();
-      cleanupControlsRuntime = null;
-    }
-    if (cameraControlsRef) {
-      cameraControlsRef.disconnect();
-      cameraControlsRef.dispose();
-      cameraControlsRef = null;
-    }
-    if (installedBindings) {
-      clearCameraControlFromViewerMutable(bindingMutable, installedBindings);
-      installedBindings = null;
-    }
-    interaction.cameraInteracting = false;
-  });
-
-  useFrame((_, delta) => {
-    if (cameraControlsRef) {
-      cameraControlsRef.update(delta);
-    }
+    controls.addEventListener("control", () => {
+      if (controls.currentAction !== CameraControls.ACTION.NONE) {
+        interaction.cameraInteracting = true;
+      }
+    });
+    controls.addEventListener("controlend", () => {
+      interaction.cameraInteracting = false;
+    });
+    const detach = installCameraPointerHandlers(gl.domElement, camera, controls, interaction);
+    onCleanup(() => {
+      detach();
+      clearCameraControlFromViewerMutable({ viewport }, bindings);
+      controls.dispose();
+      cameraControls = null;
+      interaction.cameraInteracting = false;
+    });
   });
 
   return null;

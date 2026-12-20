@@ -6,7 +6,7 @@ import {
   createSignal,
 } from "npm:solid-js@^1.9.10/dist/solid.js";
 import { parseUiConfig } from "../src/protocol/config/index.ts";
-import { VISER_VERSION } from "../src/protocol/version.ts";
+import { WEBSOCKET_PROTOCOL } from "../src/protocol/version.ts";
 import { createWorkbenchStore } from "../src/workbench/index.ts";
 import {
   createDocumentStore,
@@ -118,10 +118,9 @@ async function verifySession(ws: WebSocket, expectedTitle: string) {
     ]),
     "the WebSocket handshake",
   );
-  const protocol = "viser-v" + VISER_VERSION;
   assert(
-    ws.protocol === protocol,
-    `Expected ${protocol}, got "${ws.protocol}"`,
+    ws.protocol === WEBSOCKET_PROTOCOL,
+    `Expected ${WEBSOCKET_PROTOCOL}, got "${ws.protocol}"`,
   );
 
   const readBatch = async () => {
@@ -312,7 +311,7 @@ async function verify(executable: string) {
       }`,
     );
 
-    ws = new WebSocket(`ws://127.0.0.1:${port}/`, ["viser-v" + VISER_VERSION]);
+    ws = new WebSocket(`ws://127.0.0.1:${port}/`, WEBSOCKET_PROTOCOL);
     await verifySession(
       ws,
       config.workbench?.titleBar?.title ?? config.title ?? "",

@@ -7,6 +7,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace rmlui_visual {
@@ -30,11 +31,12 @@ struct CollectionRow {
     std::optional<std::uint32_t> color;
     std::optional<CollectionProgress> progress;
     std::string badge;
+    std::string disabled_reason;
 
     bool operator==(const CollectionRow& other) const {
         return id == other.id && title == other.title && detail == other.detail &&
             parent == other.parent && depth == other.depth && expanded == other.expanded && color == other.color &&
-            progress == other.progress && badge == other.badge;
+            progress == other.progress && badge == other.badge && disabled_reason == other.disabled_reason;
     }
 };
 
@@ -43,6 +45,30 @@ struct CollectionEmptyAction {
     bool enabled = true;
     bool operator==(const CollectionEmptyAction& other) const {
         return id == other.id && label == other.label && enabled == other.enabled;
+    }
+};
+
+struct CollectionThumbnail {
+    std::string row;
+    int width = 0, height = 0;
+    std::vector<std::uint8_t> rgba;
+
+    bool operator==(const CollectionThumbnail& other) const {
+        return row == other.row && width == other.width && height == other.height && rgba == other.rgba;
+    }
+};
+
+struct CollectionGallery {
+    std::string title, filter_hint, section, details_title;
+    // An empty key spans the details pane. Search pairs are public row ID/terms, not captions.
+    std::vector<std::pair<std::string, std::string>> details;
+    std::vector<CollectionThumbnail> thumbnails;
+    std::vector<std::pair<std::string, std::string>> search;
+
+    bool operator==(const CollectionGallery& other) const {
+        return title == other.title && filter_hint == other.filter_hint && section == other.section &&
+            details_title == other.details_title && details == other.details && thumbnails == other.thumbnails &&
+            search == other.search;
     }
 };
 
@@ -58,6 +84,11 @@ struct CollectionSnapshot {
     std::string scope;
     bool row_actions = false;
     std::optional<CollectionEmptyAction> empty_action;
+    std::vector<std::string> selected_ids;
+    std::string primary_id;
+    std::optional<CollectionGallery> gallery;
+    std::string activity_badge;
+    bool activity_badge_alert = false;
 };
 
 enum class CollectionAction { Select, ToggleBranch, ShowActions, ActivateEmpty };

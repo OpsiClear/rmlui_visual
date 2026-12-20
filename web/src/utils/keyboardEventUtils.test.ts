@@ -79,6 +79,26 @@ Deno.test("shouldIgnoreKeyboardTargets ignores interactive targets", () => {
   );
 });
 
+Deno.test("tree, grid and dialog descendants keep their keyboard input", () => {
+  for (const role of ["tree", "treeitem", "grid", "gridcell", "dialog", "alertdialog"]) {
+    const child = {
+      tagName: "span",
+      parentElement: {
+        getAttribute: (name: string) => name === "role" ? role : null,
+      },
+    };
+    assertEquals(shouldIgnoreKeyboardTargets({ target: child }), true);
+    assertEquals(
+      shouldHandlePlaybackTransportKey({
+        code: "ArrowLeft",
+        target: { tagName: "body" },
+        activeElement: child,
+      }),
+      false,
+    );
+  }
+});
+
 Deno.test("shouldIgnoreKeyboardTargets allows non-interactive targets", () => {
   assertEquals(
     shouldIgnoreKeyboardTargets({ target: { tagName: "div" } }),

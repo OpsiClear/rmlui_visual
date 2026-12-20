@@ -128,7 +128,7 @@ Deno.test(
       const store = createDevSettingsStore();
       store.actions.setShowUiDebugLabels(true);
       assertEquals(
-        storage.get("viser_dev_showUiDebugLabels"),
+        storage.get("rmlui_visual.dev.showUiDebugLabels"),
         "true",
       );
 
@@ -138,7 +138,7 @@ Deno.test(
 
       restored.actions.setShowUiDebugLabels(false);
       assertEquals(
-        storage.get("viser_dev_showUiDebugLabels"),
+        storage.get("rmlui_visual.dev.showUiDebugLabels"),
         "false",
       );
     });
@@ -155,7 +155,7 @@ Deno.test("?showUiDebugLabels= URL parameter overrides the persisted value", () 
     "localStorage",
   );
   const storage = new Map<string, string>([
-    ["viser_dev_showUiDebugLabels", "true"],
+    ["rmlui_visual.dev.showUiDebugLabels", "true"],
   ]);
 
   Object.defineProperty(globalThis, "location", {

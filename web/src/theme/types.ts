@@ -1,4 +1,6 @@
+import type { AppearancePreferences } from "./appearancePreferences.ts";
 import type { ColorCustomizations } from "./colorResolver.ts";
+import type { appearanceSettings } from "./generated/appearanceContract.ts";
 
 /**
  * Theme Type Definitions
@@ -6,7 +8,7 @@ import type { ColorCustomizations } from "./colorResolver.ts";
  * TypeScript interfaces for the runtime VS Code theme and appearance system.
  */
 
-export type ThemeMode = "light" | "dark";
+export type ThemeMode = typeof appearanceSettings.theme.choices[number];
 
 export interface ThemeAppearanceStatus {
   source: "fallback" | "server-default" | "user-preference";
@@ -21,6 +23,8 @@ export interface VSCodeThemeColors {
   [key: string]: string | undefined;
 }
 
+export type ThemePresetColors = Record<string, Record<string, string>>;
+
 export interface VSCodeThemeConfig {
   name: string;
   type: "dark" | "light" | "hc" | "hcLight";
@@ -29,14 +33,27 @@ export interface VSCodeThemeConfig {
 
 export type VSCodeTheme = VSCodeThemeConfig;
 
+export interface ProfileAppearanceStore {
+  read(name: string | undefined): AppearancePreferences | undefined;
+  write(name: string | undefined, value: AppearancePreferences): void;
+}
+
 export interface ThemeContextValue {
   colorCustomizations: () => ColorCustomizations;
   setColorCustomizations: (customizations: ColorCustomizations) => void;
   /** The resolved color, or undefined when VS Code leaves it unset. */
   resolveThemeColor: (id: string) => string | undefined;
   mode: () => ThemeMode;
-  resolvedMode: () => "light" | "dark";
+  resolvedMode: () => ThemeMode;
   appearanceStatus: () => ThemeAppearanceStatus;
+  appearanceStorageScope: () => string | null | undefined;
+  setAppearanceProfile: (name: string | undefined) => void;
+  bindProfileAppearance: (store: ProfileAppearanceStore) => () => void;
+  retainedAppearance: () => Readonly<AppearancePreferences>;
+  readProfileAppearance: (name: string | undefined) => Readonly<AppearancePreferences>;
+  writeProfileAppearance: (name: string | undefined, value: AppearancePreferences) => void;
+  appearanceSaved: () => boolean;
+  themeName: () => string;
   setMode: (mode: ThemeMode) => void;
   setAppearanceStorageScope: (scope: string | null | undefined) => void;
   /**
@@ -45,6 +62,8 @@ export interface ThemeContextValue {
    * Frontend-owned appearance overrides remain authoritative when present.
    */
   setServerDefaultVSCodeTheme: (json: string | null) => void;
+  /** Apply a live theme change pushed by the connected host. */
+  setServerLiveTheme: (json: string | null) => void;
   /** Load a VS Code theme from JSON string */
   loadVSCodeTheme: (json: string) => boolean;
   /** Load a VS Code theme from colors object */

@@ -2,6 +2,7 @@
 #include <rmlui_visual/scene_types_data.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -37,6 +38,25 @@ std::optional<DocumentValue> coerce_parameter_value(ParameterType type, const Do
             return static_cast<double>(*integer);
     }
     return std::nullopt;
+}
+
+bool is_finite_value(const DocumentValue& value) {
+    if (const auto* d = std::get_if<double>(&value)) return std::isfinite(*d);
+    if (const auto* v = std::get_if<Vec3>(&value))
+        return std::isfinite(v->x) && std::isfinite(v->y) && std::isfinite(v->z);
+    if (const auto* t = std::get_if<Transform>(&value))
+        return std::isfinite(t->translation.x) && std::isfinite(t->translation.y) && std::isfinite(t->translation.z) &&
+            std::isfinite(t->rotation_degrees.x) && std::isfinite(t->rotation_degrees.y) && std::isfinite(t->rotation_degrees.z) &&
+            std::isfinite(t->scale.x) && std::isfinite(t->scale.y) && std::isfinite(t->scale.z);
+    if (const auto* c = std::get_if<DocumentColor>(&value))
+        return std::isfinite(c->r) && std::isfinite(c->g) && std::isfinite(c->b) && std::isfinite(c->a);
+    return true;
+}
+
+std::size_t depth_of(const Document& document, std::string_view id) {
+    std::size_t depth = 1;
+    for (auto at = document.parent(id); !at.empty(); at = document.parent(at)) ++depth;
+    return depth;
 }
 
 const ScenePropertySpec* find_prop(const SceneTypeSchema& schema, std::string_view name) {
@@ -94,6 +114,10 @@ AddObjectPlan plan_add_object(const Document& document, const OperatorParams& pa
             plan.refusal = "The parent does not exist.";
             return plan;
         }
+        if (depth_of(document, *parent) >= document_max_depth) {
+            plan.refusal = "Hierarchy too deep.";
+            return plan;
+        }
         if (schema->spatial) {
             if (types && !types->spatial(document.type(*parent))) {
                 plan.refusal = "Only scene objects can be parents.";
@@ -117,7 +141,7 @@ AddObjectPlan plan_add_object(const Document& document, const OperatorParams& pa
             return plan;
         }
         const auto coerced = coerce_parameter_value(spec->type, val);
-        if (!coerced) {
+        if (!coerced || !is_finite_value(*coerced)) {
             plan.refusal = "Invalid value type for property: " + key + ".";
             return plan;
         }
@@ -145,11 +169,12 @@ std::string validate_set_property(const Document& document, const OperatorParams
     if (const auto* schema = find_scene_type_schema(document.type(*object))) {
         if (const auto* spec = find_prop(*schema, *property)) {
             const auto coerced = coerce_parameter_value(spec->type, val_it->second);
-            if (!coerced) return "Invalid value type for property: " + *property + ".";
+            if (!coerced || !is_finite_value(*coerced)) return "Invalid value type for property: " + *property + ".";
             if (out_value) *out_value = *coerced;
             return {};
         }
     }
+    if (!is_finite_value(val_it->second)) return "Enter finite numbers for property: " + *property + ".";
     if (out_value) *out_value = val_it->second;
     return {};
 }

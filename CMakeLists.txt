@@ -60,12 +60,22 @@ add_subdirectory(core/animation)
 add_subdirectory(core/scene_model)
 add_subdirectory(core/inspector_model)
 add_subdirectory(core/timeline_model)
+add_subdirectory(core/node_graph_model)
 
 if(RMLUI_VISUAL_NOTICE_DIRECTORY)
   install(FILES third_party/utf8proc/LICENSE.md DESTINATION "${RMLUI_VISUAL_NOTICE_DIRECTORY}/utf8proc")
 endif()
 
 function(rmlui_visual_add_tests)
+  # Source-checkout test only. Embedded native hosts need neither Python nor the web sources.
+  if(PROJECT_IS_TOP_LEVEL)
+    find_package(Python3 3.10 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+      add_test(NAME ui_ownership
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/contracts/check_ui_ownership.py")
+      set_tests_properties(ui_ownership PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    endif()
+  endif()
   add_test(NAME design_tokens_literals
     COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckDesignTokens.cmake)
   add_test(NAME boundaries
@@ -177,25 +187,55 @@ if(NOT TARGET glfw)
   set(rmlui_visual_bundled_glfw ON)
 endif()
 
-if(NOT TARGET RmlUi::Core)
-  if(NOT TARGET Freetype::Freetype)
-    if(NOT TARGET freetype)
-      foreach(codec ZLIB BZIP2 PNG HARFBUZZ BROTLI)
-        set(FT_DISABLE_${codec} ON)
-      endforeach()
-      FetchContent_Declare(freetype
-        URL https://codeload.github.com/freetype/freetype/zip/534ad3456055ee1f65ecde3bcf22a656a31514d1
-        URL_HASH SHA256=fa3be35dcd192c98c29531ecea16ad4cbc24b4d24694f52db905c83fcc0e3fa5)
-      FetchContent_MakeAvailable(freetype)
-      if(NOT RMLUI_VISUAL_INSTALL)
-        set_property(DIRECTORY "${freetype_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
-      endif()
-      set_target_properties(freetype PROPERTIES POSITION_INDEPENDENT_CODE ON)
-      set(rmlui_visual_bundled_freetype ON)
+# The workbench rasterizer needs FreeType even when the host supplies RmlUi.
+if(NOT TARGET Freetype::Freetype)
+  if(NOT TARGET freetype)
+    foreach(codec ZLIB BZIP2 PNG HARFBUZZ BROTLI)
+      set(FT_DISABLE_${codec} ON)
+    endforeach()
+    FetchContent_Declare(freetype
+      URL https://codeload.github.com/freetype/freetype/zip/534ad3456055ee1f65ecde3bcf22a656a31514d1
+      URL_HASH SHA256=fa3be35dcd192c98c29531ecea16ad4cbc24b4d24694f52db905c83fcc0e3fa5)
+    FetchContent_MakeAvailable(freetype)
+    if(NOT RMLUI_VISUAL_INSTALL)
+      set_property(DIRECTORY "${freetype_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
     endif()
-    add_library(Freetype::Freetype ALIAS freetype)
+    set_target_properties(freetype PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    set(rmlui_visual_bundled_freetype ON)
   endif()
+  add_library(Freetype::Freetype ALIAS freetype)
+endif()
 
+# Fetch sources only. The workbench archive contains the same amalgamations as WebAssembly.
+if(RMLUI_VISUAL_HARFBUZZ_SOURCE_DIR)
+  cmake_path(ABSOLUTE_PATH RMLUI_VISUAL_HARFBUZZ_SOURCE_DIR NORMALIZE OUTPUT_VARIABLE harfbuzz_source)
+else()
+  FetchContent_Declare(harfbuzz
+    URL https://codeload.github.com/harfbuzz/harfbuzz/zip/refs/tags/10.4.0
+    URL_HASH SHA256=1af1d03abfef15e556ba7bee2ef3b62643387836affffb66f458ce74dcbeba04
+    SOURCE_SUBDIR src)
+  FetchContent_MakeAvailable(harfbuzz)
+  set(harfbuzz_source "${harfbuzz_SOURCE_DIR}")
+endif()
+if(NOT EXISTS "${harfbuzz_source}/src/harfbuzz.cc")
+  message(FATAL_ERROR "Set RMLUI_VISUAL_HARFBUZZ_SOURCE_DIR to the HarfBuzz sources containing src/harfbuzz.cc")
+endif()
+
+if(RMLUI_VISUAL_SHEENBIDI_SOURCE_DIR)
+  cmake_path(ABSOLUTE_PATH RMLUI_VISUAL_SHEENBIDI_SOURCE_DIR NORMALIZE OUTPUT_VARIABLE sheenbidi_source)
+else()
+  FetchContent_Declare(sheenbidi
+    URL https://codeload.github.com/Tehreer/SheenBidi/zip/refs/tags/v2.9.0
+    URL_HASH SHA256=c690c3b2e249efe997bf23d7c3941268823df1bd31f28d19148fb5fc48dbd277
+    SOURCE_SUBDIR Source)
+  FetchContent_MakeAvailable(sheenbidi)
+  set(sheenbidi_source "${sheenbidi_SOURCE_DIR}")
+endif()
+if(NOT EXISTS "${sheenbidi_source}/Source/SheenBidi.c")
+  message(FATAL_ERROR "Set RMLUI_VISUAL_SHEENBIDI_SOURCE_DIR to the SheenBidi sources containing Source/SheenBidi.c")
+endif()
+
+if(NOT TARGET RmlUi::Core)
   set(RMLUI_SAMPLES OFF)
   set(RMLUI_LUA_BINDINGS OFF)
   set(RMLUI_SVG_PLUGIN OFF)
@@ -256,8 +296,16 @@ if(NOT rmlui_source)
 endif()
 
 find_package(OpenGL REQUIRED)
+set(rmlui_visual_cocoa_accessibility OFF)
+# A host-provided GLFW may not expose its build options. Respect an explicit
+# opt-out because GLFW then omits glfwGetCocoaWindow entirely.
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND (NOT DEFINED GLFW_BUILD_COCOA OR GLFW_BUILD_COCOA))
+  enable_language(OBJCXX)
+  set(rmlui_visual_cocoa_accessibility ON)
+endif()
 add_subdirectory(core/workbench)
 add_subdirectory(core/canvas)
+add_subdirectory(core/node_graph)
 if(RMLUI_VISUAL_BUILD_DAWN)
   add_subdirectory(core/gpu_dawn)
 endif()

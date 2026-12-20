@@ -13,20 +13,28 @@ inline constexpr char timeline_stylesheet[] = R"rcss(
 .timeline { display: flex; flex-direction: column; box-sizing: border-box; font-size: var(--font-body);
     color: var(--vscode-foreground); background-color: var(--vscode-panel-background);
     --timeline-frame-width: var(--size-tab-min); --timeline-sequence-width: var(--size-menu-min); }
+.timeline > scrollbarvertical { width: var(--size-scrollbar); pointer-events: auto; }
+.timeline > scrollbarvertical sliderbar { width: var(--size-scrollbar); min-height: var(--space-5);
+    background-color: var(--vscode-scrollbarSlider-background); }
+.timeline > scrollbarvertical sliderbar:hover { background-color: var(--vscode-scrollbarSlider-hoverBackground); }
+.timeline > scrollbarvertical sliderbar:active { background-color: var(--vscode-scrollbarSlider-activeBackground); }
 .timeline button { box-sizing: border-box; border: var(--border-width) transparent; tab-index: auto;
     cursor: pointer; }
 .timeline-toolbar { display: flex; flex-direction: row; align-items: center; flex: 0 0 auto; box-sizing: border-box;
-    height: var(--size-header); padding: 0 var(--space-3);
+    height: var(--size-header); padding: 0 var(--space-3); overflow-x: auto;
     border-bottom: var(--border-width) var(--vscode-panel-border); }
-.timeline-button { display: block; flex: 0 0 auto; width: var(--size-control); height: var(--size-control);
+.timeline button.has-icon .icon { display: block; flex: none; }
+.timeline-button { flex: 0 0 auto; width: var(--size-control); height: var(--size-control);
     line-height: var(--line-control); text-align: center; border-radius: var(--radius-hover);
     color: var(--vscode-icon-foreground); }
 .timeline-button:hover { background-color: var(--vscode-toolbar-hoverBackground); }
-.timeline-button.checked { background-color: var(--vscode-toolbar-activeBackground); }
+.timeline-button.checked { background-color: var(--vscode-toolbar-activeBackground);
+    decorator: rv-rounded-box(background var(--vscode-contrastActiveBorder) surface) border-box; }
 .timeline button:disabled { opacity: var(--opacity-disabled); cursor: unavailable; tab-index: none; }
 .timeline-frame { display: block; flex: 0 0 auto; min-width: var(--timeline-frame-width); margin: 0 var(--space-4);
     line-height: var(--line-control); color: var(--vscode-foreground); }
-.timeline-sequence { display: block; flex: 0 0 auto; box-sizing: border-box; width: var(--timeline-sequence-width);
+.timeline-sequence { display: block; flex: 0 1 var(--timeline-sequence-width); min-width: var(--size-command-center-min);
+    box-sizing: border-box; width: var(--timeline-sequence-width);
     height: var(--size-control); line-height: var(--line-control); padding: 0 var(--space-2);
     border: var(--border-width) transparent; border-radius: var(--radius-s); tab-index: auto;
     background-color: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); }
@@ -40,6 +48,11 @@ inline constexpr char timeline_stylesheet[] = R"rcss(
     margin-left: var(--space-3); padding: 0 var(--space-3); border-radius: var(--radius-s);
     background-color: var(--vscode-button-background); color: var(--vscode-button-foreground); }
 .timeline-text-button:hover { background-color: var(--vscode-button-hoverBackground); }
+.timeline-toolbar .timeline-text-button { background-color: var(--vscode-button-secondaryBackground);
+    color: var(--vscode-button-secondaryForeground); border-radius: var(--radius);
+    decorator: rv-rounded-box(background transparent surface) border-box; }
+.timeline-toolbar .timeline-text-button:hover { background-color: var(--vscode-button-secondaryHoverBackground);
+    decorator: rv-rounded-box(background var(--vscode-contrastActiveBorder) surface) border-box; }
 .timeline-empty { display: flex; flex-direction: row; align-items: center; padding: var(--space-3) var(--space-4);
     color: var(--vscode-descriptionForeground); }
 .timeline-empty-text { display: block; line-height: var(--line-control); }
@@ -47,8 +60,9 @@ inline constexpr char timeline_stylesheet[] = R"rcss(
 .timeline-corner { display: block; position: absolute; left: 0; top: 0; box-sizing: border-box;
     border-right: var(--border-width) var(--vscode-panel-border);
     border-bottom: var(--border-width) var(--vscode-panel-border); }
+/* Absolute rows don't enlarge their positioning wrapper, so overflow alone doesn't trigger a scissor. */
 .timeline-headers { display: block; position: absolute; left: 0; bottom: 0; box-sizing: border-box; overflow: hidden;
-    border-right: var(--border-width) var(--vscode-panel-border); }
+    clip: always; border-right: var(--border-width) var(--vscode-panel-border); }
 .timeline-header-rows { display: block; position: absolute; left: 0; right: 0; }
 .timeline-row { display: flex; flex-direction: row; align-items: center; position: absolute; left: 0; right: 0;
     box-sizing: border-box; padding: 0 var(--space-2); overflow: hidden; white-space: nowrap;
@@ -64,28 +78,39 @@ inline constexpr char timeline_stylesheet[] = R"rcss(
     line-height: var(--line-row); text-align: left; white-space: nowrap; }
 .timeline-ruler { display: block; position: absolute; top: 0; right: 0; box-sizing: border-box;
     border-bottom: var(--border-width) var(--vscode-panel-border); }
-.timeline-rows { display: block; position: absolute; right: 0; bottom: 0; }
-/* The key strip holds property_panel_markup() fields in one row, styled here so that a host's .property rules, which
-   weigh less, leave it as it is. */
+/* The rows canvas uses these three foreground IDs only for its clip labels. */
+.timeline-rows { display: block; position: absolute; right: 0; bottom: 0;
+    --vscode-charts-foreground: var(--workbench-contrast-timeline-clip);
+    --vscode-descriptionForeground: var(--workbench-contrast-timeline-clip-muted);
+    --vscode-list-activeSelectionForeground: var(--workbench-contrast-timeline-clip-selected); }
+/* TimelineView measures these flex lines before the rows canvas is laid out. */
 .timeline-strip { display: flex; flex-direction: row; align-items: center; flex: 0 0 auto; box-sizing: border-box;
     height: var(--size-header); padding: 0 var(--space-3); overflow: hidden;
     border-top: var(--border-width) var(--vscode-panel-border); }
 .timeline-strip-caption { display: block; flex: 0 0 auto; margin: 0 var(--space-4) 0 0; white-space: nowrap;
     line-height: var(--line-control); color: var(--vscode-foreground); }
-.timeline-strip-fields { display: flex; flex-direction: row; align-items: center; flex: 1 1 auto; min-width: 0;
-    overflow: hidden; }
-.timeline-strip .property { display: flex; flex-direction: row; align-items: center; flex: 1 1 0; min-width: 0;
-    margin: 0 var(--space-4) 0 0; padding: 0; }
-.timeline-strip .property label { display: block; flex: 0 0 auto; margin: 0 var(--space-2) 0 0;
-    font-size: var(--font-body); line-height: var(--line-control); white-space: nowrap;
-    color: var(--vscode-descriptionForeground); }
-.timeline-strip .property input, .timeline-strip .property select { display: block; flex: 1 1 auto; min-width: 0;
+.timeline-strip-fields, .timeline-strip-handles { display: flex; flex-direction: row; align-items: center;
+    flex: 1 1 auto; min-width: 0; }
+.timeline-strip.editing, .timeline-strip.editing .timeline-strip-fields, .timeline-strip-handles {
+    flex-wrap: wrap; align-content: center; gap: var(--space-2) var(--space-3); }
+.timeline-strip.editing .timeline-strip-caption { flex-shrink: 1; min-width: 0;
+    margin: 0; line-height: var(--size-control); overflow: hidden; text-overflow: ellipsis; }
+.timeline-strip-handles { flex-grow: 4; }
+.timeline-strip .property { display: flex; flex-direction: row; align-items: center; flex: 1 1 var(--size-editor-tab);
+    min-width: 0; margin: 0; padding: 0; }
+.timeline-strip .property label { display: block; flex: 0 1 auto; min-width: 0; margin: 0 var(--space-2) 0 0;
+    font-size: var(--font-body); line-height: var(--line-control); white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; color: var(--vscode-descriptionForeground); }
+.timeline-strip .property input, .timeline-strip .property select { display: block; flex: 1 0 var(--size-rail);
     width: auto; box-sizing: border-box; height: var(--size-control); padding: 0 var(--space-2);
     line-height: var(--line-control); border-radius: var(--radius-s); tab-index: auto; }
 .timeline-strip .property input { border: var(--border-width) var(--vscode-input-border); cursor: text;
+    decorator: rv-rounded-box(background var(--vscode-input-border) surface) border-box;
     background-color: var(--vscode-input-background); color: var(--vscode-input-foreground); }
 .timeline-strip .property select { border: var(--border-width) var(--vscode-dropdown-border); cursor: pointer;
+    decorator: rv-rounded-box(background var(--vscode-dropdown-border) surface) border-box;
     background-color: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); }
+.timeline-strip .property select:hover { decorator: none; }
 .timeline-strip select selectvalue { display: block; height: var(--line-control); overflow: hidden; }
 .timeline-strip select selectbox { display: block; box-sizing: border-box; margin-top: var(--space-1);
     padding: var(--space-1) 0; border-radius: var(--radius-s); background-color: var(--vscode-dropdown-background);
@@ -103,10 +128,10 @@ inline constexpr char timeline_stylesheet[] = R"rcss(
 .timeline button:focus-visible, .timeline .timeline-button:focus-visible, .timeline .timeline-mute:focus-visible,
 .timeline .timeline-disclosure:focus-visible, .timeline .timeline-text-button:focus-visible,
 .timeline .timeline-sequence:focus-visible, .timeline-strip .property input:focus-visible,
-.timeline-strip .property select:focus-visible { border-color: var(--vscode-focusBorder); }
+.timeline-strip .property select:focus-visible { border-color: var(--vscode-focusBorder); decorator: none; }
 /* A strip field shows focusBorder whenever it has focus, from a click too, as Properties' fields and VS Code's do. */
 .timeline-strip .property input:focus, .timeline-strip .property select:focus {
-    border-color: var(--vscode-focusBorder); }
+    border-color: var(--vscode-focusBorder); decorator: none; }
 /* A header row's label is its Tab stop. Its focus ring weighs more than the row's hover and high-contrast rules. */
 .timeline .timeline-header-rows .timeline-row-label:focus-visible { border-color: var(--vscode-focusBorder); }
 )rcss";

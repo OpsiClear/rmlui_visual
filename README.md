@@ -48,9 +48,9 @@ cmake --install build/sdk --config Release --prefix /path/to/sdk
 ```
 
 The installed package includes the static libraries, public headers,
-matching bundled GLFW, RmlUi and FreeType, and their notices. Its default
+matching bundled GLFW, RmlUi, HarfBuzz, SheenBidi and FreeType, and their notices. Its default
 workbench document and styles are embedded. The resource directory supplies
-the Notes source, its extension manifests, and IBM Plex Sans Regular with
+the Notes source, its extension manifests, and IBM Plex Sans Regular and Semibold with
 its SIL Open Font License.
 
 Pass the installation prefix through `CMAKE_PREFIX_PATH` and link the
@@ -98,6 +98,12 @@ cmake --build build/installed-notes --config Release
 ctest --test-dir build/installed-notes -C Release --output-on-failure
 ```
 
+[The standalone agent host](tests/installed_agent) also builds against the
+installed SDK. Configure it with `-DINSTALLED_AGENT_WORKBENCH=ON` to exercise
+approved camera movement and delivery of annotated and clean PNGs without
+opening a window. The default session-only build checks the same pixels and
+reports an unavailable encoder. Both checks need Node.js, not a provider account.
+
 For source integration, add the workbench as a subdirectory. Package
 installation defaults to on for a standalone build and off for a
 subdirectory build.
@@ -123,14 +129,132 @@ from an installed package, set `RMLUI_VISUAL_RMLUI_SOURCE_DIR` to the source
 revision that the target was built from to supply the matching GLFW and OpenGL
 backend files.
 
-The default vertical activity bar uses 48 dp targets with centered icons. Choose
-one icon per destination from the same family and give each control a descriptive
-label for its tooltip and accessibility name. Icons are muted at rest. The
-selected destination gets the full icon color and a 2 dp indicator in
-`activityBar.activeBorder` along the full height of its item, on the window
-edge. Hover only brightens the icon. Keyboard focus also draws the indicator,
-in `activityBar.activeFocusBorder` on the selected item and in `focusBorder`
-on the others. Keep utility actions such as Settings at the bottom.
+### Shared text rendering
+
+The desktop workbench and web client use SheenBidi for bidirectional layout,
+HarfBuzz for shaping and FreeType for glyph coverage. Register matching font files, weights and fallback order
+in both clients. The browser keeps semantic labels and native editing and
+selection; the workbench paints static labels from WebAssembly.
+For italic text such as a preview tab, the native workbench prefers an
+italic face and otherwise slants the regular face without changing its
+advance. A preview title stays readable with a regular-only host font.
+
+The browser bundle includes the compiled engine. After changing the engine
+or its pinned dependencies, run `uv run tools/typography/build_wasm.py`.
+Build `text_engine_test` and run `ctest -R text_engine_parity` with Deno on
+`PATH` to compare native and WebAssembly text metrics and pixels. This checks
+the text engine independently of window layout and GPU compositing.
+
+### Control states
+
+Give each control a role and a scope. A selected item answers **which one**,
+a toggle answers **on or off**, and disclosure answers **what is open**.
+The workbench owns their appearance. Don't use a selection style just to
+make an action more noticeable.
+
+| Role | Scope | Persistent cue |
+| --- | --- | --- |
+| Navigation | One current destination on the activity bar, none when the primary side bar is closed | Window-edge stripe |
+| Tab | One selection per visible tab list, including each split editor | Inset underline only when there is a choice |
+| Tool choice | At most one selected mode per choice group | Selected tool surface |
+| Toggle | Independent of the current tool | On/off icon or checked state |
+| Disclosure | Each pane or section may open independently | Expanded state of its own content |
+| Command | No persistent selection | None |
+
+Keyboard focus shows where the next key goes. A focus ring can move without
+changing selection. Hover is temporary; it never selects a destination.
+Badges communicate counts or alerts, not which pane is current.
+
+Declare the role in the action's `toolbar` presentation. For example, give
+a set of drawing tools `{"role":"choice","group":"drawing"}` and an
+independent visibility control `{"role":"toggle","uncheckedIcon":"visibility_off"}`.
+In an overflow menu, choices remain radio items and toggles remain checkboxes,
+including when off. Use `{"role":"command"}` for one-shot actions.
+
+The activity bar switches containers in the **primary side bar** only.
+Moving a container out removes its button; moving it back or restoring a
+layout puts the button in the saved order. A closed primary view can be
+reopened from the bar. Activating the current destination hides the primary
+side bar. Use the secondary side bar and Panel controls or a View command
+to reveal other panes without changing the primary selection.
+
+The default vertical activity bar uses 48 dp targets with centered icons.
+Choose one icon per destination and give each a descriptive label. Only the
+visible primary destination gets a 2 dp `activityBar.activeBorder` stripe.
+Keep utility actions such as Settings at the bottom.
+
+### Panel geometry and input
+
+A panel owns its left and right gutters once. Embedded forms use the space
+between those edges; they don't add another panel's padding. In a stacked
+form, align the heading, labels, controls and first action on the same edge.
+Stretch controls to the opposite edge, allowing for the scrollbar. In a
+two-column inspector, align the labels and value columns across rows. Stack
+them when the columns no longer fit. Indent nested control folders for two
+levels, then keep the same usable width.
+
+Use the shared input height for single-line form fields and adjacent commands.
+Center icons inside that target. Give multiline fields at least two rows.
+Long values must stay intact: wrap or scroll inside the field, not across the
+pane. Allow actions to wrap as a group and remain reachable by Tab and pointer
+when the pane scrolls, including at larger text sizes and zoom.
+
+Clicking a command must not leave a keyboard focus ring. Tabbing to the same
+command must show where the next key goes, even in forced colors. Keep the
+text caret, selection, disclosure and checked state independent of that ring.
+
+### Embedding the browser workbench
+
+Use `buildWorkbench` from `web/sdk.mjs` to bundle a host entry for the browser.
+In that entry, import `mountWorkbench` and `createNodeGraphViewport` from
+`@rmlui/visual`. This is the UI entry; the headless client does not load Solid
+or install a renderer. Supply the UI configuration, layout preferences and
+command bindings to the workbench. Map view IDs to content elements instead
+of addressing the shell's internal DOM or CSS. Supply graph geometry, labels,
+styles and selection callbacks to the viewport; it handles fitting, panning,
+zooming, picking and drawing. Dispose mounted views when the host closes.
+
+### Framework preferences and host layout
+
+The framework owns theme, text size, zoom, keyboard navigation and overflow.
+Native hosts can use `appearance_settings()` and assign `ui_text_scale(settings)`
+to `frame.appearance.text_size`. **UI Text Size** changes typography independently
+of interface scale. Keep tool choices out of user appearance preferences.
+
+The application owns its commands and their placement. For a web `viewport2d`
+view, set `toolbarTools` on the view binding, for example `["measure", "select"]`.
+The strip follows that order; other local tools remain in **More tools**. Omit
+the list for the standard strip or use `[]` for overflow only. Contribute host
+actions through `editor.title` placements. In `workbench`, opt into `menuControls`
+and `insetSidebars` independently and use `quickOpenCollection` to name the
+gallery searched by the command center. Bar heights and the availability of
+individual actions do not select a layout.
+Set `workbench.editorToolbar` to place the `toolbar` commands above the
+editor instead of in the title bar. Studio uses this layout so changing
+tools never covers the scene.
+
+A fixed editor stays mounted when its document closes. To offer a host-owned
+close button, contribute an action at `editor.<viewId>.close`. The first
+visible action controls availability. A click, middle-click or Delete sends
+the view and the current toolbar scope (the viewport revision for a 2D view).
+Validate the request against the current document before closing it. Without
+a close action, a fixed editor has no close button.
+
+[Feature ownership](specs/feature_ownership.json) separates reusable behavior
+from host policy. For example, the framework frames a rectangle and composites
+visible layers; the application chooses which objects to expose and supplies
+their geometry. When adding a shared feature, register its public SDK and web
+entry points and the SDK calls or types a full integration must use. Keep
+product-specific choices in the host. Change universal appearance options in
+`specs/appearance.json`, then run `python tools/contracts/generate.py`.
+
+Run `python tools/contracts/check_ui_ownership.py` to check the registry and
+native/web boundaries. Add `--host PATH` to check an application for forks
+and private dependencies. A host that implements every feature can also pass
+`--host-features FILE`: a version 1 JSON object with `features` mapping each
+registry ID to the host-relative C++ files that use its required APIs. This
+checks source references, not runtime behavior. Keep a behavioral test for
+each integration; listing a file never exempts it from the boundary rules.
 
 - Use `WorkbenchController` with `ContextKeyService` and `WhenClause` to register
   containers and `ViewPaneDescriptor`s once, manage dynamic per-container
@@ -169,9 +293,9 @@ on the others. Keep utility actions such as Settings at the bottom.
   and context actions. A host that lets `WorkbenchController` present its editor
   views calls `place_editors()` instead (see
   [Editor-area views](#editor-area-views)), and the controller's `dispatch()`
-  then takes those gestures. A tab's close button is a `$(close)` icon or a
-  dirty tab's dot. A pinned tab's close button shows a `$(push_pin)` icon until
-  the pointer is over it, then its `$(close)` icon, and it still closes the tab.
+  then takes those gestures. The underline identifies the active tab, even
+  when several tabs are selected for an action. Marking a preview modified
+  or pinning it keeps it open.
   The strip's overflow is `$(more_horiz)`. Hosts retain their document state and
   can validate a saved group snapshot with `restore()`. Notes demonstrates the
   same actions on two drafts with matching titles.
@@ -446,10 +570,11 @@ candidate that is itself in the table may take its own fallback.
 | `list.inactiveSelectionForeground` | `foreground` |
 | `list.focusAndSelectionOutline` | `contrastActiveBorder`, `list.focusOutline` |
 | `activityBar.activeFocusBorder` | `focusBorder`; high contrast tries `contrastActiveBorder` first |
-| `list.hoverForeground` (which menus read) | `menu.foreground` |
+| `list.hoverForeground` | `menu.foreground` |
 | `quickInputList.focusForeground` | `quickInput.foreground` |
 | `menu.border` | `editorWidget.border` |
-| `menu.selectionBorder` | `list.hoverBackground`, the selected item's fill |
+| `menu.selectionForeground` | `menu.foreground` |
+| `menu.selectionBorder` (keyboard focus) | `focusBorder` |
 | `activityBar.border` | `contrastBorder`, `activityBar.background` |
 | `sideBar.border` | `contrastBorder` |
 | `statusBar.border` | `contrastBorder` |
@@ -595,7 +720,8 @@ stays defined under high contrast.
 changed: `--size-control` 28 to 22 dp, `--line-control` 26 to 20 dp,
 `--line-tab` 25 to 32 dp, `--size-scrollbar` 8 to 10 dp, `--size-popup-max`
 320 to 450 dp, `--size-menu-min` 120 to 160 dp and `--font-micro` 10 to 9 dp.
-New tokens cover part titles (`--size-header`, `--line-header`), inputs
+New tokens cover window headers (`--size-header`, `--line-header`), view titles
+(`--size-view-header`, `--line-view-header`), inputs
 (`--size-input`), the Quick Pick (`--size-quick-pick`,
 `--size-quick-pick-separator`, `--line-quick-pick-separator`, `--line-detail`),
 menus (`--size-menu-item`, `--line-menu-item`, `--size-menu-separator`,
@@ -622,12 +748,13 @@ sheet, for example with `Rml::Factory::InstanceStyleSheetString()` and
 
 **Behavior hosts will notice.**
 
-- Each region has one 35 dp title row, and its view options open as a menu in
+- Each region has one 32 dp title row, and its view options open as a menu in
   the Quick Pick. A host that places view headers must route Quick Pick input
   and render the Quick Pick (see
   [View and command contributions](#view-and-command-contributions)).
-- `ActivityBarPosition::Top` reserves no strip; the primary side bar's title
-  row shows the containers as icon tabs.
+- `ActivityBarPosition::Top` uses icon tabs in the primary side bar's title
+  row. `Bottom` reserves a horizontal strip instead. `PanelPosition::Top`
+  supports the same horizontal alignments as `Bottom`.
 - A container with a single view has no view tab, and dragging its container
   tab moves that view.
 - Tabs that do not fit in a title row are listed in its view menu.
@@ -2177,8 +2304,10 @@ Add Sequence button. Append `timeline_stylesheet` from
   time, value and interpolation, and the handles of a Bezier key. It edits the
   one key it names, through `commit_key_field()`, on Enter, on blur, before it
   shows another key, before a hide and before detach; the menu's
-  interpolation actions act on the selection. The strip's row stays while the
-  pane has a sequence, so selecting a key moves no row.
+  interpolation actions act on the selection. When a clip rather than a key
+  is selected, the strip names its track and clip. On narrower panels the
+  Bézier handles move together to a second line, leaving the tracks above
+  them scrollable.
 
 RmlUi keeps one focus element per context, so a host whose content context
 sits beside the workbench's blurs the content's focus when keyboard input
@@ -2219,15 +2348,17 @@ frame range in doubles, where the workbench's `TimelineAxis` in
 
 ### Studio
 
-`apps/studio` assembles all of this into one window: the viewport as an editor
-tab, the Outliner and Properties in the side bars, the timeline in the panel,
+`apps/studio` starts with the viewport as an editor tab, the Outliner and
+Properties in the side bars, the timeline in the panel,
 Add Cube, Undo and Redo in the toolbar, and the last operator in the status
-bar. Selecting that status item undoes it. The window uses `TitleBar::Custom`.
+bar. Selecting that status item undoes it. The window uses `TitleBar::Custom`
+by default; pass `--system-frame` to let the OS draw the window controls.
 Its title bar holds the File, Edit and View menus, which list the actions on
 `menubar.file`, `menubar.edit` and `menubar.view`, the command center, and
-layout controls that toggle the side bars. The command center, the View menu
-and Ctrl+Shift+P open the Command Palette. Ctrl+Z undoes and Ctrl+Shift+Z
-redoes. `OperatorRegistry` places Undo and Redo on `menubar.edit` as well as
+layout controls that toggle the side bars. The command center opens Quick Open
+or the Command Palette (see [Using the workbench in Studio and Web](#using-the-workbench-in-studio-and-web)).
+Ctrl+Z undoes and Ctrl+Shift+Z redoes. `OperatorRegistry` places Undo and
+Redo on `menubar.edit` as well as
 on `palette`. The viewport's tab splits from its context menu or when it is
 dragged to its group's edge. The Viewport action in the View menu and the
 palette opens the viewport's tab again after it was closed, or selects and
@@ -2254,6 +2385,9 @@ commit or key, or timeline run shows its reason as an alert in the status bar,
 a `StatusItem` with `alert` set, until a click dismisses it, a run applies or
 the undo state changes.
 
+Closing a viewport tab leaves the project open. Copies and splits show the
+same scene. Use **File → Open** to change projects, not **Quick Open**.
+
 The File menu and the palette hold New (Ctrl+N), Open (Ctrl+O), Save (Ctrl+S)
 and Save As (Ctrl+Shift+S), and the File menu holds Exit. They are plain
 actions, not operators, so they never appear in `OperatorRegistry::list()`,
@@ -2276,8 +2410,8 @@ document taken when it starts and marks only that state saved. A load whose
 document changed while it loaded is refused with "Could not open <file>
 because the document changed while it was loading." A failed save or load
 shows its reason as the alert and changes nothing. The command center and the
-window title show the file's name without its extension, or "Untitled", after
-"● " while the document has unsaved changes.
+window title show the file's name without its extension, or "Untitled".
+A leading bullet (•) indicates unsaved changes.
 
 The studio owns an `EvaluatedView` over its document and an `ObjectTypes`
 registry and lends both to its modules, so the Outliner, Properties and the
@@ -2346,6 +2480,12 @@ and retains each view's open state through area collapse and reopen.
 Declare `move_targets` when the host can mount a view in specific containers
 across regions. The default container stays available for moving back and
 resetting. `view_destinations()` supplies the same targets for menus and pickers.
+Use `ContainerPolicy::sidebars_only` (`sidebarsOnly` in UI configuration)
+for a container that can switch sidebars but cannot mount in the Panel.
+`fixed_area` instead keeps a container in its home area. Neither declares
+which individual views may join it.
+Use `host_managed` (`hostManaged`) for provider-controlled forms that stay
+out of Open View and docking commands and disappear when closed.
 
 Use `ViewHeader` to render a region's containers, view tabs and view actions.
 The host calls `present()` with its label translator and places the items with
@@ -2356,18 +2496,23 @@ view. A region can display controls from the application's `ActionRegistry`
 alongside those built-in actions. `focus_view_header()` enters the selected
 tab and `hide_view_header()` releases the header's hit area and focus.
 
-Each region's header is one 35 dp title row, as VS Code's parts are. Place it compact and pass the region's `ViewArea`
-to `place_view_header()`, so a panel header draws `panel.background`. While the activity bar is on the side, a primary
+Each region's header is one 32 dp title row (28 dp in compact mode). Pass the region's `ViewArea`
+to `place_view_header()`, so a panel header draws `panel.background`. With a side or bottom activity bar, a primary
 side bar's row starts with a `ViewHeaderAction::Title` item that names its selected container. The Title item is
-text, never a control. With `ActivityBarPosition::Top` or `Hidden`, the row shows each primary container as an icon
+a label, not a button. A host can opt it into group dragging with `ViewHeaderItem::drag_container`.
+With `ActivityBarPosition::Top` or `Hidden`, the row shows each primary container as an icon
 tab instead. Supply the icons with `ViewHeader::use_container_glyphs()`; `WorkbenchController` supplies its activity
 glyphs. `ActivityBarPosition::Top` reserves no strip: `WorkbenchLayout::activity_bar` is empty, as for `Hidden`, and
 the host places no rail. A panel or secondary side bar shows its containers as uppercase text tabs, with a
-`panelTitle.activeBorder` underline under the selected one. Under high contrast a hovered or selected tab draws a
+`panelTitle.activeBorder` underline only when there are sibling tabs to choose from. Under high contrast a hovered or selected tab draws a
 `contrastActiveBorder` border. A tabbed container's view tabs follow in the same row. A container's only view gets no
 tab of its own: the title or the container's tab stands for it, and `ViewHeaderItem::single_view()` names it.
-Dragging that container tab moves its view, and `focus_view_tab()` focuses it. Region actions and the view menu sit at
-the right of the row.
+A merged title or tab moves its single view if the view can change containers;
+otherwise it moves the group. `focus_view_tab()` sets focus and
+`focused_view_tab()` reports the keyboard target, which may differ from the
+selected view. In a mixed row, a
+short separator distinguishes container tabs from child tabs. Only the active
+child has an underline. Region actions and the view menu sit at the right.
 
 The view menu's entries carry `ViewHeaderItem::menu_entry`. `place_view_header()` shows them in the Quick Pick's menu
 presentation under the selected Menu item, so route Quick Pick input and rendering while `quick_pick_open()`, as for
@@ -2638,10 +2783,12 @@ its fill color. Its size is `size_dp`, fixed under zoom, drawn at
 font engine at that pixel size and are never scaled. Each pixel size adds a
 font atlas that RmlUi keeps for the process, so a canvas keeps at most eight
 sizes per dp ratio, and an item that needs a ninth uses the nearest kept size.
-A run starts at its rectangle's left edge, is centred on its height and is
-elided with "…" to its width; a rectangle narrower than the ellipsis draws
-nothing. The font engine draws one glyph per code point without shaping. A
-family without a font face draws no text and logs one warning.
+Text is left-aligned and vertically centred. Set `CanvasItem::text_inset_dp`
+to reserve space on both sides of a label, for example beside clip handles.
+The inset defaults to zero and stays fixed under zoom. A line too long for
+the remaining width ends in "…"; if even that cannot fit, no text is drawn.
+Shaping uses the same fonts as the workbench. A family without a font face
+draws no text and logs one warning.
 
 ### Theme colors
 
@@ -2801,9 +2948,17 @@ differ slightly. Text, snapped rects and every pixel farther than two device
 pixels from a feathered edge draw identically. The `canvas_backends` test
 compares the diagnostics scene on both renderers.
 
-## Windows accessibility
+## Accessibility
 
-The workbench exposes its visible controls through Windows UI Automation.
+For keyboard navigation, help, readable messages and optional audio cues,
+see [Using the workbench in Studio and Web](#using-the-workbench-in-studio-and-web).
+Web uses the browser's accessibility tree. The native workbench publishes
+controls through Windows UI Automation, AppKit accessibility on macOS or
+the ATK bridge to AT-SPI on Linux. For the Linux bridge, install `pkg-config`
+and the development files for `atk` and `atk-bridge-2.0` (both 2.36 or later)
+before configuring. Without them the workbench builds without AT-SPI;
+`-DRMLUI_VISUAL_REQUIRE_ATK=ON` makes these dependencies mandatory.
+
 Drain `take_accessibility_requests()` after `update()`, before dispatching
 retained commands, and call `publish_accessibility()` after placing and
 updating the frame's controls. The framework handles its own buttons, tabs,
@@ -2929,8 +3084,17 @@ newer version. Roll Back reopens the previously retained manifest. Attach a
 mutable `Settings` model with `use_settings()` to refresh the schemas during
 package changes and keep user and workspace overrides.
 
-Use `ExtensionManager` for a retained package browser. Package rows use the
-installed title, exact ID, version, rollback target and diagnostics. Call
+Use `ExtensionManager` for a retained package browser. To offer local
+catalogs, call `set_catalogs({{absolute_folder, public_label}})`. **Discover**
+lists the folder's top-level `.rvis.json` manifests without activating their
+providers. **Updates** shows applicable updates. Search by package or
+contribution, then select a result to review its source, version, views,
+commands, settings and compatibility before choosing **Install** or **Update**.
+Use **Refresh** after changing a catalog; a changed manifest needs a fresh
+preview. A catalog can be maintained in an externally synchronized folder.
+Browsing does not install packages or download code.
+
+**Installed** shows the installed version, rollback target and diagnostics. Call
 `present()` and `dispatch()` with the host's retained Quick Pick input. At
 the host's next safe presentation boundary, call `apply()` to validate the
 captured package revision and update the shared store. If
@@ -2965,11 +3129,12 @@ source scope and row membership. Keep the snapshot and availability callbacks
 read-only. Invalid manifests, unknown capabilities, and conflicting IDs are
 reported through `installed()`.
 
-Run Notes with `--extensions examples/notes/extensions`. From the Command
-Palette, use **Open Session Checklist** or **Open Draft Index**. Right-click
-a draft and choose **Open draft**. Use **Manage UI Extensions** to search
-packages and open their details. The package actions toggle a package for
-the current session or roll back or remove it. To install or update, choose
+Run Notes with `--extensions <writable-directory>` after the font filename.
+The Notes catalog includes its examples. Repeat `--extension-catalog <folder>`
+to add other sources. In **Manage UI Extensions → Discover**, install
+**Session Checklist** or **Draft Index**, then run **Open Session Checklist**
+or **Open Draft Index** from the Command Palette. Right-click a draft and
+choose **Open draft**. To install from outside the catalogs, choose
 **Install or update UI extension** and enter the full manifest path.
 
 ## Migrating from earlier releases
@@ -3103,9 +3268,66 @@ and `ContextMenu` through `table_view.hpp`, `jobs_view_pane.hpp`,
 `TableView`, `JobsView`, `DialogModal`, and `ContextMenu` under
 `web/src/workbench/views`. Hosts own the view data and handle user actions.
 
+To mount a native table without managing an RmlUi element, construct a
+[`TablePane`](core/workbench/include/rmlui_visual/table_pane.hpp) with the
+`Workbench`, a `TableView::Interaction` callback and an action ID callback.
+Call `place()` with the pane bounds and framebuffer scale, `set_visible(true)`
+to show it, and `update(snapshot, label, empty_message)` for each new page.
+Advance the snapshot revision when changing data or sources. Forward input
+including outside presses and releases to `input()`; use `caret()` for text
+input positioning.
+
+`set_toolbar(sources, actions, summary)` takes two lists of `ActionBarItem`.
+Give each item a unique ID, mark the active source `selected` and supply a
+reason for disabled commands. On Web, contribute actions at
+`table.<viewId>.sources` and `table.<viewId>.actions` using the configured
+view ID, not its data binding. Mark the active choice `checked`. Omit both
+lists to keep the plain table. A companion collection for the view supplies
+the count label, a `Ready` message for the summary or an `Empty` message for
+an unfiltered empty table. A filter with no matches still offers Clear.
+
+Hosts choose the source, query and selection. Keep the companion collection's
+`primaryId` in sync with the displayed page. Table actions use the view,
+collection scope and full primary row ID as their context. Give each source
+change a fresh opaque scope and recheck the target on invocation. The browser
+also sends that scope with row and query input when available. Reject stale
+scopes in `on_table_interaction`; `WebTableInteraction::scope` is empty for
+unscoped tables and older clients.
+
+In a table, Left and Right scroll across columns. Ctrl+Left and Ctrl+Right
+jump to the first and last columns. On a column header, Left and Right
+instead resize the column; hold Shift for finer steps or press Home to
+restore its width. The row count stays visible while you resize.
+
 The 2D viewport displays tiled image pyramids and vector overlays. The native
 module in `modules/viewport2d` uses Dawn, and `web/src/modules/viewport2d`
 uses WebGL2. Both use the shared viewport state and tile coordinates.
+
+For a caption, set `Viewport2DVectorItem::label` and give `label_anchor`
+(`labelAnchor` on the wire) a point in world coordinates. Without the anchor,
+the label remains metadata. Native and web `Viewport2DView` display literal
+text without intercepting input. They give selected items priority, skip
+offscreen anchors and collisions, and show at most 128 captions. A custom
+native surface can use `Viewport2DLabelLayout::place()` with projected
+view-local points, selected items first, to reserve the same caption boxes.
+
+A whole-layer preview can fill areas waiting for detail tiles, even when
+the inset navigator is hidden. The web client uses `overview_tile_url_template`
+for one RGBA8 image at level, x and y zero. Without a URL it can assemble a
+bounded preview from the pyramid. Set `overview_source_pixel_limit` to cap
+the source read before downsampling (default 4,194,304 pixels). A preview
+must match the layer revision and Z/T plane; advance the revision when
+replacing image content or changing its display transform.
+
+If no preview fits the limit, a full-image view can present its first
+visible tiles together instead. This uses only tiles needed for display.
+A failed request or a set too large for the cache must not block the
+remaining tiles. When a hidden browser pane reopens, it can show tiles it
+already decoded while retrying failed requests.
+
+For Dawn, use `Viewport2DRenderer::set_overview_callback` to return an
+already available full-layer RGBA8 tile or null. The lookup runs on the
+render thread; do not read an image or wait for a worker there.
 
 ## Web frontend and bridge
 
@@ -3137,13 +3359,553 @@ The [SolidJS frontend](web/) supports four deployment modes.
    `rmlui_visual_studio <font> --web-bridge <port> --web-static web/build` and
    open the bridge URL in a browser to mirror and drive the live workbench,
    3D scene, selection, inspector properties, and timeline transport.
+   Both toolbars offer Add Cube, Undo and Redo. The viewport starts in
+   Select mode. With it focused, use `W` to translate, `E` to rotate,
+   `R` to scale and Escape to return to Select. Press `B` and drag to
+   select a region. **More Actions → Viewport Tools** groups the transform
+   modes, grid and axes, orbit origin, camera reset, PNG export and rendering
+   statistics. Changing the camera or guides affects only that view, not the
+   document or the other client. PNG export saves the current viewport,
+   without the surrounding workbench.
+   Choose **View → Timeline** to reopen the dockable timeline panel.
+   The Timeline groups clips by track and keys by object and property.
+   Drag a clip to move it, drag either edge to trim it, or select a key to
+   edit its value and interpolation. The playhead offers quick edit and
+   delete actions only when the key is unambiguous. Timeline selection is
+   separate from the objects selected in the viewport.
+   **File → New** asks about unsaved changes in the client that requested it.
+   The browser cannot open paths on the host, overwrite its project files or
+   exit the desktop application.
    `rmlui_visual_studio` also accepts `--web-host <address>`, `--print-port`,
    `--offscreen`, and `--max-seconds <seconds>`.
+
+A named `viewport3d` view contributed as an open **Editor** gives the
+browser canvas its own tab and group controls. A scene supplied without
+an editor contribution still opens as a single canvas without a tab strip.
+Neither case requires mounting a second canvas.
+
+### Using the workbench in Studio and Web
+
+**Find a command or document.** Use the command center, `Ctrl+P` for
+**Quick Open** or `Ctrl+Shift+P` for the **Command Palette**. If the browser
+reserves a shortcut, use the buttons or **View** menu. In Quick Open, type
+`?` and press Enter on a provider, or start the query with its prefix:
+
+| Prefix | Search |
+| --- | --- |
+| None | Recent and open editors, plus the host's document gallery when provided |
+| `>` | Commands, including their shortcuts and reasons they are unavailable |
+| `@` | Objects in the active document (`Ctrl+Shift+O`) |
+| `#` | Workspace views and searchable items (`Ctrl+T`) |
+| `:` | A location such as `:120, 80` (`Ctrl+Alt+G`) |
+
+Studio targets the viewport's X and Y coordinates. On Web, the connected
+host determines which searches are available. Where offered, `Ctrl+Space`
+marks documents across searches, Enter opens the selection and `Ctrl+Enter`
+opens a result to the side. Up/Down moves through results; Escape cancels.
+
+**Find a view.** Choose **View → Open View...** and search by name. Enter
+reveals the view in its current location, even if its sidebar or panel was
+closed. This works without a host search provider. The Command Palette
+shows recently used commands first until you start typing. Use **Clear
+Command History** to forget those choices.
+
+**Navigate and arrange the workbench.** `F6` and `Shift+F6` cycle through
+visible regions. Tab between controls, use arrows along the Activity Bar or
+Status Bar, and press Enter to activate. `Ctrl+B` toggles the primary sidebar,
+`Ctrl+Alt+B` the secondary sidebar, and `Ctrl+J` the panel. **Maximize Panel**
+and **Restore Panel** keep the panel's previous size. **Customize Layout**
+moves panels and hides bars. **Toggle Zen Mode** (`Ctrl+Alt+Z`) hides surrounding
+controls until you leave with Escape. **Reset Layout** restores the arrangement.
+Hide individual actions with **Customize Toolbar** in Studio or **More
+Actions** / **More tools** on Web. Use **Customize Status Bar** for status items.
+
+**Move a view or a group.** On Web, drag a view tab or stack heading to move
+that view. Drag an Activity Bar icon or multi-view container title to move
+the group. If the title stands in for a single movable view, it moves that view.
+A line marks an insertion point; a shaded region marks a dock. Escape
+cancels the drag. For keyboard access, use **Move View** or **Move Focused
+View** in the Command Palette. Hosts determine which destinations can display
+each view. **Reset View Location** returns the view without resetting the
+whole workspace. Editor tabs have their own split and window commands.
+
+**Work with tabs.** Hold Ctrl and press Tab to cycle through recent editors;
+add Shift to cycle backwards. `Alt+Left/Right` moves through editor history.
+Ctrl-click to toggle individual tabs or Shift-click to select a range in
+one group. On a focused tab, `Shift+F10`
+opens actions for pinning, moving or closing tabs. `Alt+Shift+Left/Right`
+reorders them; `Alt+Shift+Up/Down` moves them between groups. Choose pinned
+tab sizing or a separate pinned row in Settings.
+
+**Close to the Right**, **Close Saved** and **Close All** affect just the
+target group and preserve pinned tabs. **Close Saved** also leaves modified
+editors open. **Reopen Closed Editor** (`Ctrl+Shift+T`) brings back an
+eligible closed tab, not discarded edits. If your browser reserves that
+shortcut, use the Command Palette. A host that manages its own documents
+controls whether they can be reopened.
+
+A new preview can replace the group's previous clean preview. Try **Preview
+a Copy of the Active Editor** in Studio. **Keep Open** (`Ctrl+Enter` on a
+preview), pinning or editing keeps it from being replaced. Turn off **Enable
+Preview Tabs** to open permanent tabs instead.
+
+- Drag a tab to an edge or choose **Split Right** or **Split Down** from
+  its menu. `Ctrl+1` through `Ctrl+9` focus groups; `Ctrl+Alt` plus an arrow
+  focuses a neighbor. Lock a group to direct new tabs elsewhere or maximize
+  it to hide the other groups temporarily.
+- For a second view **inside** a tab, choose **Split in Group** in Studio or
+  **Split Editor in Group** on Web. Use the corresponding **Join** command
+  to return to one view. On Web, **Toggle Split Editor Layout** changes the
+  split direction.
+- Move or copy an editor or group into a **Floating Window**. Copy and
+  in-tab split require editors that support multiple views. Close the window
+  to return moved editors. On Web, allow pop-ups and choose **Try Again** if
+  blocked. **Reopen Last Editor Window** restores an available layout.
+  **Always on Top** requires Document Picture-in-Picture on Web and is
+  unavailable in Studio on Wayland.
+
+**Keyboard and accessibility.** `Alt+F1` opens **Accessibility Help** for
+the focused region. `Alt+F2` opens **Accessible View** for hover text,
+notifications and progress. To lock a hover and focus its actions, press
+`Ctrl+Alt+H` in Studio or `Ctrl+F1` on Web. **Accessibility Signals** opts
+into progress and error sounds. **Show Notifications** in Studio and **Show
+Notification Center** on Web reopen history. **Do Not Disturb** hides routine
+pop-ups, not errors.
+
+**Settings and shortcuts.** Open Settings with `Ctrl+,`. Search with
+`@modified`, `@id:` or `@category:`. **Workspace** overrides **User** even
+after **Switch Profile**. Studio uses the document folder or, for an untitled
+document, the startup folder. Web stores preferences in the browser for the
+viewer path and server or standalone configuration. In **Keyboard Shortcuts**,
+find a command or key, record the combination and apply or save it. **Remove**
+unbinds a shortcut; **Reset** restores the inherited binding. Web shortcut
+edits belong to the active profile; Studio also offers Workspace bindings.
+
+**Transfer profiles.** Mirroring a session does not sync settings. Export a
+JSON file from **Profiles and Settings Sync** in Studio or **Settings Sync**
+on Web. Import replaces all profiles, not just the active one. Back up both
+versions before resolving a conflict. Transfers include the active profile,
+portable User settings, built-in theme choices, shortcuts and hidden toolbar
+and status items. Workspace overrides, custom theme files, host and extension
+settings, installed extensions, projects and credentials stay local.
+
+- In Studio, **Export Settings** needs a new absolute `.json` path. **Choose
+  Sync File** connects a local or externally synced file for this session.
+  Confirming an existing file loads its profiles. Local edits write
+  automatically; **Sync Now** checks for outside changes. **Restore Previous
+  Settings** is available after replacement until exit.
+- On Web, use **Export User Data** and **Import User Data**. In a top-level
+  window with file access, **Open Sync File** requests read/write access to
+  an existing JSON file. Where folder access is supported, **Create Sync
+  File** opens or creates `workbench-user-data.json` in the folder you choose.
+  Review differences before replacing either copy. Closing the tab or
+  changing workspace disconnects the file.
+
+### Assistant
+
+In Studio, open **View → Assistant** (`Ctrl+Shift+I`), choose a provider and
+model, and sign in if needed. Try **“Use `numeric_statistics` to compute the
+mean of 2, 3, 8 and 11.”** The mean is **6**. Enter sends, Shift+Enter
+adds a line and Escape stops the run. To try an edit, ask **“Add a cube
+named Probe.”** Review the tool and arguments, then **Approve** or **Reject**.
+**Undo** reverses the last eligible assistant edit, not intervening work.
+For shortcuts, type `/help`, `/new`, `/branch`, `/status`, `/login`, `/logout`
+or `/undo` alone, without selection or attachments.
+
+**Inspect a project.** Ask “Use `project_state` to describe the selection
+and its parents.” Studio returns document revision and edit status, object
+counts, up to 64 visible object IDs with types and hierarchy, up to 64
+selected IDs, the active timeline and available camera state, not a project
+file or arbitrary properties.
+
+**Move and inspect the camera.** With a vision-capable model, try “Use
+`control_viewport` to orbit 30 degrees horizontally, then `render_project`
+to describe the selection.” Both tools target **Studio's active native
+viewport**, even from a shared browser. Camera changes do not edit the
+document or create an Undo step. An unavailable view cannot be used.
+
+Studio sends one PNG, at most 1024 px on the long side. `render_project`
+with `{}` includes selection tint; `{"overlays":false}` draws the scene
+without it. Neither includes labels, menus or dialogs. The headless bridge
+has no automatic renderer.
+
+`project_state`, `control_viewport` and `render_project` ask separately by
+default. **Rendering shares pixels with the provider.** Set a tool to **Ask**
+to require review even when skipping permissions, or **Block** to prevent
+its use. Attachments and renders together may total four PNG/JPEG images
+and 8 MiB per turn.
+
+**Find a command.** Ask “List the commands available for this selection.”
+`list_commands` searches the live catalog of eligible workbench and extension
+actions and declared operators. It accepts `query` and `offset`; use
+`nextOffset` for another page. `run_command` takes an `id` from the latest
+page **in the same turn** and optional `params` for a declared operator.
+Invocations normally require review. Disabled, removed or replaced targets cannot run.
+Opening a panel does not mean a job finished. This is not shell access or
+a grant of file, network or provider permissions.
+
+**Tool permissions.** While idle, open **Tool permissions** in the Assistant
+header. Choose **Tool access** for the whole session:
+
+- **Standard** (`standard`, initially): use each tool's rule. **Default**
+  (`default`) follows registration: `numeric_statistics` runs immediately;
+  document edits and custom callbacks ask by default.
+- **Ask every time** (`ask`): review every call, even previously allowed
+  tools. Blocked tools stay blocked.
+- **Chat only** (`off`): advertise and run no tools. Changing modes preserves
+  your individual rules.
+
+Choose a **Tool** to see its source and effective permission. Set **Permission**
+to **Default**, **Ask** (`ask`), **Allow for session** (`allow`) or **Block**
+(`deny`). **Approve** and **Reject** decide one request. In **Standard**,
+**Allow for session** on a request also permits future calls to that tool
+without review. Neither `run_command` nor tools with mandatory host review
+accept a session grant. Document and selection checks still apply.
+
+Rules apply across conversations and connected clients, not future sessions.
+Removing a tool drops its rule, even if the name is reused. **Reset permissions**
+restores **Standard** and all registration defaults.
+
+**Dangerously skip permissions** is disabled by default. When the host
+offers it, choose it under **Tool access** and confirm **Enable without prompts**.
+This skips ordinary approval for **current and future** eligible tools,
+including `run_command` and SDK callbacks. They can edit documents or send
+data to the provider without asking, across all conversations and clients.
+Explicit **Ask** and **Block** rules, mandatory host review, command filters,
+validation and limits still apply. It does not change the provider sandbox.
+
+To opt in, pass **one** of these flags to Studio or the headless bridge:
+
+- `--allow-dangerous-agent-access` starts in **Standard** and permits switching.
+- `--dangerously-skip-permissions` starts with **Approvals skipped**, without
+  a confirmation prompt.
+
+Neither flag enables sharing or callback registration. The headless bridge
+also requires `--agent` and a token. On a shared session, **any authenticated
+chat client** can activate this mode if offered. To leave it, stop any active
+run and choose **Restore approvals** for **Standard**, or choose another
+mode. Existing **Allow for session** rules still apply in **Standard**.
+Use **Reset permissions** to clear them too. The mode is not saved; startup
+flags apply each time you launch.
+
+**Set up one provider on the host.** Put Node.js 22.19 or later on `PATH`
+and start `rmlui_visual_studio <font>` as usual. No agent flag is needed
+for desktop use.
+
+- **Codex** (`codex`): install the official `codex` CLI on `PATH` and sign
+  in with ChatGPT in the Assistant. An API key is not a ChatGPT login.
+- **Antigravity** (`antigravity`): install Google's official `agy` CLI
+  1.5.30 or later on `PATH`. Sign in with Google through `agy acp`.
+  Antigravity may retain conversations separately from Studio history, and
+  signing out may affect other clients that share the OS keyring.
+- **Pi** (`pi`): run `npm ci --ignore-scripts` beside the `main.mjs` your
+  host uses: `core/session/agent` in a checkout, `share/rmlui_visual/agent`
+  in the SDK or `rmlui_visual/agent_runtime` in the Python wheel.
+  Set `RMLUI_VISUAL_PI_PROVIDER` to
+  `openai` (default; ChatGPT sign-in or `OPENAI_API_KEY`), `google`
+  (`GEMINI_API_KEY`) or `anthropic` (`ANTHROPIC_API_KEY`). Pi's ChatGPT
+  sign-in is for local open-source hosts only, requires loopback port 1455
+  and uses a separate account store from Codex and the Pi CLI. For Google
+  account sign-in, use Antigravity instead of Pi.
+- **Compatible** (`compatible`): run an OpenAI-compatible server with a
+  tool-capable model. `RMLUI_VISUAL_AGENT_URL` defaults to
+  `http://127.0.0.1:11434/v1`. Use HTTPS off loopback and set
+  `RMLUI_VISUAL_AGENT_API_KEY` only if required.
+
+**Privacy and sharing.** The provider receives conversation text, tool results,
+rendered images and any selection or attachments you include. Image bytes
+are not saved in Assistant history or replayed in later turns. The provider
+may retain them separately. Studio saves **plaintext** history in
+`%APPDATA%/rmlui_visual/studio.agent.json` or
+`$XDG_CONFIG_HOME/rmlui_visual/studio.agent.json` (default `~/.config`).
+Keep provider credentials out of prompts, browser settings and SDK calls.
+
+Share only with a trusted local user: connected clients can read conversations,
+send requests, approve changes and change tool permissions. For the browser
+mirror, set `WEB_TOKEN` to a fresh random bridge token and run:
+
+```sh
+rmlui_visual_studio font.ttf --web-host 127.0.0.1 --web-bridge 8080 \
+  --web-static web/build --agent --web-token "$WEB_TOKEN"
+```
+
+Open `http://127.0.0.1:8080/?token=<URL-encoded bridge token>` and use
+**View → Assistant**. Keep that URL private. For SDK clients, the headless
+bridge command above also accepts `--agent --web-token "$WEB_TOKEN"`.
+
+**Embed the assistant.** In C++, enable it once on the host's `Session`.
+Call `session.tick()` each turn of the host loop and read `agent.snapshot()`.
+To share, set `SessionWebHooks::share_agent` and `WebBridgeOptions::auth_token`.
+
+Pass optional host restrictions on the **first** `enable_agent()` call.
+Here the host blocks `add_cube`, requires review for every remote SDK call
+and limits command discovery and invocation to the `object.resize` operator
+registered above.
+
+```cpp
+using namespace rmlui_visual;
+AgentOptions options;
+options.tool_policy = [](std::string_view name, std::string_view source) -> AgentToolPolicy {
+    if (name == "add_cube") return AgentToolPolicy::Deny;
+    if (source == "remote") return AgentToolPolicy::RequireApproval;
+    return AgentToolPolicy::Inherit;
+};
+options.command_filter = [](const ActionPresentation& action) {
+    return action.definition.id == "object.resize";
+};
+auto& agent = session.enable_agent(std::move(options));
+agent.dispatch({"configure", "", "compatible"});
+agent.dispatch({"send", "Use numeric_statistics to average 2, 3, 8 and 11."});
+```
+
+`tool_policy` covers built-ins and new registrations. `Inherit` keeps the
+usual rules; session permissions cannot override `Deny` or waive
+`RequireApproval`. `command_filter` narrows the command catalog, not
+separately registered tools.
+
+Set `options.dangerous_access` to `AgentDangerousAccess::Disabled` (default),
+`AgentDangerousAccess::Available` (offer the choice) or
+`AgentDangerousAccess::Enabled` (start without ordinary review). Embedded
+Python uses `rv.Server(agent=rv.AgentOptions(dangerous_access="available"))`;
+the corresponding values are `"disabled"`, `"available"` and `"enabled"`.
+On an opted-in host, `agent.dispatch({"dangerouslySkipPermissions"})`
+activates the mode while idle. Use `agent.dispatch({"resetPermissions"})`
+to restore all defaults.
+
+By default the assistant uses the session's document and command catalog.
+**For an application-owned registry**, set `options.document_tools = false`
+before enabling the assistant. Include `<rmlui_visual/agent_action_router.hpp>`
+and construct `rmlui_visual::AgentActionRouter router(agent);` after the
+`AgentSession` so the router is destroyed first. Call `router.begin_turn()`
+before dispatching a new `send` while idle. In a valid frame of the desktop
+or browser view that sent the request, call
+`if (router.pending()) router.pump(actions, editor);` with its live registry
+and editor context. The host must check the active document, selection and
+command availability. The router exposes application commands, not OS automation.
+
+Register individual `AgentTool` callbacks with `agent.register_tool()`; set
+`always_ask` when a call must never run without review. To accept remote
+registrations, also enable `SessionWebHooks::share_agent_tools`.
+
+**Supply project state.** With document tools enabled, `agent_project_state(session)`
+supplies the default summary for `project_state` (`{}`). To replace it or use
+your own document, set `options.project_state` to a session-thread callback
+returning a JSON object as a string (up to 64 KiB). Include only metadata
+suitable for sharing with the model, such as camera state and layer visibility.
+
+**Expose a host viewport.** Camera control and rendering are independent,
+off by default and available even with `document_tools = false`. A 2D host
+using `rmlui_visual::session` can set these options before `enable_agent()`:
+
+```cpp
+options.viewport = AgentViewportKind::Image2D;
+options.render_project = true;
+options.render_overlays = true;
+```
+
+`control_viewport` takes one action per call, for example
+`{"action":"zoom","factor":2}`. Supply only the fields for that action:
+
+- **Image2D and Scene3D:** `pan` moves content by `x`, `y` logical pixels
+  (positive right, down; up to 1,000,000 per axis). `zoom` multiplies
+  magnification about the view center by `factor` (0.01–100). `fit` fits
+  the image at its current rotation or resets the scene camera.
+- **Image2D:** `center` moves to absolute `x`, `y` without changing zoom.
+  `frame` fits a rectangle given its top-left `x`, `y` and positive `width`,
+  `height`. Use world coordinates inside the image, not screen pixels.
+  The 2D helper preserves rotation and plane, and rejects views off the
+  image or zoom outside 1e-6–1e6.
+- **Scene3D:** `orbit` changes yaw and pitch by `x`, `y` degrees (±360 each).
+
+In the session thread's frame loop, handle only authorized requests for
+the original, still-active view. Here `camera` is the live `Viewport2DCamera`,
+`width` and `height` are logical view dimensions, `bounds` is the image
+extent and the host's `camera_json` serializes the resulting state:
+
+```cpp
+if (const AgentViewportCommand* pending = agent.pending_viewport_command()) {
+    const auto command = *pending;
+    try {
+        camera = agent_viewport_camera(command, camera, width, height, bounds);
+        agent.complete_viewport_command(command.call_id, camera_json(camera));
+    } catch (const std::invalid_argument&) {
+        agent.fail_viewport_command(command.call_id, "Invalid camera or bounds");
+    }
+}
+```
+
+For `AgentViewportKind::Scene3D`, apply the command with your scene camera
+instead. Return a provider-safe JSON object (up to 64 KiB). Never retain the
+borrowed pointer across session updates. If deferring work, recheck the
+pending ID and view before applying it. Fail unavailable requests rather
+than redirecting them to another view.
+
+For a browser 2D viewport, publish `Viewport2DState::camera_epoch` from
+the first frame. Increment it when the host overrides the camera, not when
+echoing a user's `setCamera`. Current clients return `cameraEpoch` so the
+host can discard input from before the override. Older clients omit it.
+
+**Render the project surface, not the screen.** `render_project` alone
+accepts only `{}`. With `render_overlays` enabled, `{}` and `{"overlays":true}`
+include visible annotations and overlays; `{"overlays":false}` requests
+the underlying view. Capture only for a nonempty `agent.pending_project_render()`
+ID. Copy the ID and check `agent.project_render_overlays()` for that request.
+
+For 2D, include `<rmlui_visual/viewport2d_overlay.hpp>`. When overlays
+are requested, `Viewport2DOverlays overlays = snapshot_viewport2d_overlays(state);`
+copies visible vectors from `Viewport2DState` with layer opacity applied
+and IDs, labels and caption anchors removed. Add visible `Viewport2DRasterOverlay` masks to
+`overlays.rasters` (set `above_vectors` to draw a mask on top), then call
+`composite_viewport2d_overlays(rgba, w, h, output_camera, overlays, pixel_scale)`.
+Use a separate, tightly packed, top-down straight RGBA8 output buffer.
+Match the camera to the output crop and resolution; `pixel_scale` scales
+stroke widths and point radii. Exclude labels and UI. The workbench's
+`<rmlui_visual/viewport_image.hpp>` provides
+`encode_viewport_png(rgba, w, h, bottom_up)`.
+
+Recheck the call ID, document, selection, camera and layers before returning
+pixels. On the session thread, send PNG or JPEG bytes with
+`agent.complete_project_render(id, encode_agent_image(bytes))` or call
+`agent.fail_project_render(id, reason)` if the view is stale or unavailable.
+
+**Embedded Python.** Use
+`rv.AgentOptions(viewport="image2d", render_project=True, render_overlays=True)`.
+`viewport` also accepts `"scene3d"` and `"none"` (default).
+`agent.pending_viewport_command()` returns an `rv.AgentViewportCommand` or
+`None`. Pass its `call_id` and a state dictionary to `agent.complete_viewport_command()`
+or its `call_id` and a reason to `agent.fail_viewport_command()`.
+Use `agent.project_render_overlays()` with `agent.pending_project_render()`.
+Remote clients can request and review tools, not fulfill host camera or
+render requests.
+
+In Python, use `serve=True, share_agent=True, auth_token=token` as additional
+`Server` arguments only for sharing. The local example waits for a result or
+an approval request:
+
+```python
+import rmlui_visual as rv
+
+with rv.Server(agent=True) as server:
+    agent = server.agent
+    agent.configure("compatible", model="")
+    agent.send("Use numeric_statistics to average 2, 3, 8 and 11.", selection=False, images=())
+    state = agent.snapshot()
+    while state and state["phase"] == "running":
+        state = agent.wait_for_update(state["revision"], timeout=5.0)
+    print(state if state else "No update within five seconds")
+```
+
+To use Pi without modifying the Python installation, copy the entire
+`rmlui_visual/agent_runtime` directory to a writable location and run
+`npm ci --ignore-scripts` there. Replace `agent=True` above with
+`agent=rv.AgentOptions(runtime="/absolute/path/to/agent_runtime/main.mjs")`
+and configure `"pi"`.
+
+On a connected [TypeScript client](web/src/sdk/), `snapshot()` returns
+`null` until the host shares the assistant. Unsubscribe when the view closes.
+
+```ts
+const agent = client.agent;
+const unsubscribe = agent.subscribe((state) => console.log(state?.phase, state?.messages));
+if (agent.snapshot()?.phase === "idle") {
+  agent.configure("compatible", "");
+  agent.send("Use numeric_statistics to average 2, 3, 8 and 11.", { selection: false, images: [] });
+}
+```
+
+Both SDKs accept PNG/JPEG data URLs in `images`. For pending requests, review
+the name and arguments in `approval` before passing its `id` to
+`agent.approve(id)`, `agent.reject(id)` or the session grant below.
+
+**Control access from an SDK.** Read `agent.snapshot()` for `access` and the
+live `tools` list, including each tool's `source`, `rule`, `effective` and
+`alwaysAsk`. Older hosts omit both fields and do not support these controls.
+Use the tool **name** in either SDK; a raw `permission` command instead
+takes the current registration's `id` in `tool`.
+
+| Action | Python | TypeScript |
+| --- | --- | --- |
+| Ask on every call | `agent.set_access("ask")` | `agent.setAccess("ask")` |
+| Skip ordinary review | `agent.dangerously_skip_permissions()` | `agent.dangerouslySkipPermissions()` |
+| Restore Standard | `agent.set_access("standard")` | `agent.setAccess("standard")` |
+| Block one tool | `agent.set_tool_permission("run_command", "deny")` | `agent.setToolPermission("run_command", "deny")` |
+| Allow a reviewed request and future calls | `agent.allow_for_session(id)` | `agent.allowForSession(id)` |
+| Restore defaults | `agent.reset_permissions()` | `agent.resetPermissions()` |
+
+Only request skipped review while idle with `dangerousAvailable: true`.
+The dedicated methods activate it directly; `"dangerous"` is a snapshot
+value, not a valid argument to `set_access` or `setAccess`. Check `effective`
+for actual behavior: `alwaysAsk` prevents a session grant but `run_command`
+can still run without a prompt in this mode. For remote commands, observe the
+host's reply with `agent.wait_for_update(previous_snapshot)` in Python or
+`agent.subscribe(...)` in TypeScript before relying on a change.
+
+**Register a callback.** Embedded Python needs only `agent=True`. To let
+trusted remote clients register tools, add `--agent-tools` to the authenticated
+`--agent` command above, or add `share_agent_tools=True` to the Python
+`Server` sharing options. Sharing the assistant alone does not enable this.
+
+Use `agent = server.agent` inside the Python example above, or
+`agent = client.agent` on a connected remote Python client. Register before
+sending a request:
+
+```python
+def count_chars(args):
+    text = args.get("text")
+    if not isinstance(text, str):
+        raise ValueError("Expected text")
+    return {"count": len(text)}
+
+unregister = agent.register_tool(
+    "count_chars", "Count Unicode code points in text",
+    {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+    count_chars,
+)
+```
+
+Equivalently, in TypeScript:
+
+```ts
+const unregister = await client.agent.registerTool({
+  name: "count_chars",
+  description: "Count Unicode code points in text",
+  schema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+  execute({ text }, signal) {
+    signal.throwIfAborted();
+    if (typeof text !== "string") throw new TypeError("Expected text");
+    return { count: [...text].length };
+  },
+});
+```
+
+Try “Use `count_chars` to count the characters in Studio.” Validate arguments
+in the callback; the schema guides the model. Return text or finite JSON data.
+Use `approval=False` or `approval: false` only for trusted read-only tools:
+this changes the registration default, not the session policy. **Undo** does
+not automatically reverse remote or external side effects.
+
+A session supports 64 tools including built-ins and 32 calls per run. Use
+a unique name of 1–64 ASCII letters, digits, underscores or hyphens. Keep
+descriptions within 4 KiB, schemas and results within 64 KiB each, and
+arguments within 64 KiB for calls that may require review.
+
+Call `unregister()` in Python or `await unregister()` in TypeScript when
+finished. Embedded callbacks run synchronously on the session thread. Remote
+callbacks run on the registering client and have up to 120 seconds to respond.
+Disconnecting removes remote tools; register again after reconnecting.
+
+### Bridge configuration and view data
 
 The native [`ui_config.hpp`](core/extensions/include/rmlui_visual/ui_config.hpp)
 API and `web/` share a JSON configuration with `"schemaVersion": 1`. See the
 [UI configuration schema](web/src/protocol/config/uiConfigSchema.ts) and the
 [Studio Workbench fixture](examples/ui_config/studio_workbench.json).
+
+Use `WebBridge::sync_layout()` after native dock changes to share only a
+changed layout, or `publish_layout()` to force a snapshot. Clients can tag
+`WorkbenchLayoutUpdateMessage` dock edits with a nonempty string `requestId`;
+only the sender gets that ID back in `LayoutSnapshotMessage`, not peers or
+replays.
 
 On the host thread, call `WebBridge::publish_table`, `publish_jobs`,
 `publish_dialog`, and `publish_viewport2d` with the corresponding headless
@@ -3152,6 +3914,10 @@ and `invalidate_viewport2d(view_id, layer_id, revision, dirty_world_bounds)`
 to invalidate a layer, optionally within world-space bounds. The SDKs track
 `TableSnapshotMessage`, `JobsSnapshotMessage`, `DialogStateMessage`,
 `Viewport2DStateMessage`, and `Viewport2DInvalidateMessage` as view state.
+
+If your C++ host broadcasts pre-encoded MessagePack messages, update calls
+to `WebBridge::broadcast_message_msgpack` and rebuild the host against the
+updated bridge. The wire format is unchanged.
 
 Set `WebBridgeHost::on_table_interaction`, `on_job_command`,
 `on_dialog_response`, and `on_viewport2d_command` to receive input. A session
@@ -3163,6 +3929,20 @@ struct. The handler serves `GET` and `HEAD` at `/tiles/<layer>/<level>/<x>/<y>`.
 It calls the fetch function on the server I/O thread with a layer ID, a
 `TileCoord2D`, and an optional revision. Configure the layer's URL template
 with `/tiles/<layer>/{level}/{x}/{y}` to connect the web renderer to that route.
+If a new revision can supersede an in-flight request, use
+`make_revisioned_tile_http_handler` instead. Its callback returns a
+`TileFetchResult`: `TileData2D` for an available tile, `TileUnavailable::Missing`
+for a missing tile (404), or `TileUnavailable::Superseded` for an otherwise
+valid request for a retired revision (204 with `Cache-Control: no-store`).
+
+To fit an image independently in each window, set `Viewport2DState::fit_layer_id`
+to the image layer's ID. Clear it when accepting a manual camera change.
+For host-side layout, set `report_size` to receive `resize` through
+`on_viewport2d_command`. `width` and `height` are the visible canvas
+dimensions in CSS pixels, not framebuffer pixels. Use `read_only` to
+allow inspection without edits and `empty_message` to explain how to open
+content when there is nothing to show. Hosts still decide which changes to
+accept.
 
 All three frontends (native Studio, the `web/` Layer 1 frontend and JS/TS SDK,
 and the Python SDK in [`bindings/python/`](bindings/python/)) share a single
@@ -3197,15 +3977,56 @@ uv run python -m unittest discover -s tools/contracts -p "test_*.py"
 ```
 
 Run the web checks, contract gates, and bundle build from `web/`.
+Update build scripts to use `RMLUI_VISUAL_BUILD_ID` for a fixed build ID,
+`RMLUI_VISUAL_BUILD_COMPRESS=1` for gzip and Brotli assets, and
+`RMLUI_VISUAL_BUILD_ANALYZE=1` for a bundle analysis report.
 
 ```sh
 deno task check:tokens
 deno task check:contracts
+deno task check:ui
 deno task typecheck
 deno task lint
 deno task test
 deno task build
 ```
+
+The [workbench UI contract](tests/parity/workbench_ui.json) and its
+[companion fixtures](tests/parity/) cover control sizes, theme roles,
+contrast, names and states, keyboard and pointer behavior on both frontends.
+Both renderers check the [same scene](tests/parity/workbench_visual.json)
+against their [reviewed screenshots](tests/parity/screenshots/) and each
+other. CI compares both live captures. Each region (title, activity bar,
+table and jobs) must match the shared control geometry to the nearest pixel
+and match solid border and fill probes exactly. The paired comparison requires
+**zero differing RGB pixels** across the entire scene, including glyphs and
+antialiased edges. The separate historical screenshot checks allow limited
+driver variation; those tolerances never apply between frontends.
+`deno task check:ui` checks the browser rendering in Chrome or Edge (set
+`BROWSER_BIN` for a nonstandard installation). In a workbench build with
+tests enabled, build `workbench_views_test` and run
+`ctest -R '^workbench_views$' --output-on-failure` from the build directory
+with an OpenGL display. CI requires both renderers to pass in all four
+built-in themes. Change the shared contract and both renderers together
+when intentionally changing a shared interaction or metric.
+
+For new panel layouts, extend the [browser form checks](web/scripts/workbenchFormGeometry.tsx)
+and run `deno task check:ui` from `web/`. Mount the actual view with its fields
+and actions. Measure rendered edges and target sizes at compact and enlarged
+settings, then use real pointer and keyboard input to check focus, scrolling
+and activation. A screenshot alone cannot tell whether an action is reachable.
+
+Set `RMLUI_VISUAL_SCREENSHOTS=1` to keep `web.actual.png` in
+`web/build/workbench-diffs/` and `native.actual.png` in the native build's
+`tests/workbench-diffs/` even on success. To compare two fresh renders, run
+one check, then set `RMLUI_VISUAL_NATIVE_PNG` for the web check or
+`RMLUI_VISUAL_WEB_PNG` for the native check to the absolute path of the
+first capture. Without that path, a standalone check uses the other
+renderer’s reviewed image. Use `ctest -V` to see native metrics on success.
+CI attaches both sets of images. A `*-vs-*.diff.png` heatmap shows every
+difference from red to yellow; `web.diff.png` and `native.diff.png`
+highlight failures against the respective reviewed image. Update a baseline
+only after reviewing the changed surface; rerun both checks.
 
 With the headless or Studio target built, run the cross-language bridge, JS/TS
 SDK ([`web/src/sdk/`](web/src/sdk/)), and browser smoke tests from `web/`.
@@ -3216,6 +4037,23 @@ deno run --allow-net --allow-run --allow-read scripts/verifyJsSdkE2E.ts <path-to
 deno run --allow-net --allow-run --allow-read scripts/verifyStudioBridgeE2E.ts <path-to-rmlui_visual_studio>
 deno run --allow-net --allow-run --allow-read --allow-write --allow-env scripts/verifyStudioBrowserSmoke.ts <path-to-rmlui_visual_studio>
 ```
+
+To compare the full Studio workbench, build Studio with tests and the Web
+Bridge enabled and run `deno task build` in `web/`, then
+`deno task check:studio-live <path-to-rmlui_visual_studio>`.
+A single differing RGB pixel anywhere in the client area fails the check.
+In dark and light themes it saves native, browser and difference images for
+seven states: an empty document, a selected cube with Properties open, the
+same selection with Controls open, the cube deselected with empty Properties,
+a Location X key on the timeline, that key selected for editing, and a new
+clip selected on a second track. Use `--size 920x700` to capture a narrower
+layout; interactions still run at 1280×800.
+
+If `web/build/index.html` exists and Deno is available at configure time,
+a top-level Studio build with tests and the Web Bridge enabled also registers
+live comparisons at 1280×800, 1264×832 and 920×700. Rebuild the web app
+with `deno task build` in `web/` before running `ctest -R '^studio_live_'`
+in the build directory. PNG reports are in `<build>/tests/studio-live/<size>/`.
 
 To build and test the Python SDK (embedded nanobind `rv.Server()` + remote
 WebSocket `rv.connect()`), configure with `-DRMLUI_VISUAL_BUILD_PYTHON=ON` and
@@ -3229,7 +4067,7 @@ pytest bindings/python/tests/test_python_sdk.py -v
 
 ## Source and licenses
 
-The workbench is AGPL-3.0-only and includes presentation code extracted from an earlier desktop application. CMake pins the RmlUi (MIT), GLFW (zlib/libpng) and FreeType (FTL)
+The workbench is AGPL-3.0-only and includes presentation code extracted from an earlier desktop application. CMake pins the RmlUi (MIT), GLFW (zlib/libpng), HarfBuzz, SheenBidi (Apache-2.0) and FreeType (FTL)
 sources and the JSON parser (MIT). The color registry and the built-in themes
 are generated from VS Code 1.148.0 (MIT) by `tools/vscode_themes/generate.py`,
 and the icon font is a subset of Material Symbols Outlined (Apache-2.0) made
@@ -3245,6 +4083,5 @@ uses the provider ABI and the platform C runtime.
 For an installed host dependency, supply `RMLUI_VISUAL_GLFW_SOURCE_DIR` or
 `RMLUI_VISUAL_FREETYPE_SOURCE_DIR` if CMake cannot locate its matching notices.
 
-The web frontend incorporates code from `OpsiClear/viser` (AGPL-3.0-only) and
-preserves the upstream Apache-2.0 notice in
-[`third_party/viser/LICENSE_VISER`](third_party/viser/LICENSE_VISER).
+See the [web client credits](third_party/web-client/README.md) for the
+AGPL-3.0-only source attribution and upstream Apache-2.0 notice.

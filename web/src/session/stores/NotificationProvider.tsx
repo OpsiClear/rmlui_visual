@@ -10,13 +10,16 @@
  */
 
 import {
+  batch,
   createComponent,
   createContext,
+  createEffect,
+  createSignal,
   onCleanup,
   type ParentProps,
+  untrack,
   useContext,
 } from "solid-js";
-import { createStore } from "solid-js/store";
 import { useViewer } from "../ViewerContext.tsx";
 import type {
   ViewerNotificationPayload,
@@ -61,10 +64,15 @@ export interface Notification {
 }
 
 export interface NotificationContextValue {
-  notifications: Notification[];
+  /** Visible toasts, excluding expired and silenced entries. */
+  readonly notifications: Notification[];
+  /** Recent uncleared entries in arrival order, including actionable history. */
+  readonly history: readonly Notification[];
   show: (notification: Omit<Notification, "createdAt">) => void;
   update: (notification: Omit<Notification, "createdAt">) => void;
   hide: (id: string) => void;
+  pause?: (id: string) => void;
+  resume?: (id: string) => void;
   clear: () => void;
 }
 
@@ -121,8 +129,12 @@ export function readNotificationStore(
 // Provider
 // =============================================================================
 
-interface NotificationState {
-  notifications: Notification[];
+// Match Studio's bounded history, including any retained action closures.
+const historyLimit = 100;
+
+function removeEntry(entries: Notification[], id: string) {
+  const index = entries.findIndex((entry) => entry.id === id);
+  return index < 0 ? entries : entries.toSpliced(index, 1);
 }
 
 /**
@@ -135,92 +147,152 @@ interface NotificationState {
  */
 export function NotificationProvider(props: ParentProps) {
   const viewer = useViewer();
-  const [state, setState] = createStore<NotificationState>({
-    notifications: [],
+  const [history, setHistory] = createSignal<Notification[]>([]);
+  const [toasts, setToasts] = createSignal<Notification[]>([]);
+  const quiet = () => viewer.workbenchStore.preferences.values().doNotDisturb;
+  // A muted entry still has a lifetime, including its host's onClose callback.
+  const live = new Map<string, { timer?: number; remaining?: number; startedAt: number; paused?: boolean; onClose?: () => void }>();
+
+  function retire(id: string) {
+    const slot = live.get(id);
+    if (slot?.timer !== undefined) clearTimeout(slot.timer);
+    return live.delete(id);
+  }
+
+  function disposeTimers() {
+    for (const slot of live.values()) {
+      if (slot.timer !== undefined) clearTimeout(slot.timer);
+    }
+    live.clear();
+  }
+
+  function scheduleClose(id: string, delay: number, onClose?: () => void) {
+    const timer = globalThis.setTimeout(() => {
+      live.delete(id);
+      setToasts((prev) => removeEntry(prev, id));
+      onClose?.();
+    }, delay);
+    live.set(id, { timer, remaining: delay, startedAt: Date.now(), paused: false, onClose });
+  }
+
+  function pause(id: string) {
+    const slot = live.get(id);
+    if (!slot) return;
+    slot.paused = true;
+    if (slot.timer === undefined || slot.remaining === undefined) return;
+    clearTimeout(slot.timer);
+    slot.timer = undefined;
+    slot.remaining = Math.max(0, slot.remaining - (Date.now() - slot.startedAt));
+  }
+
+  function resume(id: string) {
+    const slot = live.get(id);
+    if (!slot) return;
+    slot.paused = false;
+    if (slot.timer !== undefined || slot.remaining === undefined) return;
+    scheduleClose(id, slot.remaining, slot.onClose);
+  }
+
+  createEffect(() => {
+    if (quiet()) {
+      setToasts((entries) =>
+        entries.some((entry) => entry.color !== "red")
+          ? entries.filter((entry) => entry.color === "red")
+          : entries
+      );
+    }
   });
 
-  // Track auto-close timer IDs to prevent memory leaks
-  const timerIds = new Map<string, number>();
+  function publish(payload: Omit<Notification, "createdAt">, show: boolean) {
+    const { id, autoClose } = payload;
+    const entries = untrack(history);
+    const index = entries.findIndex((entry) => entry.id === id);
+    if (!show && index < 0) return;
 
-  function clearTimer(id: string) {
-    const timerId = timerIds.get(id);
-    if (timerId !== undefined) {
-      clearTimeout(timerId);
-      timerIds.delete(id);
+    const entry = { ...payload, createdAt: entries[index]?.createdAt ?? Date.now() };
+    const dropped = index < 0 && entries.length === historyLimit ? entries[0] : undefined;
+    const retired = dropped && retire(dropped.id) ? dropped : undefined;
+    const wasPaused = live.get(id)?.paused === true;
+    const active = retire(id) || show;
+    if (active) {
+      if (autoClose === false || wasPaused) {
+        live.set(id, {
+          startedAt: Date.now(),
+          remaining: typeof autoClose === "number" ? autoClose : undefined,
+          paused: wasPaused,
+          onClose: entry.onClose,
+        });
+      } else {
+        scheduleClose(id, autoClose, entry.onClose);
+      }
     }
+    batch(() => {
+      if (index < 0) {
+        const next = entries.slice(dropped ? 1 : 0);
+        next.push(entry);
+        setHistory(next);
+      } else {
+        setHistory(entries.with(index, entry));
+      }
+      if (retired) setToasts((prev) => removeEntry(prev, retired.id));
+      if (!active) return;
+      const error = entry.color === "red";
+      if (!error && untrack(quiet)) {
+        setToasts((prev) => removeEntry(prev, id));
+        return;
+      }
+      setToasts((prev) => {
+        const toast = prev.findIndex((item) => item.id === id);
+        if (toast >= 0) return prev.with(toast, entry);
+        // Progress updates must not replay muted toasts when DND ends.
+        return show || error ? [...prev, entry] : prev;
+      });
+    });
+    retired?.onClose?.();
   }
 
-  function setTimer(id: string, autoClose: number) {
-    clearTimer(id);
-    const timerId = globalThis.setTimeout(() => {
-      timerIds.delete(id);
-      hide(id);
-    }, autoClose);
-    timerIds.set(id, timerId);
+  function show(payload: Omit<Notification, "createdAt">) {
+    publish(payload, true);
   }
 
-  function show(notification: Omit<Notification, "createdAt">) {
-    // Dedupe by id: if a notification with this id already exists, treat
-    // the call as an update so callers can safely re-invoke `show()` with
-    // the same id (e.g. a "Disconnected" toast re-raised on a transient
-    // reconnect retry) without piling up duplicates in the toast tray.
-    const existing = state.notifications.find((n) => n.id === notification.id);
-    if (existing) {
-      update(notification);
-      return;
-    }
-
-    setState("notifications", (prev) => [
-      ...prev,
-      { ...notification, createdAt: Date.now() },
-    ]);
-
-    if (notification.autoClose !== false) {
-      setTimer(notification.id, notification.autoClose);
-    }
-  }
-
-  function update(notification: Omit<Notification, "createdAt">) {
-    setState(
-      "notifications",
-      (prev) =>
-        prev.map((n) =>
-          n.id === notification.id
-            ? { ...notification, createdAt: n.createdAt }
-            : n
-        ),
-    );
-
-    if (notification.autoClose !== false) {
-      setTimer(notification.id, notification.autoClose);
-    } else {
-      clearTimer(notification.id);
-    }
+  function update(payload: Omit<Notification, "createdAt">) {
+    publish(payload, false);
   }
 
   function hide(id: string) {
-    clearTimer(id);
-    const notification = state.notifications.find((n) => n.id === id);
-    if (notification?.onClose) {
-      notification.onClose();
-    }
-    setState("notifications", (prev) => prev.filter((n) => n.id !== id));
+    const entries = untrack(history);
+    const index = entries.findIndex((entry) => entry.id === id);
+    if (index < 0) return;
+    const active = retire(id);
+    batch(() => {
+      setToasts((prev) => removeEntry(prev, id));
+      setHistory(entries.toSpliced(index, 1));
+    });
+    if (active) entries[index].onClose?.();
   }
 
   function clear() {
-    for (const id of timerIds.keys()) {
-      clearTimer(id);
-    }
-    setState("notifications", []);
+    const callbacks = untrack(history).filter((entry) => entry.onClose && live.has(entry.id));
+    disposeTimers();
+    batch(() => {
+      setToasts([]);
+      setHistory([]);
+    });
+    for (const entry of callbacks) entry.onClose!();
   }
 
   const value: NotificationContextValue = {
     get notifications() {
-      return state.notifications;
+      return toasts();
+    },
+    get history() {
+      return history();
     },
     show,
     update,
     hide,
+    pause,
+    resume,
     clear,
   };
 
@@ -242,11 +314,8 @@ export function NotificationProvider(props: ParentProps) {
   const notificationsSlot = viewer.mutable.notifications;
   notificationsSlot.store = imperativeStore;
 
-  // Clean up timers and the per-viewer slot on unmount
   onCleanup(() => {
-    for (const id of timerIds.keys()) {
-      clearTimer(id);
-    }
+    disposeTimers();
     // Avoid clobbering a fresh instance that may have replaced us in
     // hot-reload scenarios; only clear if we still own the slot.
     if (notificationsSlot.store === imperativeStore) {

@@ -4,6 +4,9 @@
 #include <rmlui_visual/media_widgets.hpp>
 #include <rmlui_visual/rml_panes.hpp>
 
+#include "viewport_stats.hpp"
+#include "viewport_tools.hpp"
+
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -15,9 +18,11 @@
 #include <webgpu/webgpu_cpp.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -25,7 +30,6 @@
 namespace rmlui_visual {
 namespace {
 
-constexpr double pi = 3.14159265358979323846;
 constexpr double orbit_per_pixel = 0.4;  // degrees
 constexpr double orbit_per_key = 15;     // degrees
 // How far the pointer travels from the press before a drag engages. A shorter travel stays a click.
@@ -36,7 +40,34 @@ constexpr int default_max_side = 8192;
 constexpr auto surface_tag = "viewport-view";
 
 // Pending until the pointer leaves the click slop.
-enum class DragMode { None, Pending, Orbit, Pan, Object, Box };
+enum class DragMode { None, Pending, Orbit, Pan, Object, Handle, Box };
+
+struct Command {
+    enum Kind { Mode, Box, Grid, Axes, Origin, Reset, Stats };
+    Kind kind;
+    const char* id;
+    const char* title;
+    int group, order;
+    const char* keywords = "";
+    const char* shortcut = "";
+    Rml::Input::KeyIdentifier key = Rml::Input::KI_UNKNOWN;
+    ViewportTool tool = ViewportTool::Select;
+};
+
+constexpr int palette_offsets[] = {0, 5, 8};
+constexpr Command commands[] = {
+    {Command::Mode, "viewport.select", "Select", 0, 0, "pointer hide gizmo", "Escape", Rml::Input::KI_ESCAPE},
+    {Command::Mode, "viewport.translate", "Translate", 0, 1, "move gizmo", "W", Rml::Input::KI_W, ViewportTool::Translate},
+    {Command::Mode, "viewport.rotate", "Rotate", 0, 2, "gizmo", "E", Rml::Input::KI_E, ViewportTool::Rotate},
+    {Command::Mode, "viewport.scale", "Scale", 0, 3, "resize gizmo", "R", Rml::Input::KI_R, ViewportTool::Scale},
+    {Command::Box, "viewport.boxSelect", "Box Select", 0, 4, "marquee rectangle", "B", Rml::Input::KI_B},
+    {Command::Grid, "viewport.grid", "Grid", 1, 0},
+    {Command::Axes, "viewport.axes", "Axes", 1, 1},
+    {Command::Origin, "viewport.orbitOrigin", "Edit Orbit Origin", 1, 2, "camera target"},
+    {Command::Reset, "viewport.resetView", "Reset View", 2, 0, "camera"},
+    // The host's image export, when available, sits between Reset and Statistics.
+    {Command::Stats, "viewport.stats", "Rendering Statistics", 2, 2, "stats fps"},
+};
 
 // Fills its pane, draws the view's texture and forwards its own input events to the view, which clears both
 // callbacks before it goes.
@@ -47,14 +78,15 @@ public:
 
     explicit SurfaceElement(const Rml::String& tag) : Element(tag) {
         SetProperty("display", "block");
-        // The marquee child is placed relative to the surface.
+        // The focus ring and marquee sit over the texture without changing its content box.
         SetProperty("position", "relative");
         SetProperty("width", "100%");
         SetProperty("height", "100%");
         SetProperty("drag", "drag");
         SetProperty("tab-index", "auto");
         for (const char* type :
-                {"mousedown", "mouseup", "dragstart", "drag", "dragend", "mousescroll", "keydown", "textinput", "blur"})
+                {"mousedown", "mouseup", "mousemove", "mouseout", "dragstart", "drag", "dragend", "mousescroll",
+                    "keydown", "textinput", "blur"})
             AddEventListener(type, this);
     }
 
@@ -86,6 +118,15 @@ struct ViewportView::Impl {
     DawnBackend& backend;
     ViewportRenderer& renderer;
     ViewportCamera camera;
+    SceneRenderer* editor = nullptr;
+    const ModuleContext* host = nullptr;
+    const std::function<bool(std::string_view)>* shortcut = nullptr;
+    std::function<void(ViewportTool, const Vec3&, std::int64_t, bool)> transform;
+    viewport_detail::ViewControls controls;
+    viewport_detail::HandleDrag handle_drag;
+    std::unique_ptr<viewport_detail::ViewportStats> stats;
+    int pressed_handle = 0;
+    std::uint64_t press_selection = 0;
     ObjectDrag object_drag;
     std::function<void(std::int64_t)> cancel_drag;
     std::function<void(const ViewportPointer&)> pointer_callback;
@@ -112,10 +153,9 @@ struct ViewportView::Impl {
     bool closed = false;
     // focus() asked for keyboard focus before the surface could take it, so the next place() gives it.
     bool focus_pending = false;
-    // B arms a box for the next drag.
-    bool box_armed = false;
     // What the last render drew: whether there was one, and its camera and size. An invalidation forces the next.
-    bool rendered = false, invalid = false;
+    std::uint64_t render_revision = 0;
+    bool invalid = false;
     ViewportCamera rendered_camera;
     int rendered_width = 0, rendered_height = 0;
 
@@ -137,30 +177,46 @@ struct ViewportView::Impl {
             element->render = nullptr;
             element->input = nullptr;
         }
+        stats.reset();
         surface.reset();
         marquee.reset();
         panes.clear();
         id.clear();
+        arm_box(false);
+        controls.origin_preview.reset();
+        highlight(0);
         mode = DragMode::None;
-        pressed = box_armed = ignore_drag = shown = false;
-    }
-
-    // The surface shows box selection while it is armed or dragged.
-    void show_box_state() {
-        if (!surface) return;
-        const bool on = box_armed || mode == DragMode::Box;
-        surface->SetClass(box_select_class, on);
-        if (on) surface->SetProperty("cursor", "cross");
-        else surface->RemoveProperty("cursor");
+        pressed = ignore_drag = shown = false;
     }
 
     void arm_box(bool armed) {
-        box_armed = armed;
-        show_box_state();
+        if (controls.box_select == armed) return;
+        controls.box_select = armed;
+        if (controls.edit_origin || controls.object_tool != ViewportTool::Select) {
+            controls.clear();
+            invalid = true;
+        }
+        if (!surface) return;
+        surface->SetClass(box_select_class, armed);
+        if (armed) surface->SetProperty("cursor", "cross");
+        else surface->RemoveProperty("cursor");
     }
 
     void hide_marquee() {
         if (marquee) marquee->SetProperty("display", "none");
+    }
+
+    void end_press() {
+        if (mode == DragMode::Box) hide_marquee();
+        if (pressed && mode == DragMode::None) ignore_drag = true;
+        pressed = false;
+        mode = DragMode::None;
+    }
+
+    void cancel_box() {
+        if (!controls.box_select) return;
+        end_press();
+        arm_box(false);
     }
 
     // The click slop in content pixels.
@@ -216,19 +272,25 @@ struct ViewportView::Impl {
         viewport.render(backend.render_interface(), element, handle, destination, destination);
     }
 
-    // World units per framebuffer pixel on the view plane through the target.
-    double world_per_pixel() const {
-        return 2 * camera.distance * std::tan(camera.fov_y_degrees * pi / 360) / std::max(height, 1);
-    }
-
     bool needs_render() const {
-        return !rendered || invalid || camera != rendered_camera || width != rendered_width ||
-            height != rendered_height;
+        return !render_revision || invalid || camera != rendered_camera || width != rendered_width ||
+            height != rendered_height || (!controls.edit_origin && controls.tool() != ViewportTool::Select &&
+                controls.types_revision != (host->types ? host->types->revision() : 0));
     }
 
     void render() {
-        renderer.render(texture.Get(), camera, width, height);
-        rendered = true;
+        if (editor && (controls.grid || controls.axes || controls.tool() != ViewportTool::Select || stats)) {
+            controls.types = host->types;
+            controls.active_drag = mode == DragMode::Handle ? &handle_drag : nullptr;
+            controls.types_revision = host->types ? host->types->revision() : 0;
+            if (!controls.orbit_origin() && controls.selection_revision != host->selection.revision())
+                controls.highlight = 0;
+            editor->render_editor(texture.Get(), camera, width, height, &controls, stats.get());
+        } else {
+            renderer.render(texture.Get(), camera, width, height);
+        }
+        static std::atomic<std::uint64_t> next{1};
+        render_revision = next.fetch_add(1, std::memory_order_relaxed);
         invalid = false;
         rendered_camera = camera;
         rendered_width = width;
@@ -259,13 +321,29 @@ struct ViewportView::Impl {
         if (pointer_callback) pointer_callback(pointer);
     }
 
+    int hit(Rml::Vector2f cursor) const {
+        if (controls.tool() == ViewportTool::Select ||
+                (!controls.orbit_origin() && controls.selection_revision != host->selection.revision()))
+            return 0;
+        const auto local = cursor - texture_origin();
+        return controls.hit(local.x, local.y, std::max(slop() * 1.5, height * .0135));
+    }
+
+    void highlight(int part) {
+        if (controls.highlight == part) return;
+        controls.highlight = part;
+        invalid = true;
+    }
+
     void press(const Rml::Event& event) {
         if (!primary_button(event)) return;
         pressed = true;
         press_engaged = ignore_drag = false;
         press_at = pointer(event, {});
-        press_ctrl = held(event, "ctrl_key");
+        press_ctrl = !controls.orbit_origin() && held(event, "ctrl_key");
         press_shift = held(event, "shift_key");
+        pressed_handle = press_ctrl || press_shift ? 0 : hit(press_at);
+        press_selection = controls.selection_revision;
     }
 
     // A release on the surface before a drag engages is a click, and it ends the pending drag. A press that began on
@@ -275,6 +353,7 @@ struct ViewportView::Impl {
         ignore_drag = false;
         if (!std::exchange(pressed, false) || press_engaged) return;
         if (mode == DragMode::Pending) mode = DragMode::None;
+        if (pressed_handle || controls.orbit_origin()) return;
         const auto origin = texture_origin();
         ViewportPointer click;
         click.x = press_at.x - origin.x;
@@ -291,23 +370,41 @@ struct ViewportView::Impl {
             return;
         }
         start = last = pointer(event, {});
-        drag_ctrl = held(event, "ctrl_key");
+        drag_ctrl = !controls.orbit_origin() && held(event, "ctrl_key");
         drag_shift = held(event, "shift_key");
+        if (!pressed) {
+            pressed_handle = hit(start);
+            press_selection = controls.selection_revision;
+        }
+        if (drag_ctrl || drag_shift) pressed_handle = 0;
         mode = DragMode::Pending;
     }
 
     // The gesture starts at the press, so its first step covers the travel through the slop.
     void engage() {
         press_engaged = true;
-        if (box_armed) {
+        if (controls.box_select) {
             mode = DragMode::Box;
-            arm_box(false);
             show_marquee(start);
         } else if (drag_ctrl) {
             mode = DragMode::Object;
             gesture = next_gesture++;
             // The engaging move starts the object drag, so whatever happens before it applies to the drag.
             if (object_drag) object_drag({}, gesture, false);
+        } else if (pressed_handle) {
+            if ((!controls.orbit_origin() && press_selection != host->selection.revision()) ||
+                    (controls.lines.empty() && controls.faces.empty())) {
+                mode = DragMode::None;
+                return;
+            }
+            mode = DragMode::Handle;
+            if (!controls.orbit_origin()) gesture = next_gesture++;
+            const auto local = start - texture_origin();
+            if (!handle_drag.begin(controls, pressed_handle, local.x, local.y)) {
+                mode = DragMode::None;
+                return;
+            }
+            highlight(pressed_handle);
         } else {
             mode = drag_shift ? DragMode::Pan : DragMode::Orbit;
         }
@@ -330,9 +427,7 @@ struct ViewportView::Impl {
         if (mode == DragMode::Box) {
             show_marquee(position);
             if (!finished) return;
-            hide_marquee();
-            mode = DragMode::None;
-            show_box_state();
+            cancel_box();
             ViewportPointer box;
             box.kind = ViewportPointer::Kind::Box;
             box.box = box_between(start, position);
@@ -341,11 +436,23 @@ struct ViewportView::Impl {
             return report(box);
         }
         if (mode == DragMode::Orbit) camera.orbit(-orbit_per_pixel * dx, orbit_per_pixel * dy);
-        else if (mode == DragMode::Pan) camera.pan(-world_per_pixel() * dx, world_per_pixel() * dy);
+        else if (mode == DragMode::Pan) camera.pan_pixels(dx, dy, height);
+        if (mode == DragMode::Handle) {
+            const auto local = position - texture_origin();
+            if (controls.orbit_origin()) {
+                handle_drag.move_origin(controls, camera, local.x, local.y, finished);
+                invalid = true;
+            } else {
+                const auto delta = handle_drag.move(controls.object_tool, local.x, local.y);
+                transform(controls.object_tool, delta, gesture, finished);
+                if (closed) return;
+            }
+            if (finished) highlight(0);
+        }
         if (mode == DragMode::Object && object_drag) {
-            // Where pan() would move the target, which is along the camera's right and up vectors.
+            // Moving the object with the pointer is the inverse of moving the camera target.
             auto moved = camera;
-            moved.pan(world_per_pixel() * (position.x - start.x), -world_per_pixel() * (position.y - start.y));
+            moved.pan_pixels(start.x - position.x, start.y - position.y, height);
             const auto& to = moved.target;
             const auto& from = camera.target;
             object_drag({to.x - from.x, to.y - from.y, to.z - from.z}, gesture, finished);
@@ -354,56 +461,133 @@ struct ViewportView::Impl {
         if (finished) mode = DragMode::None;
     }
 
-    // Ends an object drag in progress and reports its gesture, so the module takes back what it recorded.
-    bool cancel_object_drag() {
-        if (mode != DragMode::Object) return false;
+    bool moving_origin() const { return mode == DragMode::Handle && controls.orbit_origin(); }
+
+    // Only object edits have a recorded gesture to take back.
+    bool cancel_edit() {
+        if (pressed_handle && (mode == DragMode::Pending || (mode == DragMode::None && pressed))) {
+            ignore_drag = mode == DragMode::None;
+            mode = DragMode::None;
+            pressed = false;
+            highlight(0);
+            return true;
+        }
+        if (mode != DragMode::Object && mode != DragMode::Handle) return false;
+        highlight(0);
         mode = DragMode::None;
         pressed = false;
-        if (cancel_drag) cancel_drag(gesture);
+        if (controls.orbit_origin()) controls.origin_preview.reset();
+        else if (cancel_drag) cancel_drag(gesture);
         return true;
     }
 
-    void key(Rml::Event& event) {
-        // Ctrl is still held during a Ctrl+drag, so Escape cancels it with any modifier.
-        if (event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN) == Rml::Input::KI_ESCAPE &&
-                cancel_object_drag())
-            return event.StopPropagation();
-        if (held(event, "ctrl_key") || held(event, "alt_key") || held(event, "meta_key")) return;
-        switch (event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN)) {
-        case Rml::Input::KI_B: arm_box(true); break;
-        case Rml::Input::KI_ESCAPE:
-            if (!box_armed && mode != DragMode::Box) return;
-            // A box being dragged, or a press that would become one, ends without a click or a selection.
-            if (mode == DragMode::Box || mode == DragMode::Pending) {
-                mode = DragMode::None;
-                pressed = false;
-                hide_marquee();
+    bool checked(const Command& command) const {
+        switch (command.kind) {
+        case Command::Mode: return !controls.box_select && !controls.edit_origin && controls.object_tool == command.tool;
+        case Command::Box: return controls.box_select;
+        case Command::Grid: return controls.grid;
+        case Command::Axes: return controls.axes;
+        case Command::Origin: return controls.orbit_origin();
+        case Command::Reset: return false;
+        case Command::Stats: return bool(stats);
+        }
+        return false;
+    }
+
+    void run(const Command& command) {
+        if (command.kind == Command::Grid || command.kind == Command::Axes) {
+            auto& flag = command.kind == Command::Grid ? controls.grid : controls.axes;
+            flag = !flag;
+            invalid = true;
+            return;
+        }
+        if (command.kind == Command::Stats) {
+            if (stats) stats.reset();
+            else {
+                stats = std::make_unique<viewport_detail::ViewportStats>(*surface.get());
+                invalid = true;
             }
-            arm_box(false);
-            break;
+            return;
+        }
+        cancel_edit();
+        if (closed) return;
+        highlight(0);
+        end_press();
+        if (command.kind == Command::Box) return arm_box(!controls.box_select);
+        const bool origin = command.kind == Command::Origin && !controls.orbit_origin();
+        arm_box(false);
+        if (command.kind == Command::Reset) {
+            camera = {};
+            return;
+        }
+        if (command.kind == Command::Mode && checked(command)) return;
+        controls.edit_origin = origin;
+        if (command.kind == Command::Mode) controls.object_tool = command.tool;
+        controls.clear();
+        invalid = true;
+    }
+
+    void consume_key(Rml::Event& event) {
+        // RmlUi sets :focus-visible when focus moves, but not for a key following a click on the same surface.
+        if (surface && event.GetTargetElement() == surface.get() && surface->IsPseudoClassSet("focus"))
+            surface->SetPseudoClass("focus-visible", true);
+        event.StopPropagation();
+    }
+
+    void key(Rml::Event& event) {
+        const int key = event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN);
+        // Ctrl is still held during a Ctrl+drag, so Escape cancels it with any modifier.
+        if (key == Rml::Input::KI_ESCAPE && cancel_edit()) return consume_key(event);
+        if (key == Rml::Input::KI_ESCAPE && controls.box_select) {
+            cancel_box();
+            return consume_key(event);
+        }
+        if (moving_origin() || held(event, "ctrl_key") || held(event, "alt_key") || held(event, "meta_key")) return;
+        switch (key) {
         case Rml::Input::KI_LEFT: camera.orbit(-orbit_per_key, 0); break;
         case Rml::Input::KI_RIGHT: camera.orbit(orbit_per_key, 0); break;
         case Rml::Input::KI_UP: camera.orbit(0, orbit_per_key); break;
         case Rml::Input::KI_DOWN: camera.orbit(0, -orbit_per_key); break;
-        default: return;
+        default:
+            if (key == Rml::Input::KI_UNKNOWN) return;
+            for (const auto& command : commands) {
+                if (key != command.key) continue;
+                if (command.kind == Command::Mode && (!editor || held(event, "shift_key"))) return;
+                if (key == Rml::Input::KI_ESCAPE && controls.tool() == ViewportTool::Select) return;
+                if (shortcut && *shortcut && !(*shortcut)(command.id)) return;
+                if (mode != DragMode::Handle) run(command);
+                return consume_key(event);
+            }
+            return;
         }
-        event.StopPropagation();
+        consume_key(event);
     }
 
     // + and - arrive as text, because RmlUi's GLFW backend reports the main keyboard's +/= and - keys as unknown.
     // The keypad's keys produce the same text.
     void text(Rml::Event& event) {
+        if (moving_origin()) return;
         const auto typed = event.GetParameter<Rml::String>("text", "");
         if (typed == "+") camera.zoom(1);
         else if (typed == "-") camera.zoom(-1);
         else return;
-        event.StopPropagation();
+        consume_key(event);
     }
 
     void process(Rml::Event& event) {
         switch (event.GetId()) {
-        case Rml::EventId::Mousedown: press(event); break;
+        case Rml::EventId::Mousedown:
+            surface->SetPseudoClass("focus-visible", false);
+            press(event);
+            break;
         case Rml::EventId::Mouseup: release(event); break;
+        case Rml::EventId::Mousemove:
+            if (mode == DragMode::None && controls.tool() != ViewportTool::Select)
+                highlight(hit(pointer(event, {})));
+            break;
+        case Rml::EventId::Mouseout:
+            if (mode == DragMode::None) highlight(0);
+            break;
         case Rml::EventId::Dragstart: begin_drag(event); break;
         case Rml::EventId::Drag: drag(event, false); break;
         case Rml::EventId::Dragend:
@@ -417,22 +601,64 @@ struct ViewportView::Impl {
             // RmlUi reports scrolling up as a negative delta, which zooms in.
             const float wheel = event.GetParameter<float>("wheel_delta_y", 0.f);
             if (wheel == 0) return;
-            camera.zoom(-wheel);
+            if (!moving_origin()) camera.zoom(-wheel);
             event.StopPropagation();
             break;
         }
         case Rml::EventId::Keydown: key(event); break;
         case Rml::EventId::Blur:
-            // An armed box belongs to the view with focus, so it disarms when the view loses it.
-            if (event.GetTargetElement() == surface.get() && box_armed) arm_box(false);
-            // An object drag belongs to the view with focus too, and a lost focus cancels it.
-            if (event.GetTargetElement() == surface.get()) cancel_object_drag();
+            if (event.GetTargetElement() == surface.get()) {
+                cancel_box();
+                cancel_edit();
+            }
             break;
         case Rml::EventId::Textinput: text(event); break;
         default: break;
         }
     }
 };
+
+void ViewportModule::install_tools(ViewportView& view) {
+    auto& impl = *view.impl_;
+    impl.editor = renderer_.get();
+    impl.host = context_;
+    impl.shortcut = &use_default_shortcut_;
+    impl.transform = [this, &view](ViewportTool tool, const Vec3& delta, std::int64_t gesture, bool finished) {
+        drag_object(view, delta, gesture, finished, tool);
+    };
+}
+
+void ViewportModule::register_actions(ActionRegistry& actions) {
+    const auto active = [this] { return find_view(context_->views.editors().active()); };
+    const auto text = [this](std::string_view title) {
+        const auto* translate = context_->translate;
+        return translate && *translate ? (*translate)(title) : std::string(title);
+    };
+    const auto category = text("Viewport");
+    for (const auto& command : commands) {
+        const auto role = command.kind == Command::Mode ? ToolbarRole::Choice :
+            command.kind == Command::Reset ? ToolbarRole::Command : ToolbarRole::Toggle;
+        ActionDefinition action{command.id, text(command.title), category, command.shortcut, command.keywords,
+            {{"palette", 4, palette_offsets[command.group] + command.order},
+                {"viewport.tools", command.group, command.order}}};
+        action.toolbar = {role, role == ToolbarRole::Choice ? "viewport.mode" : ""};
+        actions.add(std::move(action), [active, &command] {
+            auto* view = active();
+            const auto state = view->impl_;
+            view->focus();
+            if (!state->closed) state->run(command);
+        }, [active, &command] {
+            const auto* view = active();
+            if (!view || !view->shown() || !view->element()) return ActionStatus{false, false};
+            return ActionStatus{true, true, view->impl_->checked(command)};
+        });
+        ++registered_actions_;
+    }
+}
+
+void ViewportModule::unregister_actions(ActionRegistry& actions) {
+    while (registered_actions_) actions.remove(commands[--registered_actions_].id);
+}
 
 ViewportView::ViewportView(GpuDevice& gpu, DawnBackend& backend, ViewportRenderer& renderer)
     : impl_(std::make_shared<Impl>(gpu, backend, renderer)) {}
@@ -445,7 +671,7 @@ ViewportView::~ViewportView() {
 void ViewportView::mount(Rml::Element& parent, std::string id) {
     auto& impl = *impl_;
     impl.unmount();
-    auto* pane = impl.panes.create(id, parent);
+    auto* pane = impl.panes.create_editor(id, parent);
     if (!pane) throw std::invalid_argument("The viewport view cannot mount under its parent: " + id);
     impl.panes.set_visible(id, false);
     impl.id = std::move(id);
@@ -468,6 +694,12 @@ void ViewportView::mount(Rml::Element& parent, std::string id) {
     marquee->SetProperty("box-sizing", "border-box");
     marquee->SetProperty("display", "none");
     impl.marquee = added->AppendChild(std::move(marquee))->GetObserverPtr();
+    auto ring = added->GetOwnerDocument()->CreateElement("div");
+    ring->SetClass("viewport-focus-ring", true);
+    ring->SetAttribute("aria-hidden", "true");
+    ring->SetProperty("position", "absolute");
+    ring->SetProperty("pointer-events", "none");
+    added->AppendChild(std::move(ring));
 }
 
 void ViewportView::place(Rect bounds, float framebuffer_scale) {
@@ -477,13 +709,21 @@ void ViewportView::place(Rect bounds, float framebuffer_scale) {
     impl.shown = !impl.id.empty();
     if (impl.focus_pending && impl.surface) impl.focus_pending = !impl.surface->Focus();
     impl.resize(impl.pixels(bounds.width, framebuffer_scale), impl.pixels(bounds.height, framebuffer_scale));
+    if (impl.stats) impl.stats->fit(impl.width, impl.height);
     if (impl.needs_render()) impl.render();
 }
 
 void ViewportView::hide() {
-    auto& impl = *impl_;
-    if (!impl.id.empty()) impl.panes.set_visible(impl.id, false);
-    impl.shown = false;
+    const auto state = impl_;
+    if (!state->id.empty()) state->panes.set_visible(state->id, false);
+    if (state->shown && state->stats) {
+        state->stats->pause();
+        state->invalid = true;
+    }
+    state->shown = false;
+    state->cancel_box();
+    state->highlight(0);
+    state->cancel_edit();
 }
 
 void ViewportView::on_object_drag(ObjectDrag drag) { impl_->object_drag = std::move(drag); }
@@ -498,10 +738,12 @@ void ViewportView::on_pointer(std::function<void(const ViewportPointer&)> pointe
 
 void ViewportView::end_object_drag() {
     auto& impl = *impl_;
-    const bool pending = impl.mode == DragMode::Pending && impl.drag_ctrl && !impl.box_armed;
-    // A Ctrl+press that has not moved yet, whose drag may still begin.
-    const bool unmoved = impl.mode == DragMode::None && impl.pressed && impl.press_ctrl && !impl.box_armed;
-    if (impl.mode != DragMode::Object && !pending && !unmoved) return;
+    if (impl.controls.box_select) return;
+    const bool pending = impl.mode == DragMode::Pending && (impl.drag_ctrl || impl.pressed_handle);
+    const bool unmoved = impl.mode == DragMode::None && impl.pressed && (impl.press_ctrl || impl.pressed_handle);
+    if (impl.mode != DragMode::Object && impl.mode != DragMode::Handle && !pending && !unmoved) return;
+    impl.controls.origin_preview.reset();
+    impl.highlight(0);
     impl.ignore_drag = unmoved;
     impl.mode = DragMode::None;
     impl.pressed = false;
@@ -518,7 +760,15 @@ void ViewportView::invalidate() { impl_->invalid = true; }
 
 bool ViewportView::needs_render() const { return impl_->needs_render(); }
 
+std::uint64_t ViewportView::render_revision() const { return impl_->render_revision; }
+
 ViewportCamera& ViewportView::camera() { return impl_->camera; }
+
+ViewportTool ViewportView::tool() const { return impl_->controls.tool(); }
+
+bool ViewportView::grid_visible() const { return impl_->controls.grid; }
+
+bool ViewportView::axes_visible() const { return impl_->controls.axes; }
 
 Rml::Element* ViewportView::element() const { return impl_->surface.get(); }
 

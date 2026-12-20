@@ -53,6 +53,21 @@ export interface ConnectionDisplay {
   showGreenDot: boolean;
 }
 
+export function sanitizeDisplayServerUrl(raw?: string): string | undefined {
+  if (!raw || raw.length === 0) return raw;
+  const isAbsolute = URL.canParse(raw);
+  const base = isAbsolute ? undefined : (globalThis.location?.href ?? "http://localhost");
+  if (!isAbsolute && !URL.canParse(raw, base)) return raw;
+  const parsed = isAbsolute ? new URL(raw) : new URL(raw, base);
+  const hadCreds = parsed.username !== "" || parsed.password !== "";
+  const hadToken = parsed.searchParams.has("token");
+  if (!hadCreds && !hadToken) return raw;
+  parsed.username = "";
+  parsed.password = "";
+  parsed.searchParams.delete("token");
+  return isAbsolute ? parsed.toString() : `${parsed.pathname}${parsed.search}${parsed.hash}`;
+}
+
 /**
  * Derive the visible label + dot styling for the connection status row.
  * Pure function — safe to call inside memos or unit tests.
@@ -61,6 +76,7 @@ export function deriveConnectionDisplay(
   input: ConnectionDisplayInput,
 ): ConnectionDisplay {
   const { connected, hasEverConnected, label, serverUrl } = input;
+  const safeServerUrl = sanitizeDisplayServerUrl(serverUrl);
   if (connected) {
     return {
       phase: "connected",
@@ -70,11 +86,11 @@ export function deriveConnectionDisplay(
     };
   }
 
-  const target = serverUrl && serverUrl.length > 0
-    ? `Reconnecting to ${serverUrl}...`
+  const target = safeServerUrl && safeServerUrl.length > 0
+    ? `Reconnecting to ${safeServerUrl}...`
     : "Reconnecting...";
-  const initial = serverUrl && serverUrl.length > 0
-    ? `Connecting to ${serverUrl}...`
+  const initial = safeServerUrl && safeServerUrl.length > 0
+    ? `Connecting to ${safeServerUrl}...`
     : "Connecting...";
 
   return {
@@ -86,4 +102,4 @@ export function deriveConnectionDisplay(
 }
 
 /** Stable id for the persistent disconnect notification. */
-export const DISCONNECT_NOTIFICATION_ID = "viser-connection-lost";
+export const DISCONNECT_NOTIFICATION_ID = "rvis-connection-lost";

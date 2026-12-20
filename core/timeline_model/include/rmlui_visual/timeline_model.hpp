@@ -78,6 +78,9 @@ std::string key_caption(const Document& document, std::string_view key, const Tr
 // Commits one control of key_fields() to the key alone.
 OperatorResult commit_key_field(OperatorRegistry& operators, const Document& document, std::string_view key,
     std::string_view control, std::string_view draft, const Translate* translate = nullptr);
+// Changes one Bezier handle property, keeping the other three as they are at the time of the commit.
+OperatorResult commit_key_handle(OperatorRegistry& operators, const Document& document, std::string_view key,
+    std::string_view property, const DocumentValue& value, const ActionContext& context = {});
 
 struct TimelineHost {
     const Document* document = nullptr;

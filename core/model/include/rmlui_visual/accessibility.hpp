@@ -29,6 +29,8 @@ struct AccessibleControl {
     bool enabled = true, focusable = false, invokable = false;
     bool live = false, multiple = false;
     bool read_only = false, multiline = false;
+    // A reveal command can report expansion without offering the inverse action.
+    bool can_collapse = true;
     std::optional<std::size_t> edit_bytes;
     std::optional<AccessibleRange> range;
     std::optional<bool> selected, expanded, checked;

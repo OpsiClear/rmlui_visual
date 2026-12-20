@@ -1,0 +1,84 @@
+#pragma once
+
+#include "node_graph_theme.hpp"
+
+#include <rmlui_visual/node_graph.hpp>
+
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace rmlui_visual {
+
+struct HitTarget {
+    enum class Kind { Node, Edge, Port, Group, GroupToggle, NodeToggle, Minimap };
+    Kind kind = Kind::Node;
+    std::string id;
+    std::string port_id;
+};
+
+struct AlignmentGuideLine {
+    bool vertical = true;
+    double coord = 0.0;
+    double span_a = 0.0;
+    double span_b = 0.0;
+};
+
+struct MinimapRect {
+    bool valid = false;
+    double screen_x = 0.0;
+    double screen_y = 0.0;
+    double screen_w = 0.0;
+    double screen_h = 0.0;
+    Rect world_bounds{};
+};
+
+struct WirePreviewState {
+    bool active = false;
+    GraphPoint start;
+    GraphPortSide start_side = GraphPortSide::Right;
+    GraphPoint end;
+    GraphPortSide end_side = GraphPortSide::Left;
+    Color color{};
+    bool snap_valid = false;
+    bool snap_invalid = false;
+};
+
+struct MarqueeState {
+    bool active = false;
+    GraphPoint a;
+    GraphPoint b;
+};
+
+struct RenderOutput {
+    std::unordered_map<std::string, HitTarget> item_to_target;
+    std::unordered_map<std::string, std::string> node_primary_item;
+    std::unordered_map<std::string, std::string> edge_primary_item;
+    std::vector<std::string> selected_canvas_items;
+    MinimapRect minimap;
+    std::vector<GraphPoint> resolved_edge_points(const GraphScene& scene, const GraphEdge& edge) const;
+};
+
+GraphZoomLod lod_for_scale(double scale, std::optional<GraphZoomLod> forced);
+
+void render_grid_layer(Canvas& canvas, const NodeGraphPalette& pal, GraphGridStyle style, double base_step,
+                       CanvasPoint view_origin, double scale, CanvasPoint view_size, std::size_t& seq);
+
+RenderOutput render_scene_layers(Canvas& canvas, const GraphScene& scene, const NodeGraphPalette& pal,
+                                 const NodeGraphOptions& opts, GraphZoomLod lod, double scale,
+                                 const std::unordered_set<std::string>& selected_ids, std::string_view hovered_id,
+                                 std::string_view hovered_port_node, std::string_view hovered_port_id,
+                                 std::size_t& seq);
+
+void render_decorations_layer(Canvas& canvas, const GraphScene& scene, const NodeGraphPalette& pal,
+                              const NodeGraphOptions& opts, const CanvasView& view, CanvasPoint view_size,
+                              const WirePreviewState& wire, const MarqueeState& marquee,
+                              const std::vector<AlignmentGuideLine>& guides,
+                              const std::unordered_set<std::string>& selected_ids, RenderOutput& out,
+                              std::size_t& seq);
+
+std::vector<GraphPoint> resolve_edge_polyline(const GraphScene& scene, const GraphEdge& edge, bool* out_bezier);
+
+} // namespace rmlui_visual

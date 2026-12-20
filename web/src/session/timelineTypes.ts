@@ -6,6 +6,9 @@
  */
 
 import type { Accessor } from "solid-js";
+import type { TimelineAnimation } from "./animationTimeline.ts";
+
+export type { TimelineAnimation } from "./animationTimeline.ts";
 
 export type TimelineEditorMode = "advanced" | "camera";
 export type TimelineDisplayMode = "seconds" | "frames" | "timecode";
@@ -148,11 +151,13 @@ export interface TimelineLaneSegmentUpdate {
 }
 
 export interface TimelineController {
+  animation?: TimelineAnimation;
   duration: Accessor<number>;
   fps: Accessor<number>;
   displayRate?: Accessor<number>;
   timeDisplayMode?: Accessor<TimelineDisplayMode>;
   loop: Accessor<boolean>;
+  toggleLoop?: () => void;
   speed: Accessor<number>;
   visible: Accessor<boolean>;
   editorMode?: Accessor<TimelineEditorMode>;
@@ -221,6 +226,6 @@ export interface TimelineController {
   seek: (time: number) => void;
   stepForward: () => void;
   stepBackward: () => void;
-  setFps: (fps: number) => void;
-  setSpeed: (speed: number) => void;
+  setFps?: (fps: number) => void;
+  setSpeed?: (speed: number) => void;
 }

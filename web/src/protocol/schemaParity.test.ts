@@ -8,11 +8,16 @@ import {
   BUILTIN_WORKBENCH_ACTIONS,
   CANONICAL_OPERATORS,
   COLLECTION_STATES,
+  COLLECTION_THUMBNAIL_LIMIT,
+  COLLECTION_THUMBNAIL_MAX_EXTENT,
   DOCUMENT_VALUE_TYPES,
   INBOUND_MESSAGE_TYPES,
   OUTBOUND_MESSAGE_TYPES,
   PANEL_ALIGNMENTS,
   PANEL_POSITIONS,
+  PROPERTY_IMAGE_LIMIT,
+  PROPERTY_IMAGE_MAX_HEIGHT,
+  PROPERTY_IMAGE_MAX_WIDTH,
   PROPERTY_KEY_STATES,
   PROPERTY_KINDS,
   SIDE_BAR_POSITIONS,
@@ -58,7 +63,7 @@ Deno.test("generated scene types cover 100% of tools/data_types/schema.json and 
     new URL("../modules/inspector/DocumentGuiPanel.tsx", import.meta.url),
   ) +
     Deno.readTextFileSync(
-      new URL("../modules/scene/documentSceneProjection.ts", import.meta.url),
+      new URL("../modules/scene/documentGuiProjection.ts", import.meta.url),
     );
 
   for (const entry of schema.types) {
@@ -113,6 +118,11 @@ Deno.test("generated contracts match specs/protocol.json and specs/ui_config.jso
   assertEquals([...PANEL_ALIGNMENTS], uiConfig.panelAlignments);
   assertEquals([...UI_VIEW_KINDS], uiConfig.viewKinds);
   assertEquals([...COLLECTION_STATES], uiConfig.collectionStates);
+  assertEquals(COLLECTION_THUMBNAIL_LIMIT, uiConfig.collectionThumbnailLimit);
+  assertEquals(COLLECTION_THUMBNAIL_MAX_EXTENT, uiConfig.collectionThumbnailMaxExtent);
+  assertEquals(PROPERTY_IMAGE_LIMIT, uiConfig.propertyImageLimit);
+  assertEquals(PROPERTY_IMAGE_MAX_WIDTH, uiConfig.propertyImageMaxWidth);
+  assertEquals(PROPERTY_IMAGE_MAX_HEIGHT, uiConfig.propertyImageMaxHeight);
   assertEquals([...PROPERTY_KINDS], uiConfig.propertyKinds);
   assertEquals([...PROPERTY_KEY_STATES], uiConfig.propertyKeyStates);
   assertEquals([...STATUS_BAR_ALIGNMENTS], uiConfig.statusBarAlignments);

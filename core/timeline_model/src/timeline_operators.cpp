@@ -803,6 +803,31 @@ std::string timeline_property_label(std::string_view property, const Translate* 
     return out;
 }
 
+OperatorResult commit_key_handle(OperatorRegistry& operators, const Document& document, std::string_view key,
+        std::string_view property, const DocumentValue& value, const ActionContext& context) {
+    if (!key_place(document, key)) return refused("The key does not exist.");
+    const auto* interpolation = stored<std::string>(document, key, interpolation_property);
+    if (!interpolation || *interpolation != "bezier" ||
+            (property != left_time_property && property != right_time_property &&
+                property != left_value_property && property != right_value_property))
+        return refused("The field does not exist.");
+
+    OperatorParams handles;
+    handles.emplace("key", std::string(key));
+    handles.emplace(property, value);
+    for (const auto* name : {left_time_property, right_time_property}) {
+        if (name == property) continue;
+        const auto* time = stored<Time>(document, key, name);
+        handles.emplace(name, time ? *time : Time{});
+    }
+    for (const auto* name : {left_value_property, right_value_property}) {
+        if (name == property) continue;
+        const auto* number = stored<double>(document, key, name);
+        handles.emplace(name, number ? *number : 0.0);
+    }
+    return operators.run(set_key_handles_operator, handles, context);
+}
+
 OperatorResult commit_key_field(OperatorRegistry& operators, const Document& document, std::string_view key,
         std::string_view control, std::string_view draft, const Translate* translate) {
     const auto text = [translate](std::string_view english) {
@@ -816,9 +841,17 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
     const auto validation = validate_property(*field, draft);
     // The panel's messages are fragments, such as "Enter a finite number"; a refusal's reason is a sentence.
     if (!validation) return refused(text(validation.error + "."));
-    const auto place = *key_place(document, key);
+    if (control == left_time_control || control == right_time_control)
+        return commit_key_handle(operators, document, key,
+            control == left_time_control ? left_time_property : right_time_property,
+            Time{std::get<std::int64_t>(*validation.value)});
+    if (control == left_value_control || control == right_value_control)
+        return commit_key_handle(operators, document, key,
+            control == left_value_control ? left_value_property : right_value_property,
+            std::get<double>(*validation.value));
     const std::string id(key);
     if (control == key_time_control) {
+        const auto place = *key_place(document, key);
         // The typed sequence time as the content time of the key's clip; a time beyond the limit stays beyond it, so
         // the operator refuses it with its own sentence. key.set_time moves a key anywhere its builder allows, but a
         // key outside its clip's window is not drawn, so the strip refuses that rather than move the key out of sight
@@ -831,26 +864,8 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
     }
     if (control == key_value_control)
         return operators.run(set_key_value_operator, {{"key", id}, {"value", std::get<double>(*validation.value)}});
-    if (control == key_interpolation_control)
-        return operators.run(set_key_interpolation_operator,
-            {{"key", id}, {"interpolation", std::get<std::string>(*validation.value)}});
-    OperatorParams handles;
-    for (const auto* property : {left_time_property, right_time_property}) {
-        const auto* time = stored<Time>(document, key, property);
-        handles[property] = time ? *time : Time{};
-    }
-    for (const auto* property : {left_value_property, right_value_property}) {
-        const auto* value = stored<double>(document, key, property);
-        handles[property] = value ? *value : 0.0;
-    }
-    if (control == left_time_control || control == right_time_control)
-        handles[control == left_time_control ? left_time_property : right_time_property] =
-            Time{std::get<std::int64_t>(*validation.value)};
-    else
-        handles[control == left_value_control ? left_value_property : right_value_property] =
-            std::get<double>(*validation.value);
-    handles["key"] = id;
-    return operators.run(set_key_handles_operator, handles);
+    return operators.run(set_key_interpolation_operator,
+        {{"key", id}, {"interpolation", std::get<std::string>(*validation.value)}});
 }
 
 }

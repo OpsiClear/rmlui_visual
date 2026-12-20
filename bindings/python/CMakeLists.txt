@@ -23,3 +23,13 @@ target_compile_features(_native PRIVATE cxx_std_17)
 if(MSVC)
   target_compile_options(_native PRIVATE /utf-8)
 endif()
+
+if(RMLUI_VISUAL_INSTALL OR SKBUILD)
+  install(TARGETS _native LIBRARY DESTINATION rmlui_visual COMPONENT Python)
+  install(DIRECTORY rmlui_visual/ DESTINATION rmlui_visual COMPONENT Python
+    FILES_MATCHING PATTERN "*.py" PATTERN "py.typed" PATTERN "__pycache__" EXCLUDE)
+  install(DIRECTORY "${PROJECT_SOURCE_DIR}/core/session/agent/"
+    DESTINATION rmlui_visual/agent_runtime COMPONENT Python
+    FILES_MATCHING PATTERN "*.mjs" PATTERN "package*.json"
+    PATTERN "*.test.mjs" EXCLUDE PATTERN "node_modules" EXCLUDE)
+endif()

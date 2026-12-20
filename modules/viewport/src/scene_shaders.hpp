@@ -109,6 +109,14 @@ struct MeshVaryings {
     @location(2) world_pos: vec3f,
 }
 
+fn mesh_position(clip: vec4f) -> vec4f {
+    if (clip.w <= 0.0) { return clip; }
+    // Match WebGL's four guaranteed subpixel bits, independent of hardware raster precision.
+    let grid = vec2f(scene.camera_right.w, scene.camera_up.w) * (0.5 * 16.0);
+    let xy = round(clip.xy / clip.w * grid) / grid * clip.w;
+    return vec4f(xy, clip.zw);
+}
+
 @vertex
 fn mesh_vertex_main(
     @location(0) position: vec3f,
@@ -116,7 +124,7 @@ fn mesh_vertex_main(
     @location(2) color: vec4f,
 ) -> MeshVaryings {
     var out: MeshVaryings;
-    out.position = obj.clip * vec4f(position, 1.0);
+    out.position = mesh_position(obj.clip * vec4f(position, 1.0));
     out.normal = obj.normal * normal;
     out.color = color;
     out.world_pos = (obj.model * vec4f(position, 1.0)).xyz;
@@ -165,7 +173,12 @@ fn mesh_fragment_main(input: MeshVaryings, @builtin(front_facing) front_facing: 
             }
         }
     }
-    return vec4f(apply_fog_and_exposure(base_rgb * accum, input.world_pos), out_alpha);
+    var rgb = apply_fog_and_exposure(base_rgb * accum, input.world_pos);
+    // UNORM attachment conversion can disagree near half a byte. Keep full precision for blending.
+    if (out_alpha == 1.0) {
+        rgb = round(rgb * 255.0) / 255.0;
+    }
+    return vec4f(rgb, out_alpha);
 }
 
 struct LineVaryings {
@@ -184,9 +197,73 @@ fn line_vertex_main(@location(0) position: vec3f, @location(1) color: vec4f) -> 
     return out;
 }
 
+@vertex
+fn handle_face_vertex_main(@location(0) position: vec3f, @location(1) color: vec4f) -> LineVaryings {
+    var out: LineVaryings;
+    out.position = mesh_position(obj.clip * vec4f(position, 1.0));
+    out.world_pos = position;
+    out.color = color;
+    return out;
+}
+
 @fragment
 fn line_fragment_main(input: LineVaryings) -> @location(0) vec4f {
     return vec4f(apply_fog_and_exposure(input.color.rgb, input.world_pos), input.color.a);
+}
+
+// Hardware line coverage differs between WebGL and Dawn. Expand each editor segment to a
+// one-pixel strip along its minor axis, on the same subpixel lattice as the mesh pass.
+@vertex
+fn stroke_vertex_main(
+    @builtin(vertex_index) vertex: u32,
+    @location(0) start_pos: vec3f, @location(1) start_color: vec4f,
+    @location(2) end_pos: vec3f, @location(3) end_color: vec4f,
+) -> LineVaryings {
+    var out: LineVaryings;
+    var a = obj.clip * vec4f(start_pos, 1.0);
+    var b = obj.clip * vec4f(end_pos, 1.0);
+    let at_end = vertex >= 2u;
+    out.color = select(start_color, end_color, at_end);
+    // Clip before dividing by w, including when the camera is inside the grid.
+    if (min(a.z, b.z) < 0.0) {
+        if (max(a.z, b.z) <= 0.0) {
+            out.position = vec4f(0.0, 0.0, 2.0, 1.0);
+            return out;
+        }
+        let t = a.z / (a.z - b.z);
+        var cut = mix(a, b, t);
+        cut.z = 0.0;
+        let cut_end = b.z < 0.0;
+        if (cut_end) { b = cut; } else { a = cut; }
+        if (at_end == cut_end) { out.color = mix(start_color, end_color, t); }
+    }
+    // Resolve half-byte opacity before perspective interpolation can perturb a constant alpha.
+    out.color.a = round(out.color.a * 255.0) / 255.0;
+    let half_size = vec2f(scene.camera_right.w, scene.camera_up.w) * 0.5;
+    let p = round(a.xy / a.w * (half_size * 16.0)) / 16.0;
+    let q = round(b.xy / b.w * (half_size * 16.0)) / 16.0;
+    let span = abs(q - p);
+    let minor = select(vec2f(1.0, 0.0), vec2f(0.0, 1.0), span.x >= span.y);
+    var pixel = select(p, q, at_end) + minor * (f32(vertex & 1u) - 0.5);
+    // A horizontal cap or side exactly on a sample has opposite ownership under GL's
+    // flipped Y axis. Resolve the tie toward the top edge by one subpixel.
+    if ((span.y > span.x || span.y == 0.0) && fract(half_size.y - pixel.y) == 0.5) {
+        pixel.y += 1.0 / 16.0;
+    }
+    let clip = select(a, b, at_end);
+    out.position = vec4f(pixel / half_size * clip.w, clip.zw);
+    return out;
+}
+
+@fragment
+fn stroke_fragment_main(input: LineVaryings) -> @location(0) vec4f {
+    // Give both blend units the same RGBA8 source, including the opacity of stacked guides.
+    return round(input.color * 255.0) / 255.0;
+}
+
+@fragment
+fn editor_fragment_main(input: LineVaryings) -> @location(0) vec4f {
+    return input.color;
 }
 
 struct PointVaryings {
@@ -308,10 +385,7 @@ fn quad_fragment_main(input: QuadVaryings) -> @location(0) vec4f {
 }
 )wgsl";
 
-using Matrix3 = std::array<std::array<double, 3>, 3>;
-
 Matrix3 linear_part(const Matrix4& matrix);
-Matrix3 world_rotation(const EvaluatedView& view, std::string_view object, const StreamOverrides* streams);
 Matrix3 cofactors(const Matrix3& m);
 
 struct ModelDraw {
@@ -327,7 +401,7 @@ Matrix4 translation_matrix(double tx, double ty, double tz);
 std::optional<std::array<double, 2>> aabb_span(const Vec3& origin, const Vec3& direction, const Vec3& min_b,
     const Vec3& max_b);
 wgpu::Buffer upload_buffer(const wgpu::Device& device, const wgpu::Queue& queue, wgpu::BufferUsage usage,
-    const void* data, std::size_t size);
+    const void* data, std::size_t size, std::uint64_t max_size = 0);
 bool get_bool(const DocumentValue* val, bool fallback);
 double get_real(const DocumentValue* val, double fallback);
 int get_int(const DocumentValue* val, int fallback);

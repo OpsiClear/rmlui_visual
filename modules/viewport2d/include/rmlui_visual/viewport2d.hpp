@@ -34,6 +34,8 @@ struct Viewport2DRenderStats {
 class Viewport2DRenderer {
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    friend class Viewport2DView;
+    void reset_view();
 
 public:
     struct Limits {
@@ -42,6 +44,8 @@ public:
         std::size_t max_uploads_per_frame = 8;
     };
     using FetchTile = std::function<std::optional<TileData2D>(std::string_view, const TileCoord2D&)>;
+    using FindOverview = std::function<std::shared_ptr<const TileData2D>(std::string_view view_id,
+        std::string_view layer_id, std::uint64_t revision, int plane_z, int plane_t)>;
 
     // The optional wake callback runs on a worker thread. All renderer methods run on the owner thread.
     // A borrowed JobSystem must outlive the renderer. The host owns draining it.
@@ -50,14 +54,21 @@ public:
     void set_limits(Limits limits);
     void set_tile_source(std::shared_ptr<TileSource2D> source);
     void set_tile_callback(FetchTile fetch);
+    // Owner-thread lookup only: return a precomputed full-layer RGBA8 image with the requested
+    // revision and plane, or null. Reinstall to refresh cached overviews; pass {} to disable.
+    // Replacing the lookup or invalidating the cache during lookup discards its result.
+    void set_overview_callback(FindOverview find);
     void invalidate_layer(std::string_view layer_id, std::uint64_t revision);
     void invalidate_all();
     // The caller supplies a single-sample RGBA8Unorm target. Width and height are device pixels.
+    // Rendering is non-reentrant: recursive calls on the same renderer are ignored.
     void render(WGPUTexture target, const Viewport2DState& state, int width, int height, float dpr = 1.0f);
     void render_with_preview(WGPUTexture target, const Viewport2DState& state, int width, int height, float dpr,
         const Viewport2DGeometry* preview);
     const Viewport2DRenderStats& stats() const;
     bool needs_render() const;
+    bool has_failed_tiles() const;
+    bool loading() const;
 };
 
 class Viewport2DView {
@@ -68,6 +79,7 @@ public:
     struct Callbacks {
         std::function<void(const Viewport2DCamera&)> camera;
         std::function<void(Viewport2DTool, const Viewport2DGeometry&, bool finished)> geometry;
+        std::function<void(std::string_view, Viewport2DTool, const Viewport2DGeometry&, bool finished)> item_geometry;
         std::function<void(const std::vector<std::string>&, bool additive)> selection;
     };
     // A host-owned texture registration valid until the next hook call or the view's detachment.

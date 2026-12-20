@@ -152,7 +152,11 @@ class Provider final : public IRawElementProviderSimple, public IRawElementProvi
         switch (action) {
         case AccessibleAction::Focus: if (!control.focusable && at) return UIA_E_INVALIDOPERATION; break;
         case AccessibleAction::Invoke: if (!control.invokable) return UIA_E_INVALIDOPERATION; break;
-        case AccessibleAction::Select: if (!control.selected) return UIA_E_INVALIDOPERATION; break;
+        case AccessibleAction::Select:
+            if (!control.selected) return UIA_E_INVALIDOPERATION;
+            // Invoking the current activity can hide it; selecting its tab is idempotent.
+            if (control.role == AccessibleRole::Tab && *control.selected) return S_OK;
+            break;
         case AccessibleAction::AddSelection:
         case AccessibleAction::RemoveSelection:
             if (!control.selected) return UIA_E_INVALIDOPERATION;
@@ -160,7 +164,11 @@ class Provider final : public IRawElementProviderSimple, public IRawElementProvi
             if (!multiple) return UIA_E_INVALIDOPERATION;
             break;
         case AccessibleAction::Expand:
-        case AccessibleAction::Collapse: if (!control.expanded) return UIA_E_INVALIDOPERATION; break;
+        case AccessibleAction::Collapse:
+            if (!control.expanded) return UIA_E_INVALIDOPERATION;
+            if (*control.expanded == (action == AccessibleAction::Expand)) return S_OK;
+            if (action == AccessibleAction::Collapse && !control.can_collapse) return UIA_E_INVALIDOPERATION;
+            break;
         case AccessibleAction::Toggle: if (!control.checked) return UIA_E_INVALIDOPERATION; break;
         case AccessibleAction::SetValue:
             if (control.role != AccessibleRole::Edit || control.read_only) return UIA_E_INVALIDOPERATION;
@@ -251,7 +259,7 @@ public:
             boolean(bounds.width <= 0 || bounds.height <= 0);
             break;
         }
-        case UIA_LiveSettingPropertyId: if (c.live) integer(1); break; // Polite
+        case UIA_LiveSettingPropertyId: integer(c.live ? 1 : 0); break; // Polite or Off
         case UIA_LevelPropertyId: if (c.level) integer(*c.level); break;
         case UIA_IsDialogPropertyId: if (c.role == AccessibleRole::Dialog) boolean(true); break;
         }
@@ -477,6 +485,15 @@ struct WindowAccessibility::Impl {
         return DefSubclassProc(window, message, w, l);
     }
 
+    static void notify_text(Provider* provider, PROPERTYID property, const std::string& old, const std::string& now) {
+        VARIANT from{}, to{};
+        from.vt = to.vt = VT_BSTR;
+        if (SUCCEEDED(copy_string(old, &from.bstrVal)) && SUCCEEDED(copy_string(now, &to.bstrVal)))
+            UiaRaiseAutomationPropertyChangedEvent(provider, property, from, to);
+        VariantClear(&from);
+        VariantClear(&to);
+    }
+
     void notify(const Snapshot& before, const Snapshot& after) {
         if (!UiaClientsAreListening()) return;
         bool structure = before.entries.size() != after.entries.size();
@@ -509,17 +526,31 @@ struct WindowAccessibility::Impl {
             const bool selection = c.selected && previous.selected && c.selected != previous.selected;
             const bool expansion = c.expanded && previous.expanded && c.expanded != previous.expanded;
             const bool toggle = c.checked && previous.checked && c.checked != previous.checked;
+            const bool name = c.name != previous.name, help = c.help != previous.help;
             const bool value = c.role == AccessibleRole::Edit && c.value != previous.value;
+            const bool read_only = c.role == AccessibleRole::Edit &&
+                (c.read_only || !c.enabled) != (previous.read_only || !previous.enabled);
             const bool range = c.range && previous.range && c.range->value != previous.range->value;
-            const bool live = c.live && c.name != previous.name;
-            if (!(selection || expansion || toggle || value || range || live)) continue;
+            const bool maximum = c.range && previous.range && c.range->maximum != previous.range->maximum;
+            if (!name && !help && !selection && !expansion && !toggle && !value && !read_only && !range && !maximum &&
+                    c.enabled == previous.enabled && c.focusable == previous.focusable && c.live == previous.live) continue;
             auto* provider = new Provider(state, entry.token);
             VARIANT from{}, to{};
-            if (selection) {
+            const auto boolean = [&](PROPERTYID property, bool old_flag, bool new_flag) {
+                if (old_flag == new_flag) return;
                 from.vt = to.vt = VT_BOOL;
-                from.boolVal = *previous.selected ? VARIANT_TRUE : VARIANT_FALSE;
-                to.boolVal = *c.selected ? VARIANT_TRUE : VARIANT_FALSE;
-                UiaRaiseAutomationPropertyChangedEvent(provider, UIA_SelectionItemIsSelectedPropertyId, from, to);
+                from.boolVal = old_flag ? VARIANT_TRUE : VARIANT_FALSE;
+                to.boolVal = new_flag ? VARIANT_TRUE : VARIANT_FALSE;
+                UiaRaiseAutomationPropertyChangedEvent(provider, property, from, to);
+            };
+            if (name) notify_text(provider, UIA_NamePropertyId, previous.name, c.name);
+            if (help) notify_text(provider, UIA_HelpTextPropertyId, previous.help, c.help);
+            if (value) notify_text(provider, UIA_ValueValuePropertyId, previous.value, c.value);
+            if (read_only) boolean(UIA_ValueIsReadOnlyPropertyId, previous.read_only || !previous.enabled, c.read_only || !c.enabled);
+            boolean(UIA_IsEnabledPropertyId, previous.enabled, c.enabled);
+            boolean(UIA_IsKeyboardFocusablePropertyId, previous.focusable, c.focusable);
+            if (selection) {
+                boolean(UIA_SelectionItemIsSelectedPropertyId, *previous.selected, *c.selected);
                 if (*c.selected && !after.entries[entry.parent].control.multiple)
                     UiaRaiseAutomationEvent(provider, UIA_SelectionItem_ElementSelectedEventId);
             }
@@ -535,13 +566,17 @@ struct WindowAccessibility::Impl {
                 to.lVal = *c.checked ? ToggleState_On : ToggleState_Off;
                 UiaRaiseAutomationPropertyChangedEvent(provider, UIA_ToggleToggleStatePropertyId, from, to);
             }
-            if (value) {
-                from.vt = to.vt = VT_BSTR;
-                copy_string(previous.value, &from.bstrVal);
-                copy_string(c.value, &to.bstrVal);
-                UiaRaiseAutomationPropertyChangedEvent(provider, UIA_ValueValuePropertyId, from, to);
-                VariantClear(&from);
-                VariantClear(&to);
+            if (c.live != previous.live) {
+                from.vt = to.vt = VT_I4;
+                from.lVal = previous.live ? 1 : 0;
+                to.lVal = c.live ? 1 : 0;
+                UiaRaiseAutomationPropertyChangedEvent(provider, UIA_LiveSettingPropertyId, from, to);
+            }
+            if (maximum) {
+                from.vt = to.vt = VT_R8;
+                from.dblVal = previous.range->maximum;
+                to.dblVal = c.range->maximum;
+                UiaRaiseAutomationPropertyChangedEvent(provider, UIA_RangeValueMaximumPropertyId, from, to);
             }
             if (range) {
                 from.vt = to.vt = VT_R8;
@@ -549,7 +584,8 @@ struct WindowAccessibility::Impl {
                 to.dblVal = c.range->value;
                 UiaRaiseAutomationPropertyChangedEvent(provider, UIA_RangeValueValuePropertyId, from, to);
             }
-            if (live) UiaRaiseAutomationEvent(provider, UIA_LiveRegionChangedEventId);
+            if (c.live && (name || value || range || maximum))
+                UiaRaiseAutomationEvent(provider, UIA_LiveRegionChangedEventId);
             provider->Release();
         }
     }
@@ -566,7 +602,9 @@ struct WindowAccessibility::Impl {
         for (auto& control : frame.controls) {
             if (control.id.empty() || !current->ids.emplace(control.id, current->entries.size()).second) continue;
             const auto old = before->ids.find(control.id);
-            const auto token = old == before->ids.end() ? next++ : before->entries[old->second].token;
+            // Moving a destination between regions can change its role and supported UIA patterns.
+            const auto token = old == before->ids.end() || before->entries[old->second].control.role != control.role
+                ? next++ : before->entries[old->second].token;
             current->tokens.emplace(token, current->entries.size());
             current->entries.push_back({std::move(control), token});
         }

@@ -1,7 +1,7 @@
 #include "studio_web_bridge.hpp"
-#include "studio.hpp"
+#include "studio_host.hpp"
+#include "studio_search.hpp"
 
-#include <rmlui_visual/color_theme.hpp>
 #include <rmlui_visual/inspector.hpp>
 #include <rmlui_visual/scene.hpp>
 #include <rmlui_visual/session.hpp>
@@ -13,8 +13,7 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
-#include <array>
-#include <cmath>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -24,40 +23,46 @@
 namespace rmlui_visual {
 namespace {
 
-constexpr std::array<const char*, 25> exported_actions = {
-    add_object_operator,
-    delete_object_operator,
-    rename_object_operator,
-    set_color_operator,
-    set_parent_operator,
-    clear_parent_operator,
-    "edit.undo",
-    "edit.redo",
-    select_all_action,
-    clear_selection_action,
-    add_sequence_operator,
-    play_pause_action,
-    stop_action,
-    loop_action,
-    next_frame_action,
-    previous_frame_action,
-    first_frame_action,
-    last_frame_action,
-    next_key_action,
-    previous_key_action,
-    key_transform_action,
-    key_color_action,
-    new_action,
-    dismiss_alert_action,
-    controls_action,
+struct StudioAction {
+    const char* id;
+    int toolbar_order = -1;
 };
 
-UiConfig build_studio_ui_config(const Studio& studio) {
+// Rename and Set Color require arguments supplied by a native-only prompt.
+constexpr StudioAction exported_actions[] = {
+    {add_object_operator, 0},
+    {delete_object_operator},
+    {set_parent_operator},
+    {clear_parent_operator},
+    {undo_action, 1},
+    {redo_action, 2},
+    {select_all_action},
+    {clear_selection_action},
+    {add_sequence_operator},
+    {play_pause_action},
+    {stop_action},
+    {loop_action},
+    {next_frame_action},
+    {previous_frame_action},
+    {first_frame_action},
+    {last_frame_action},
+    {next_key_action},
+    {previous_key_action},
+    {key_transform_action},
+    {key_color_action},
+    {new_action},
+    {dismiss_alert_action},
+    {timeline_action},
+    {controls_action},
+    {studio_search::center_action},
+};
+
+UiConfig build_studio_ui_config(const StudioHost& studio, bool share_agent) {
     UiConfig config;
     config.schema_version = 1;
     config.title = "Studio";
     config.mode = UiDeploymentMode::Hybrid;
-    config.theme.builtin = BuiltinTheme::Dark2026;
+    config.theme.type = studio.workbench.theme_type();
 
     auto& title = config.workbench.title_bar;
     title.visible = true;
@@ -72,20 +77,45 @@ UiConfig build_studio_ui_config(const Studio& studio) {
     config.workbench.panel_position = PanelPosition::Bottom;
     config.workbench.panel_alignment = PanelAlignment::FullWidth;
     config.workbench.layout_snapshot = studio.layout.serialize();
+    config.workbench.editor_toolbar = true;
 
     config.containers = {
         {{outliner_view, ViewArea::PrimarySideBar, {outliner_view}, "Outliner", {}}, {}, true},
         {{properties_view, ViewArea::SecondarySideBar, {properties_view}, "Properties", {}}, {}, true},
         {{controls_view, ViewArea::SecondarySideBar, {controls_view}, "Controls", {}}, {}, true},
+        {{timeline_view, ViewArea::Panel, {timeline_view}, "Timeline", {}}, {}, false},
     };
     config.views = {
         {{outliner_view, ViewArea::PrimarySideBar, true, "Outliner"}, outliner_view},
         {{properties_view, ViewArea::SecondarySideBar, true, "Properties"}, properties_view},
         {{controls_view, ViewArea::SecondarySideBar, true, "Controls"}, controls_view},
+        {{timeline_view, ViewArea::Panel, true, "Timeline"}, timeline_view},
         {{viewport_view, ViewArea::Editor, true, "Viewport"}, {}},
     };
-    for (const char* id : exported_actions) {
-        if (const auto info = studio.actions.describe(id)) config.actions.push_back(info->definition);
+    config.actions.reserve(std::size(exported_actions) + share_agent);
+    for (const auto& action : exported_actions) {
+        auto info = studio.actions.describe(action.id);
+        if (!info) continue;
+        auto& placements = info->definition.placements;
+        if (action.toolbar_order >= 0 && std::none_of(placements.begin(), placements.end(),
+                [](const ActionPlacement& placement) { return placement.surface == "toolbar"; }))
+            placements.push_back({"toolbar", 0, action.toolbar_order});
+        config.actions.push_back(std::move(info->definition));
+    }
+
+    if (share_agent) {
+        config.containers.push_back({{agent_view, ViewArea::SecondarySideBar, {agent_view}, "Assistant",
+            {false, true}}, {}, false});
+        config.views.push_back({{agent_view, ViewArea::SecondarySideBar, false, "Assistant", {}, true}, agent_view});
+        config.view_bindings.emplace(agent_view, UiViewBinding{UiViewKind::Custom, "Assistant"});
+        // The browser toggles its own pane. This command must not be added to the native action allowlist.
+        config.actions.push_back(studio.actions.describe(agent_toggle_action)->definition);
+    }
+    // The web workbench uses View group 2 for panel positions, unlike the native menu.
+    for (auto& action : config.actions) {
+        if (action.id != timeline_action && action.id != controls_action && action.id != agent_toggle_action) continue;
+        for (auto& placement : action.placements)
+            if (placement.surface == "menubar.view") placement.group = 5;
     }
 
     UiViewBinding outliner;
@@ -103,6 +133,11 @@ UiConfig build_studio_ui_config(const Studio& studio) {
     controls.title = "Controls";
     config.view_bindings.emplace(controls_view, std::move(controls));
 
+    UiViewBinding timeline;
+    timeline.kind = UiViewKind::Custom;
+    timeline.title = "Timeline";
+    config.view_bindings.emplace(timeline_view, std::move(timeline));
+
     UiViewBinding viewport;
     viewport.kind = UiViewKind::Viewport3D;
     viewport.title = "Viewport";
@@ -111,55 +146,16 @@ UiConfig build_studio_ui_config(const Studio& studio) {
     return config;
 }
 
-ColorTheme build_active_theme(const Workbench& workbench) {
-    ColorTheme theme;
-    theme.label = "Studio";
-    theme.type = workbench.theme_type();
-    for (const auto& id : vscode_color_registry().ids()) {
-        if (const auto color = workbench.theme_color(id)) theme.colors.emplace(id, *color);
-    }
-    return theme;
-}
-
-void handle_timeline_command(Studio& studio, const WebTimelineCommand& command) {
-    if (command.command == "play") {
-        studio.timeline.set_playing(true);
-    } else if (command.command == "pause") {
-        studio.timeline.set_playing(false);
-    } else if (command.command == "stop") {
-        studio.actions.invoke(stop_action);
-    } else if (command.command == "toggleLoop") {
-        studio.actions.invoke(loop_action);
-    } else if (command.command == "seek" && command.time_flicks) {
-        studio.timeline.seek(Time{*command.time_flicks}, false);
-    } else if (command.command == "step") {
-        const auto delta = command.frames.value_or(1);
-        const auto steps = std::min<std::int64_t>(std::abs(delta), 1000);
-        const char* action = delta >= 0 ? next_frame_action : previous_frame_action;
-        for (std::int64_t i = 0; i < steps; ++i) studio.actions.invoke(action);
-    } else if (command.command == "first") {
-        studio.actions.invoke(first_frame_action);
-    } else if (command.command == "last") {
-        studio.actions.invoke(last_frame_action);
-    } else if (command.command == "nextKey") {
-        studio.actions.invoke(next_key_action);
-    } else if (command.command == "previousKey") {
-        studio.actions.invoke(previous_key_action);
-    } else if (command.command == "keyTransform") {
-        studio.actions.invoke(key_transform_action);
-    } else if (command.command == "keyColor") {
-        studio.actions.invoke(key_color_action);
-    }
-}
-
-std::vector<UiStatusBarItemConfig> build_studio_status_bar(const Studio& studio) {
+std::vector<UiStatusBarItemConfig> build_studio_status_bar(const StudioHost& studio) {
     std::vector<UiStatusBarItemConfig> items;
     UiStatusBarItemConfig last_op;
     last_op.id = "studio.last_operator";
-    last_op.text = studio.undo.can_undo() ? "$(undo) " + std::string(studio.undo.undo_label()) : "No changes";
     if (studio.undo.can_undo()) {
+        last_op.text = studio.undo.undo_label();
         last_op.tooltip = "Undo";
-        last_op.command = "edit.undo";
+        last_op.command = undo_action;
+    } else {
+        last_op.text = "No changes";
     }
     last_op.priority = 100;
     items.push_back(std::move(last_op));
@@ -173,7 +169,9 @@ std::vector<UiStatusBarItemConfig> build_studio_status_bar(const Studio& studio)
     if (!studio.alert.empty()) {
         UiStatusBarItemConfig alert_item;
         alert_item.id = "studio.alert";
-        alert_item.text = "$(warning) " + studio.alert;
+        // File errors can contain an absolute path and OS details meant only for the local user.
+        alert_item.text = studio.alert == studio.file_alert ?
+            "$(warning) Project file operation failed. See the host for details." : "$(warning) " + escape_icons(studio.alert);
         alert_item.tooltip = "Dismiss";
         alert_item.command = dismiss_alert_action;
         alert_item.warning = true;
@@ -185,12 +183,37 @@ std::vector<UiStatusBarItemConfig> build_studio_status_bar(const Studio& studio)
 
 } // namespace
 
-StudioWebBridge::StudioWebBridge(Studio& studio, const StudioWebBridgeOptions& options)
+// A live theme message changes the browser's color selection. Native typography, density and motion don't.
+bool update_studio_web_theme(ColorTheme& published, const Workbench& workbench) {
+    bool changed = published.label.empty() || published.type != workbench.theme_type();
+    published.label = "Studio";
+    published.type = workbench.theme_type();
+    static const auto ids = vscode_color_registry().ids();
+    for (const auto& id : ids) {
+        const auto color = workbench.theme_color(id);
+        auto found = published.colors.find(id);
+        if (!color) {
+            if (found == published.colors.end()) continue;
+            published.colors.erase(found);
+        } else if (found == published.colors.end()) {
+            published.colors.emplace(id, *color);
+        } else {
+            if (found->second == *color) continue;
+            found->second = *color;
+        }
+        changed = true;
+    }
+    return changed;
+}
+
+StudioWebBridge::StudioWebBridge(StudioHost& studio, const StudioWebBridgeOptions& options)
     : studio_(studio),
       host_(options.host),
       port_(options.port),
       static_dir_(options.static_dir),
-      auth_token_(options.auth_token) {}
+      auth_token_(options.auth_token),
+      share_agent_(options.share_agent),
+      share_agent_tools_(options.share_agent_tools) {}
 
 StudioWebBridge::~StudioWebBridge() { stop(); }
 
@@ -200,9 +223,20 @@ void StudioWebBridge::start() {
     bridge_options.port = port_;
     bridge_options.static_dir = static_dir_;
     bridge_options.auth_token = auth_token_;
-    bridge_options.ui_config = build_studio_ui_config(studio_);
+    if (share_agent_) {
+        if (auth_token_.empty()) throw std::invalid_argument("Sharing Assistant requires a web token");
+        studio_.enable_assistant();
+    }
+    bridge_options.ui_config = build_studio_ui_config(studio_, share_agent_);
+    // Registering a local window or preferences command must not make it callable from a remote frontend.
+    bridge_options.allow_action = [](std::string_view id) {
+        return std::any_of(std::begin(exported_actions), std::end(exported_actions),
+            [id](const StudioAction& action) { return id == action.id; });
+    };
 
     SessionWebHooks hooks;
+    hooks.share_agent = share_agent_;
+    hooks.share_agent_tools = share_agent_tools_;
     hooks.on_wake = [this] {
         studio_.woken = true;
         glfwPostEmptyEvent();
@@ -212,12 +246,15 @@ void StudioWebBridge::start() {
         if (view_id == outliner_view && !expand_toggle && studio_.document.contains(row_id))
             studio_.selection.select(std::string(row_id));
     };
-    hooks.timeline_state = [this] {
-        return build_web_timeline_state(
-            studio_.document, studio_.timeline.sequence(), studio_.timeline.transport());
-    };
-    hooks.on_timeline_command = [this](const WebTimelineCommand& command) {
-        handle_timeline_command(studio_, command);
+    hooks.timeline_controller = &studio_.timeline.controller();
+    hooks.update_public_context_keys = [this](ContextKeyService& keys) {
+        const auto revision = keys.revision();
+        keys.set("workbench.documentModified", studio_.undo.modified());
+        // Save As can change the display name without moving the undo cursor.
+        const bool renamed = title_path_ != studio_.path;
+        if (renamed) title_path_ = studio_.path;
+        if (renamed || keys.revision() != revision)
+            keys.set("workbench.documentTitle", ContextValue{studio_.document_title()});
     };
     hooks.status_bar = [this] { return build_studio_status_bar(studio_); };
     hooks.on_stream_change = [this] {
@@ -236,29 +273,79 @@ void StudioWebBridge::start() {
 
 void StudioWebBridge::stop() {
     studio_.session.stop_web();
-    theme_sheet_.clear();
-    layout_snapshot_.clear();
+    published_theme_ = {};
+    title_path_.clear();
+    search_published_ = false;
 }
 
 std::uint16_t StudioWebBridge::port() const { return studio_.session.web_port(); }
 
 void StudioWebBridge::poll() { studio_.session.poll_web(); }
 
-void StudioWebBridge::sync() {
+bool StudioWebBridge::request_new(bool (*prepare)(StudioHost&), void (*create)(StudioHost&)) {
+    auto* bridge = studio_.session.web_bridge();
+    if (!bridge || !bridge->current_client()) return false;
+
+    const auto ready = [this, bridge, prepare] {
+        if (prepare(studio_)) return true;
+        bridge->request_dialog({new_action, DialogKind::Info, "New Document",
+            "Finish the current edit or file operation in Studio, then try again."});
+        return false;
+    };
+    if (!studio_.undo.modified()) {
+        if (!ready()) return true;
+        if (!studio_.undo.modified()) {
+            create(studio_);
+            return true;
+        }
+    }
+
+    DialogState question{new_action, DialogKind::Confirm, "New Document",
+        "Discard all unsaved changes to the shared document and start a new one? This cannot be undone."};
+    question.actions = {{"cancel", "Cancel", true, false}, {"discard", "Discard", false, true}};
+    const auto unchanged = [this, generation = studio_.generation, revision = studio_.document.revision(),
+            state = studio_.undo.state()] {
+        return studio_.generation == generation && studio_.document.revision() == revision &&
+            studio_.undo.state() == state && studio_.undo.modified();
+    };
+    bridge->request_dialog(std::move(question), [this, ready, unchanged, create](const DialogResponse& response) {
+        if (response.cancelled || response.action_id != "discard") return;
+        // Preparing can itself commit a queued timeline edit. It was not part of the question.
+        if (unchanged() && ready() && unchanged()) create(studio_);
+    });
+    return true;
+}
+
+void StudioWebBridge::sync(bool style_changed) {
     auto* bridge = studio_.session.web_bridge();
     if (!bridge || !bridge->running()) return;
 
-    if (studio_.theme_sheet != theme_sheet_) {
-        const auto theme = build_active_theme(studio_.workbench);
-        bridge->publish_theme(&theme);
-        theme_sheet_ = studio_.theme_sheet;
-    }
+    if ((style_changed || published_theme_.type != studio_.workbench.theme_type()) &&
+            update_studio_web_theme(published_theme_, studio_.workbench))
+        bridge->publish_theme(&published_theme_);
 
-    if (auto layout = studio_.layout.serialize(); layout != layout_snapshot_) {
-        if (!layout_snapshot_.empty()) bridge->publish_layout();
-        layout_snapshot_ = std::move(layout);
-    }
+    bridge->sync_layout();
 
+    if (!search_published_ || search_revision_ != studio_.document.revision() ||
+            search_types_ != studio_.types.revision() || search_generation_ != studio_.generation) {
+        CollectionSnapshot objects;
+        objects.id = studio_search::objects_id;
+        objects.label = "Objects";
+        objects.scope = studio_search::scope(studio_);
+        studio_search::objects(studio_, [&](const CommandContribution& result) {
+            auto& row = objects.rows.emplace_back();
+            row.id = result.id;
+            row.title = result.title;
+            row.detail = std::string(result.category) + " · " + std::string(result.detail);
+        });
+        objects.state = objects.rows.empty() ? CollectionState::Empty : CollectionState::Ready;
+        bridge->publish_collection(objects);
+        search_published_ = true;
+        search_revision_ = studio_.document.revision();
+        search_types_ = studio_.types.revision();
+        search_generation_ = studio_.generation;
+    }
+    bridge->publish_action_states();
     studio_.session.sync_web();
 }
 

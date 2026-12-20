@@ -5,11 +5,17 @@
 #include <rmlui_visual/context_keys.hpp>
 #include <rmlui_visual/editor_groups.hpp>
 #include <rmlui_visual/extensions.hpp>
+#include <rmlui_visual/layout_state.hpp>
+#include <rmlui_visual/pane_region_part.hpp>
 #include <rmlui_visual/view_header.hpp>
 #include <rmlui_visual/view_stack.hpp>
+#include <rmlui_visual/visible_containers_tracker.hpp>
 #include <rmlui_visual/workbench.hpp>
+#include <rmlui_visual/workbench_contracts.hpp>
 #include <rmlui_visual/workbench_layout.hpp>
+#include <array>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -27,6 +33,7 @@ struct ContainerDescriptor {
     ContainerPolicy policy{};
     bool stacked = false;
     bool show_in_activity_bar = true;
+    std::function<std::string()> badge{};
 };
 
 struct ViewPaneDescriptor {
@@ -46,6 +53,30 @@ struct ViewPaneDescriptor {
     // Editor-area views: runs after the view's tab closed. A copy made by duplicate unregisters itself here.
     // unregister_view() closes the tab without running it.
     std::function<void()> on_close;
+    // Pure availability query for hosts that own an editor's close policy. Fixed editors never close from the UI.
+    std::function<bool()> can_close;
+};
+
+enum class EditorClose { Tab, Selected, Others, ToRight, Saved, All };
+
+struct EditorCloseAction {
+    EditorClose action;
+    const char* id;
+    const char* title;
+};
+
+inline constexpr EditorCloseAction editor_close_actions[]{
+    {EditorClose::Others, "close-others", "Close Others"},
+    {EditorClose::ToRight, "close-right", "Close to the Right"},
+    {EditorClose::Saved, "close-saved", "Close Saved"},
+    {EditorClose::All, "close-all", "Close All"},
+};
+
+// A nonempty primary names a registered editor whose document survives closing any of its tabs.
+// Disposable copies can be recreated by the live primary; the workbench never retains a view or callback.
+struct RetainedEditor {
+    std::string_view primary;
+    bool dirty = false;
 };
 
 // Unified VS Code-style part/container/view-pane lifecycle manager.
@@ -57,12 +88,16 @@ class WorkbenchController {
         std::optional<WhenClause> when_clause;
         bool last_visible = false;
         std::uint64_t registration = 0;
+
+        bool matches(const ContextKeyService& context) const {
+            return !when_clause || when_clause->evaluate(context);
+        }
     };
     // The tab whose context menu holds the Quick Pick, and the Quick Pick session the menu opened.
     struct TabMenu {
         std::size_t group = 0;
         std::string tab;
-        std::uint64_t session = 0;
+        std::uint64_t session = 0, registration = 0;
         const Workbench* workbench = nullptr;
     };
 
@@ -74,18 +109,18 @@ class WorkbenchController {
     Extensions* extensions_ = nullptr;
 
     ActivityBar activity_;
-    ViewHeader primary_header_;
-    ViewHeader secondary_header_;
-    ViewHeader panel_header_;
+    std::array<PaneRegionPart, dock_area_count> regions_;
+    LayoutStateModel layout_state_;
+    VisibleContainersTracker tracker_;
+    HorizontalActivityBarMode horizontal_bar_mode_ = HorizontalActivityBarMode::ExternalStrip;
     std::map<std::string, std::unique_ptr<ViewStack>, std::less<>> stacks_;
     std::map<std::string, RegisteredView, std::less<>> views_;
+    std::set<std::string, std::less<>> mounted_collections_;
     std::uint64_t next_registration_ = 0;
     std::vector<ContainerDescriptor> containers_;
     WorkbenchLayout last_layout_{Rect{}};
     std::string pending_focus_view_;
-    std::string_view primary_mount_ = "primary";
-    std::string_view secondary_mount_ = "secondary";
-    std::string_view panel_mount_ = "";
+    bool pending_tab_focus_ = false;
     float last_scale_ = 1.f;
     bool blocked_ = false;
     bool layout_actions_registered_ = false;
@@ -95,11 +130,71 @@ class WorkbenchController {
     Rect editor_area_{}, viewport_{};
     std::size_t editor_mounts_ = 0;
     bool editors_placed_ = false;
+    struct ContainerBadge {
+        std::string text;
+        bool alert = false;
+    };
+    std::map<std::string, ContainerBadge, std::less<>> container_badges_;
+    std::vector<std::string> unhandled_commands_;
     std::optional<TabMenu> tab_menu_;
+    PinnedTabSizing pinned_sizing_ = PinnedTabSizing::Normal;
+    bool pinned_row_ = false, dim_inactive_ = false;
+    bool defer_editor_open_ = false;
+    struct SashRollback {
+        std::string id;
+        float fraction = 0.f;
+        std::optional<Grid> grid;
+    };
+    std::optional<SashRollback> sash_rollback_;
+    struct DetachedEditor {
+        std::size_t group, position;
+        bool pinned, locked, maximized;
+        std::optional<Grid> split;
+        std::string companion;
+        bool dirty = false;
+    };
+    std::map<std::string, DetachedEditor, std::less<>> detached_;
+    struct EditorRegistration {
+        std::string id;
+        std::uint64_t registration = 0;
+    };
+    struct CloseTarget {
+        EditorRegistration view, companion, source;
+        bool recoverable = false;
+    };
+    struct ClosedEditor {
+        EditorRegistration view, source;
+        std::size_t group, position;
+        bool pinned, locked;
+        std::optional<Grid> split;
+    };
+    std::deque<ClosedEditor> closed_;
+    std::function<RetainedEditor(std::string_view)> retained_editor_;
+    std::function<bool(std::string_view)> can_float_;
+    std::function<void(std::string_view, EditorWindowRequest)> float_editor_;
+    struct EditorVisits {
+        std::deque<std::string> back, forward;
+        std::vector<std::string> recent;
+        std::string current;
+
+        void promote();
+        void visit(const std::string& id, bool cycling = false);
+        void forget(const std::string& id);
+        bool can_step(int direction) const;
+        bool step(int direction);
+    } visits_;
+
+    void select_editor(bool request_keyboard = true);
+    std::optional<std::string> copy_editor(std::string_view view, bool restoring = false);
+    bool editor_closable(const std::string& id) const;
+    bool close_targets(std::string_view view, EditorClose action, std::vector<CloseTarget>* targets) const;
+    bool apply_editor_close(std::string_view view, EditorClose action, bool remember);
+    bool can_reopen(const ClosedEditor& saved) const;
+    void forget_closed_editor(std::string_view view, std::uint64_t restoring_source = 0);
+    void finish_editor_close(const std::string& id, std::uint64_t registration = 0);
 
     void notify_visibility();
     bool editor_view(std::string_view id) const;
-    void closed_editors(const std::vector<std::string>& before);
     void place_tab_menu(Workbench& workbench);
     void flush_editor_focus(Workbench& workbench);
     void dispatch_editors(Workbench& workbench);
@@ -114,49 +209,95 @@ public:
 
     void register_layout_actions(std::string_view layout_menu_surface = "view.layout",
         std::string_view palette_surface = "palette", const std::function<bool()>& is_blocked = {});
+    // A host can keep its local commands in a separate namespace and list the same choices in Customize Layout.
+    void register_layout_actions(std::string_view layout_menu_surface, std::string_view palette_surface,
+        const std::function<bool()>& is_blocked, std::string_view id_prefix, std::string_view customize_surface);
 
     ActivityBar& activity_bar() { return activity_; }
     const ActivityBar& activity_bar() const { return activity_; }
+    PaneRegionPart& region(ViewArea area);
+    const PaneRegionPart& region(ViewArea area) const;
     ViewHeader& header(ViewArea area);
     const ViewHeader& header(ViewArea area) const;
+    ContextKeyService& context_keys() { return context_; }
+    const ContextKeyService& context_keys() const { return context_; }
+    LayoutStateModel& layout_state() { return layout_state_; }
+    const LayoutStateModel& layout_state() const { return layout_state_; }
+    const VisibleContainersTracker& tracker() const { return tracker_; }
+    ViewLayoutRegistryView view_registry() const { return ViewLayoutRegistryView{layout_}; }
+    LayoutStateView layout_state_view() const { return LayoutStateView{layout_, layout_state_}; }
+    void set_horizontal_activity_bar_mode(HorizontalActivityBarMode mode) { horizontal_bar_mode_ = mode; }
+    HorizontalActivityBarMode horizontal_activity_bar_mode() const { return horizontal_bar_mode_; }
 
     // Dynamic per-container ViewStack management (replaces fixed-size arrays).
+    ViewLayout& layout() { return layout_; }
+    const ViewLayout& layout() const { return layout_; }
     ViewStack& stack_for(std::string_view container_id);
     void hide_unused_stacks(Workbench& workbench, const std::set<std::string_view>& presented);
     bool input_stacks(Workbench& workbench, const Input& input, int keyboard_resize, bool blocked);
     void dispatch_stacks(Workbench& workbench);
     bool stack_resizing() const;
+    bool stack_sash_contains(float x, float y) const;
     std::string_view focused_stack_view(const Workbench& workbench) const;
     std::string_view stack_tab_to_body(const Workbench& workbench) const;
     bool focus_stack_view(Workbench& workbench, std::string_view view) const;
+    bool focus_stack_view(Workbench& workbench, std::string_view view, FocusOrigin origin) const;
 
     void sync_context_keys(const Workbench* workbench = nullptr, std::string_view focused_view = {},
         std::size_t editor_group_count = 1, bool editor_has_document = false, bool modal_open = false);
 
+    // A temporary editor-only presentation does not change the portable layout shared with other hosts.
+    void set_editor_only(bool enabled) { layout_state_.set_editor_only(enabled); }
+    bool editor_only() const { return layout_state_.editor_only(); }
+    bool enter_zen_mode() { return layout_state_.enter_zen(layout_); }
+    bool exit_zen_mode() { return layout_state_.exit_zen(layout_); }
+    bool zen_mode() const { return layout_state_.zen_active(); }
+    bool chrome_suppressed() const { return layout_state_.chrome_suppressed(); }
+    ActivityBarPosition toggle_activity_bar_visibility();
+    bool should_show_external_rail() const;
+    bool should_show_inline_bar() const;
+
     // Full managed region presentation, input, and dispatch for pure-RmlUi hosts (e.g. Notes).
+    void set_container_badge(std::string_view container_id, std::string badge, bool alert = false);
+    // Dock selects and expands the destination, reopening a withdrawn provider if needed.
+    // Close withdraws the provider without losing its placement or closing individual views.
+    bool can_dock_container(std::string_view id, ViewArea area) const;
+    bool dock_container(std::string_view id, ViewArea area);
+    bool can_close_container(std::string_view id) const;
+    bool close_container(std::string_view id);
+    bool show_area(ViewArea area);
+    bool toggle_area(ViewArea area);
+    ActionStatus area_status(ViewArea area, bool blocked = false) const;
     WorkbenchLayout present(Workbench& workbench, const Frame& frame, WorkbenchInsets insets,
         const ViewHeader::Translate& translate = {}, bool show_sidebars = true,
         bool finish_collections = false);
     bool input(Workbench& workbench, const Input& input, int stack_resize = 0);
     void dispatch(Workbench& workbench);
+    std::vector<std::string> take_unhandled_commands();
 
     WorkbenchRegion focus_region(const Workbench& workbench,
         const std::function<WorkbenchRegion()>& host_fallback = {}) const;
     std::string_view focused_view(const Workbench& workbench) const;
+    // A closed dock pane can still be revealed. A replacement using its ID has a different registration.
+    std::optional<std::uint64_t> available_view_registration(std::string_view id) const;
     bool cycle_focus(Workbench& workbench, int step,
         const std::function<bool(WorkbenchRegion)>& host_focus = {});
 
-    void request_focus(std::string_view view) { pending_focus_view_ = view; }
+    void request_focus(std::string_view view) {
+        pending_focus_view_ = view;
+        pending_tab_focus_ = false;
+    }
     std::string_view pending_focus() const { return pending_focus_view_; }
     void flush_pending_focus(Workbench& workbench);
+    // The logical splits used for resizing. present() returns the pixel-aligned content slots.
     const WorkbenchLayout& last_layout() const { return last_layout_; }
 
     // Views registered with ViewArea::Editor stay out of the ViewLayout and open as tabs in editor groups that the
-    // controller owns, in the focused group when open_by_default is set. They ignore when, collection, container and
+    // controller owns, in an unlocked group when open_by_default is set. They ignore when, collection, container and
     // move_targets. Their tabs are not persisted and are not part of ViewLayout::serialize(). unregister_view()
     // closes a view's tab, reports on_visibility_changed(false) when it showed, and does not run on_close. When an
     // editor view's on_focus returns true, the view took keyboard focus in the host's content, and the controller
-    // clears the workbench's focus.
+    // clears the workbench's focus. Navigating the strip and moving tabs instead keep focus on the selected tab.
     // place_editors() lays them out inside area, in logical coordinates: a tab strip per group, sashes between
     // groups, and each selected view's body through on_layout. Call it after present(), whose scale, blocked state
     // and translate it uses, either before or after dispatch(); that translate must stay valid through dispatch().
@@ -168,11 +309,59 @@ public:
     void place_editors(Workbench& workbench, const Rect& area);
     // Opens the view's tab in the focused group, or selects it where it is open.
     bool open_editor(std::string_view view);
+    bool preview_editor(std::string_view view);
+    bool keep_editor(std::string_view view);
+    bool set_editor_dirty(std::string_view view, bool dirty);
+    bool select_all_editors();
+    bool close_selected_editors(std::string_view view);
     // Closes the view's tab and runs its on_close.
     bool close_editor(std::string_view view);
+    // Roll back a failed split or window operation, releasing the copy without recording a user closure.
+    bool discard_editor_copy(std::string_view view);
+    // Bulk closes are group-local and preserve pins and unretained changes. Saved also keeps retained changes.
+    bool can_close_editors(std::string_view view, EditorClose action) const;
+    bool close_editors(std::string_view view, EditorClose action);
+    void set_retained_editor_provider(std::function<RetainedEditor(std::string_view)> provider);
+    bool can_reopen_closed_editor() const;
+    bool reopen_closed_editor();
+    // The host calls this when replacing the document or workspace behind existing registrations.
+    void clear_closed_editors();
     // Splits the view's group, moving the view out, or through duplicate when the view is its group's only tab.
     bool split_editor(std::string_view view, SplitDirection direction);
     const EditorGroups<std::string>& editors() const { return editors_; }
+    std::string_view editor_title(std::string_view view) const;
+    // New copies are untargeted opens, unlike open_editor() and split_editor().
+    bool can_duplicate_editor(std::string_view view) const;
+    bool duplicate_editor(std::string_view view);
+    std::optional<std::string> duplicate_editor_here(std::string_view view, bool preview = false);
+    bool split_editor_in_group(std::string_view view);
+    bool join_editor_in_group(std::string_view view);
+    bool focus_editor_group(std::size_t group);
+    std::optional<std::size_t> adjacent_editor_group(SplitDirection direction) const;
+    // Content presses and focus events already transfer keyboard focus in the host.
+    void activate_editor_at(float x, float y);
+    bool move_editor(std::string_view view, int step, bool between_groups);
+    bool pin_editor(std::string_view view, bool pinned);
+    bool set_editor_locked(std::size_t group, bool locked);
+    bool set_editor_maximized(bool value);
+    void reset_editor_sizes() { editors_.reset_sizes(); }
+    const Grid& editor_sizes() const { return editors_.grid(); }
+    bool restore_editor_sizes(const Grid& saved) { return editors_.restore_sizes(saved); }
+    void set_editor_appearance(PinnedTabSizing sizing, bool pinned_row, bool dim_inactive);
+    const std::vector<std::string>& recent_editors() const { return visits_.recent; }
+    bool cycle_editor(int direction);
+    void end_editor_cycle() { visits_.promote(); }
+    bool can_navigate_editor(int direction) const { return visits_.can_step(direction); }
+    bool navigate_editor(int direction);
+    // Detached editors keep their registration, but their host supplies layout and focus until docking.
+    bool detach_editor(std::string_view view);
+    bool editor_detached(std::string_view view) const;
+    void set_editor_window_handler(std::function<bool(std::string_view)> can_float,
+            std::function<void(std::string_view, EditorWindowRequest)> request) {
+        can_float_ = std::move(can_float);
+        float_editor_ = std::move(request);
+    }
+    bool dock_editor(std::string_view view);
     // True while a tab's context menu holds the Quick Pick. Meanwhile the host neither places the Quick Pick nor
     // takes its result.
     bool editor_menu_open() const;

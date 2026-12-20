@@ -1,8 +1,8 @@
 #include <rmlui_visual/ui_config.hpp>
 
 #include <rmlui_visual/color_theme_loader.hpp>
+#include <rmlui_visual/detail/ui_config_json.hpp>
 #include <rmlui_visual/ui_config_contract.hpp>
-#include <nlohmann/json.hpp>
 
 #include <array>
 #include <cstdint>
@@ -163,6 +163,16 @@ Json write_theme(const UiThemeConfig& theme) {
     return json;
 }
 
+void validate_bar_heights(const UiWorkbenchConfig& workbench) {
+    const auto check = [](double height, int minimum, std::string_view name) {
+        if (height == 0 || (height >= minimum && height <= contract::workbench_bar_max_height_dp)) return;
+        throw std::invalid_argument(std::string(name) + " must be 0 or between " + std::to_string(minimum) +
+            " and " + std::to_string(contract::workbench_bar_max_height_dp) + " dp");
+    };
+    check(workbench.title_bar_height_dp, contract::title_bar_min_height_dp, "titleBarHeightDp");
+    check(workbench.status_bar_height_dp, contract::status_bar_min_height_dp, "statusBarHeightDp");
+}
+
 UiWorkbenchConfig read_workbench(const Json& json) {
     UiWorkbenchConfig workbench;
     auto& bar = workbench.title_bar;
@@ -182,12 +192,20 @@ UiWorkbenchConfig read_workbench(const Json& json) {
     workbench.panel_position = optional_enum(json, "panelPosition", panel_positions, workbench.panel_position);
     workbench.panel_alignment = optional_enum(json, "panelAlignment", panel_alignments, workbench.panel_alignment);
     workbench.layout_snapshot = string_or_empty(json, "layoutSnapshot");
+    workbench.title_bar_height_dp = json.value("titleBarHeightDp", 0.0);
+    workbench.status_bar_height_dp = json.value("statusBarHeightDp", 0.0);
+    workbench.menu_controls = json.value("menuControls", false);
+    workbench.inset_sidebars = json.value("insetSidebars", false);
+    workbench.quick_open_collection = string_or_empty(json, "quickOpenCollection");
+    workbench.editor_toolbar = json.value("editorToolbar", false);
+    validate_bar_heights(workbench);
     return workbench;
 }
 
 Json write_workbench(const UiWorkbenchConfig& workbench) {
+    validate_bar_heights(workbench);
     const auto& bar = workbench.title_bar;
-    return {
+    Json json = {
         {"titleBar", {{"visible", bar.visible}, {"appIcon", bar.app_icon}, {"title", bar.title},
             {"commandCenter", bar.command_center}, {"layoutControls", bar.layout_controls},
             {"menus", write_array(bar.menus, [](const UiMenuBarMenuConfig& menu) {
@@ -199,6 +217,13 @@ Json write_workbench(const UiWorkbenchConfig& workbench) {
         {"panelAlignment", enum_name(workbench.panel_alignment, panel_alignments)},
         {"layoutSnapshot", workbench.layout_snapshot},
     };
+    if (workbench.title_bar_height_dp != 0) json["titleBarHeightDp"] = workbench.title_bar_height_dp;
+    if (workbench.status_bar_height_dp != 0) json["statusBarHeightDp"] = workbench.status_bar_height_dp;
+    if (workbench.menu_controls) json["menuControls"] = true;
+    if (workbench.inset_sidebars) json["insetSidebars"] = true;
+    if (!workbench.quick_open_collection.empty()) json["quickOpenCollection"] = workbench.quick_open_collection;
+    if (workbench.editor_toolbar) json["editorToolbar"] = true;
+    return json;
 }
 
 UiContainerConfig read_container(const Json& json) {
@@ -206,16 +231,20 @@ UiContainerConfig read_container(const Json& json) {
     return {{json.at("id").get<std::string>(), read_enum<ViewArea>(json.at("defaultArea"), "defaultArea", view_areas),
                 read_strings(json, "views"), string_or_empty(json, "title"),
                 {policy.value("fixedArea", false), policy.value("privateViews", false),
-                    policy.value("explicitMembers", false)}},
+                    policy.value("explicitMembers", false), policy.value("sidebarsOnly", false),
+                    policy.value("hostManaged", false)}},
         string_or_empty(json, "activityIcon"), json.value("stacked", false)};
 }
 
 Json write_container(const UiContainerConfig& config) {
     const auto& container = config.contribution;
-    return {{"id", container.id}, {"defaultArea", enum_name(container.default_area, view_areas)},
+    Json json = {{"id", container.id}, {"defaultArea", enum_name(container.default_area, view_areas)},
         {"views", container.views}, {"title", container.title}, {"activityIcon", config.activity_icon},
         {"stacked", config.stacked}, {"policy", {{"fixedArea", container.policy.fixed_area},
             {"privateViews", container.policy.private_views}, {"explicitMembers", container.policy.explicit_members}}}};
+    if (container.policy.sidebars_only) json["policy"]["sidebarsOnly"] = true;
+    if (container.policy.host_managed) json["policy"]["hostManaged"] = true;
+    return json;
 }
 
 UiViewConfig read_view(const Json& json) {
@@ -232,21 +261,43 @@ Json write_view(const UiViewConfig& config) {
         {"moveTargets", view.move_targets}, {"fixedContainer", view.fixed_container}};
 }
 
+ToolbarPresentation read_toolbar(const Json& json) {
+    const auto found = json.find("toolbar");
+    if (found == json.end()) return {};
+    const auto& toolbar = require_object(*found, "toolbar");
+    ToolbarPresentation result{read_enum<ToolbarRole>(toolbar.at("role"), "toolbar.role", contract::toolbar_roles),
+        string_or_empty(toolbar, "group"), string_or_empty(toolbar, "uncheckedIcon")};
+    if ((toolbar.contains("group") && result.group.empty()) ||
+            (toolbar.contains("uncheckedIcon") && result.unchecked_icon.empty()))
+        throw std::invalid_argument("Toolbar group and uncheckedIcon must be nonempty when supplied");
+    result.validate();
+    return result;
+}
+
 ActionDefinition read_action(const Json& json) {
     return {json.at("id").get<std::string>(), json.at("title").get<std::string>(), string_or_empty(json, "category"),
         string_or_empty(json, "shortcut"), string_or_empty(json, "keywords"),
         read_array(json, "placements", [](const Json& placement) {
             return ActionPlacement{placement.at("surface").get<std::string>(),
                 integer_or_zero<int>(placement, "group"), integer_or_zero<int>(placement, "order")};
-        }), string_or_empty(json, "when"), string_or_empty(json, "enablement")};
+        }), string_or_empty(json, "when"), string_or_empty(json, "enablement"), read_toolbar(json)};
 }
 
 Json write_action(const ActionDefinition& action) {
-    return {{"id", action.id}, {"title", action.title}, {"category", action.category},
+    Json json = {{"id", action.id}, {"title", action.title}, {"category", action.category},
         {"shortcut", action.shortcut}, {"keywords", action.keywords}, {"when", action.when},
         {"enablement", action.enablement}, {"placements", write_array(action.placements, [](const ActionPlacement& p) {
             return Json{{"surface", p.surface}, {"group", p.group}, {"order", p.order}};
         })}};
+    const auto& toolbar = action.toolbar;
+    toolbar.validate();
+    if (toolbar.role != ToolbarRole::Legacy) {
+        auto& item = json["toolbar"];
+        item["role"] = enum_name(toolbar.role, contract::toolbar_roles);
+        if (!toolbar.group.empty()) item["group"] = toolbar.group;
+        if (!toolbar.unchecked_icon.empty()) item["uncheckedIcon"] = toolbar.unchecked_icon;
+    }
+    return json;
 }
 
 UiStatusBarItemConfig read_status_item(const Json& json) {
@@ -286,6 +337,7 @@ CollectionRow read_row(const Json& json, std::vector<std::string>& diagnostics) 
             integer_or_zero<std::uint64_t>(progress, "total")};
     }
     row.badge = string_or_empty(json, "badge");
+    row.disabled_reason = string_or_empty(json, "disabledReason");
     return row;
 }
 
@@ -299,7 +351,75 @@ Json write_row(const CollectionRow& row) {
         json["color"] = css_color(color).substr(0, 7);
     }
     if (row.progress) json["progress"] = {{"completed", row.progress->completed}, {"total", row.progress->total}};
+    if (!row.disabled_reason.empty()) json["disabledReason"] = row.disabled_reason;
     return json;
+}
+
+std::size_t thumbnail_bytes(const CollectionThumbnail& thumbnail) {
+    constexpr int extent = contract::collection_thumbnail_max_extent;
+    if (thumbnail.row.empty()) throw std::invalid_argument("Gallery thumbnail needs a row ID");
+    if (thumbnail.width < 1 || thumbnail.width > extent || thumbnail.height < 1 || thumbnail.height > extent)
+        throw std::invalid_argument("Gallery thumbnail dimensions out of range");
+    return static_cast<std::size_t>(thumbnail.width) * thumbnail.height * 4;
+}
+
+void check_gallery(const CollectionGallery& gallery, std::size_t thumbnail_count) {
+    if (thumbnail_count > contract::collection_thumbnail_limit)
+        throw std::invalid_argument("Too many gallery thumbnails");
+    for (const auto& item : gallery.search)
+        if (item.first.empty()) throw std::invalid_argument("Gallery search needs a row ID");
+}
+
+std::vector<std::uint8_t> read_pixels(const Json& bytes, std::size_t expected) {
+    if (!bytes.is_array() || bytes.size() != expected)
+        throw std::invalid_argument("Invalid image byte count");
+    std::vector<std::uint8_t> result;
+    result.reserve(expected);
+    for (const auto& byte : bytes) {
+        if (!byte.is_number_integer() || byte < 0 || byte > 255)
+            throw std::invalid_argument("Invalid image byte");
+        result.push_back(byte.get<std::uint8_t>());
+    }
+    return result;
+}
+
+CollectionGallery read_gallery(const Json& json) {
+    require_object(json, "gallery");
+    CollectionGallery gallery;
+    gallery.title = string_or_empty(json, "title");
+    gallery.filter_hint = string_or_empty(json, "filterHint");
+    gallery.section = string_or_empty(json, "section");
+    gallery.details_title = string_or_empty(json, "detailsTitle");
+    const auto read_pair = [](const Json& pair) {
+        if (!pair.is_array() || pair.size() != 2) throw std::invalid_argument("Expected gallery string pair");
+        return pair.get<std::pair<std::string, std::string>>();
+    };
+    gallery.details = read_array(json, "details", read_pair);
+    gallery.search = read_array(json, "search", read_pair);
+    const auto thumbnails = json.find("thumbnails");
+    check_gallery(gallery, thumbnails == json.end() ? 0 : thumbnails->size());
+    gallery.thumbnails = read_array(json, "thumbnails", [](const Json& image) {
+        CollectionThumbnail thumbnail;
+        thumbnail.row = image.at("row").get<std::string>();
+        thumbnail.width = integer_or_zero<int>(image, "width");
+        thumbnail.height = integer_or_zero<int>(image, "height");
+        thumbnail.rgba = read_pixels(image.at("rgba"), thumbnail_bytes(thumbnail));
+        return thumbnail;
+    });
+    return gallery;
+}
+
+Json write_gallery(const CollectionGallery& gallery, ui_config_detail::PixelEncoding pixels) {
+    check_gallery(gallery, gallery.thumbnails.size());
+    auto thumbnails = write_array(gallery.thumbnails, [pixels](const CollectionThumbnail& image) {
+        if (thumbnail_bytes(image) != image.rgba.size())
+            throw std::invalid_argument("Invalid gallery thumbnail RGBA length");
+        return Json{{"row", image.row}, {"width", image.width}, {"height", image.height},
+            {"rgba", pixels == ui_config_detail::PixelEncoding::Binary ? Json::binary(image.rgba) : Json(image.rgba)}};
+    });
+    return {{"title", gallery.title}, {"filterHint", gallery.filter_hint}, {"section", gallery.section},
+        {"detailsTitle", gallery.details_title}, {"details", gallery.details}, {"thumbnails", std::move(thumbnails)},
+        {"search", gallery.search}};
 }
 
 CollectionSnapshot read_collection(const Json& json, std::vector<std::string>& diagnostics) {
@@ -318,17 +438,12 @@ CollectionSnapshot read_collection(const Json& json, std::vector<std::string>& d
         collection.empty_action = CollectionEmptyAction{action->at("id").get<std::string>(),
             action->at("label").get<std::string>(), action->value("enabled", true)};
     }
+    collection.selected_ids = read_strings(json, "selectedIds");
+    collection.primary_id = string_or_empty(json, "primaryId");
+    if (const auto gallery = json.find("gallery"); gallery != json.end()) collection.gallery = read_gallery(*gallery);
+    collection.activity_badge = string_or_empty(json, "activityBadge");
+    collection.activity_badge_alert = json.value("activityBadgeAlert", false);
     return collection;
-}
-
-Json write_collection(const CollectionSnapshot& collection) {
-    Json json = {{"id", collection.id}, {"label", collection.label}, {"state", enum_name(collection.state, collection_states)},
-        {"message", collection.message}, {"rows", write_array(collection.rows, write_row)}, {"tree", collection.tree},
-        {"filtering", collection.filtering}, {"multiple", collection.multiple}, {"scope", collection.scope},
-        {"rowActions", collection.row_actions}};
-    if (const auto& action = collection.empty_action)
-        json["emptyAction"] = {{"id", action->id}, {"label", action->label}, {"enabled", action->enabled}};
-    return json;
 }
 
 std::optional<double> read_bound(const Json& json, const char* key) {
@@ -337,7 +452,23 @@ std::optional<double> read_bound(const Json& json, const char* key) {
     return value->get<double>();
 }
 
-UiPropertyFieldConfig read_field(const Json& json) {
+std::size_t preview_bytes(const UiPropertyFieldConfig& field, std::size_t& count) {
+    if (!field.image && field.kind != UiPropertyKind::ImagePreview) return 0;
+    if (!field.image || field.kind != UiPropertyKind::ImagePreview || field.enabled ||
+        field.key != UiPropertyKeyState::None)
+        throw std::invalid_argument("Image previews require a read-only image field");
+    if (++count > contract::property_image_limit)
+        throw std::invalid_argument("Too many image previews in property panel");
+    const auto& image = *field.image;
+    if (image.alt.find_first_not_of(" \t\r\n\f\v") == std::string::npos)
+        throw std::invalid_argument("Image preview needs alternative text");
+    if (image.width < 1 || image.width > contract::property_image_max_width ||
+        image.height < 1 || image.height > contract::property_image_max_height)
+        throw std::invalid_argument("Image preview dimensions out of range");
+    return static_cast<std::size_t>(image.width) * image.height * 3;
+}
+
+UiPropertyFieldConfig read_field(const Json& json, std::size_t& previews) {
     UiPropertyFieldConfig field;
     field.id = json.at("id").get<std::string>();
     field.label = json.at("label").get<std::string>();
@@ -356,14 +487,30 @@ UiPropertyFieldConfig read_field(const Json& json) {
             string_or_empty(component, "placeholder"), optional_enum(component, "key", key_states, UiPropertyKeyState::None)};
     });
     field.key = optional_enum(json, "key", key_states, field.key);
-    field.enabled = json.value("enabled", true);
+    field.enabled = json.value("enabled", field.kind != UiPropertyKind::ImagePreview);
+    const auto source = json.find("image");
+    if (source != json.end()) {
+        auto& image = field.image.emplace();
+        image.width = integer_or_zero<int>(*source, "width");
+        image.height = integer_or_zero<int>(*source, "height");
+        image.alt = source->at("alt").get<std::string>();
+    }
+    if (const auto size = preview_bytes(field, previews))
+        field.image->rgb = read_pixels(source->at("rgb"), size);
     return field;
 }
 
-Json write_field(const UiPropertyFieldConfig& field) {
+Json write_field(const UiPropertyFieldConfig& field, ui_config_detail::PixelEncoding pixels, std::size_t& previews) {
     Json json = {{"id", field.id}, {"label", field.label}, {"kind", enum_name(field.kind, property_kinds)},
         {"draft", field.draft}, {"placeholder", field.placeholder}, {"key", enum_name(field.key, key_states)},
         {"enabled", field.enabled}};
+    if (const auto size = preview_bytes(field, previews)) {
+        const auto& image = *field.image;
+        if (image.rgb.size() != size) throw std::invalid_argument("Invalid image preview RGB length");
+        auto& data = json["image"];
+        data = {{"width", image.width}, {"height", image.height}, {"alt", image.alt}};
+        data["rgb"] = pixels == ui_config_detail::PixelEncoding::Binary ? Json::binary(image.rgb) : Json(image.rgb);
+    }
     if (!field.value_json.empty()) json["value"] = Json::parse(field.value_json);
     if (field.min_value) json["min"] = *field.min_value;
     if (field.max_value) json["max"] = *field.max_value;
@@ -378,29 +525,46 @@ Json write_field(const UiPropertyFieldConfig& field) {
     return json;
 }
 
+void validate_toolbar_tools(const std::vector<std::string>& tools) {
+    std::set<std::string_view> ids;
+    for (const auto& id : tools) {
+        if (id.empty() || !ids.emplace(id).second)
+            throw std::invalid_argument("toolbarTools must contain unique nonempty tool IDs");
+    }
+}
+
 UiViewBinding read_binding(const Json& json, std::vector<std::string>& diagnostics) {
     UiViewBinding binding;
     binding.kind = read_enum<UiViewKind>(json.at("kind"), "view binding kind", view_kinds);
     binding.title = string_or_empty(json, "title");
     if (const auto collection = json.find("collection"); collection != json.end())
         binding.collection = read_collection(*collection, diagnostics);
-    binding.fields = read_array(json, "fields", read_field);
+    std::size_t previews = 0;
+    binding.fields = read_array(json, "fields", [&](const Json& field) { return read_field(field, previews); });
     binding.lines = read_strings(json, "lines");
     if (json.contains("tableBinding")) binding.table_binding = json.at("tableBinding").get<std::string>();
     if (json.contains("jobsBinding")) binding.jobs_binding = json.at("jobsBinding").get<std::string>();
     if (json.contains("viewport2dBinding"))
         binding.viewport2d_binding = json.at("viewport2dBinding").get<std::string>();
+    if (json.contains("toolbarTools")) {
+        binding.toolbar_tools = read_strings(json, "toolbarTools");
+        validate_toolbar_tools(*binding.toolbar_tools);
+    }
     return binding;
 }
 
-Json write_binding(const UiViewBinding& binding) {
+Json write_binding(const UiViewBinding& binding, ui_config_detail::PixelEncoding pixels) {
     Json json = {{"kind", enum_name(binding.kind, view_kinds)}, {"title", binding.title}};
-    if (binding.collection) json["collection"] = write_collection(*binding.collection);
-    if (!binding.fields.empty()) json["fields"] = write_array(binding.fields, write_field);
+    if (binding.collection) json["collection"] = ui_config_detail::write_collection(*binding.collection, pixels);
+    if (!binding.fields.empty()) json["fields"] = ui_config_detail::write_fields(binding.fields, pixels);
     if (!binding.lines.empty()) json["lines"] = binding.lines;
     if (binding.table_binding) json["tableBinding"] = *binding.table_binding;
     if (binding.jobs_binding) json["jobsBinding"] = *binding.jobs_binding;
     if (binding.viewport2d_binding) json["viewport2dBinding"] = *binding.viewport2d_binding;
+    if (binding.toolbar_tools) {
+        validate_toolbar_tools(*binding.toolbar_tools);
+        json["toolbarTools"] = *binding.toolbar_tools;
+    }
     return json;
 }
 
@@ -465,7 +629,12 @@ BuiltinTheme default_builtin(ColorThemeType type) {
 UiConfigLoadResult load_ui_config_json(std::string_view json_text, const std::filesystem::path& base_dir) {
     UiConfigLoadResult result;
     try {
-        const auto json = Json::parse(json_text.begin(), json_text.end());
+        static constexpr int max_config_json_depth = 64;
+        const Json::parser_callback_t depth_guard = [](int depth, Json::parse_event_t, Json&) {
+            if (depth > max_config_json_depth) throw std::invalid_argument("UI config nesting exceeds depth limit.");
+            return true;
+        };
+        const auto json = Json::parse(json_text.begin(), json_text.end(), depth_guard);
         require_object(json, "UI config root");
         const auto version = json.find("schemaVersion");
         if (version == json.end() || !version->is_number_integer() || *version != contract::ui_config_schema_version)
@@ -505,18 +674,45 @@ UiConfigLoadResult load_ui_config_file(const std::filesystem::path& path) {
     }
 }
 
-std::string serialize_ui_config_json(const UiConfig& config) {
+Json ui_config_detail::write_collection(const CollectionSnapshot& collection, PixelEncoding pixels) {
+    Json json = {{"id", collection.id}, {"label", collection.label}, {"state", enum_name(collection.state, collection_states)},
+        {"message", collection.message}, {"rows", write_array(collection.rows, write_row)}, {"tree", collection.tree},
+        {"filtering", collection.filtering}, {"multiple", collection.multiple}, {"scope", collection.scope},
+        {"rowActions", collection.row_actions}};
+    if (const auto& action = collection.empty_action)
+        json["emptyAction"] = {{"id", action->id}, {"label", action->label}, {"enabled", action->enabled}};
+    if (!collection.selected_ids.empty()) json["selectedIds"] = collection.selected_ids;
+    if (!collection.primary_id.empty()) json["primaryId"] = collection.primary_id;
+    if (collection.gallery) json["gallery"] = write_gallery(*collection.gallery, pixels);
+    if (!collection.activity_badge.empty()) json["activityBadge"] = collection.activity_badge;
+    if (collection.activity_badge_alert) json["activityBadgeAlert"] = true;
+    return json;
+}
+
+Json ui_config_detail::write_fields(const std::vector<UiPropertyFieldConfig>& fields, PixelEncoding pixels) {
+    std::size_t previews = 0;
+    return write_array(fields, [&](const UiPropertyFieldConfig& field) { return write_field(field, pixels, previews); });
+}
+
+Json ui_config_detail::write_status_bar(const std::vector<UiStatusBarItemConfig>& items) {
+    return write_array(items, write_status_item);
+}
+
+Json ui_config_detail::write_config(const UiConfig& config, PixelEncoding pixels) {
     auto views = Json::object();
-    for (const auto& [id, binding] : config.view_bindings) views[id] = write_binding(binding);
-    const Json json = {
+    for (const auto& [id, binding] : config.view_bindings) views[id] = write_binding(binding, pixels);
+    return {
         {"schemaVersion", config.schema_version}, {"title", config.title}, {"mode", enum_name(config.mode, modes)},
         {"theme", write_theme(config.theme)}, {"workbench", write_workbench(config.workbench)},
         {"contributions", {{"containers", write_array(config.containers, write_container)},
             {"views", write_array(config.views, write_view)}, {"actions", write_array(config.actions, write_action)},
-            {"statusBar", write_array(config.status_bar, write_status_item)}}},
+            {"statusBar", write_status_bar(config.status_bar)}}},
         {"views", std::move(views)},
     };
-    return json.dump(2);
+}
+
+std::string serialize_ui_config_json(const UiConfig& config) {
+    return ui_config_detail::write_config(config, ui_config_detail::PixelEncoding::Array).dump(2);
 }
 
 ViewLayout build_view_layout(const UiConfig& config) {

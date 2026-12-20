@@ -1,37 +1,220 @@
-import { createMemo, For, type JSX, Show } from "solid-js";
+import {
+    createEffect,
+    createMemo,
+    createSignal,
+    createUniqueId,
+    For,
+    type JSX,
+    on,
+    onCleanup,
+    Show,
+    type Signal,
+} from "solid-js";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
-import { isValidIconName } from "../../icons/iconNames.ts";
-import type { ActivityDestination, ViewArea } from "../types.ts";
+import { accessibleIconName } from "../../icons/iconNames.ts";
+import { hasOpenKeyboardDialog, isPlainKeyboardShortcut } from "../../utils/keyboardEventUtils.ts";
+import type { ViewArea } from "../types.ts";
+import HoverTooltip from "../ui/HoverTooltip.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
+import { createDockDrag } from "./dockDrag.ts";
 
-const sidebarAreas: ViewArea[] = ["PrimarySideBar", "SecondarySideBar"];
+const primaryArea = "PrimarySideBar";
 
-export function WorkbenchActivityBar(
-  props: {
-    store: WorkbenchStore;
-    children?: JSX.Element;
-    onReveal?: (area: ViewArea) => void;
-  },
-) {
-  const destinations = createMemo(() => {
-    const explicit = props.store.activityDestinations();
-    const layout = props.store.viewLayout();
-    const implicit = sidebarAreas.flatMap((area) =>
-      layout.containers(area)
-        .filter((id) =>
-          !explicit.some((item) => item.id === id && item.area === area)
-        )
-        .map((id): ActivityDestination => ({
-          id,
-          title: layout.containerTitle(id),
-          area,
-        }))
-    );
-    return [...explicit, ...implicit].sort((a, b) =>
-      (a.order ?? 0) - (b.order ?? 0)
-    );
+// A host may omit the Activity Bar without changing the saved position.
+const rails = new WeakMap<WorkbenchStore, Signal<number>>();
+function railCount(store: WorkbenchStore) {
+  let count = rails.get(store);
+  if (!count) {
+    count = createSignal(0);
+    rails.set(store, count);
+  }
+  return count;
+}
+
+export function activityBarMounted(store: WorkbenchStore) {
+  return store.activityBarPosition() !== "Hidden" && railCount(store)[0]() > 0;
+}
+
+export function activityTitle(store: WorkbenchStore, id: string) {
+  const title = store.containerTitle(id);
+  return title === id ? store.activityDestinations().find((item) => item.id === id)?.title || id : title;
+}
+
+// A contribution describes the button, not its placement. Even an all-closed
+// container has a destination: activating it reopens its preferred view.
+export function activityContainerIds(store: WorkbenchStore): string[] {
+  return store.activityContainerIds();
+}
+
+export function WorkbenchActivityBar(props: {
+  store: WorkbenchStore;
+  inline?: boolean;
+  children?: JSX.Element;
+  /** A declared theme toggle takes the utility slot instead of the Settings dialog launcher. */
+  themeAction?: string;
+  settingsAction?: string;
+  onReveal?: (area: ViewArea) => void;
+}) {
+  const { store } = props;
+  const position = createMemo(store.activityBarPosition);
+  const horizontal = () => position() === "Top" || position() === "Bottom";
+  const compact = createMemo(() => position() === "Side" && store.preferences.values().compactRail);
+  const iconSize = createMemo<"md" | "lg">(() => horizontal() || compact() ? "md" : "lg");
+  const ids = createMemo<string[]>(() => activityContainerIds(store), [], {
+    equals: (a, b) => a.length === b.length && a.every((id, i) => id === b[i]),
   });
-  const position = () => props.store.activityBarPosition();
+  const drag = createDockDrag(store);
+  const buttons = new Map<string, HTMLButtonElement>();
+  const [focused, setFocused] = createSignal<string>();
+  // Capture focus before Solid removes or moves any of the keyed buttons.
+  const beforeReconcile = createMemo(on(ids, () => focused()));
+  let list!: HTMLDivElement;
+  let utilities!: HTMLDivElement;
+
+  const primarySelection = createMemo(() =>
+    store.areaToggleStatus(primaryArea).checked ? store.selectedContainer(primaryArea) : ""
+  );
+  const tabStop = createMemo(() => {
+    const current = focused();
+    return current && ids().includes(current) ? current : primarySelection() || ids()[0];
+  });
+  const utility = createMemo(() => {
+    const id = props.themeAction || props.settingsAction;
+    if (!id || ids().includes(id)) return;
+    const action = store.describeAction(id);
+    return action?.status.visible ? action : undefined;
+  });
+
+  function reveal(button: HTMLButtonElement) {
+    const side = !horizontal();
+    const offset = side ? button.offsetTop : button.offsetLeft;
+    const size = side ? button.offsetHeight : button.offsetWidth;
+    const extent = side ? list.clientHeight : list.clientWidth;
+    const scroll = side ? "scrollTop" : "scrollLeft";
+    if (offset < list[scroll]) list[scroll] = offset;
+    else if (offset + size > list[scroll] + extent) list[scroll] = offset + size - extent;
+  }
+
+  function watchList(element: HTMLDivElement) {
+    list = element;
+    const [, setCount] = railCount(store);
+    setCount((count) => count + 1);
+    createEffect(on(ids, () => {
+      const restore = beforeReconcile();
+      const { activeElement, body } = element.ownerDocument;
+      if (!restore || (activeElement !== body && activeElement?.isConnected)) return;
+      const target = buttons.get(restore) ?? buttons.get(tabStop()) ??
+        utilities.querySelector<HTMLButtonElement>("button:not(:disabled)");
+      target?.focus({ preventScroll: true });
+    }, { defer: true }));
+    const showCurrent = () => {
+      const item = buttons.get(tabStop());
+      if (item) reveal(item);
+    };
+    createEffect(on([ids, primarySelection, position, compact], showCurrent));
+    const observer = new ResizeObserver(showCurrent);
+    observer.observe(list);
+    onCleanup(() => {
+      const doc = element.ownerDocument;
+      const workspace = element.contains(doc.activeElement) && element.closest(".app-workspace-area");
+      observer.disconnect();
+      setFocused(undefined);
+      setCount((count) => count - 1);
+      if (workspace) queueMicrotask(() => {
+        if (!workspace.isConnected || (doc.activeElement !== doc.body && doc.activeElement?.isConnected) ||
+          hasOpenKeyboardDialog(doc)) return;
+        workspace.querySelector<HTMLButtonElement>(
+          '.app-left-panel-area .workbench-sidebar-tabs [aria-selected="true"]',
+        )?.focus({ preventScroll: true });
+      });
+    });
+  }
+
+  function navigate(event: KeyboardEvent, index: number) {
+    if (!isPlainKeyboardShortcut(event)) return;
+    const next = horizontal() ? "ArrowRight" : "ArrowDown";
+    const previous = horizontal() ? "ArrowLeft" : "ArrowUp";
+    const key = event.key;
+    if (key !== next && key !== previous && key !== "Home" && key !== "End") return;
+    event.preventDefault();
+    event.stopPropagation();
+    const count = ids().length;
+    const target = key === "Home" ? 0 : key === "End" ? count - 1
+      : (index + (key === next ? 1 : -1) + count) % count;
+    buttons.get(ids()[target])!.focus({ preventScroll: true });
+  }
+
+  function destination(id: string, index: () => number) {
+    const item = createMemo(() => store.activityDestinations().find((entry) => entry.id === id));
+    const title = createMemo(() => accessibleIconName(activityTitle(store, id), id));
+    const name = createMemo(() => store.activityIcon(id));
+    const views = createMemo(() => store.viewsInContainer(id));
+    const collection = createMemo(() => {
+      const collections = store.collections();
+      for (const view of views()) {
+        if (collections[view]?.activityBadge) return collections[view];
+      }
+    });
+    const badge = createMemo(() => collection()?.activityBadge ?? item()?.badge);
+    const alert = createMemo(() => {
+      const live = collection();
+      return live ? live.activityBadgeAlert : item()?.alert;
+    });
+    // The navigation command belongs to the view, not its position in the rail.
+    const target = createMemo(() => store.preferredView(id) || (views().length === 1 ? views()[0] : ""));
+    const shortcut = createMemo(() => {
+      const action = target() && store.describeAction(target());
+      return action && action.status.enabled ? action.definition.shortcut : undefined;
+    });
+    const hint = createMemo(() => {
+      const label = shortcut() ? `${title()} (${shortcut()})` : title();
+      return badge() ? `${label} (${alert() ? "Warning: " : ""}${badge()})` : label;
+    });
+    const badgeId = createUniqueId();
+    const current = () => primarySelection() === id;
+    onCleanup(() => buttons.delete(id));
+
+    function activate(event: MouseEvent) {
+      if (store.containerArea(id) !== primaryArea) return;
+      (event.currentTarget as HTMLButtonElement).focus({ preventScroll: true });
+      if (props.inline && store.selectContainer(primaryArea, id)) props.onReveal?.(primaryArea);
+      else if (current()) store.toggleArea(primaryArea);
+      else if (store.revealContainer(primaryArea, id)) props.onReveal?.(primaryArea);
+    }
+
+    return (
+      <HoverTooltip text={hint()} popup="only">
+        <button
+          ref={(button) => buttons.set(id, button)}
+          type="button"
+          class="workbench-activity-item"
+          classList={{ active: current() }}
+          data-container-id={id}
+          aria-label={title()}
+          aria-current={current() ? "true" : undefined}
+          aria-expanded={current()}
+          aria-describedby={badge() ? badgeId : undefined}
+          tabIndex={tabStop() === id ? 0 : -1}
+          onFocus={(event) => {
+            setFocused(id);
+            reveal(event.currentTarget);
+          }}
+          onBlur={() => setFocused(undefined)}
+          onKeyDown={(event) => navigate(event, index())}
+          onPointerDown={(event) => drag.begin(event, "container", id)}
+          onClick={activate}
+        >
+          <span class="workbench-activity-indicator" aria-hidden="true" />
+          <WorkbenchIcon name={name()} size={iconSize()} />
+          <Show when={badge()}>
+            <span id={badgeId} class="workbench-activity-badge" classList={{ alert: alert() }}>
+              {badge()}
+            </span>
+          </Show>
+        </button>
+      </HoverTooltip>
+    );
+  }
 
   return (
     <Show when={position() !== "Hidden"}>
@@ -39,51 +222,63 @@ export function WorkbenchActivityBar(
         class="workbench-activity-bar"
         aria-label="Activity Bar"
         classList={{
+          "workbench-activity-bar--horizontal": horizontal(),
           "workbench-activity-bar--top": position() === "Top",
-          "workbench-activity-bar--right": position() === "Side" &&
-            props.store.sideBarPosition() === "Right",
+          "workbench-activity-bar--bottom": position() === "Bottom",
+          "workbench-activity-bar--compact": compact(),
+          "workbench-activity-bar--right": position() === "Side" && store.sideBarPosition() === "Right",
         }}
       >
-        <For each={destinations()}>
-          {(item) => {
-            const active = () =>
-              props.store.selectedContainer(item.area) === item.id;
-            const name = item.icon || "view_sidebar";
-            const activate = () => {
-              if (active() && sidebarAreas.includes(item.area)) {
-                props.store.toggleArea(item.area);
-              } else if (props.store.revealContainer(item.area, item.id)) {
-                props.onReveal?.(item.area);
-              }
-            };
-            return (
-              <button
-                type="button"
-                class="workbench-activity-item"
-                classList={{ active: active() }}
-                aria-label={item.title}
-                aria-pressed={active()}
-                title={item.title}
-                onClick={activate}
-              >
-                <span class="workbench-activity-indicator" />
-                <WorkbenchIcon
-                  name={isValidIconName(name) ? name : "view_sidebar"}
-                  size="lg"
-                />
-                <Show when={item.badge}>
-                  <span
-                    class="workbench-activity-badge"
-                    classList={{ alert: item.alert }}
-                  >
-                    {item.badge}
-                  </span>
-                </Show>
-              </button>
-            );
+        <div
+          ref={watchList}
+          class="workbench-activity-views"
+          role="toolbar"
+          aria-label="Views"
+          aria-orientation={horizontal() ? "horizontal" : "vertical"}
+          on:wheel={(event) => {
+            if (!horizontal() || event.deltaX || event.ctrlKey || list.scrollWidth <= list.clientWidth) return;
+            event.preventDefault();
+            const unit = event.deltaMode === 1 ? list.clientHeight : event.deltaMode === 2 ? list.clientWidth : 1;
+            list.scrollLeft += event.deltaY * unit;
           }}
-        </For>
-        {props.children}
+        >
+          <For each={ids()}>{destination}</For>
+        </div>
+        <div ref={utilities} class="workbench-activity-utilities">
+          {props.children}
+          <Show when={utility()}>
+            {(action) => {
+              const title = createMemo(() => accessibleIconName(action().definition.title, action().definition.id));
+              const hint = () => {
+                const { shortcut } = action().definition;
+                return action().status.disabledReason || (shortcut ? `${title()} (${shortcut})` : title());
+              };
+              return (
+                <HoverTooltip text={hint()} popup="only">
+                  <button
+                    type="button"
+                    class="workbench-activity-item"
+                    disabled={!action().status.enabled}
+                    aria-label={props.themeAction ? title() : "Settings"}
+                    aria-description={hint()}
+                    aria-keyshortcuts={action().definition.shortcut?.replace("Ctrl+", "Control+")}
+                    aria-haspopup={props.themeAction ? undefined : "dialog"}
+                    aria-pressed={props.themeAction ? action().status.checked : undefined}
+                    onClick={(event) => {
+                      event.currentTarget.focus({ preventScroll: true });
+                      store.invokeAction(action().definition.id);
+                    }}
+                  >
+                    <Show when={props.themeAction}>
+                      <span class="workbench-activity-indicator" aria-hidden="true" />
+                    </Show>
+                    <WorkbenchIcon name={props.themeAction ? "palette" : "settings"} size={iconSize()} />
+                  </button>
+                </HoverTooltip>
+              );
+            }}
+          </Show>
+        </div>
       </nav>
     </Show>
   );

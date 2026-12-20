@@ -18,12 +18,17 @@ export interface TransformControlsInternal {
   space: "world" | "local";
   dragging: boolean;
   axis: string | null;
+  worldPositionStart: THREE.Vector3;
+  onPointerUp: (event: PointerEvent) => void;
+  onPointerMove: (event: PointerEvent) => void;
   showX: boolean;
   showY: boolean;
   showZ: boolean;
   /** The inner `TransformControlsGizmo` Object3D. */
   gizmo: THREE.Object3D & {
     mode: "translate" | "rotate" | "scale";
+    gizmo: Record<TransformControlsInternal["mode"], THREE.Object3D>;
+    helper: Record<TransformControlsInternal["mode"], THREE.Object3D>;
     updateMatrixWorld: (force?: boolean) => void;
   };
   /** Inherited from Object3D / EventDispatcher; force a typed signature. */

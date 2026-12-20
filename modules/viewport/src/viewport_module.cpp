@@ -3,7 +3,7 @@
 #include <rmlui_visual/scene.hpp>
 #include <rmlui_visual/scene_renderer.hpp>
 
-#include "viewport_math.hpp"
+#include "viewport_tools.hpp"
 
 #include <algorithm>
 #include <array>
@@ -30,9 +30,22 @@ std::int64_t next_gesture() {
     return next++;
 }
 
+std::optional<std::array<double, 9>> drag_space(const EvaluatedView& view, std::string_view id, ViewportTool tool) {
+    auto inverse = inverse_linear(parent_world_matrix(view, id));
+    // Distances include the parent's scale. An axis-angle vector only changes basis, never angular speed.
+    if (inverse && tool == ViewportTool::Rotate) {
+        const auto parent = viewport_detail::world_rotation(view, view.document().parent(id), nullptr, true);
+        for (int row = 0; row < 3; ++row)
+            for (int col = 0; col < 3; ++col) (*inverse)[row * 3 + col] = parent[col][row];
+    }
+    return inverse;
+}
+
 }
 
 ViewportModule::ViewportModule() = default;
+ViewportModule::ViewportModule(std::function<bool(std::string_view)> use_default_shortcut)
+    : use_default_shortcut_(std::move(use_default_shortcut)) {}
 ViewportModule::~ViewportModule() = default;
 
 std::string_view ViewportModule::id() const { return "viewport"; }
@@ -62,10 +75,12 @@ void ViewportModule::attach(ModuleContext& context) {
         for (const auto& entry : views_) entry.view->end_object_drag();
     });
     add_view(viewport_view, ViewportCamera{});
+    if (context.actions) register_actions(*context.actions);
 }
 
 void ViewportModule::detach(ModuleContext&) {
     if (!context_) return;
+    if (context_->actions) unregister_actions(*context_->actions);
     for (auto entry = views_.rbegin(); entry != views_.rend(); ++entry) context_->views.unregister_view(entry->id);
     if (renderer_) context_->document.unsubscribe(subscription_);
     // A view releases its texture registration and draws with the renderer, so the views go first, copies first.
@@ -102,6 +117,7 @@ ViewportView& ViewportModule::add_view(std::string id, const ViewportCamera& cam
     view->mount(*context.content, id);
     view->camera() = camera;
     auto* raw = view.get();
+    install_tools(*view);
     view->on_object_drag([this, raw](const Vec3& offset, std::int64_t gesture, bool finished) {
         drag_object(*raw, offset, gesture, finished);
     });
@@ -198,6 +214,19 @@ bool ViewportModule::tick(ModuleContext& context) {
 
 ViewportView* ViewportModule::view() { return views_.empty() ? nullptr : views_.front().view.get(); }
 
+ViewportView* ViewportModule::find_view(std::string_view id) {
+    const auto found = std::find_if(views_.begin(), views_.end(), [id](const View& view) { return view.id == id; });
+    return found == views_.end() ? nullptr : found->view.get();
+}
+
+std::vector<std::uint8_t> ViewportModule::capture(std::string_view id, bool include_selection) {
+    auto* current = find_view(id);
+    if (!current || !current->shown() || current->needs_render() || seen_revision_ != bound_view().revision() ||
+            seen_selection_revision_ != context_->selection.revision())
+        throw std::invalid_argument("Capture requires a current visible viewport");
+    return renderer_->capture(*context_->gpu, *current, include_selection);
+}
+
 std::optional<OperatorResult> ViewportModule::take_refusal() { return refusals_.take(); }
 
 std::vector<ViewportView*> ViewportModule::views() {
@@ -245,7 +274,8 @@ void ViewportModule::point(ViewportView& view, const ViewportPointer& pointer) {
     for (const auto& entry : views_) entry.view->invalidate();
 }
 
-void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::int64_t gesture, bool finished) {
+void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::int64_t gesture, bool finished,
+        ViewportTool tool) {
     auto& operators = context_->operators;
     const auto& document = context_->document;
     const auto& selection = context_->selection;
@@ -266,6 +296,7 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
         gesture_ = next_gesture();
         starts_.clear();
         drag_time_ = shown.time();
+        drag_tool_ = tool;
         // Only objects of spatial types have a place in the scene, as the scene's operators read the registry; without
         // one every object has.
         const ObjectTypes* types = context_->types;
@@ -274,7 +305,7 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
         };
         // The primary, or else the last spatial member in selection order, as Properties chooses its values.
         std::string_view reference = selection.primary();
-        if (!spatial(reference)) {
+        if (tool == ViewportTool::Select && !spatial(reference)) {
             reference = {};
             const auto& objects = selection.objects();
             for (auto at = objects.rbegin(); at != objects.rend() && reference.empty(); ++at)
@@ -282,12 +313,15 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
         }
         // The view measures the offset on the plane through the camera's target. World units per pixel grow with
         // the depth in front of the eye, so the reference follows the pointer on the plane through it.
-        const auto& camera = view.camera();
-        const auto eye = camera.eye();
-        const auto at = object_world_matrix(shown, reference);
-        const auto back = camera_axes(camera).back;
-        const double depth = back.x * (eye.x - at[12]) + back.y * (eye.y - at[13]) + back.z * (eye.z - at[14]);
-        depth_scale_ = std::max(depth, viewport_near_plane) / camera.distance;
+        depth_scale_ = 1;
+        if (tool == ViewportTool::Select) {
+            const auto& camera = view.camera();
+            const auto eye = camera.eye();
+            const auto at = object_world_matrix(shown, reference);
+            const auto back = camera_axes(camera).back;
+            const double depth = back.x * (eye.x - at[12]) + back.y * (eye.y - at[13]) + back.z * (eye.z - at[14]);
+            depth_scale_ = std::max(depth, viewport_near_plane) / camera.distance;
+        }
         // The drag starts from the reference, so it moves nothing without one. Transforms are relative to the parent,
         // so an object whose editable ancestor moves with it is not moved again. A walk up from each object finds
         // a moving ancestor at a cost of the selection times the depth.
@@ -299,41 +333,45 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
             return false;
         };
         bool left_out = false;
-        if (!reference.empty()) {
-            for (const auto& object : selection.objects()) {
-                if (!spatial(object)) continue;
-                const auto* value = shown.get(object, object_transform_property);
-                const auto* transform = value ? std::get_if<Transform>(value) : nullptr;
-                const auto to_parent = inverse_linear(parent_world_matrix(shown, object));
-                if ((value && !transform) || !to_parent) continue;
-                DragStart start{object, transform ? *transform : Transform{}, *to_parent, set_transform_operator};
-                if (const auto* driver = shown.driver(object, object_transform_property)) {
-                    // A provider's commit_operator may throw, and the drag runs inside RmlUi's event dispatch.
-                    auto asked = run_guarded(operators, [&] {
-                        start.commit = driver->commit_operator ? driver->commit_operator(object_transform_property) :
-                            std::string();
-                        OperatorResult answered;
-                        answered.done = true;
-                        return answered;
-                    }, context_->translate);
-                    if (!asked) {
-                        refusals_.push(std::move(asked));
-                        continue;
-                    }
-                    if (start.commit.empty()) {
-                        left_out = true;
-                        continue;
-                    }
-                    start.driven = true;
-                    start.sent = start.transform;
-                    start.sent_time = drag_time_;
+        const auto include = [&](std::string_view object) {
+            if (!spatial(object)) return;
+            const auto* value = shown.get(object, object_transform_property);
+            const auto* transform = value ? std::get_if<Transform>(value) : nullptr;
+            const auto to_parent = drag_space(shown, object, tool);
+            if ((value && !transform) || !to_parent) return;
+            DragStart start{std::string(object), transform ? *transform : Transform{}, *to_parent, set_transform_operator};
+            if (const auto* driver = shown.driver(object, object_transform_property)) {
+                // A provider's commit_operator may throw, and the drag runs inside RmlUi's event dispatch.
+                auto asked = run_guarded(operators, [&] {
+                    start.commit = driver->commit_operator ? driver->commit_operator(object_transform_property) :
+                        std::string();
+                    OperatorResult answered;
+                    answered.done = true;
+                    return answered;
+                }, context_->translate);
+                if (!asked) {
+                    refusals_.push(std::move(asked));
+                    return;
                 }
-                starts_.push_back(std::move(start));
+                if (start.commit.empty()) {
+                    left_out = true;
+                    return;
+                }
+                start.driven = true;
+                start.sent = start.transform;
+                start.sent_time = drag_time_;
             }
+            starts_.push_back(std::move(start));
+        };
+        if (!reference.empty()) {
+            if (tool != ViewportTool::Select) include(reference);
+            else for (const auto& object : selection.objects()) include(object);
         }
-        for (const auto& start : starts_) moving.insert(start.object);
-        starts_.erase(std::remove_if(starts_.begin(), starts_.end(),
-            [&](const DragStart& start) { return carried(start.object); }), starts_.end());
+        if (starts_.size() > 1) {
+            for (const auto& start : starts_) moving.insert(start.object);
+            starts_.erase(std::remove_if(starts_.begin(), starts_.end(),
+                [&](const DragStart& start) { return carried(start.object); }), starts_.end());
+        }
         if (left_out) {
             OperatorResult refused;
             refused.reason = text("The property is animated. Edit its keys instead.");
@@ -388,17 +426,27 @@ void ViewportModule::move_objects(ViewportView& view, const Vec3& offset, bool f
             drag_values_->set_time(now);
             const auto* value = drag_values_->get(start.object, object_transform_property);
             if (const auto* transform = value ? std::get_if<Transform>(value) : nullptr) moved = *transform;
-            if (const auto to_parent = inverse_linear(parent_world_matrix(*drag_values_, start.object)))
+            if (const auto to_parent = drag_space(*drag_values_, start.object, drag_tool_))
                 m = *to_parent;
         } else if (!start.driven && now != drag_time_) {
             // A stored transform keeps its base, but an animated parent stands elsewhere at another time, so the
             // offset goes into the parent's space as the live view shows it now.
-            if (const auto to_parent = inverse_linear(parent_world_matrix(shown, start.object))) m = *to_parent;
+            if (const auto to_parent = drag_space(shown, start.object, drag_tool_)) m = *to_parent;
         }
-        auto& at = moved.translation;
         const auto& d = moved_by;
-        at = {at.x + m[0] * d.x + m[1] * d.y + m[2] * d.z, at.y + m[3] * d.x + m[4] * d.y + m[5] * d.z,
-            at.z + m[6] * d.x + m[7] * d.y + m[8] * d.z};
+        if (drag_tool_ == ViewportTool::Scale) {
+            moved.scale.x *= 1 + d.x;
+            moved.scale.y *= 1 + d.y;
+            moved.scale.z *= 1 + d.z;
+        } else {
+            const Vec3 local{m[0] * d.x + m[1] * d.y + m[2] * d.z, m[3] * d.x + m[4] * d.y + m[5] * d.z,
+                m[6] * d.x + m[7] * d.y + m[8] * d.z};
+            if (drag_tool_ == ViewportTool::Rotate) viewport_detail::rotate_transform(moved, local);
+            else {
+                auto& at = moved.translation;
+                at = {at.x + local.x, at.y + local.y, at.z + local.z};
+            }
+        }
         // An unchanged transform would only add an empty undo step. A stored one is compared with the document's, and
         // a driven one with the pose and time this drag last sent.
         if (start.driven) {

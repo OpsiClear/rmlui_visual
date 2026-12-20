@@ -7,16 +7,16 @@
  */
 
 import { formatTimelineFrameCount } from "./timelineDisplay.ts";
-import type { TimelineLaneEditMode } from "./timelineLaneEditing.ts";
-import type { TimelineLaneSnapTarget } from "./timelineLaneEditing.ts";
 import type {
-  TimelineSequenceRangeEdge,
-  TimelineSequenceRangeKind,
-} from "./timelineRangeEditing.ts";
+  TimelineLaneEditMode,
+  TimelineLaneSnapTarget,
+} from "./timelineLaneEditing.ts";
 import type {
   TimelineBindingRow,
   TimelineLaneSegment,
-} from "./TimelineBar.tsx";
+  TimelineSequenceRangeEdge,
+  TimelineSequenceRangeKind,
+} from "../../session/timelineTypes.ts";
 
 export const SEEK_FENCE_TIMEOUT_MS = 800;
 export const PLAYBACK_OPTIMISM_TIMEOUT_MS = 1200;

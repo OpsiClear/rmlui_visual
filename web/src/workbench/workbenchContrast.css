@@ -30,9 +30,6 @@
     .workbench-icon-button,
     .workbench-menubar-trigger,
     .workbench-command-center,
-    .workbench-activity-item,
-    .workbench-panel-tab,
-    .workbench-editor-tab,
     .workbench-quick-pick-row,
     .workbench-menu-item,
     .workbench-list-row,
@@ -40,7 +37,11 @@
     button.workbench-status-item,
     .workbench-toast-action,
     .workbench-breadcrumbs button
-  ):hover:where(:not(:disabled, [aria-disabled="true"])) {
+  ):hover:where(:not(:disabled, [aria-disabled="true"])),
+:root:is(.contrast, .hc-black, .hc-light)
+  :is(.workbench-panel-tab, .workbench-editor-tab-label, .workbench-editor-tab-close):hover:where(
+    :not(:disabled, [aria-disabled="true"], [aria-selected="true"])
+  ) {
   outline: var(--border-width) dashed var(--vscode-contrastActiveBorder);
   outline-offset: calc(var(--border-width) * -1);
 }
@@ -49,9 +50,6 @@
     .workbench-icon-button,
     .workbench-menubar-trigger,
     .workbench-command-center,
-    .workbench-activity-item,
-    .workbench-panel-tab,
-    .workbench-editor-tab,
     .workbench-quick-pick-row,
     .workbench-menu-item,
     .workbench-list-row,
@@ -59,50 +57,241 @@
     button.workbench-status-item,
     .workbench-toast-action,
     .workbench-breadcrumbs button
-  ):is(.active, .selected, .open, [aria-checked="true"], :focus-visible) {
+  ):is(.active, .selected, .open, [aria-checked="true"], :focus-visible:where(:not([data-workbench-focus="pointer"]))) {
   outline: var(--border-width) solid var(--vscode-contrastActiveBorder);
   outline-offset: calc(var(--border-width) * -1);
 }
 :root:is(.contrast, .hc-black, .hc-light)
   :is(
     .workbench-icon-button,
-    .workbench-activity-item,
     .workbench-menu-item,
+    .workbench-menu,
+    .workbench-quick-pick-input,
+    .workbench-toast-action,
+    .workbench-list-row,
+    button.workbench-status-item,
+    .rvis-help-sections,
     .workbench-panel-tab,
-    .workbench-editor-tab button,
+    .workbench-editor-tab-label,
+    .workbench-editor-tab-close,
+    .workbench-view-container:where([role="tabpanel"]),
+    .workbench-view-content:where([role="tabpanel"]),
     .workbench-section-header,
     .workbench-menubar-trigger,
     .workbench-command-center,
-    .workbench-breadcrumbs button
-  ):focus-visible {
+    .workbench-breadcrumbs button,
+    .rvis-dialog-content :is(button, input, textarea, select):where(:not([type="checkbox"])),
+    .rvis-timeline-root :is(button, input, select, [tabindex])
+  ):where(:focus-visible, [data-workbench-focus="keyboard"]):not([data-workbench-focus="pointer"]) {
   outline: var(--border-indicator) solid var(--vscode-contrastActiveBorder);
   outline-offset: calc(var(--border-indicator) * -1);
+}
+:root:is(.contrast, .hc-black, .hc-light) .workbench-editor-tab-close {
+  color: var(--vscode-foreground);
 }
 :root:is(.contrast, .hc-black, .hc-light)
   :is(
     .workbench-icon-button,
     .workbench-activity-item,
+    .workbench-panel-tab,
+    .workbench-editor-tab-close,
     .workbench-menu-item
   ):disabled {
   opacity: 1;
   color: var(--vscode-disabledForeground);
   background-color: transparent;
 }
-:root:is(.contrast, .hc-black, .hc-light)
-  .workbench-activity-item:focus-visible
-  .workbench-activity-indicator {
-  opacity: 1;
-  background-color: var(--vscode-contrastActiveBorder);
+:root:is(.contrast, .hc-black, .hc-light) .workbench-activity-item:is(:focus-visible, [data-workbench-focus="keyboard"]) {
+  --activity-focus-width: var(--border-indicator);
+  outline-color: var(--vscode-contrastActiveBorder);
 }
-:root:is(.contrast, .hc-black, .hc-light)
-  .workbench-activity-item.active:focus-visible
-  .workbench-activity-indicator {
-  background-color: var(--vscode-activityBar-activeFocusBorder);
+:root:is(.contrast, .hc-black, .hc-light) .gui-scatter .gui-scatter-marquee {
+  stroke: var(--vscode-contrastActiveBorder);
 }
-:root.hc-light
-  .workbench-activity-item.active:not(:focus-visible)
-  .workbench-activity-indicator {
-  display: none;
+:root:is(.contrast, .hc-black, .hc-light) .rvis-viewport2d-marquee {
+  border-color: var(--vscode-contrastActiveBorder);
+}
+@media (forced-colors: none) {
+  :root:is(.contrast, .hc-black, .hc-light) input[type="checkbox"]:enabled {
+    border-color: var(--vscode-contrastBorder);
+  }
+  :root:is(.contrast, .hc-black, .hc-light) input[type="checkbox"]:enabled:is(:checked, :indeterminate) {
+    background-color: var(--workbench-contrast-highlight);
+    color: var(--workbench-contrast-highlight-text);
+  }
+  :root:is(.contrast, .hc-black, .hc-light) input[type="checkbox"]:enabled:hover {
+    border-color: var(--vscode-contrastActiveBorder);
+  }
+  :root:is(.contrast, .hc-black, .hc-light) input[type="checkbox"]:where(:focus-visible, [data-workbench-focus="keyboard"]):not([data-workbench-focus="pointer"]) {
+    outline-color: var(--vscode-contrastActiveBorder);
+  }
+}
+@media (forced-colors: active) {
+  :root:not([data-workbench-reduced-motion]) :is(.rvis-dialog-overlay, .rvis-dialog-content) {
+    animation: none;
+  }
+  .workbench-activity-item:is(:focus-visible, [data-workbench-focus="keyboard"]) {
+    --activity-focus-width: var(--border-indicator);
+    outline-color: Highlight;
+  }
+  .workbench-activity-item:is(.active, [aria-pressed="true"]) .workbench-activity-indicator,
+  .workbench-panel-tab[aria-selected="true"]::after,
+  .workbench-editor-tab-label[aria-selected="true"]::after {
+    forced-color-adjust: none;
+    background-color: Highlight;
+  }
+  .workbench-editor-tools .toolbar-selection {
+    display: none;
+  }
+  .workbench-editor-tools .group-start::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  :root :is(
+    .workbench-icon-button, .workbench-section-header, .workbench-command-center,
+    .workbench-menubar-trigger, .workbench-menu, .workbench-menu-item,
+    .workbench-quick-pick-input, .workbench-list-row, .workbench-panel-tab,
+    .workbench-editor-tab-label, .workbench-editor-tab-close, .workbench-breadcrumbs button,
+    button.workbench-status-item, .workbench-toast-action, .rvis-help-sections,
+    .rvis-dialog-content :is(button, input, textarea, select):where(:not([type="checkbox"])), .wb-view-action, .wb-job-action,
+    .wb-table-filter, .wb-table-sort, .wb-table-action, .workbench-view-action, .workbench-collection-chooser,
+    .rvis-timeline-root :is(button, input, select, [tabindex])
+  ):where(:focus-visible, [data-workbench-focus="keyboard"]):not([data-workbench-focus="pointer"]) {
+    outline: var(--border-indicator) solid Highlight;
+    outline-offset: calc(-1 * var(--border-indicator));
+  }
+  :root :is(
+    .workbench-quick-pick-row.selected, .workbench-list-row.selected,
+    .workbench-menu-item:focus, .workbench-icon-button.selected, .wb-table-selected
+  ):is(:not(:focus-visible), [data-workbench-focus="pointer"]):where(:not([data-workbench-focus="keyboard"])) {
+    outline: var(--border-width) solid Highlight;
+    outline-offset: calc(-1 * var(--border-width));
+  }
+  .workbench-menu-separator::after,
+  .wb-job-progress > div,
+  .workbench-collection-progress > span {
+    forced-color-adjust: none;
+    background-color: Highlight;
+  }
+  .gui-range-rail {
+    forced-color-adjust: none;
+    background: Highlight;
+    border: var(--border-width) solid CanvasText;
+  }
+  .gui-range-track input::-webkit-slider-thumb {
+    forced-color-adjust: none;
+    background: CanvasText;
+    border: var(--border-width) solid Canvas;
+  }
+  .gui-range-track input::-moz-range-thumb {
+    forced-color-adjust: none;
+    background: CanvasText;
+    border: var(--border-width) solid Canvas;
+  }
+  .rvis-timeline-scrubber::-webkit-slider-thumb {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  .rvis-timeline-scrubber::-moz-range-thumb {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  .rvis-animation-playhead {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  .rvis-animation-clip {
+    border: var(--border-width) solid CanvasText;
+  }
+  .rvis-animation-clip[aria-pressed="true"] {
+    forced-color-adjust: none;
+    border: var(--border-indicator) solid Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+  .rvis-animation-tick,
+  .rvis-animation-lane::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  .rvis-animation-marker::before {
+    forced-color-adjust: none;
+    inset: var(--space-2);
+    transform: rotate(45deg);
+    background: Canvas;
+    outline: var(--border-width) solid Highlight;
+  }
+  .rvis-animation-marker[aria-pressed="true"]::before {
+    background: Highlight;
+    outline: var(--border-indicator) solid CanvasText;
+  }
+  .rvis-viewport2d-scale-bar {
+    forced-color-adjust: none;
+    background: CanvasText;
+    border-inline-end-color: CanvasText;
+  }
+  .workbench-property-histogram i {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  .gui-histogram span {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  .rvis-viewport2d-label::before,
+  .gui-scatter-scale > div {
+    forced-color-adjust: none;
+  }
+  .gui-scatter .gui-scatter-marquee {
+    fill: none;
+    stroke: Highlight;
+  }
+  .rvis-viewport2d-marquee {
+    background: transparent;
+    border-color: Highlight;
+  }
+  .workbench-quick-pick-match {
+    text-decoration: underline;
+  }
+  :root :is(
+    .workbench-property-input, .workbench-property-select,
+    .workbench-gallery-filter, .workbench-inspector-slider input, .workbench-inspector-section summary
+  ):focus-visible,
+  :root .workbench-property-swatch:focus-within {
+    outline: var(--border-indicator) solid Highlight;
+    outline-offset: calc(-1 * var(--border-indicator));
+  }
+  :root input[type="checkbox"]:where(:focus-visible, [data-workbench-focus="keyboard"]):not([data-workbench-focus="pointer"]) {
+    outline-color: Highlight;
+  }
+  :root :is(.workbench-property-input, .workbench-property-select):disabled {
+    color: GrayText;
+  }
+  .workbench-titlebar .workbench-icon-button[aria-pressed="false"]:enabled,
+  :is(
+    button,
+    input,
+    select,
+    textarea,
+    .workbench-icon-button,
+    .workbench-status-item,
+    .workbench-activity-item,
+    .workbench-panel-tab,
+    .workbench-editor-tab-close,
+    .workbench-menu-item,
+    .wb-view-action,
+    .wb-job-action,
+    .wb-table-sort,
+    .wb-table-action,
+    .rvis-toolbar-button,
+    .rvis-button-base,
+    [data-kb-menu-item],
+    .kobalte-select-trigger
+  ):is(:disabled, [aria-disabled="true"], [data-disabled]),
+  .gui-data-control:disabled .gui-range-track,
+  .gui-scatter[aria-disabled="true"] {
+    opacity: 1;
+  }
 }
 :root:is(.contrast, .hc-black, .hc-light) .workbench-activity-badge {
   border-color: var(--vscode-contrastBorder);
@@ -117,4 +306,66 @@
 }
 :root:is(.contrast, .hc-black, .hc-light) button.workbench-status-item:active {
   background-color: var(--vscode-statusBarItem-hoverBackground);
+}
+:root:is(.contrast, .hc-black, .hc-light)
+  :is(.wb-context-menu, .rvis-dialog-content) {
+  box-shadow: none;
+  filter: none;
+}
+:root:is(.contrast, .hc-black, .hc-light)
+  :is(
+    .wb-context-menu,
+    .rvis-dialog-content,
+    .rvis-viewport2d-tools,
+    .rvis-viewport2d-scale,
+    .rvis-viewport2d-measure,
+    .wb-job,
+    .wb-table-filter,
+    .wb-dialog-input,
+    .workbench-property-input:where(:enabled:not([readonly])),
+    .workbench-property-select:where(:enabled),
+    .workbench-view-action,
+    .wb-view-action,
+    .wb-job-action
+  ) {
+  outline: var(--border-width) solid var(--vscode-contrastBorder);
+  outline-offset: calc(var(--border-width) * -1);
+}
+:root:is(.contrast, .hc-black, .hc-light)
+  .wb-view-destructive:where(:not(:disabled, [aria-disabled="true"], :hover, :focus-visible, [data-workbench-focus="keyboard"])) {
+  outline: var(--border-width) solid var(--vscode-errorForeground);
+  outline-offset: calc(var(--border-width) * -1);
+}
+:root:is(.contrast, .hc-black, .hc-light)
+  :is(
+    .wb-table-row,
+    .wb-table-sort,
+    .wb-table-action,
+    .wb-context-menu-item,
+    .wb-view-action,
+    .wb-job-action,
+    .rvis-viewport2d-tools > button
+  ):hover:where(:not(:disabled, [aria-disabled="true"])) {
+  outline: var(--border-width) dashed var(--vscode-contrastActiveBorder);
+  outline-offset: calc(var(--border-width) * -1);
+}
+:root:is(.contrast, .hc-black, .hc-light)
+  :is(
+    .wb-table-row.wb-table-selected,
+    .rvis-viewport2d-tools > button.selected,
+    .wb-table-filter:focus-visible,
+    .wb-dialog-input:focus-visible,
+    .workbench-property-input:focus-visible,
+    .workbench-property-select:focus-visible,
+    .workbench-inspector-slider input:focus-visible,
+    .workbench-inspector-section summary:focus-visible,
+    .workbench-property-swatch:focus-within
+  ),
+:root:is(.contrast, .hc-black, .hc-light)
+  :is(
+    .wb-table-sort, .wb-table-action, .wb-context-menu-item, .workbench-view-action, .wb-view-action, .wb-job-action,
+    .rvis-viewport2d-tools > button
+  ):where(:focus-visible, [data-workbench-focus="keyboard"]):not([data-workbench-focus="pointer"]) {
+  outline: var(--border-indicator) solid var(--vscode-contrastActiveBorder);
+  outline-offset: calc(var(--border-indicator) * -1);
 }

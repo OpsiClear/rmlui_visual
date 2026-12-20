@@ -1,17 +1,19 @@
 /// <reference path="../../../vite-env.d.ts" />
-import { createSignal, type JSX, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, type JSX, on, onCleanup, onMount, Show } from "solid-js";
 import * as THREE from "three";
 import { ThreeContext, type ThreeState } from "./ThreeContext.tsx";
 import { executeFrameCallbacks } from "./useFrame.ts";
 import { createFrameLoop } from "./frameLoop.ts";
 import { disposeObject3DResources } from "./disposal.ts";
 import { LogCategory, logger } from "../../../utils/logger.ts";
+import { onEditorWindow } from "../../../workbench/editorDocuments.ts";
 
 export interface CanvasProps {
   children?: JSX.Element;
   style?: JSX.CSSProperties;
   onCreated?: (state: ThreeState) => void;
   renderFrame?: (state: ThreeState) => boolean;
+  pixelRatio?: (devicePixelRatio: number) => number;
   camera?: {
     position?: [number, number, number];
     fov?: number;
@@ -39,14 +41,23 @@ export interface CanvasProps {
  */
 export function Canvas(props: CanvasProps) {
   let canvasRef: HTMLCanvasElement | undefined;
-  let animationFrameId: number | undefined;
-  let bootstrapSizeRafId: number | undefined;
-  let resizeObserver: ResizeObserver | undefined;
 
   const [state, setState] = createSignal<ThreeState | undefined>();
-
+  const [surfaceWindow, setSurfaceWindow] = createSignal<Window & typeof globalThis>();
   onMount(() => {
     if (!canvasRef) return;
+    onCleanup(onEditorWindow(canvasRef, (view) => {
+      setSurfaceWindow(view);
+      return () => setSurfaceWindow(undefined);
+    }));
+  });
+
+  // Initialize WebGL on first connection only. Moving the canvas should switch
+  // frame clocks and sizing, not rebuild the scene or camera controls.
+  const attached = createMemo<boolean>((started) => started || !!surfaceWindow(), false);
+  createEffect(on(attached, (ready) => {
+    if (!ready || !canvasRef) return;
+    const canvas = canvasRef;
 
     // Create Three.js objects
     const scene = new THREE.Scene();
@@ -55,7 +66,7 @@ export function Canvas(props: CanvasProps) {
     // Create camera with defaults
     const camera = new THREE.PerspectiveCamera(
       props.camera?.fov ?? 75,
-      canvasRef.clientWidth / canvasRef.clientHeight,
+      canvas.clientHeight ? canvas.clientWidth / canvas.clientHeight : 1,
       props.camera?.near ?? 0.1,
       props.camera?.far ?? 1000,
     );
@@ -66,34 +77,44 @@ export function Canvas(props: CanvasProps) {
 
     // Create renderer
     const gl = new THREE.WebGLRenderer({
-      canvas: canvasRef,
+      canvas,
       antialias: props.gl?.antialias ?? true,
       alpha: props.gl?.alpha ?? true,
       preserveDrawingBuffer: props.gl?.preserveDrawingBuffer ?? false,
     });
 
-    gl.setPixelRatio(globalThis.devicePixelRatio);
+    createEffect(() => {
+      const view = surfaceWindow();
+      if (!view) return;
+      let stopDprMedia: (() => void) | undefined;
+      const syncDpr = () => {
+        stopDprMedia?.();
+        const dpr = view.devicePixelRatio || 1;
+        const ratio = props.pixelRatio?.(dpr) ?? dpr;
+        if (ratio !== gl.getPixelRatio()) gl.setPixelRatio(ratio);
+        const media = view.matchMedia?.(`(resolution: ${dpr}dppx)`);
+        if (media) {
+          media.addEventListener("change", syncDpr, { once: true });
+          stopDprMedia = () => media.removeEventListener("change", syncDpr);
+        } else {
+          stopDprMedia = undefined;
+        }
+      };
+      syncDpr();
+      view.addEventListener("resize", syncDpr);
+      onCleanup(() => {
+        stopDprMedia?.();
+        view.removeEventListener("resize", syncDpr);
+      });
+    });
 
     // Set clear color - use transparent to allow CSS background to show through
     gl.setClearColor(0x000000, 0);
 
-    // Wait for valid dimensions before setting size (CSS layout may not be complete yet)
-    const initializeSize = () => {
-      const width = canvasRef!.clientWidth;
-      const height = canvasRef!.clientHeight;
-      if (width > 0 && height > 0) {
-        bootstrapSizeRafId = undefined;
-        // Use false for updateStyle to preserve CSS width/height: 100%
-        // This allows the canvas to properly respond to grid layout changes
-        gl.setSize(width, height, false);
-        camera.aspect = width / height;
-        camera.updateProjectionMatrix();
-      } else {
-        // CSS layout not complete, retry on next frame
-        bootstrapSizeRafId = requestAnimationFrame(initializeSize);
-      }
-    };
-    initializeSize();
+    // A parked editor gets its first nonzero size from the container observer.
+    if (canvas.clientWidth && canvas.clientHeight) {
+      gl.setSize(canvas.clientWidth, canvas.clientHeight, false);
+    }
 
     // Enable shadows if requested
     if (props.shadows) {
@@ -108,8 +129,8 @@ export function Canvas(props: CanvasProps) {
       scene,
       camera,
       size: {
-        width: canvasRef.clientWidth,
-        height: canvasRef.clientHeight,
+        width: canvas.clientWidth,
+        height: canvas.clientHeight,
       },
       clock,
       frameLoop,
@@ -126,14 +147,18 @@ export function Canvas(props: CanvasProps) {
     // Important: We observe the parent, not the canvas itself, because
     // gl.setSize() sets explicit pixel dimensions on the canvas which would
     // prevent the ResizeObserver from detecting container size changes.
-    const canvasContainer = canvasRef.parentElement;
-
-    resizeObserver = new ResizeObserver((entries) => {
+    const canvasContainer = canvas.parentElement ?? canvas;
+    const [visible, setVisible] = createSignal(true);
+    const resized: ResizeObserverCallback = (entries) => {
       const entry = entries[0];
       if (!entry) return;
 
       const { width, height } = entry.contentRect;
-      if (width <= 0 || height <= 0) return;
+      if (width <= 0 || height <= 0) {
+        setVisible(false);
+        return;
+      }
+      setVisible(true);
 
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
@@ -141,15 +166,15 @@ export function Canvas(props: CanvasProps) {
 
       setState((prev) =>
         prev
-          ? {
-            ...prev,
-            size: { width, height },
-          }
+          ? prev.size.width === width && prev.size.height === height
+            ? prev
+            : {
+              ...prev,
+              size: { width, height },
+            }
           : undefined
       );
-    });
-
-    resizeObserver.observe(canvasContainer || canvasRef);
+    };
 
     let frameCallbacksHealthy = true;
     let renderOverrideHealthy = true;
@@ -207,33 +232,39 @@ export function Canvas(props: CanvasProps) {
           rendererHealthy = false;
         }
       }
-
-      animationFrameId = requestAnimationFrame(animate);
     };
 
-    animate();
-  });
+    createEffect(() => {
+      const view = surfaceWindow();
+      if (!view) return;
+      const observer = new view.ResizeObserver(resized);
+      observer.observe(canvasContainer);
+      onCleanup(() => {
+        observer.disconnect();
+      });
+    });
+
+    createEffect(() => {
+      const view = surfaceWindow();
+      if (!view || !visible()) return;
+      const tick = () => {
+        frame = view.requestAnimationFrame(tick);
+        animate();
+      };
+      let frame = view.requestAnimationFrame(tick);
+      onCleanup(() => {
+        view.cancelAnimationFrame(frame);
+      });
+    });
+  }));
 
   onCleanup(() => {
-    // Cancel animation frame
-    if (animationFrameId !== undefined) {
-      cancelAnimationFrame(animationFrameId);
-    }
-    if (bootstrapSizeRafId !== undefined) {
-      cancelAnimationFrame(bootstrapSizeRafId);
-    }
-
-    // Disconnect resize observer
-    if (resizeObserver) {
-      resizeObserver.disconnect();
-    }
-
     // Dispose Three.js objects
     const currentState = state();
     if (currentState) {
       currentState.frameLoop.clear();
-      currentState.gl.dispose();
       disposeObject3DResources(currentState.scene);
+      currentState.gl.dispose();
     }
   });
 

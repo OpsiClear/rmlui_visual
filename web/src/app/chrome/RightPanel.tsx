@@ -2,14 +2,18 @@
  * RightPanel - Right sidebar panel composed from the shared Panel primitive.
  */
 
-import { For, type JSX, Show } from "solid-js";
+import { createMemo, type JSX, Show } from "solid-js";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { Panel, WorkbenchViewContainer } from "../../workbench/components/index.ts";
+import { createAreaTabs, SideBarTabs } from "../../workbench/components/WorkbenchViewContainer.tsx";
 import { useViewer } from "../../session/ViewerContext.tsx";
 import { useUiDebugLabel } from "../../session/uiDebugLabel.ts";
 
 export interface RightPanelProps {
-  width?: string;
+  width?: number;
+  minWidth?: number;
+  maxWidth?: number;
+  onReset?: () => void;
   expanded?: boolean;
   onToggle?: () => void;
   onResize?: (widthPx: number) => void;
@@ -21,58 +25,34 @@ export default function RightPanel(props: RightPanelProps) {
   const viewer = useViewer();
   const debug = useUiDebugLabel();
   const store = viewer.workbenchStore;
-  const containers = () => store.containersInArea("SecondarySideBar");
-  const container = () => store.selectedContainer("SecondarySideBar");
-  const hasControlsView = () => store.viewLayout().hasView("inspector.controls");
+  const tabs = createAreaTabs(store, "SecondarySideBar");
+  const hasContainer = createMemo(() => !!tabs.views.container());
+  const toggleLabel = () => props.expanded === false ? "Expand Secondary Side Bar" : "Close Secondary Side Bar";
   const edge = () => store.sideBarPosition() === "Left" ? "left" : "right";
 
   return (
     <Panel
-      title={store.viewLayout().containerTitle(container()) || "Controls"}
+      title={store.containerTitle(tabs.views.container()) || "Controls"}
+      headerContent={hasContainer()
+        ? <SideBarTabs tabs={tabs} onReset={props.onReset} />
+        : undefined}
       expanded={props.expanded ?? true}
       onToggle={props.onToggle}
-      toggleTooltip={debug.appendClientSuffix(
-        (props.expanded ?? true) ? "Collapse" : "Expand",
-      )}
-      collapseIcon={<WorkbenchIcon name="dock_to_right" />}
-      expandIcon={<WorkbenchIcon name="dock_to_right" />}
-      hoverInfo={debug.appendClientSuffix("Right Panel")}
+      toggleLabel={toggleLabel()}
+      toggleTooltip={debug.appendClientSuffix(toggleLabel())}
+      collapseIcon={<WorkbenchIcon name="close" />}
+      expandIcon={<WorkbenchIcon name={edge() === "left" ? "dock_to_right" : "dock_to_left"} />}
+      hoverInfo={debug.appendClientSuffix("Secondary Side Bar")}
       resizeEdge={edge()}
-      style={{
-        ["border-" + edge()]:
-          "var(--border-width) solid var(--vscode-sideBar-border)",
-      }}
+      width={props.width}
+      minWidth={props.minWidth}
+      maxWidth={props.maxWidth}
+      onReset={props.onReset}
       onResize={props.onResize}
     >
-      <Show when={containers().length > 1}>
-        <div
-          class="workbench-sidebar-header workbench-panel-tabs"
-          role="tablist"
-          aria-label="Secondary Side Bar"
-        >
-          <For each={containers()}>
-            {(id) => (
-              <button
-                type="button"
-                role="tab"
-                class="workbench-panel-tab"
-                aria-selected={container() === id}
-                classList={{ active: container() === id }}
-                onClick={() => store.revealContainer("SecondarySideBar", id)}
-              >
-                {store.viewLayout().containerTitle(id) || id}
-              </button>
-            )}
-          </For>
-        </div>
-      </Show>
-      <WorkbenchViewContainer
-        store={store}
-        containerId={container()}
-        renderView={props.renderView}
-      />
-      <Show when={!hasControlsView() && Boolean(props.renderFallbackGui)}>
-        {props.renderFallbackGui?.()}
+      <WorkbenchViewContainer tabs={tabs} renderView={props.renderView} />
+      <Show when={props.renderFallbackGui}>
+        <div class="workbench-view-content">{props.renderFallbackGui?.()}</div>
       </Show>
     </Panel>
   );

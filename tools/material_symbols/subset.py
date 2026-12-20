@@ -23,6 +23,8 @@ from pathlib import Path
 
 from fontTools.ttLib import TTFont
 
+from symbol_paths import generate_paths
+
 STEM = "MaterialSymbolsOutlined[FILL,GRAD,opsz,wght]"
 OUT = Path(__file__).resolve().parents[2] / "third_party" / "material-symbols"
 AXES = ["FILL=0", "GRAD=0", "opsz=20", "wght=300"]
@@ -63,6 +65,7 @@ def check_cmap(path, table):
 
 
 def export_web(table, check=False):
+    generate_paths(OUT / "MaterialSymbolsOutlined-subset.ttf", table, check)
     map_bytes = web_map(table).encode("utf-8")
     if check:
         if not WEB_MAP.is_file() or WEB_MAP.read_bytes() != map_bytes:

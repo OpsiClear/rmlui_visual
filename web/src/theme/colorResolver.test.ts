@@ -66,6 +66,60 @@ Deno.test("single-pass CSS variables retain customized high-contrast colors", ()
   }
 });
 
+Deno.test("high-contrast menus retain readable selection text and respect overrides", () => {
+  for (const type of ["hc", "hcLight"] as const) {
+    const menu = { type, colors: { "menu.foreground": "#456789" } };
+    const selected = "--vscode-menu-selectionForeground";
+    assertEquals(resolveThemeVariables(menu)[selected], "#456789ff");
+    assertEquals(
+      resolveThemeVariables(menu, { "menu.selectionForeground": "#abcdef" })[selected],
+      "#abcdefff",
+    );
+  }
+});
+
+Deno.test("checkbox marks stay legible when the accent changes polarity on hover", () => {
+  const variables = resolveThemeVariables({ type: "dark", colors: {
+    "button.background": "#eeeeee", "button.hoverBackground": "#111111", "button.foreground": "#eeeeee",
+  } });
+  assertEquals(variables["--workbench-contrast-checkbox-mark"], "#000000ff");
+  assertEquals(variables["--workbench-contrast-checkbox-hover-mark"], "var(--vscode-button-foreground)");
+  assertEquals(variables["--vscode-button-foreground"], "#eeeeeeff");
+});
+
+Deno.test("timeline labels follow the active clip fill on the panel, not the editor surface", () => {
+  const theme = { type: "dark" as const, colors: {
+    "editor.foreground": "#eee", "editor.background": "#fff", "panel.background": "#111",
+    "charts.blue": "#ddd", disabledForeground: "#222", "list.activeSelectionBackground": "#fff2",
+  } };
+  const variables = resolveThemeVariables(theme);
+  assertEquals(variables["--workbench-contrast-timeline-clip"], "#000000ff");
+  assertEquals(variables["--workbench-contrast-timeline-clip-muted"], "var(--vscode-editor-foreground)");
+  assertEquals(variables["--workbench-contrast-timeline-clip-selected"], "var(--vscode-editor-foreground)");
+  const darkInk = resolveThemeVariables(theme, { "editor.foreground": "#111" });
+  assertEquals(darkInk["--workbench-contrast-timeline-clip"], "var(--vscode-editor-foreground)");
+  assertEquals(darkInk["--workbench-contrast-timeline-clip-selected"], "#ffffffff");
+});
+
+Deno.test("panel selections blend customized ink once without recoloring menus or standalone tables", () => {
+  const theme = { type: "dark" as const, colors: { "editor.background": "#000000" } };
+  const colors = {
+    "button.background": "#f1b17180", "menu.selectionBackground": "#cc5500", "panel.background": "#101010",
+    "list.inactiveSelectionBackground": "#80b1e180",
+  };
+  const variables = resolveThemeVariables(theme, colors);
+  assertEquals(variables["--workbench-contrast-toolbar-selection"], "#816141ff");
+  assertEquals(variables["--workbench-contrast-table-inactive-selection"], "#486179ff");
+  assertEquals(variables["--vscode-list-inactiveSelectionBackground"], "#80b1e180");
+  assertEquals(variables["--vscode-menu-selectionBackground"], "#cc5500ff");
+
+  // A nonopaque panel needs its real backdrop at paint time.
+  colors["panel.background"] = "#10101080";
+  const translucent = resolveThemeVariables(theme, colors);
+  assertEquals(translucent["--workbench-contrast-toolbar-selection"], "var(--vscode-button-background)");
+  assertEquals(translucent["--workbench-contrast-table-inactive-selection"], "var(--vscode-list-inactiveSelectionBackground)");
+});
+
 const none: ColorValueExpr = { kind: "none" };
 const hex = (text: string): ColorValueExpr => ({
   kind: "literal",
@@ -455,6 +509,14 @@ Deno.test("compatibility IDs never override registry, theme or customization val
     resolveThemeVariables(theme("hc"))["--vscode-widget-shadow"],
     "transparent",
   );
+  assertEquals(
+    resolveThemeVariables(theme())["--vscode-inputValidation-errorBackground"],
+    "#5a1d1d",
+  );
+  assertEquals(
+    resolveThemeVariables(theme("light"))["--vscode-inputValidation-errorBackground"],
+    "#f2dede",
+  );
 });
 
 Deno.test("public defaults, presets and official catalog use the generated resolver", () => {
@@ -504,17 +566,9 @@ Deno.test("theme application clears obsolete VS Code, window and HC variables", 
       values.set(key, value);
     },
     removeProperty: (key: string) => values.delete(key),
+    item: (index: number) => [...values.keys()][index] ?? "",
   };
-  const target = {
-    style: new Proxy(style, {
-      get(object, key) {
-        if (typeof key === "string" && /^\d+$/.test(key)) {
-          return [...values.keys()][Number(key)];
-        }
-        return Reflect.get(object, key);
-      },
-    }),
-  } as unknown as HTMLElement;
+  const target = { style } as unknown as HTMLElement;
   values.set("--unrelated", "keep");
   applyTheme(highContrastLight, target);
   assertEquals(values.has("--workbench-contrast-window"), true);

@@ -17,6 +17,7 @@
 namespace rmlui_visual {
 
 class GpuDevice;
+namespace viewport_detail { struct ViewControls; class ViewportStats; }
 
 using StreamOverrides = std::map<std::string, Properties, std::less<>>;
 
@@ -30,6 +31,14 @@ using StreamOverrides = std::map<std::string, Properties, std::less<>>;
 class SceneRenderer final : public ViewportRenderer {
     struct Impl;
     std::unique_ptr<Impl> impl_;
+
+    friend class ViewportModule;
+    friend class ViewportView;
+    void render_editor(WGPUTexture target, const ViewportCamera& camera, int width, int height,
+        viewport_detail::ViewControls* controls, viewport_detail::ViewportStats* stats = nullptr);
+    std::vector<std::uint8_t> capture(GpuDevice& gpu, ViewportView& view, bool include_selection);
+    void draw(WGPUTexture target, int width, int height, const viewport_detail::ViewControls* controls = nullptr,
+        viewport_detail::ViewportStats* stats = nullptr);
 
 public:
     SceneRenderer(GpuDevice& gpu, const EvaluatedView& view, const Selection& selection,

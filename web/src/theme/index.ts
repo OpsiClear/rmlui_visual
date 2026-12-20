@@ -24,6 +24,7 @@ export {
   inferThemeModeFromVSCodeThemeJson,
   isValidVSCodeThemeJson,
   parseAppearancePreferences,
+  presetFor,
   readStoredAppearancePreferences,
   resolveAppearanceState,
   type ResolvedAppearanceState,

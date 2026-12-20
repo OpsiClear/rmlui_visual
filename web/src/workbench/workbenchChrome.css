@@ -5,17 +5,17 @@
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  height: var(--size-header);
-  flex: 0 0 var(--size-header);
+  flex: none;
 }
 
 .workbench-titlebar {
+  --titlebar-height: var(--workbench-titlebar-height, var(--size-header));
   position: relative;
   z-index: 2;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  gap: var(--space-2);
-  padding: 0 var(--space-3);
+  height: var(--titlebar-height);
+  flex-basis: var(--titlebar-height);
+  /* The full-height command center spans the border. Focus must never scroll the strip. */
+  overflow: clip;
   font-size: var(--font-small);
   color: var(--vscode-titleBar-activeForeground);
   background-color: var(--vscode-titleBar-activeBackground);
@@ -31,30 +31,139 @@
   min-width: 0;
   gap: var(--space-2);
 }
-.workbench-titlebar-right {
+.workbench-titlebar-left {
+  flex: 1;
+  min-width: min-content;
+  overflow: hidden;
+  gap: 0;
+}
+.workbench-titlebar-left .workbench-custom-toolbar {
+  contain: inline-size;
+}
+.workbench-titlebar-center {
+  display: flex;
+  align-self: flex-start;
+  align-items: center;
+  justify-content: center;
+  height: var(--titlebar-height);
+  --titlebar-side: calc((100% - 38%) / 2);
+  flex: 0 1 clamp(var(--size-command-center-min), 100% - 2 * var(--titlebar-snapped-side, var(--titlebar-side)), var(--size-quick-pick));
+  min-width: var(--size-command-center-min);
+  white-space: nowrap;
+  overflow: hidden;
+}
+@supports (width: round(nearest, 100%, 1%)) {
+  /* Snap both margins together so a fractional flex remainder can't push
+     the icon and label just below a half-pixel rounding boundary. */
+  .workbench-titlebar-center {
+    --titlebar-pixel: calc(var(--border-width) / max(1, var(--workbench-zoom, 1)));
+    --titlebar-snapped-side: round(nearest, var(--titlebar-side), var(--titlebar-pixel));
+  }
+}
+.workbench-titlebar-center:empty {
+  flex: none;
+  min-width: 0;
+}
+.workbench-titlebar-end {
+  display: flex;
+  flex: 1;
+  min-width: max-content;
   justify-content: flex-end;
+}
+.workbench-titlebar-right {
+  flex: none;
+  gap: var(--space-3);
+}
+.workbench-titlebar-right .workbench-header-actions {
+  gap: 0;
+}
+.workbench-titlebar--compact {
+  --titlebar-inner-height: calc(var(--titlebar-height) - var(--border-width));
+  --titlebar-touch-height: min(var(--size-input), var(--titlebar-inner-height));
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(calc(2 * var(--size-input) + var(--space-2)), 1fr) max-content;
+  gap: var(--space-2);
+  padding-inline-end: var(--space-2);
+}
+.workbench-titlebar--compact .workbench-titlebar-left,
+.workbench-titlebar--compact .workbench-titlebar-center {
+  min-width: 0;
+}
+.workbench-titlebar--compact .workbench-titlebar-center {
+  container: command-center / inline-size;
+  height: var(--titlebar-inner-height);
+}
+@container command-center (width < 12ch) {
+  .workbench-command-center .workbench-command-center-label {
+    display: none;
+  }
+}
+.workbench-titlebar--compact .workbench-titlebar-right,
+.workbench-titlebar--compact .workbench-header-actions {
+  gap: var(--space-1);
+}
+.workbench-titlebar--compact .workbench-icon-button {
+  width: var(--size-input);
+  height: var(--titlebar-touch-height);
 }
 .workbench-titlebar-slot {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  max-height: var(--size-header);
-}
-.workbench-titlebar-slot.hidden-mobile {
-  overflow: auto;
-  scrollbar-width: none;
+  max-height: var(--titlebar-height);
 }
 .workbench-titlebar-app-icon {
   display: flex;
   flex: none;
   align-items: center;
+  justify-content: center;
+  width: var(--titlebar-height);
+  height: 100%;
+  overflow: hidden;
 }
 .workbench-menubar {
+  position: relative;
+  min-width: var(--size-input);
   gap: 0;
+  overflow: clip;
+}
+.workbench-titlebar:not(.workbench-titlebar--compact) .workbench-menubar {
+  flex: none;
+  min-width: 0;
+}
+.workbench-titlebar:not(.workbench-titlebar--compact) .workbench-menubar:has(.collapsed) {
+  width: var(--size-menubar-more);
+  height: var(--size-control);
+}
+.workbench-titlebar:not(.workbench-titlebar--compact) .workbench-menubar-titles.collapsed {
+  position: absolute;
+}
+.workbench-menubar-titles {
+  display: flex;
+  flex: none;
+  width: max-content;
+}
+.workbench-menubar-titles.collapsed {
+  visibility: hidden;
+}
+.workbench-menubar > .workbench-menubar-trigger {
+  position: absolute;
+  justify-content: center;
+  width: var(--size-menubar-more);
+  padding: 0;
+}
+.workbench-titlebar--compact .workbench-menubar > .workbench-menubar-trigger {
+  width: var(--size-input);
+}
+.workbench-titlebar-app-icon:empty,
+.workbench-menubar:empty {
+  display: none;
 }
 .workbench-menubar-entry {
   position: relative;
+  flex: none;
+  max-width: 100%;
 }
 .workbench-menubar-trigger,
 .workbench-icon-button,
@@ -79,52 +188,103 @@
   cursor: pointer;
 }
 .workbench-menubar-trigger {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
   height: var(--size-control);
   padding: 0 var(--space-menubar);
   font-size: var(--font-body);
+  line-height: var(--line-control);
+  white-space: nowrap;
   border: var(--border-width) solid transparent;
   border-radius: var(--radius-hover);
 }
-.workbench-menubar-trigger:is(:hover, :focus-visible, .open) {
+.workbench-titlebar--compact .workbench-menubar-trigger {
+  padding-inline: var(--space-2);
+}
+.workbench-menubar-trigger:is(:hover, .open),
+.workbench-menubar-trigger:where(:focus-visible, [data-workbench-focus="keyboard"]):not([data-workbench-focus="pointer"]) {
   color: var(--vscode-menubar-selectionForeground);
   background-color: var(--vscode-menubar-selectionBackground);
   border-color: var(--vscode-menubar-selectionBorder);
 }
 .workbench-menubar-dropdown {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  z-index: var(--viser-zIndex-modal);
+  position: fixed;
+  width: max-content;
+  z-index: var(--rvis-zIndex-dropdown);
 }
-.workbench-mobile-menu {
-  position: absolute;
-  top: 100%;
-  right: var(--space-2);
-  flex-direction: column;
-  max-height: calc(100vh - var(--size-header));
-  overflow: auto;
-  z-index: var(--viser-zIndex-modal);
+.workbench-command-center-group {
+  box-sizing: border-box;
+  display: flex;
+  width: 100%;
+  height: var(--size-control);
+  overflow: hidden;
+  border-radius: var(--radius-l);
+  color: var(--vscode-commandCenter-foreground);
+  background-color: var(--vscode-commandCenter-background);
+  border: var(--workbench-border-width, var(--border-width)) solid var(--vscode-commandCenter-border);
+}
+.workbench-command-center-group:hover {
+  color: var(--vscode-commandCenter-activeForeground);
+  background-color: var(--vscode-commandCenter-activeBackground);
+  border-color: var(--vscode-commandCenter-activeBorder);
 }
 .workbench-command-center {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-2);
-  width: min(calc(var(--size-quick-pick) / 2), 28vw);
-  height: var(--size-control);
-  padding: 0 var(--space-3);
+  min-width: 0;
+  line-height: var(--line-body);
+  border: var(--border-width) solid transparent;
   border-radius: var(--radius-l);
-  color: var(--vscode-commandCenter-foreground);
-  background-color: var(--vscode-commandCenter-background);
-  border: var(--border-width) solid var(--vscode-commandCenter-border);
 }
-.workbench-command-center:hover {
-  color: var(--vscode-commandCenter-activeForeground);
+.workbench-quick-open {
+  flex: 1;
+  gap: var(--space-2);
+  padding-inline: var(--space-3);
+}
+.workbench-command-palette {
+  flex: 0 0 var(--size-control);
+}
+.workbench-command-palette:hover {
   background-color: var(--vscode-commandCenter-activeBackground);
-  border-color: var(--vscode-commandCenter-activeBorder);
+}
+.workbench-titlebar--compact .workbench-command-center-group {
+  width: min(100%, calc(var(--size-quick-pick) / 2));
+  height: var(--titlebar-touch-height);
+}
+.workbench-titlebar--compact .workbench-quick-open {
+  gap: var(--space-1);
+  padding-inline: var(--space-1);
+}
+.workbench-titlebar--compact .workbench-command-palette {
+  flex-basis: var(--size-input);
+}
+@media screen and (forced-colors: none) {
+  :root:not(.contrast, .hc-black, .hc-light) {
+    .workbench-command-center-group {
+      border-image: var(--wb-frame-command, none);
+    }
+    .workbench-command-center-group:hover {
+      border-image: var(--wb-frame-command-hover, none);
+    }
+    /* The split palette owns the divider and the outer right corners. Its
+       frame extends across the group's border, outside the content clip. */
+    .workbench-titlebar--menu-controls:dir(ltr) .workbench-command-center-group {
+      overflow: var(--wb-frame-overflow, hidden);
+    }
+    .workbench-titlebar--menu-controls:dir(ltr) .workbench-command-palette {
+      --palette-edge: var(--workbench-border-width, var(--border-width));
+      --palette-frame: var(--wb-frame-palette, none);
+      border-image: var(--palette-frame);
+      border-image-outset: var(--palette-edge) var(--palette-edge) var(--palette-edge) 0;
+    }
+    .workbench-titlebar--menu-controls:dir(ltr) .workbench-command-palette:hover {
+      --palette-frame: var(--wb-frame-palette-hover, none);
+    }
+  }
 }
 .workbench-command-center-label,
-.workbench-editor-tab-label,
 .workbench-breadcrumbs button,
 .workbench-quick-pick-label,
 .workbench-quick-pick-detail,
@@ -141,20 +301,56 @@
   flex: none;
   width: var(--size-control);
   height: var(--size-control);
-  border-radius: var(--radius-l);
+  border-radius: var(--radius);
   color: var(--vscode-icon-foreground);
 }
-.workbench-icon-button:hover {
+.workbench-titlebar .workbench-icon-button {
+  color: inherit;
+}
+/* The flex slot keeps its fractional advance. The symbol is a physical
+   bitmap at the slot's origin, not an image stretched between two edges. */
+@supports (width: round(nearest, 100%, 1%)) {
+  .app-shell--editor-toolbar :is(.workbench-titlebar, .workbench-editor-command-bar,
+    .workbench-sidebar-header, .workbench-panel-header, .workbench-editor-tabs,
+    .workbench-status-bar) .workbench-icon:has(> .workbench-symbol) {
+    align-items: flex-start;
+    justify-content: flex-start;
+    & > .workbench-symbol {
+      width: round(nearest, 100%, var(--chrome-pixel));
+      height: round(nearest, 100%, var(--chrome-pixel));
+    }
+  }
+}
+.workbench-titlebar .workbench-titlebar-text-action {
+  width: auto;
+  max-width: var(--size-editor-tab);
+  padding-inline: var(--space-icon);
+}
+.workbench-icon-button:enabled:hover {
   background-color: var(--vscode-toolbar-hoverBackground);
 }
 .workbench-icon-button.selected {
   background-color: var(--vscode-toolbar-activeBackground);
 }
+.workbench-titlebar .workbench-icon-button[aria-pressed="false"]:enabled {
+  opacity: var(--opacity-secondary);
+}
+.workbench-titlebar .workbench-icon-button[aria-pressed="false"]:enabled:is(
+  :hover, [data-workbench-focus="keyboard"], :focus-visible:where(:not([data-workbench-focus="pointer"]))
+) {
+  opacity: 1;
+}
+/* Only the focused chrome control is marked. Preserve theme selection and
+   hover feedback independently of a browser's inherited :focus-visible. */
+:root [data-workbench-focus="pointer"]:focus-visible {
+  outline: none;
+}
+[data-workbench-focus="keyboard"]:focus,
 .workbench-titlebar button:focus-visible,
 .workbench-icon-button:focus-visible,
-.workbench-activity-item:focus-visible,
 .workbench-panel-tab:focus-visible,
-.workbench-editor-tab button:focus-visible,
+.workbench-editor-tab-label:focus-visible,
+.workbench-editor-tab-close:focus-visible,
 .workbench-breadcrumbs button:focus-visible,
 .workbench-section-header:focus-visible {
   outline: var(--border-width) solid var(--vscode-focusBorder);
@@ -162,32 +358,57 @@
 }
 .workbench-titlebar button:disabled,
 .workbench-icon-button:disabled,
+.workbench-panel-tab:disabled,
+.workbench-editor-tab-close:disabled,
 .workbench-menu-item:disabled {
   opacity: var(--opacity-disabled);
   cursor: default;
 }
 
 .workbench-activity-bar {
+  --activity-size: var(--size-rail);
+  --activity-border-width: var(--workbench-border-width, var(--border-width));
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  width: var(--size-rail);
+  width: var(--activity-size);
   height: 100%;
-  overflow: auto;
-  scrollbar-width: none;
+  overflow: hidden;
   background-color: var(--vscode-activityBar-background);
-  border-right: var(--border-width) solid var(--vscode-activityBar-border);
+  border-right: var(--activity-border-width) solid var(--vscode-activityBar-border);
 }
 .workbench-activity-bar--right {
   border-right: 0;
-  border-left: var(--border-width) solid var(--vscode-activityBar-border);
+  border-left: var(--activity-border-width) solid var(--vscode-activityBar-border);
 }
-.workbench-activity-bar--top {
+.workbench-activity-bar--compact,
+.workbench-activity-bar--horizontal {
+  --activity-size: var(--size-rail-compact);
+}
+.workbench-activity-bar--horizontal {
   flex-direction: row;
   width: 100%;
-  height: var(--size-header);
+  height: var(--activity-size);
   border-inline: 0;
-  border-bottom: var(--border-width) solid var(--vscode-activityBar-border);
+}
+.workbench-activity-views,
+.workbench-activity-utilities {
+  display: flex;
+  flex-direction: inherit;
+  min-width: 0;
+  min-height: 0;
+}
+.workbench-activity-views {
+  position: relative;
+  flex: 1;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+.workbench-activity-bar--horizontal .workbench-activity-views {
+  overflow: auto hidden;
+}
+.workbench-activity-utilities {
+  flex: none;
 }
 .workbench-activity-item {
   position: relative;
@@ -195,25 +416,29 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  width: var(--size-rail);
-  height: var(--size-rail);
-  background-color: transparent;
+  width: 100%;
+  height: var(--activity-size);
+  border-radius: 0;
+  outline: none;
   color: var(--vscode-activityBar-inactiveForeground);
+  user-select: none;
 }
-.workbench-activity-item:is(:hover, .active, :focus-visible) {
+.workbench-activity-bar--horizontal .workbench-activity-item {
+  width: var(--activity-size);
+  height: 100%;
+}
+.workbench-activity-item:is(:hover, .active, [aria-pressed="true"]) {
   color: var(--vscode-activityBar-foreground);
+}
+.workbench-activity-item:where(:focus-visible, [data-workbench-focus="keyboard"]):not([data-workbench-focus="pointer"]) {
+  --activity-focus-width: var(--activity-border-width);
+  outline: var(--activity-focus-width) solid var(--vscode-focusBorder);
+  /* Leave a one-border gap between the ring and the selection stripe. */
+  outline-offset: calc(-1 * (var(--border-indicator) + var(--activity-border-width) + var(--activity-focus-width)));
 }
 .workbench-activity-item:disabled {
   cursor: default;
   opacity: var(--opacity-disabled);
-}
-.workbench-activity-bar--top .workbench-activity-item {
-  height: var(--size-header);
-  color: var(--vscode-activityBarTop-inactiveForeground);
-}
-.workbench-activity-bar--top
-  .workbench-activity-item:is(:hover, .active, :focus-visible) {
-  color: var(--vscode-activityBarTop-foreground);
 }
 .workbench-activity-indicator {
   position: absolute;
@@ -227,56 +452,158 @@
   opacity: 1;
 }
 .workbench-activity-bar--right .workbench-activity-indicator {
-  inset: 0 var(--border-width) 0 auto;
+  inset: 0 0 0 auto;
 }
-.workbench-activity-bar--top .workbench-activity-indicator {
-  inset: auto var(--space-2) var(--border-width);
-  width: auto;
+.workbench-activity-bar--horizontal .workbench-activity-indicator {
+  inset: auto 0 0;
+  margin-inline: auto;
+  width: var(--size-icon-m);
   height: var(--border-indicator);
 }
-.workbench-activity-bar--top
-  .workbench-activity-item.active
-  .workbench-activity-indicator {
-  background-color: var(--vscode-activityBarTop-activeBorder);
+.workbench-activity-bar--bottom .workbench-activity-indicator {
+  inset: 0 0 auto;
+}
+/* A checked utility has a short toggle mark, not a second selected destination. */
+.workbench-activity-item[aria-pressed="true"] .workbench-activity-indicator {
+  inset: auto 0 0;
+  margin-inline: auto;
+  width: var(--size-swatch);
+  height: var(--border-indicator);
+  background-color: var(--vscode-activityBar-foreground);
+  opacity: 1;
 }
 .workbench-activity-badge {
   box-sizing: border-box;
   position: absolute;
-  top: 50%;
-  left: 50%;
-  display: grid;
-  place-items: center;
+  top: var(--space-6);
+  right: var(--space-3);
   height: var(--size-badge);
   min-width: var(--size-badge);
+  max-width: calc(100% - 2 * var(--space-3));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
   padding: 0 var(--space-1);
-  border: var(--border-width) solid transparent;
+  border: var(--activity-border-width) solid transparent;
   border-radius: var(--radius-badge);
   font-size: var(--font-micro);
+  font-weight: normal;
+  line-height: var(--line-badge);
+  pointer-events: none;
   color: var(--vscode-activityBarBadge-foreground);
   background-color: var(--vscode-activityBarBadge-background);
+  background-clip: padding-box;
 }
 .workbench-activity-badge.alert {
   color: var(--vscode-activityWarningBadge-foreground);
   background-color: var(--vscode-activityWarningBadge-background);
 }
-.workbench-activity-svg {
-  display: flex;
+:is(.workbench-activity-bar--compact, .workbench-activity-bar--horizontal) .workbench-activity-badge {
+  inset: auto var(--space-1) var(--space-1) auto;
+  height: var(--size-badge-s);
+  min-width: var(--size-badge-s);
+  max-width: calc(100% - 2 * var(--space-1));
+  border-radius: var(--radius-badge-s);
+  line-height: var(--line-badge-s);
 }
-.workbench-activity-svg svg {
-  width: var(--size-icon-l);
-  height: var(--size-icon-l);
+@media screen and (forced-colors: none) {
+  :root:not(.contrast, .hc-black, .hc-light) {
+    .workbench-activity-badge {
+      border-image: var(--wb-frame-badge, none);
+      &.alert { border-image: var(--wb-frame-badge-alert, none); }
+    }
+    :is(.workbench-activity-bar--compact, .workbench-activity-bar--horizontal) .workbench-activity-badge {
+      border-image: var(--wb-frame-badge-s, none);
+      &.alert { border-image: var(--wb-frame-badge-alert-s, none); }
+    }
+  }
+}
+.workbench-activity-views [data-container-id],
+[data-dock-container],
+[data-dock-view] {
+  touch-action: none;
+  user-select: none;
+}
+.workbench-dock-drop {
+  --dock-indicator: var(--vscode-focusBorder);
+  position: fixed;
+  z-index: 600;
+  box-sizing: border-box;
+  pointer-events: none;
+  border: var(--border-indicator) solid var(--dock-indicator);
+  background: color-mix(in srgb, var(--dock-indicator) 20%, transparent);
+}
+.workbench-dock-drop.insertion {
+  border: 0;
+  background: var(--dock-indicator);
+}
+:root:is(.contrast, .hc-black, .hc-light) .workbench-dock-drop {
+  --dock-indicator: var(--vscode-contrastActiveBorder);
+}
+@media (forced-colors: active) {
+  .workbench-dock-drop {
+    border-color: Highlight;
+    background: transparent;
+  }
+  .workbench-dock-drop.insertion {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
 }
 
 .workbench-sidebar-header,
 .workbench-panel-header {
-  padding: 0 var(--space-title) 0 var(--space-3);
-  font-size: var(--font-caption);
+  min-width: 0;
+  height: var(--size-view-header);
+  padding-inline: var(--space-3);
+  gap: var(--space-2);
+  font-size: var(--font-body);
   font-weight: 400;
-  text-transform: uppercase;
   color: var(--vscode-sideBarTitle-foreground);
 }
+@supports (width: round(nearest, 100%, 1%)) {
+  /* Retained headers fit their tabs and center their actions before the
+     next view's origin is snapped. Keep that origin independent of the ink. */
+  .app-shell--editor-toolbar > .app-workspace-area:not(.app-workspace-area--inset-sidebars)
+    :is(.workbench-sidebar-header, .workbench-panel-header, .workbench-editor-tabs.under-toolbar) {
+    --size-control: var(--chrome-control);
+    --size-view-header: var(--chrome-tab);
+    --strip-height: var(--size-view-header);
+    --workbench-border-width: var(--chrome-rule);
+    --workbench-grid-font-body: var(--font-body);
+    --workbench-grid-font-caption: var(--font-caption);
+    height: round(nearest, var(--strip-height), var(--chrome-pixel));
+
+    &.separate-pins {
+      --strip-height: calc(2 * var(--size-view-header));
+    }
+    & > :is(.workbench-panel-tabs, .workbench-editor-tab-strip, .workbench-sidebar-title) {
+      align-self: flex-start;
+      height: var(--strip-height);
+    }
+    & > :is(.workbench-icon-button, .workbench-header-actions, .workbench-editor-actions) {
+      align-self: flex-start;
+      margin-block-start: calc((var(--size-view-header) - var(--size-control)) / 2);
+    }
+    & :is(.workbench-panel-tab, .workbench-editor-tab-label) {
+      border-width: var(--chrome-rule);
+    }
+    & .workbench-panel-tab {
+      --space-3: var(--chrome-tab-inset);
+      --tab-advance-adjustment: var(--chrome-pixel);
+    }
+    & .workbench-editor-tab {
+      --tab-pixel: var(--chrome-pixel);
+    }
+  }
+}
 .workbench-sidebar-title {
+  display: flex;
+  align-items: center;
   flex: 1;
+  min-width: 0;
+  padding-inline-start: var(--space-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -285,16 +612,60 @@
   flex: none;
   margin-inline-start: auto;
 }
+.app-shell--editor-toolbar .workbench-sidebar-header:has(> .workbench-sidebar-layout) {
+  reading-flow: flex-visual;
+  & > .workbench-sidebar-layout {
+    order: 1;
+  }
+}
+/* Keep the real controls in layout and in the tab order. Revealing them
+   must not move the menu or change which tabs fit. */
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) and
+    (forced-colors: none) and (prefers-contrast: no-preference) {
+  :root:not(.contrast, .hc-black, .hc-light) .app-shell--editor-toolbar
+    > .app-workspace-area:not(.app-workspace-area--inset-sidebars) > :not(.app-side-drawer)
+    :is(.workbench-sidebar-header, .workbench-panel-header):has(> .workbench-sidebar-layout):not(:hover, :focus-within)
+    :is(.workbench-sidebar-toggle, .workbench-panel-actions) {
+    opacity: 0;
+  }
+}
+:is(
+  .workbench-titlebar,
+  .workbench-panel-tab,
+  .workbench-editor-tab-label,
+  .workbench-sidebar-title,
+  .workbench-section-header
+) .workbench-icon-label,
+:is(
+  .workbench-titlebar,
+  .workbench-panel-tab,
+  .workbench-editor-tab-label,
+  .workbench-sidebar-title,
+  .workbench-section-header
+) .workbench-icon-label > span:not(.workbench-icon) {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.workbench-command-center-label {
+  display: flex;
+  align-items: center;
+}
 .workbench-sidebar {
   background-color: var(--vscode-sideBar-background);
 }
 .workbench-section-header {
   display: flex;
   align-items: center;
+  flex: none;
   width: 100%;
   height: var(--size-row);
   gap: var(--space-1);
   padding: 0 var(--space-1);
+  text-align: start;
+  line-height: var(--line-row);
   font-size: var(--font-caption);
   font-weight: 700;
   text-transform: uppercase;
@@ -303,10 +674,37 @@
   border-top: var(--border-width) solid
     var(--vscode-sideBarSectionHeader-border);
 }
+.workbench-view-section {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: var(--size-row);
+}
+.workbench-view-section.expanded {
+  flex: 1 1 0%;
+}
 .workbench-view-section:first-child .workbench-section-header {
   border-top-color: transparent;
 }
-.workbench-view-content, .workbench-editor-empty {
+.workbench-view-container {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+.workbench-view-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 0;
+}
+.workbench-editor-empty {
   padding: var(--space-3);
 }
 
@@ -328,9 +726,11 @@
   border-left: var(--border-width) solid var(--vscode-panel-border);
 }
 .workbench-panel-content {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
 }
 .workbench-panel-tabs, .workbench-editor-tab-list {
   display: flex;
@@ -338,23 +738,143 @@
   overflow: auto;
   scrollbar-width: none;
 }
-.workbench-panel-tab {
+.workbench-panel-tabs {
+  --tab-surface: var(--vscode-panel-background);
   position: relative;
+  gap: 0;
+  overflow-y: hidden;
+  overscroll-behavior-inline: contain;
+  scroll-padding-inline: var(--space-3);
+  /* The two local covers travel with the tabs, hiding each edge cue at its limit. */
+  background-image:
+    linear-gradient(var(--tab-surface), var(--tab-surface)),
+    linear-gradient(var(--tab-surface), var(--tab-surface)),
+    linear-gradient(to right, var(--vscode-scrollbarSlider-background), transparent),
+    linear-gradient(to left, var(--vscode-scrollbarSlider-background), transparent);
+  background-attachment: local, local, scroll, scroll;
+  background-position: left center, right center, left center, right center;
+  background-size: var(--space-3) var(--size-control);
+  background-repeat: no-repeat;
+}
+.workbench-sidebar .workbench-panel-tabs {
+  --tab-surface: var(--vscode-sideBar-background);
+}
+.workbench-sidebar > .workbench-sidebar-header {
+  --sidebar-action-limit: 33%;
+  overflow: hidden;
+  padding-inline: min(var(--space-3), 4%);
+  gap: min(var(--space-2), 2%);
+}
+.workbench-sidebar > .workbench-sidebar-header .workbench-icon-button {
+  max-width: var(--sidebar-action-limit);
+}
+.app-shell--editor-toolbar > .app-workspace-area:not(.app-workspace-area--inset-sidebars)
+  > :not(.app-side-drawer) > .workbench-sidebar > .workbench-sidebar-header:has(> .workbench-sidebar-tabs) {
+  padding-inline: clamp(0px, (100% - var(--size-control)) / 2, var(--space-3));
+  /* Let tabs use the Close slot. Keep the layout menu and the measured
+     tab budget stationary whether or not the shortcut fits. */
+  & .workbench-sidebar-toggle {
+    position: relative;
+    margin-inline-start: calc(-1 * min(var(--size-control), var(--sidebar-action-limit)));
+  }
+  &:has(> .workbench-sidebar-tabs[data-close-in-menu]) .workbench-sidebar-toggle {
+    visibility: hidden;
+  }
+}
+.app-workspace-area--inset-sidebars .workbench-sidebar-header:not(.app-panel-header--collapsed) {
+  height: calc(var(--workbench-view-header-height, var(--size-view-header)) + var(--space-2));
+  padding-block-end: var(--space-2);
+}
+/* Let a rounded-up hit target use the gap below, not clip at the top. */
+.app-workspace-area--inset-sidebars .workbench-sidebar-header .workbench-sidebar-tabs {
+  align-self: flex-start;
+  height: var(--size-view-header);
+}
+.app-workspace-area--inset-sidebars .workbench-sidebar-header .workbench-panel-tab {
+  border-width: var(--workbench-border-width, var(--border-width));
+}
+.app-workspace-area--inset-sidebars .workbench-sidebar-header .workbench-icon-button {
+  width: var(--size-input);
+  height: var(--size-input);
+}
+.app-workspace-area--inset-sidebars .workbench-inspector-action.workbench-icon-button .workbench-icon {
+  width: var(--size-icon-m);
+  height: var(--size-icon-m);
+  font-size: var(--size-icon-m);
+}
+.workbench-sidebar-tabs {
+  flex: 1;
+  height: 100%;
+  overflow: hidden;
+  background-image: none;
+}
+.workbench-sidebar-tabs > .workbench-panel-tab {
+  --tab-inset: min(var(--space-3), 10%);
+}
+/* Keep intrinsic widths measurable across font loads, zoom and label changes. */
+.workbench-sidebar-tabs > .overflowed {
+  position: absolute;
+  inset-inline-start: 0;
+  width: max-content;
+  visibility: hidden;
+}
+/* Selection belongs to the selectable target, never the adjacent close action. */
+.workbench-panel-tab,
+.workbench-editor-tab-label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  height: var(--size-view-header);
+  padding: 0 var(--space-3);
+  border: var(--border-width) solid transparent;
+  font-size: var(--font-body);
+  line-height: var(--line-view-header);
+  white-space: nowrap;
+  overflow: hidden;
+  color: var(--vscode-descriptionForeground);
+}
+/* Keep enlarged labels centered on the retained line, not the extra pixel
+   reserved for the tab's hit target at fractional zoom. */
+.app-workspace-area--inset-sidebars :is(.workbench-panel-tab, .workbench-editor-tab-label,
+    .workbench-editor-tab-close, .workbench-panel-header .workbench-icon-button) {
+  padding-block-end: calc(var(--size-view-header) - var(--workbench-view-header-height, var(--size-view-header)));
+}
+.workbench-panel-tab {
+  --tab-inset: var(--space-3);
+  padding-inline: var(--tab-inset)
+    max(0px, calc(var(--tab-inset) + var(--tab-advance-adjustment, var(--border-width))));
+  justify-content: center;
   flex: none;
-  height: var(--size-header);
-  padding: 0 var(--space-tab-inset);
-  font-size: var(--font-caption);
-  text-transform: uppercase;
-  color: var(--vscode-panelTitle-inactiveForeground);
+  max-width: 100%;
 }
-.workbench-panel-tab:is(:hover, .active) {
-  color: var(--vscode-panelTitle-activeForeground);
+:is(.workbench-panel-tab, .workbench-editor-tab-label)[aria-selected="true"],
+:is(.workbench-panel-tab, .workbench-editor-tab-label, .workbench-editor-tab-close):where(
+  :focus-visible, [data-workbench-focus="keyboard"]
+):not([data-workbench-focus="pointer"]) {
+  color: var(--vscode-foreground);
 }
-.workbench-panel-tab.active::after {
+.workbench-panel-tab:disabled {
+  opacity: 1;
+  color: var(--workbench-contrast-muted);
+}
+:is(.workbench-panel-tab, .workbench-editor-tab-label, .workbench-editor-tab-close):enabled:hover:not(
+  [aria-selected="true"], [aria-disabled="true"]
+) {
+  color: var(--vscode-foreground);
+  background-color: var(--vscode-toolbar-hoverBackground);
+}
+/* Overflowed tabs remain siblings. Separate pinned rows share one tablist. */
+:where(
+  .workbench-panel-tab:not(:only-child),
+  .workbench-editor-tab:not(:only-child) > .workbench-editor-tab-label,
+  .workbench-editor-tabs.separate-pins .workbench-editor-tab-label
+)[aria-selected="true"]::after {
   content: "";
   position: absolute;
-  inset: auto var(--space-tab-inset) var(--border-width);
-  height: var(--border-width);
+  inset: auto var(--space-tab-inset) 0;
+  height: var(--border-indicator);
+  pointer-events: none;
   background-color: var(--vscode-panelTitle-activeBorder);
 }
 .workbench-sash {
@@ -362,8 +882,12 @@
   touch-action: none;
   background-color: var(--vscode-sideBar-border);
 }
-.workbench-sash:hover, .workbench-sash:active {
+.workbench-sash:is(:hover, :active, :focus-visible) {
   background-color: var(--vscode-sash-hoverBorder);
+}
+.workbench-sash:focus-visible {
+  outline: var(--border-width) solid var(--vscode-focusBorder);
+  outline-offset: calc(var(--border-width) * -1);
 }
 .workbench-sash--vertical {
   cursor: col-resize;
@@ -371,13 +895,36 @@
 .workbench-sash--horizontal {
   cursor: row-resize;
 }
-.workbench-panel-sash {
+.workbench-panel-sash,
+.app-panel-sash {
   position: absolute;
   background-color: transparent;
+}
+.app-panel-sash {
+  inset-block: 0;
+  width: var(--panel-sash-width);
+}
+:where(.app-workspace-area--inset-sidebars, .app-shell--editor-toolbar) .app-panel-sash {
+  background-color: var(--vscode-sideBar-border);
+}
+.app-panel-sash::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  width: var(--space-icon);
+  transform: translateX(-50%);
 }
 .workbench-panel-area--bottom .workbench-panel-sash {
   inset: 0 0 auto;
   height: var(--space-2);
+}
+.app-shell--editor-toolbar > .app-workspace-area:not(.app-workspace-area--inset-sidebars)
+  .workbench-panel-area--bottom:has(> .workbench-panel-sash) {
+  border-top: 0;
+  & > .workbench-panel-sash {
+    border-top: var(--sidebar-sash) solid var(--vscode-panel-border);
+  }
 }
 .workbench-panel-area--left .workbench-panel-sash {
   inset: 0 0 0 auto;
@@ -401,14 +948,68 @@
   display: grid;
 }
 .workbench-editor-group {
+  position: relative;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+}
+.workbench-editor-split > .workbench-editor-group.active > .workbench-editor-body::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border: var(--border-width) solid var(--vscode-focusBorder);
 }
 .workbench-editor-body {
   position: relative;
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+.workbench-view-container[role="tabpanel"]:focus-visible,
+.workbench-view-content[role="tabpanel"]:focus-visible,
+.workbench-editor-body:focus-visible,
+.workbench-editor-start button:focus-visible {
+  outline: var(--border-width) solid var(--vscode-focusBorder);
+  outline-offset: calc(var(--border-width) * -1);
+}
+.workbench-editor-start {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, max-content);
+  place-content: safe center;
+  gap: var(--space-2);
+  height: 100%;
+  overflow: auto;
+  padding: var(--space-3);
+  font-size: var(--font-body);
+  color: var(--vscode-descriptionForeground);
+}
+.workbench-editor-start button {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  min-width: 0;
+  min-height: var(--size-input);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.workbench-editor-start button:hover,
+.workbench-editor-start button:where(:focus-visible, [data-workbench-focus="keyboard"]):not([data-workbench-focus="pointer"]) {
+  color: var(--vscode-foreground);
+  background-color: var(--vscode-toolbar-hoverBackground);
+}
+.workbench-editor-start kbd {
+  margin-inline-start: auto;
 }
 .workbench-editor-viewport {
   position: absolute;
@@ -419,63 +1020,54 @@
   overflow: auto;
 }
 .workbench-editor-tabs {
+  height: var(--size-view-header);
   background-color: var(--vscode-editorGroupHeader-tabsBackground);
-  border-bottom: var(--border-width) solid
-    var(--vscode-editorGroupHeader-tabsBorder);
 }
 .workbench-editor-tab-list {
   flex: 1;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
 }
 .workbench-editor-tab {
   box-sizing: border-box;
   display: flex;
   flex: none;
   align-items: stretch;
-  min-width: var(--size-editor-tab);
-  height: var(--size-header);
-  border-top: var(--border-width) solid transparent;
-  border-bottom: var(--border-width) solid
-    var(--vscode-editorGroupHeader-tabsBorder);
-  border-right: var(--border-width) solid var(--vscode-tab-border);
-  font-size: var(--font-body);
-  background-color: var(--vscode-tab-inactiveBackground);
-  color: var(--vscode-tab-inactiveForeground);
-}
-.workbench-editor-tab:hover {
-  background-color: var(--vscode-tab-hoverBackground);
-  color: var(--vscode-tab-hoverForeground);
-}
-.workbench-editor-tab.active {
-  background-color: var(--vscode-tab-activeBackground);
-  color: var(--vscode-tab-activeForeground);
-  border-top-color: var(--vscode-tab-activeBorderTop);
-  border-bottom-color: var(--vscode-tab-activeBorder);
+  /* The native fitter reserves one pixel beyond the whole-pixel label advance.
+     Leave it inside the flexible label, before the fixed close slot. */
+  --tab-pixel: calc(var(--border-width) / max(1, var(--workbench-zoom, 1)));
+  width: calc-size(max-content, round(nearest, size, var(--tab-pixel)) + var(--tab-pixel));
+  min-width: min(100%, var(--size-editor-tab));
+  max-width: min(100%, calc(var(--size-editor-tab) * 2));
+  height: var(--size-view-header);
 }
 .workbench-editor-tab-label {
   flex: 1;
-  text-align: left;
-  padding: 0 var(--space-2) 0 var(--space-tab);
+  text-align: start;
+}
+.workbench-editor-tab-label > .workbench-icon + :is(.workbench-icon-label, .workbench-editor-caption) {
+  margin-inline-start: var(--space-2);
 }
 .workbench-editor-tab-close {
   display: grid;
   place-items: center;
+  flex: none;
   width: var(--size-tab-close);
-  opacity: 0;
-}
-.workbench-editor-tab:is(.active, :hover, :focus-within)
-  .workbench-editor-tab-close,
-.workbench-editor-tab-close.dirty {
-  opacity: 1;
+  color: var(--vscode-descriptionForeground);
 }
 .workbench-editor-actions {
   margin-left: auto;
-  flex: none;
+  flex: 0 1 auto;
   padding: 0 var(--space-3);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 .workbench-breadcrumbs {
   box-sizing: border-box;
   display: flex;
   align-items: center;
+  flex: none;
+  overflow: hidden;
   height: var(--size-row);
   padding: 0 var(--space-2);
   font-size: var(--font-body);
@@ -496,34 +1088,75 @@
 .workbench-status-bar {
   box-sizing: border-box;
   display: flex;
-  align-items: center;
-  height: var(--size-row);
-  padding: 0 var(--space-status);
+  align-items: stretch;
+  min-width: 0;
+  height: var(--workbench-statusbar-height, var(--size-row));
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   color: var(--vscode-statusBar-foreground);
   background-color: var(--vscode-statusBar-background);
   border-top: var(--border-width) solid var(--vscode-statusBar-border);
   font-size: var(--font-small);
-  position: relative;
+  line-height: var(--line-tight);
 }
 .workbench-status-item {
   display: flex;
   align-items: center;
+  min-width: var(--size-row);
   height: 100%;
   padding: 0 var(--space-status);
   margin: 0 var(--space-status-margin);
+  border: var(--border-width) solid transparent;
+  border-radius: 0;
+  overflow: hidden;
   white-space: nowrap;
 }
+.workbench-status-item .workbench-icon-label,
+.workbench-status-item .workbench-icon-label > span:not(.workbench-icon),
+.workbench-connection-label,
+.workbench-menu-item .workbench-icon-label,
+.workbench-menu-item .workbench-icon-label > span:not(.workbench-icon),
+.workbench-menu-item .vscode-menu-item-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 span.workbench-status-item {
+  flex-shrink: 3;
   cursor: inherit;
 }
-button.workbench-status-item:hover {
+.workbench-connection {
+  max-width: min(40%, var(--size-popup-max));
+  gap: var(--space-icon);
+}
+.workbench-connection-dot {
+  flex: none;
+  width: var(--space-icon);
+  height: var(--space-icon);
+  border-radius: 50%;
+  background-color: var(--vscode-errorForeground);
+}
+.workbench-connection-dot.connected {
+  background-color: var(--vscode-testing-iconPassed);
+}
+button.workbench-status-item {
+  min-width: calc(var(--size-icon-s) + 2 * (var(--space-status) + var(--border-width)));
+}
+button.workbench-status-item:disabled {
+  cursor: default;
+  opacity: 1;
+  color: var(--workbench-contrast-status-muted);
+  background-color: transparent;
+}
+button.workbench-status-item:enabled:hover {
   background-color: var(--vscode-statusBarItem-hoverBackground);
   color: var(--vscode-statusBarItem-hoverForeground);
 }
-button.workbench-status-item:active {
+button.workbench-status-item:enabled:active {
   background-color: var(--vscode-statusBarItem-activeBackground);
 }
-button.workbench-status-item:focus-visible {
+button.workbench-status-item:is(:focus-visible, [data-workbench-focus="keyboard"]) {
   outline: var(--border-width) solid var(--vscode-statusBarItem-focusBorder);
   outline-offset: calc(var(--border-width) * -1);
 }
@@ -532,42 +1165,73 @@ button.workbench-status-item:focus-visible {
   color: var(--vscode-statusBarItem-warningForeground);
 }
 .workbench-status-spacer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
   flex: 1;
+  min-width: 0;
 }
 .workbench-status-hover {
-  max-width: 50%;
+  margin: 0 var(--space-3);
   opacity: var(--opacity-secondary);
 }
 
 .workbench-quick-pick-backdrop {
+  --quick-pick-max-height: max(
+    calc(.65 * var(--quick-pick-viewport-height, 100dvh)),
+    calc(4 * var(--size-row) + var(--space-4))
+  );
+  box-sizing: border-box;
   position: fixed;
-  inset: 0;
-  z-index: var(--viser-zIndex-modal);
+  inset: var(--quick-pick-viewport-top, 0px) 0 0;
+  height: var(--quick-pick-viewport-height, auto);
+  z-index: var(--rvis-zIndex-modal);
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding-top: var(--size-header);
+  padding: var(--space-icon) var(--space-4);
+}
+/* Leave the desktop title visible only within the visual viewport's spare height. */
+body:has(.app-top-bar-area:not([hidden]) > .workbench-titlebar:not(.workbench-titlebar--compact))
+  .workbench-quick-pick-backdrop--top-providers {
+  padding-top: calc(var(--space-icon) + clamp(
+    0px,
+    var(--quick-pick-viewport-height, 100dvh) - 2 * var(--space-icon) - var(--quick-pick-max-height),
+    var(--workbench-titlebar-height, var(--size-header)) - var(--quick-pick-viewport-top, 0px)
+  ));
 }
 .workbench-quick-pick {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  width: min(var(--size-quick-pick), 62vw);
-  max-height: 65vh;
+  width: min(var(--size-quick-pick), max(62vw, var(--size-popup-max)), 100%);
+  max-height: min(100%, var(--quick-pick-max-height));
   padding: var(--space-3);
   border-radius: var(--radius-xxl);
   box-shadow: var(--vscode-shadow-xl);
   background-color: var(--vscode-quickInput-background);
   color: var(--vscode-quickInput-foreground);
-  border: var(--border-width) solid var(--vscode-editorWidget-border);
+  border: var(--border-width) solid var(--vscode-widget-border);
   font-size: var(--font-body);
+  line-height: var(--line-body);
+}
+.workbench-quick-pick-backdrop .workbench-quick-pick.workbench-quick-pick-providers:not(.workbench-menu) {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.workbench-quick-pick-field:not([hidden]) {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
 }
 .workbench-quick-pick-input {
   box-sizing: border-box;
-  flex: none;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: var(--size-input);
-  margin-bottom: var(--space-2);
   padding: 0 var(--space-3);
   font: inherit;
   border-radius: var(--radius-l);
@@ -582,30 +1246,59 @@ button.workbench-status-item:focus-visible {
 .workbench-quick-pick-input::placeholder {
   color: var(--vscode-input-placeholderForeground);
 }
+.workbench-quick-pick-hint {
+  position: absolute;
+  inset-inline: calc(var(--space-3) + var(--font-body)) calc(var(--size-input) + var(--space-4));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--vscode-input-placeholderForeground);
+  pointer-events: none;
+}
+.workbench-quick-pick-help {
+  width: var(--size-input);
+  height: var(--size-input);
+  border: var(--border-width) solid var(--vscode-widget-border);
+  border-radius: var(--radius-l);
+}
+.workbench-quick-pick-help[aria-pressed="true"] {
+  background-color: var(--vscode-toolbar-activeBackground);
+  border-color: var(--vscode-focusBorder);
+}
+.workbench-quick-pick-providers .workbench-quick-pick-results {
+  min-height: var(--size-row);
+  padding-inline-end: var(--quick-pick-scroll-lane, 0px);
+}
 .workbench-quick-pick-results {
-  overflow: auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+.workbench-quick-pick-results[role="menu"]:focus {
+  outline: none;
 }
 .workbench-quick-pick-row {
   display: flex;
   flex-direction: column;
   justify-content: center;
   width: 100%;
-  height: var(--size-row);
+  min-height: var(--size-row);
   padding: 0 var(--space-3);
+  line-height: var(--line-row);
+  border: var(--border-width) solid transparent;
   border-radius: var(--radius-row);
   text-align: left;
 }
-.workbench-quick-pick-row.has-detail {
-  height: calc(var(--size-row) * 2);
-}
-.workbench-quick-pick-row:not([aria-disabled="true"]):hover {
+.workbench-quick-pick-results[role="listbox"]
+  .workbench-quick-pick-row:not(.selected, [aria-disabled="true"]):hover {
   background-color: var(--vscode-list-hoverBackground);
 }
 .workbench-quick-pick-row[aria-disabled="true"] {
   cursor: default;
-  color: var(--vscode-disabledForeground);
+  color: var(--workbench-contrast-menu-muted);
 }
-.workbench-quick-pick-row.selected:not([aria-disabled="true"]) {
+.workbench-quick-pick-row.selected {
   background-color: var(--vscode-quickInputList-focusBackground);
   color: var(--vscode-quickInputList-focusForeground);
 }
@@ -613,24 +1306,57 @@ button.workbench-status-item:focus-visible {
   display: flex;
   align-items: center;
   width: 100%;
-  gap: var(--space-2);
+  gap: var(--space-3);
 }
 .workbench-quick-pick-label {
-  flex: 1;
+  flex: 1 1 auto;
+}
+.workbench-quick-pick:not(.workbench-menu) .workbench-quick-pick-caption {
+  gap: var(--space-2);
+}
+.workbench-quick-pick:not(.workbench-menu) .workbench-quick-pick-caption .workbench-keybinding-chip {
+  flex: none;
+  max-width: 45%;
+  margin-inline-start: var(--space-2);
+  padding-block: var(--space-chip-y);
+  line-height: var(--font-caption);
+}
+.workbench-quick-pick-label .workbench-icon-label {
+  max-width: 100%;
+  vertical-align: top;
+}
+.workbench-quick-pick-results .workbench-quick-pick-label,
+.workbench-quick-pick-detail,
+.workbench-menu-item,
+.workbench-menu-item .workbench-icon-label > span:not(.workbench-icon),
+.workbench-menu-item .workbench-keybinding-chip,
+.workbench-quick-pick-caption .workbench-keybinding-chip {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.workbench-quick-pick-category,
+.workbench-quick-pick-detail,
+.workbench-quick-pick-empty {
+  color: var(--vscode-descriptionForeground);
 }
 .workbench-quick-pick-detail {
-  color: var(--vscode-descriptionForeground);
   line-height: var(--line-detail);
-  max-width: 100%;
 }
-.workbench-quick-pick-row.selected .workbench-quick-pick-detail {
+.workbench-quick-pick-row.selected :is(
+  .workbench-quick-pick-category,
+  .workbench-quick-pick-detail,
+  .workbench-keybinding-chip
+) {
   color: inherit;
 }
-.workbench-quick-pick-match {
+.workbench-menu .workbench-quick-pick-row.selected .workbench-keybinding-chip {
+  background-color: transparent;
+}
+.workbench-quick-pick-row[aria-disabled="false"] .workbench-quick-pick-match {
   color: var(--vscode-list-highlightForeground);
   font-weight: 700;
 }
-.workbench-quick-pick-row.selected .workbench-quick-pick-match {
+.workbench-quick-pick-row.selected[aria-disabled="false"] .workbench-quick-pick-match {
   color: var(--vscode-quickInputList-focusHighlightForeground);
 }
 .workbench-quick-pick-separator {
@@ -639,17 +1365,86 @@ button.workbench-status-item:focus-visible {
   padding: 0 var(--space-3);
   font-size: var(--font-caption);
   line-height: var(--line-quick-pick-separator);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--vscode-pickerGroup-foreground);
   border-top: var(--border-width) solid var(--vscode-pickerGroup-border);
 }
+.workbench-quick-pick-priority {
+  padding-inline: calc(var(--space-3) + var(--border-width));
+}
+.workbench-quick-pick-priority:first-child {
+  border-top-color: transparent;
+}
 .workbench-quick-pick-empty {
   padding: var(--space-2) var(--space-3);
+  overflow-wrap: anywhere;
+}
+.workbench-quick-pick-mark {
+  box-sizing: border-box;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-icon-s);
+  height: var(--size-icon-s);
+  border: var(--border-width) solid currentColor;
+  border-radius: var(--radius-s);
+}
+.workbench-quick-pick-row[aria-disabled="false"] .workbench-quick-pick-mark {
+  cursor: pointer;
+}
+.workbench-quick-pick-footer {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  margin-top: var(--space-2);
+  border-top: var(--border-width) solid var(--vscode-pickerGroup-border);
+  font-size: var(--font-caption);
+  color: var(--vscode-descriptionForeground);
+}
+.workbench-quick-pick-footer > span {
+  flex: 1 1 var(--size-command-center-min);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.workbench-quick-pick-footer button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--size-row);
+  min-height: var(--size-row);
+  padding: 0 var(--space-2);
+  font: inherit;
+  background: transparent;
+  color: var(--vscode-quickInput-foreground);
+  border: var(--border-width) solid var(--vscode-widget-border);
+  border-radius: var(--radius-row);
+}
+.workbench-quick-pick-footer button:enabled:hover {
+  background-color: var(--vscode-toolbar-hoverBackground);
+}
+.workbench-quick-pick-footer button:disabled {
+  color: var(--workbench-contrast-menu-muted);
+}
+.workbench-quick-pick-footer button:focus-visible {
+  outline: var(--border-width) solid var(--vscode-focusBorder);
+  outline-offset: calc(-1 * var(--border-width));
 }
 .workbench-keybinding-chip {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: var(--space-chip-y) var(--space-chip-x);
   border: var(--border-width) solid var(--vscode-keybindingLabel-border);
   border-bottom-color: var(--vscode-keybindingLabel-bottomBorder);
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-row);
   background-color: var(--vscode-keybindingLabel-background);
   color: var(--vscode-keybindingLabel-foreground);
   font: inherit;
@@ -659,20 +1454,25 @@ button.workbench-status-item:focus-visible {
 }
 
 .workbench-toast-stack {
+  box-sizing: border-box;
   position: fixed;
-  top: calc(var(--size-header) + var(--space-3));
-  right: var(--space-3);
-  z-index: var(--viser-zIndex-notification);
+  top: var(--size-header);
+  right: 0;
+  z-index: var(--rvis-zIndex-notification);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  width: min(var(--size-popup-max), calc(100vw - var(--space-5)));
-  max-width: var(--size-popup-max);
+  width: min(calc(var(--size-popup-max) + var(--space-6)), 100%);
+  max-height: calc(100dvh - var(--size-header) - var(--size-row));
+  padding: var(--space-4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   pointer-events: none;
 }
 .workbench-toast {
   pointer-events: auto;
-  max-width: var(--size-popup-max);
+  flex: none;
+  min-width: 0;
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius);
   box-shadow: var(--vscode-shadow-lg);
@@ -680,19 +1480,29 @@ button.workbench-status-item:focus-visible {
   color: var(--vscode-notifications-foreground);
   border: var(--border-width) solid var(--vscode-notificationToast-border);
   font-size: var(--font-body);
+  line-height: var(--line-body);
 }
 .workbench-toast-header {
   display: flex;
   align-items: center;
+  min-height: var(--size-row);
   gap: var(--space-2);
+}
+.workbench-toast-header > .workbench-icon {
+  width: var(--size-icon-s);
+  height: var(--size-row);
+  margin-inline-start: var(--space-2);
 }
 .workbench-toast-title {
   flex: 1;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 .workbench-toast-message {
   margin-top: var(--space-2);
   font-size: var(--font-small);
+  line-height: var(--line-tight);
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .workbench-toast-icon--info {
@@ -710,8 +1520,9 @@ button.workbench-status-item:focus-visible {
 .workbench-toast-action {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
   min-height: var(--size-row);
+  max-width: 100%;
+  overflow-wrap: anywhere;
   margin-top: var(--space-3);
   padding: 0 var(--space-3);
   border-radius: var(--radius);
@@ -719,7 +1530,13 @@ button.workbench-status-item:focus-visible {
   color: var(--vscode-button-secondaryForeground);
   background: var(--vscode-button-secondaryBackground);
   font: inherit;
+  font-size: var(--font-small);
+  line-height: var(--line-row);
   cursor: pointer;
+}
+.workbench-toast-action:is(:focus-visible, [data-workbench-focus="keyboard"]) {
+  outline: var(--border-width) solid var(--vscode-focusBorder);
+  outline-offset: var(--border-width);
 }
 .workbench-toast-action:hover {
   background-color: var(--vscode-button-secondaryHoverBackground);
@@ -732,44 +1549,119 @@ button.workbench-status-item:focus-visible {
 .workbench-toast-action.primary:hover {
   background-color: var(--vscode-button-hoverBackground);
 }
-.workbench-toast-action.outline {
+.workbench-toast-action.outline:not(:hover) {
+  color: var(--vscode-notifications-foreground);
   background-color: transparent;
+  border-color: currentColor;
 }
 
 .workbench-menu {
   box-sizing: border-box;
-  min-width: var(--size-menu-min);
-  padding: var(--space-2);
+  min-width: min(var(--size-menu-min), 100%);
+  max-width: min(var(--size-popup-max), 100%);
+  max-height: calc(100dvh - var(--size-header) - var(--space-3));
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: var(--space-2) 0;
   border-radius: var(--radius-xl);
-  box-shadow: var(--vscode-shadow-lg);
+  box-shadow: none;
   background-color: var(--vscode-menu-background);
   color: var(--vscode-menu-foreground);
   border: var(--border-width) solid var(--vscode-menu-border);
   font-size: var(--font-body);
 }
-.workbench-menu-item {
+.workbench-quick-pick.workbench-menu {
+  width: max-content;
+  max-height: 100%;
+  overflow: hidden;
+}
+.workbench-menu-item,
+.workbench-menu .workbench-quick-pick-row {
+  width: calc(100% - 2 * var(--space-2));
+  min-height: var(--size-menu-item);
+  margin: 0 var(--space-2);
+  padding: 0 var(--space-3);
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-l);
+  line-height: var(--line-menu-item);
+}
+.workbench-menu-item,
+.workbench-menu .workbench-quick-pick-caption {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  width: 100%;
-  height: var(--size-menu-item);
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-l);
   text-align: left;
   text-decoration: none;
-  white-space: nowrap;
 }
-.workbench-menu-item:not(:disabled):is(:hover, :focus-visible) {
+.workbench-menu-item .workbench-keybinding-chip,
+.workbench-quick-pick-caption .workbench-keybinding-chip {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: none;
+  margin-inline-start: auto;
+  padding-block: var(--space-1);
+  line-height: var(--line-badge);
+}
+.workbench-menu .wb-context-menu-item .workbench-icon-label > span:not(.workbench-icon) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.workbench-menu-item:disabled {
+  color: var(--workbench-contrast-menu-muted);
+  opacity: 1;
+}
+.workbench-menu-item:not(:disabled):focus,
+.workbench-menu .workbench-quick-pick-row.selected {
   background-color: var(--vscode-menu-selectionBackground);
   color: var(--vscode-menu-selectionForeground);
 }
-.workbench-menu-item:focus-visible {
+.workbench-menu-item:not(:disabled):focus .workbench-keybinding-chip {
+  color: inherit;
+  background-color: transparent;
+}
+.workbench-menu-item:focus-visible,
+.workbench-menu .workbench-quick-pick-results:where(
+  :focus-visible, [data-workbench-focus="keyboard"]
+):not([data-workbench-focus="pointer"]) .selected {
   outline: var(--border-width) solid var(--vscode-menu-selectionBorder);
   outline-offset: calc(var(--border-width) * -1);
+}
+@media screen and (forced-colors: none) {
+  :root:not(.contrast, .hc-black, .hc-light) .workbench-menu {
+    /* Leave the outer curve to the frame, not a second CSS antialiasing
+       pass. The text painter still samples the real menu background. */
+    background-clip: var(--wb-frame-menu-clip, border-box);
+    border-image: var(--wb-frame-menu, none);
+
+    .workbench-keybinding-chip {
+      background-color: var(--wb-frame-menu-chip-fill, var(--vscode-keybindingLabel-background));
+      border-image: var(--wb-frame-menu-chip, none);
+    }
+    .workbench-menu-item:focus,
+    .workbench-quick-pick-row.selected {
+      background-color: var(--wb-frame-menu-selection-fill, var(--vscode-menu-selectionBackground));
+      border-image: var(--wb-frame-menu-selection, none);
+
+      .workbench-keybinding-chip {
+        background-color: transparent;
+        border-image: var(--wb-frame-menu-chip-selected, none);
+      }
+    }
+    .workbench-menu-item:is(:focus-visible, [data-workbench-focus="keyboard"]):not([data-workbench-focus="pointer"]),
+    .workbench-quick-pick-results:is(
+      :focus-visible, [data-workbench-focus="keyboard"]
+    ):not([data-workbench-focus="pointer"]) .selected {
+      border-image: var(--wb-frame-menu-focus, none);
+      outline-color: var(--vscode-menu-selectionBorder);
+      outline-style: var(--wb-frame-menu-outline, solid);
+    }
+  }
 }
 .workbench-menu-check {
   display: flex;
   width: var(--size-icon-s);
+  height: var(--size-icon-s);
   flex: none;
 }
 .workbench-menu-separator {
@@ -791,21 +1683,55 @@ button.workbench-status-item:focus-visible {
   color: var(--vscode-editorHoverWidget-foreground);
   border: var(--border-width) solid var(--vscode-editorHoverWidget-border);
 }
+.workbench-hover-popup[data-activity-edge] {
+  display: flex;
+  align-items: flex-start;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+.workbench-hover-popup[data-activity-edge="left"] {
+  padding-left: var(--space-3);
+}
+.workbench-hover-popup[data-activity-edge="right"] {
+  padding-right: var(--space-3);
+}
+.workbench-hover-popup[data-activity-edge="top"] {
+  padding-top: var(--space-icon);
+}
+.workbench-hover-popup[data-activity-edge="bottom"] {
+  padding-bottom: var(--space-icon);
+}
+.workbench-hover-popup[data-activity-edge] > .workbench-tooltip {
+  min-width: 0;
+  line-height: var(--line-body);
+  white-space: normal;
+  border-radius: 0;
+  box-shadow: none;
+}
 .workbench-list {
+  min-width: 0;
   border: 0;
   overflow: auto;
+  color: var(--vscode-foreground);
 }
 .workbench-list-row {
   display: flex;
   align-items: center;
   width: 100%;
   height: var(--size-row);
+  overflow: hidden;
   padding: 0 var(--space-3);
   border: 0;
   font-size: var(--font-body);
+  line-height: var(--line-row);
+  white-space: nowrap;
+  user-select: none;
 }
 .workbench-list-row:hover {
   background-color: var(--vscode-list-hoverBackground);
+}
+.workbench-list-row:focus:not(.selected) {
+  background-color: var(--vscode-list-focusBackground);
 }
 .workbench-list-row.selected {
   background-color: var(--vscode-list-inactiveSelectionBackground);
@@ -820,24 +1746,31 @@ button.workbench-status-item:focus-visible {
   outline: var(--border-width) solid var(--vscode-list-focusOutline);
   outline-offset: calc(var(--border-width) * -1);
 }
+.workbench-list-row.selected:focus {
+  outline-color: var(--vscode-list-focusAndSelectionOutline);
+}
 
 .workbench-titlebar-slot > * {
   flex: none;
 }
 .workbench-titlebar-left .workbench-titlebar-slot {
-  overflow: auto;
+  overflow-x: auto;
   scrollbar-width: none;
+  margin-inline-start: var(--space-icon);
 }
-.workbench-titlebar-right .workbench-menu-item kbd,
-.workbench-menubar-dropdown .workbench-keybinding-chip {
-  margin-inline-start: auto;
+.workbench-titlebar-left .workbench-menubar:not(:empty) + .workbench-titlebar-slot::before,
+.workbench-titlebar-right .workbench-header-actions + .workbench-titlebar-slot::before {
+  content: "";
+  flex: none;
+  width: var(--border-width);
+  height: var(--size-toolbar-separator);
+  margin-inline-end: var(--space-2);
+  background-color: var(--vscode-commandCenter-border);
 }
-.workbench-editor-tab-label, .workbench-breadcrumb-label {
+.workbench-breadcrumb-label {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-}
-.workbench-breadcrumb-label {
   min-width: 0;
   color: var(--vscode-breadcrumb-foreground);
 }
@@ -852,20 +1785,30 @@ button.workbench-status-item:focus-visible {
   white-space: nowrap;
 }
 .workbench-toast-spinner {
-  width: var(--size-icon-toast);
-  height: var(--size-icon-toast);
-  border: var(--border-width) solid var(--vscode-notificationToast-border);
-  border-top-color: var(--vscode-progressBar-background);
-  border-radius: 50%;
-  animation: spin 0.6s linear infinite;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--font-small);
+  line-height: var(--line-tight);
 }
-@media (prefers-reduced-motion: reduce) {
-  .workbench-toast-spinner {
-    animation: none;
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  :root:not([data-workbench-reduced-motion]) .workbench-toast-spinner {
+    flex: none;
+    width: var(--size-icon-s);
+    height: var(--size-icon-s);
+    border: var(--border-indicator) solid var(--vscode-notificationToast-border);
+    border-top-color: var(--vscode-progressBar-background);
+    border-radius: 50%;
+    animation: spin 0.6s linear infinite;
+  }
+  :root:not([data-workbench-reduced-motion]) .workbench-toast-spinner > span {
+    display: none;
   }
 }
 :where(
+  .workbench-activity-views,
   .workbench-list,
+  .wb-table:has(.wb-table-actions, .wb-table-summary),
   .workbench-quick-pick-results,
   .workbench-panel-content
 )::-webkit-scrollbar {
@@ -873,7 +1816,9 @@ button.workbench-status-item:focus-visible {
   height: var(--size-scrollbar);
 }
 :where(
+  .workbench-activity-views,
   .workbench-list,
+  .wb-table:has(.wb-table-actions, .wb-table-summary),
   .workbench-quick-pick-results,
   .workbench-panel-content
 )::-webkit-scrollbar-thumb {
@@ -881,157 +1826,63 @@ button.workbench-status-item:focus-visible {
   background: var(--vscode-scrollbarSlider-background);
 }
 :where(
+  .workbench-activity-views,
   .workbench-list,
+  .wb-table:has(.wb-table-actions, .wb-table-summary),
   .workbench-quick-pick-results,
   .workbench-panel-content
 )::-webkit-scrollbar-thumb:hover {
   background: var(--vscode-scrollbarSlider-hoverBackground);
 }
 :where(
+  .workbench-activity-views,
   .workbench-list,
+  .wb-table:has(.wb-table-actions, .wb-table-summary),
   .workbench-quick-pick-results,
   .workbench-panel-content
 )::-webkit-scrollbar-thumb:active {
   background: var(--vscode-scrollbarSlider-activeBackground);
 }
 
-.workbench-collection-row {
-  gap: var(--space-2);
+/* Standalone views use the default body em per tight line. The shell
+   supplies the ratio from the unscaled design metrics. */
+:root {
+  --workbench-inset-scale: 0.8125;
 }
-.workbench-collection-indent,
-.workbench-collection-disclosure {
-  flex: none;
+.app-workspace-area--inset-sidebars {
+  --workbench-list-font: var(--font-body);
 }
-.workbench-collection-disclosure {
-  display: flex;
-  align-items: center;
-  width: var(--size-icon-s);
+.workbench-titlebar--menu-controls .workbench-menubar,
+.app-workspace-area--inset-sidebars :is(.workbench-gallery, .workbench-collection-task, .workbench-inspector) {
+  --workbench-inset-em: var(--workbench-inset-scale);
+  --font-body: calc(var(--font-inset-body, var(--line-tight)) * var(--workbench-inset-em));
+  --font-caption: calc(var(--font-inset-caption, var(--line-badge)) * var(--workbench-inset-em));
+  font-family: var(--workbench-inset-family);
 }
-.workbench-collection-title,
-.workbench-collection-detail,
-.workbench-property-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.workbench-titlebar--menu-controls .workbench-menubar {
+  text-rendering: geometricPrecision;
 }
-.workbench-collection-detail {
-  opacity: var(--opacity-description);
+.app-workspace-area--inset-sidebars :is(.workbench-gallery, .workbench-collection-task, .workbench-inspector) {
+  --inspector-foreground: var(--vscode-sideBar-foreground);
+  --inspector-secondary: var(--vscode-icon-foreground);
+  --inspector-control-hover: var(--vscode-button-secondaryHoverBackground);
+  color: var(--inspector-foreground);
+  font-weight: 400;
+  text-rendering: auto;
 }
-.workbench-collection-swatch,
-.workbench-property-swatch {
-  box-sizing: border-box;
-  width: var(--size-swatch);
-  height: var(--size-swatch);
-  flex: none;
-  border: var(--border-width) solid var(--vscode-contrastBorder);
-  border-radius: var(--radius-s);
+
+.app-workspace-area--inset-sidebars :is(
+  .workbench-gallery .workbench-collection-detail,
+  .workbench-gallery-fields dt,
+  .workbench-inspector .workbench-property-label,
+  .workbench-inspector .workbench-property-axis,
+  .workbench-collection-task .workbench-view-empty .workbench-view-action
+),
+.app-workspace-area--inset-sidebars :is(.workbench-gallery, .workbench-inspector, .workbench-collection-task)
+  :is(input, textarea)::placeholder {
+  font-family: var(--workbench-secondary-family);
 }
-.workbench-collection-badge {
-  flex: none;
-  padding: 0 var(--space-chip-x);
-  color: var(--vscode-badge-foreground);
-  background-color: var(--vscode-badge-background);
-  border-radius: var(--radius-badge);
-  font-size: var(--font-caption);
-  line-height: var(--line-badge);
-}
-.workbench-collection-progress {
-  width: 15%;
-  min-width: var(--size-icon-s);
-  height: var(--space-2);
-  accent-color: var(--vscode-progressBar-background);
-}
-.workbench-view-empty {
-  display: flex;
-  align-items: flex-start;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  color: var(--vscode-descriptionForeground);
-  font-size: var(--font-body);
-}
-.workbench-view-action {
-  padding: var(--space-2) var(--space-3);
-  color: var(--vscode-button-foreground);
-  background-color: var(--vscode-button-background);
-  border: var(--border-width) solid var(--vscode-button-border);
-  border-radius: var(--radius-s);
-  font: inherit;
-  cursor: pointer;
-}
-.workbench-view-action:hover:not(:disabled) {
-  background-color: var(--vscode-button-hoverBackground);
-}
-.workbench-property-panel,
-.workbench-log-view {
-  box-sizing: border-box;
-  min-width: 0;
-  padding: var(--space-3);
-  font-size: var(--font-body);
-}
-.workbench-property-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  align-items: center;
-  gap: var(--space-3);
-  min-height: var(--size-row);
-  padding-block: var(--space-1);
-}
-.workbench-property-controls,
-.workbench-property-component {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-.workbench-property-component {
-  flex: 1;
-  flex-wrap: wrap;
-  font-size: var(--font-caption);
-}
-.workbench-property-input,
-.workbench-property-select {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  min-height: var(--size-control);
-  padding: 0 var(--space-2);
-  color: var(--vscode-input-foreground);
-  background-color: var(--vscode-input-background);
-  border: var(--border-width) solid var(--vscode-input-border);
-  border-radius: var(--radius-s);
-  font: inherit;
-}
-.workbench-property-select {
-  color: var(--vscode-dropdown-foreground);
-  background-color: var(--vscode-dropdown-background);
-  border-color: var(--vscode-dropdown-border);
-}
-.workbench-property-checkbox {
-  accent-color: var(--vscode-focusBorder);
-}
-.workbench-property-key {
-  flex: none;
-}
-.workbench-property-key.keyed {
-  color: var(--vscode-focusBorder);
-}
-.workbench-property-key.animated {
-  color: var(--vscode-descriptionForeground);
-}
-.workbench-view-action:disabled,
-.workbench-property-controls :disabled {
-  opacity: var(--opacity-disabled);
-  cursor: default;
-}
-.workbench-view-action:focus-visible,
-.workbench-property-controls :focus-visible {
-  outline: var(--border-width) solid var(--vscode-focusBorder);
-  outline-offset: calc(var(--border-width) * -1);
-}
-.workbench-log-view {
-  font-family: monospace;
-  line-height: var(--line-body);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.app-workspace-area--inset-sidebars :is(.workbench-gallery-fields p:not(:first-child), .workbench-inspector-caption) {
+  font-family: var(--workbench-list-family, var(--workbench-plex-inset));
+  font-variation-settings: var(--workbench-caption-grade, normal);
 }

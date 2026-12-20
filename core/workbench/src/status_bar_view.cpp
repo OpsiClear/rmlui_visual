@@ -4,12 +4,33 @@
 #include "icon_markup.hpp"
 
 #include <RmlUi/Core/ElementUtilities.h>
+#include <RmlUi/Core/StringUtilities.h>
 #include <cmath>
 #include <stdexcept>
 #include <unordered_set>
 #include <utility>
 
 namespace rmlui_visual {
+namespace {
+
+// Each literal is a separate nowrap flex item. Its edge whitespace collapses;
+// only the margins between a literal and an icon separate those two boxes.
+void collapse_status_spaces(std::string& text) {
+    std::size_t length = 0;
+    bool space = false;
+    for (char c : text) {
+        if (Rml::StringUtilities::IsWhitespace(c)) {
+            space = length != 0;
+        } else {
+            if (space) text[length++] = ' ';
+            text[length++] = c;
+            space = false;
+        }
+    }
+    text.resize(length);
+}
+
+}
 
 void StatusBarView::attach(Rml::ElementDocument& document, const Frame& frame) {
     if (document.GetElementById(root_id)) throw std::invalid_argument("Reserved status bar ID");
@@ -21,6 +42,9 @@ void StatusBarView::attach(Rml::ElementDocument& document, const Frame& frame) {
     pending_.clear();
     pressed_.reset();
     fitted_scale_ = 0;
+    placed_fb_scale_ = 0;
+    presented_ = false;
+    hidden_ = false;
     rebuild();
     present(snapshot_, slot_, frame);
 }
@@ -85,6 +109,27 @@ void StatusBarView::validate(const StatusBarSnapshot& next, Rect slot) const {
 void StatusBarView::present(const StatusBarSnapshot& next, Rect slot, const Frame& frame) {
     validate(next, slot);
     const bool same_items = same_structure(next);
+    const bool same_content = same_items && next.id == snapshot_.id && next.label == snapshot_.label &&
+        std::equal(next.items.begin(), next.items.end(), snapshot_.items.begin(), [](const auto& a, const auto& b) {
+            return a.label == b.label && a.compact_label == b.compact_label && a.description == b.description &&
+                a.target == b.target && a.enabled == b.enabled && a.alert == b.alert;
+        });
+    const float scale = frame.scale * frame.framebuffer_scale;
+    const bool will_hide = slot.width == 0 || slot.height == 0 || next.items.empty();
+    if (presented_ && same_content && blocked_ == frame.blocked) {
+        if (hidden_ && will_hide) {
+            snapshot_ = next;
+            slot_ = slot;
+            pending_.clear();
+            pressed_.reset();
+            return;
+        }
+        if (!hidden_ && !will_hide && slot.x == slot_.x && slot.y == slot_.y &&
+                slot.width == slot_.width && slot.height == slot_.height &&
+                placed_fb_scale_ == frame.framebuffer_scale && fitted_scale_ == scale) {
+            return;
+        }
+    }
     const bool fit_needed = !same_items || slot.width != slot_.width || slot.height != slot_.height ||
         !std::equal(next.items.begin(), next.items.end(), snapshot_.items.begin(), [](const auto& a, const auto& b) {
             return a.label == b.label && a.compact_label == b.compact_label;
@@ -92,10 +137,12 @@ void StatusBarView::present(const StatusBarSnapshot& next, Rect slot, const Fram
     snapshot_ = next;
     slot_ = slot;
     if (!same_items) rebuild();
-    if (slot.width == 0 || slot.height == 0 || snapshot_.items.empty()) {
+    if (will_hide) {
         root_->SetProperty("display", "none");
         pending_.clear();
         pressed_.reset();
+        hidden_ = true;
+        presented_ = true;
         return;
     }
     root_->RemoveProperty("display");
@@ -112,56 +159,100 @@ void StatusBarView::present(const StatusBarSnapshot& next, Rect slot, const Fram
         element.SetAttribute("data-help", tooltip);
         element.SetAttribute("data-icons", "true");
     }
-    const float scale = frame.scale * frame.framebuffer_scale;
     if (fit_needed || fitted_scale_ != scale) {
         fitted_scale_ = scale;
         for (auto* element : elements_) element->RemoveProperty("display");
         root_->GetContext()->Update();
         fit();
     }
+    placed_fb_scale_ = frame.framebuffer_scale;
+    hidden_ = false;
+    presented_ = true;
     root_->GetContext()->Update();
 }
 
 void StatusBarView::fit() {
-    const auto decoration = [](Rml::Element* element) {
-        const auto& box = element->GetBox();
-        return box.GetSize(Rml::BoxArea::Border).x - box.GetSize(Rml::BoxArea::Content).x;
-    };
-    const auto width = [&](std::size_t i, const std::string& label) {
+    std::vector<std::vector<IconSegment>> labels(elements_.size());
+    const auto width = [&](std::size_t i, std::string_view label) {
         if (label.empty()) return 0.f;
-        std::size_t icons = 0;
-        const auto text = label_text(label, &icons);
-        const auto icon_width = icons ? static_cast<float>(icons) * design_metric(*elements_[i], "--size-icon-s") *
-            elements_[i]->GetContext()->GetDensityIndependentPixelRatio() : 0.f;
-        return static_cast<float>(Rml::ElementUtilities::GetStringWidth(elements_[i], text)) + icon_width +
-            decoration(elements_[i]) + 1;
+        auto* element = elements_[i];
+        auto& runs = labels[i];
+        runs = parse_icon_label(label);
+        float ink = 0;
+        std::size_t icons = 0, gaps = 0;
+        for (std::size_t j = 0; j < runs.size(); ++j) {
+            auto& run = runs[j];
+            if (!run.icon.empty()) {
+                ++icons;
+                continue;
+            }
+            collapse_status_spaces(run.text);
+            if (!run.text.empty()) ink += Rml::ElementUtilities::GetStringWidth(element, run.text);
+            // The parser merges adjacent literals, so each neighbour here is an icon.
+            if (j) ++gaps;
+            if (j + 1 < runs.size()) ++gaps;
+        }
+        if (icons) {
+            const float scale = element->GetContext()->GetDensityIndependentPixelRatio();
+            ink += static_cast<float>(icons) * design_metric(*element, "--size-icon-s") * scale;
+            if (gaps) ink += static_cast<float>(gaps) * design_metric(*element, "--space-1") * scale;
+        }
+        const auto& box = element->GetBox();
+        const float chrome = box.GetSize(Rml::BoxArea::Margin).x - box.GetSize(Rml::BoxArea::Content).x;
+        return ink + chrome + 1;
     };
     float remaining = root_->GetBox().GetSize(Rml::BoxArea::Content).x;
-    const auto action_width = [&](bool compact) {
-        float total = 0;
+    widths_.resize(elements_.size());
+    float total = 0;
+    for (std::size_t i = 0; i < elements_.size(); ++i) {
+        widths_[i] = width(i, snapshot_.items[i].label);
+        total += widths_[i];
+    }
+    // A short reading can carry the only useful part of a long summary. Reserve it
+    // alongside actions before spending the remaining width on secondary readings.
+    const bool compact = total > remaining;
+    if (compact) {
         for (std::size_t i = 0; i < elements_.size(); ++i) {
             const auto& item = snapshot_.items[i];
-            if (item.action) total += width(i, compact && !item.compact_label.empty() ? item.compact_label : item.label);
+            if (!item.compact_label.empty() && !item.label.empty()) widths_[i] = width(i, item.compact_label);
         }
-        return total;
-    };
-    const bool compact = action_width(false) > remaining;
-    float actions = action_width(compact);
+        enum class Priority { CompactReading, Command, Reading };
+        for (const auto pass : {Priority::CompactReading, Priority::Command, Priority::Reading}) {
+            std::optional<std::size_t> overflow;
+            for (std::size_t i = 0; i < elements_.size(); ++i) {
+                const auto& item = snapshot_.items[i];
+                const auto priority = item.action ? Priority::Command :
+                    item.compact_label.empty() ? Priority::Reading : Priority::CompactReading;
+                if (priority != pass) continue;
+                if (widths_[i] > remaining) {
+                    if (!overflow) overflow = i;
+                    widths_[i] = 0;
+                } else remaining -= widths_[i];
+            }
+            // Native hosts need not supply a status overflow menu. Keep one
+            // long command or reading, with its full tooltip, in usable slack.
+            if (overflow && remaining > 0 && pass != Priority::CompactReading) {
+                auto* element = elements_[*overflow];
+                const auto& box = element->GetBox();
+                const float chrome = box.GetSize(Rml::BoxArea::Margin).x - box.GetSize(Rml::BoxArea::Content).x;
+                const float icon = design_metric(*element, "--size-icon-s") * fitted_scale_;
+                if (remaining >= chrome + icon) {
+                    widths_[*overflow] = remaining;
+                    remaining = 0;
+                }
+            }
+        }
+    }
     for (std::size_t i = 0; i < elements_.size(); ++i) {
-        const auto& item = snapshot_.items[i];
-        const auto& label = compact && !item.compact_label.empty() ? item.compact_label : item.label;
-        const auto desired = width(i, label);
-        if (item.action) actions -= desired;
-        const auto available = item.action ? remaining : std::max(0.f, remaining - actions);
-        const auto visible = std::min(desired, available);
         auto* element = elements_[i];
-        if (visible <= decoration(element) || label.empty()) element->SetProperty("display", "none");
-        else {
-            element->RemoveProperty("display");
-            element->SetInnerRML(flex_label_markup(label));
-            set_px(element, "width", visible);
-            remaining -= visible;
+        if (!widths_[i]) {
+            element->SetProperty("display", "none");
+            continue;
         }
+        const auto& box = element->GetBox();
+        const float margin = box.GetSize(Rml::BoxArea::Margin).x - box.GetSize(Rml::BoxArea::Border).x;
+        element->SetInnerRML(flex_label_markup(labels[i]));
+        set_px(element, "width", widths_[i] - margin);
     }
 }
 
@@ -228,10 +319,13 @@ Rml::Element* StatusBarView::first_action() const {
 }
 
 Rml::Element* StatusBarView::adjacent_action(const Rml::Element* current, CollectionNavigation direction) const {
-    if (direction != CollectionNavigation::Left && direction != CollectionNavigation::Right) return nullptr;
     if (!current || current->GetParentNode() != root_) return nullptr;
+    if (direction == CollectionNavigation::First) return first_action();
+    if (direction != CollectionNavigation::Left && direction != CollectionNavigation::Right &&
+            direction != CollectionNavigation::Last) return nullptr;
     const auto sibling = direction == CollectionNavigation::Right ? &Rml::Element::GetNextSibling : &Rml::Element::GetPreviousSibling;
-    for (auto* element = (current->*sibling)(); element; element = (element->*sibling)())
+    auto* start = direction == CollectionNavigation::Last ? root_->GetLastChild() : (current->*sibling)();
+    for (auto* element = start; element; element = (element->*sibling)())
         if (element->GetTagName() == "button" && !element->IsPseudoClassSet("disabled") && element->IsVisible(true))
             return element;
     return nullptr;

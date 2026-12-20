@@ -51,6 +51,40 @@
   height: var(--size-icon-toast);
 }
 
+.workbench-symbol {
+  width: 100%;
+  height: 100%;
+  flex: none;
+  pointer-events: none;
+  mask-image: var(--wb-symbol-mask);
+  mask-size: 100% 100%;
+  mask-repeat: no-repeat;
+  forced-color-adjust: preserve-parent-color;
+}
+
+/* Match icon_mesh: round the disabled alpha, then the premultiplied ink
+   before mask coverage. CSS takes straight RGB, so undo the premultiply
+   after rounding rather than letting the compositor round near a half byte. */
+@media (forced-colors: none) {
+  @supports (color: color(from currentColor srgb r g b / round(alpha, 1 / 255))) {
+    :root:not(.contrast, .hc-black, .hc-light)
+      .workbench-icon-button:disabled:has(> .workbench-icon:only-child > .workbench-symbol) {
+      opacity: 1;
+
+      & > .workbench-icon {
+        color: color(from currentColor srgb r g b / round(alpha * var(--opacity-disabled), 1 / 255));
+
+        & > .workbench-symbol {
+          color: color(from currentColor srgb
+            calc(round(r * alpha * 255, 1) / max(1, alpha * 255))
+            calc(round(g * alpha * 255, 1) / max(1, alpha * 255))
+            calc(round(b * alpha * 255, 1) / max(1, alpha * 255)) / alpha);
+        }
+      }
+    }
+  }
+}
+
 .workbench-icon-label {
   display: inline-flex;
   align-items: center;

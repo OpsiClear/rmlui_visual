@@ -1,6 +1,9 @@
 import { parse } from "@babel/parser";
 import type { CallExpression, Expression, Node, Statement } from "@babel/types";
-import { STRICT_WORKBENCH_SHEETS } from "./checkDesignTokens.ts";
+import {
+  discoverStrictSheets,
+  STRICT_WORKBENCH_SHEETS,
+} from "./checkDesignTokens.ts";
 type StringMap = Readonly<Record<string, string>>;
 
 export function checkManifestParity(
@@ -33,7 +36,7 @@ export function checkManifestParity(
 
 function parseSource(filename: string, source: string) {
   return parse(source, {
-    plugins: filename.endsWith(".tsx") ? ["typescript", "jsx"] : ["typescript"],
+    plugins: /\.[cm]?[jt]sx$/i.test(filename) ? ["typescript", "jsx"] : ["typescript"],
     sourceType: "unambiguous",
   }).program;
 }
@@ -72,24 +75,52 @@ function isImportMetaUrl(node: Node | null | undefined): boolean {
     named(node.property, "url");
 }
 
+interface ModuleSpecifier {
+  text: string;
+  line: number | undefined;
+  typeOnly: boolean;
+}
+
+type ModuleSource = string | readonly ModuleSpecifier[];
+type ReadModule = (path: string) => ModuleSource | undefined;
+
 function extractModuleSpecifiers(
   filename: string,
-  source: string,
-): { text: string; line: number | undefined }[] {
-  const result: { text: string; line: number | undefined }[] = [];
+  source: ModuleSource,
+): readonly ModuleSpecifier[] {
+  if (typeof source !== "string") return source;
+  const result: ModuleSpecifier[] = [];
   for (const node of nodes(parseSource(filename, source))) {
     let specifier: Node | null | undefined;
+    let typeOnly = false;
     switch (node.type) {
       case "ImportDeclaration":
+        specifier = node.source;
+        typeOnly = node.importKind === "type" ||
+          (node.specifiers.length > 0 && node.specifiers.every((s) =>
+            s.type === "ImportSpecifier" && s.importKind === "type"
+          ));
+        break;
       case "ExportAllDeclaration":
+        specifier = node.source;
+        typeOnly = node.exportKind === "type";
+        break;
       case "ExportNamedDeclaration":
         specifier = node.source;
+        typeOnly = node.exportKind === "type" ||
+          (node.specifiers.length > 0 && node.specifiers.every((s) =>
+            s.type === "ExportSpecifier" && s.exportKind === "type"
+          ));
         break;
-      case "TSExternalModuleReference":
-        specifier = node.expression;
+      case "TSImportEqualsDeclaration":
+        if (node.moduleReference.type === "TSExternalModuleReference") {
+          specifier = node.moduleReference.expression;
+          typeOnly = node.importKind === "type";
+        }
         break;
       case "TSImportType":
         specifier = node.argument;
+        typeOnly = true;
         break;
       case "ImportExpression":
         specifier = node.source;
@@ -110,13 +141,16 @@ function extractModuleSpecifiers(
       ? specifier.quasis[0].value.cooked
       : undefined;
     if (text) {
-      result.push({ text, line: specifier?.loc?.start.line });
+      result.push({ text, line: specifier?.loc?.start.line, typeOnly });
     }
   }
   return result;
 }
 
-export function checkLegacyImports(filename: string, source: string): string[] {
+export function checkLegacyImports(
+  filename: string,
+  source: ModuleSource,
+): string[] {
   const errors: string[] = [];
   for (const { text, line } of extractModuleSpecifiers(filename, source)) {
     const name = /^(?:npm:)?((?:@[^/@]+\/)?[^/@]+)/.exec(text)?.[1];
@@ -199,8 +233,22 @@ export const WEB_LAYER_ALLOWED: Readonly<Record<string, readonly string[]>> = {
     "protocol",
     "session",
   ],
+  "modules/node_graph": ["modules/node_graph", "contracts", "theme", "utils"],
+  visual: [
+    "visual",
+    "modules/node_graph",
+    "contracts",
+    "icons",
+    "theme",
+    "utils",
+    "workbench",
+    "protocol",
+    "session",
+  ],
   app: [
     "app",
+    "visual",
+    "modules/node_graph",
     "modules/scene",
     "modules/inspector",
     "modules/timeline",
@@ -240,14 +288,17 @@ export function classifyWebLayer(path: string): string | null {
   return Object.hasOwn(WEB_LAYER_ALLOWED, top) ? top : null;
 }
 
-const sdkForbiddenPackages =
-  /^(?:solid-js|three|three-stdlib|camera-controls|@kobalte\/core)(?:$|\/|@)/;
+function forbiddenSdkImport(text: string): boolean {
+  return /^(?:npm:)?(?:solid-js|three|three-stdlib|camera-controls|@kobalte\/core)(?:$|\/|@)/
+    .test(text) || text.includes("node_modules/");
+}
+
 const assetSpecifierPattern =
   /\.(?:css|svg|png|jpe?g|gif|webp|woff2?|ttf|otf|json|hdr)$/i;
 
 export function checkWebLayerBoundaries(
   filename: string,
-  source: string,
+  source: ModuleSource,
 ): string[] {
   const fromLayer = classifyWebLayer(filename);
   if (!fromLayer) return [];
@@ -259,15 +310,9 @@ export function checkWebLayerBoundaries(
   const errors: string[] = [];
   for (const { text, line } of extractModuleSpecifiers(filename, source)) {
     const loc = line !== undefined ? `:${line}` : "";
-    if (fromLayer === "sdk") {
-      const stripped = text.replace(/^npm:/, "");
-      if (
-        sdkForbiddenPackages.test(stripped) ||
-        text.includes("node_modules/")
-      ) {
-        errors.push(`${filename}${loc}: sdk must not import ${text}`);
-        continue;
-      }
+    if (fromLayer === "sdk" && forbiddenSdkImport(text)) {
+      errors.push(`${filename}${loc}: sdk must not import ${text}`);
+      continue;
     }
     if (!text.startsWith(".")) continue;
     const pathPart = text.split(/[?#]/)[0];
@@ -303,62 +348,70 @@ export function checkWebLayerBoundaries(
   return errors;
 }
 
-export function checkSdkPurity(
-  entryFile: string,
-  readFile: (path: string) => string | undefined,
-): string[] {
-  const visited = new Set<string>();
-  const queue = [entryFile.replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, "")];
-  const errors: string[] = [];
+const moduleSuffixes = [
+  "", ".ts", ".tsx", ".js", ".jsx",
+  "/index.ts", "/index.tsx", "/index.js", "/index.jsx",
+];
 
-  const resolveModule = (fromFile: string, rel: string): string | undefined => {
-    const pathPart = rel.split(/[?#]/)[0];
-    if (assetSpecifierPattern.test(pathPart)) return undefined;
-    const rawResolved = new URL(pathPart, `file:///repo/${fromFile}`).pathname;
-    if (!rawResolved.startsWith("/repo/")) return undefined;
-    const base = rawResolved.slice("/repo/".length);
-    for (
-      const candidate of [
-        base,
-        `${base}.ts`,
-        `${base}.tsx`,
-        `${base}/index.ts`,
-        `${base}/index.tsx`,
-      ]
-    ) {
+function checkImportGraph(
+  graph: "sdk" | "headless workbench",
+  entries: readonly string[],
+  readFile: ReadModule,
+): string[] {
+  const errors: string[] = [];
+  const resolveModule = (fromFile: string, path: string): string | undefined => {
+    if (!path.startsWith(".") || assetSpecifierPattern.test(path)) return;
+    const resolved = new URL(path, `file:///repo/${fromFile}`).pathname;
+    if (!resolved.startsWith("/repo/")) return;
+    const base = resolved.slice("/repo/".length).replace(/\/$/, "");
+    for (const suffix of moduleSuffixes) {
+      const candidate = base + suffix;
       if (readFile(candidate) !== undefined) return candidate;
     }
-    return undefined;
   };
 
-  while (queue.length > 0) {
-    const file = queue.shift()!;
-    if (visited.has(file)) continue;
-    visited.add(file);
+  // Set iteration visits newly added targets once, including cycles and shared helpers.
+  const files = new Set(entries);
+  for (const file of files) {
     const source = readFile(file);
     if (source === undefined) {
-      errors.push(`sdk purity check missing file ${file}`);
+      errors.push(`${graph} purity check missing file ${file}`);
       continue;
     }
-    for (const { text, line } of extractModuleSpecifiers(file, source)) {
-      const loc = line !== undefined ? `:${line}` : "";
-      const stripped = text.replace(/^npm:/, "");
-      if (
-        sdkForbiddenPackages.test(stripped) ||
-        text.includes("node_modules/")
-      ) {
+    for (const { text, line, typeOnly } of extractModuleSpecifiers(file, source)) {
+      if (graph === "headless workbench" && typeOnly) continue;
+      const path = text.split(/[?#]/, 1)[0];
+      const next = resolveModule(file, path);
+      const forbidden = graph === "sdk"
+        ? forbiddenSdkImport(text)
+        : /\.(?:[cm]?[jt]sx|css)$/i.test(next ?? path) ||
+          /^(?:npm:)?solid-js(?:@[^/]+)?\/web(?:$|\/)/.test(path);
+      if (forbidden) {
+        const loc = line !== undefined ? `:${line}` : "";
         errors.push(
-          `${file}${loc}: sdk graph must not transitively import ${text}`,
+          `${file}${loc}: ${graph} graph must not transitively import ${text}`,
         );
-        continue;
-      }
-      if (text.startsWith(".")) {
-        const next = resolveModule(file, text);
-        if (next && !visited.has(next)) queue.push(next);
+      } else if (next) {
+        files.add(next);
       }
     }
   }
   return errors;
+}
+
+export function checkSdkPurity(
+  entryFile: string,
+  readFile: ReadModule,
+): string[] {
+  const entry = entryFile.replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, "");
+  return checkImportGraph("sdk", [entry], readFile);
+}
+
+export function checkHeadlessWorkbench(readFile: ReadModule): string[] {
+  return checkImportGraph("headless workbench", [
+    "src/workbench/index.ts",
+    "src/workbench/ui/helpDialog.ts",
+  ], readFile);
 }
 
 function named(node: Node | null | undefined, name: string): boolean {
@@ -400,7 +453,7 @@ function dragGuardNames(
       statement.type === "ExpressionStatement" &&
       statement.expression.type === "AssignmentExpression" &&
       statement.expression.operator === "=" &&
-      named(statement.expression.left, "dragStart")
+      named(statement.expression.left, "drag")
     ) return guards;
 
     if (
@@ -554,14 +607,24 @@ export function checkTypeDocEntries(
   );
 }
 
-export function checkStrictSheets(sheets: readonly string[]): string[] {
-  return [
-    "src/workbench/workbenchChrome.css",
-    "src/workbench/workbenchContrast.css",
-    "src/icons/workbenchIcon.css",
-  ].filter((sheet) => !sheets.includes(sheet)).map((sheet) =>
-    `scripts/checkDesignTokens.ts: STRICT_WORKBENCH_SHEETS is missing ${sheet}`
-  );
+export function checkStrictSheets(
+  sheets: readonly string[],
+  stylesheets: readonly string[],
+): string[] {
+  // Check coverage against the independent source walk, not the token gate's roots.
+  const required = new Set(STRICT_WORKBENCH_SHEETS);
+  const scope =
+    /^src\/(?:workbench|visual|app\/chrome|modules\/(?:viewport2d|node_graph)|icons)\//;
+  for (const path of stylesheets) {
+    if (scope.test(path)) required.add(path);
+  }
+  const errors: string[] = [];
+  for (const sheet of required) {
+    if (!sheets.includes(sheet)) {
+      errors.push(`scripts/checkDesignTokens.ts: missing strict sheet ${sheet}`);
+    }
+  }
+  return errors;
 }
 
 export function checkStudioWorkbenchConfigParity(
@@ -584,7 +647,9 @@ async function* sourceFiles(root: URL, dir: string): AsyncGenerator<string> {
   for (const entry of entries) {
     const path = `${dir}/${encodeURIComponent(entry.name)}`;
     if (entry.isDirectory) yield* sourceFiles(root, path);
-    else if (entry.isFile && /\.(?:[cm]?[jt]sx?)$/.test(entry.name)) yield path;
+    else if (entry.isFile && /\.(?:[cm]?[jt]sx?|css)$/i.test(entry.name)) {
+      yield path;
+    }
   }
 }
 
@@ -597,23 +662,30 @@ if (import.meta.main) {
     entryPoints: string[];
   };
   const errors = checkManifestParity(imports, dependencies);
-  const files = new Map<string, string>();
+  const files = new Map<string, readonly ModuleSpecifier[]>();
+  const stylesheets: string[] = [];
   for await (const path of sourceFiles(root, "src")) {
-    const text = await read(path);
-    files.set(path, text);
+    if (/\.css$/i.test(path)) {
+      stylesheets.push(path);
+      continue;
+    }
+    const specifiers = extractModuleSpecifiers(path, await read(path));
+    files.set(path, specifiers);
     errors.push(
-      ...checkLegacyImports(path, text),
-      ...checkWebLayerBoundaries(path, text),
+      ...checkLegacyImports(path, specifiers),
+      ...checkWebLayerBoundaries(path, specifiers),
     );
   }
+  const readModule = (path: string) => files.get(path);
   errors.push(
-    ...checkSdkPurity("src/sdk/index.ts", (path) => files.get(path)),
+    ...checkSdkPurity("src/sdk/index.ts", readModule),
+    ...checkHeadlessWorkbench(readModule),
     ...checkCameraGuards(await read("src/modules/viewport/CameraControls.tsx")),
     ...checkGizmoArbitration(
       await read("src/modules/viewport/gizmoUtils.ts"),
       await read("src/modules/viewport/DocumentSceneLayer.tsx"),
     ),
-    ...checkStrictSheets(STRICT_WORKBENCH_SHEETS),
+    ...checkStrictSheets(await discoverStrictSheets(root), stylesheets),
   );
   const existingEntries = new Set<string>();
   for (const entry of entryPoints) {

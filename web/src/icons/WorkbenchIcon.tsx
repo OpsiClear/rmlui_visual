@@ -1,5 +1,6 @@
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, For, onMount, Show } from "solid-js";
 import { iconGlyph, parseIconLabel } from "./iconNames.ts";
+import { symbolPath, watchSymbol } from "./symbolPaths.ts";
 
 export type WorkbenchIconSize = "sm" | "md" | "lg" | "search" | "toast";
 
@@ -12,9 +13,10 @@ export interface WorkbenchIconProps {
 }
 
 export function WorkbenchIcon(props: WorkbenchIconProps) {
-  const glyph = createMemo(() => iconGlyph(props.name));
+  const path = createMemo(() => symbolPath(props.name));
+  const glyph = createMemo(() => path() ? undefined : iconGlyph(props.name));
   return (
-    <Show when={glyph()}>
+    <Show when={path() || glyph()}>
       <span
         class={`workbench-icon workbench-icon--${props.size ?? "sm"} ${
           props.class ?? ""
@@ -23,7 +25,9 @@ export function WorkbenchIcon(props: WorkbenchIconProps) {
         aria-label={props["aria-label"]}
         title={props.title}
       >
-        {glyph()}
+        <Show when={path()} keyed fallback={glyph()}>
+          {(name) => <span class="workbench-symbol" data-symbol={name} ref={(node) => onMount(() => watchSymbol(node, name))} />}
+        </Show>
       </span>
     </Show>
   );

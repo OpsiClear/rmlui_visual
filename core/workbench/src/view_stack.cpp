@@ -62,7 +62,7 @@ const std::vector<StackSection>& ViewStack::present(Workbench& workbench, Rect b
     const float room = std::max(0.f, bounds.height - header * static_cast<float>(members.size()));
     const float gaps = static_cast<float>(std::max<std::ptrdiff_t>(0, count - 1));
     const float sash = gaps > 0 ? std::min(6.f * scale, room / (2 * gaps)) : 0.f;
-    const float available = std::max(0.f, room - sash * gaps);
+    const float available = std::max(0.f, room);
     minimum_ = count ? std::min(52.f * scale, available / static_cast<float>(count)) : 0.f;
     const float extra = std::max(0.f, available - minimum_ * static_cast<float>(count));
     float weights = 0, y = bounds.y;
@@ -81,10 +81,9 @@ const std::vector<StackSection>& ViewStack::present(Workbench& workbench, Rect b
         section.body = {bounds.x, y, bounds.width, height};
         y += height;
         if (open && --remaining > 0 && sash > 0) {
-            section.sash = {bounds.x, y, bounds.width, sash};
+            section.sash = {bounds.x, y - sash * .5f, bounds.width, sash};
             const float line = std::min(sash, scale);
-            sashes.push_back({bounds.x, y + (sash - line) * .5f, bounds.width, line});
-            y += sash;
+            sashes.push_back({bounds.x, y, bounds.width, line});
         }
         if (i > 0)
             workbench.place_view_header(section_items(i), section.header.x, section.header.y, section.header.width,
@@ -127,8 +126,13 @@ std::string_view ViewStack::tab_to_body(const Workbench& workbench) const {
 }
 
 bool ViewStack::focus(Workbench& workbench, std::string_view view) const {
+    return focus(workbench, view, FocusOrigin::Keyboard);
+}
+
+bool ViewStack::focus(Workbench& workbench, std::string_view view, FocusOrigin origin) const {
     for (const auto& section : sections_) if (section.view == view)
-        return workbench.focus_control(view_mount_control_id(section.mount, view_header_id(ViewHeaderAction::StackSection, view)));
+        return workbench.focus_control(view_mount_control_id(section.mount,
+            view_header_id(ViewHeaderAction::StackSection, view)), origin);
     return false;
 }
 
@@ -148,7 +152,7 @@ bool ViewStack::resize(const Resize& pair, float offset) {
 
 bool ViewStack::input(Workbench& workbench, const Input& input, int keyboard_resize) {
     const bool blocked = blocked_ || workbench.quick_pick_open();
-    if (blocked || (resize_ && input.cancel_view_drag)) {
+    if (blocked || (resize_ && (input.cancel_view_drag || input.escape))) {
         workbench.set_view_sash_state(id_, {}, {});
         if (resize_) {
             layout_.resize_stack_pair(resize_->first, resize_->second, resize_->original);
@@ -173,6 +177,7 @@ bool ViewStack::input(Workbench& workbench, const Input& input, int keyboard_res
     }
     const bool resizing = resize_.has_value();
     if (resizing) {
+        if (input.down) workbench.set_focus_origin(FocusOrigin::Pointer);
         if ((std::isfinite(input.y) && input.y >= 0 && !resize(*resize_, input.y - resize_->y)) || input.up)
             resize_.reset();
     }
@@ -182,6 +187,7 @@ bool ViewStack::input(Workbench& workbench, const Input& input, int keyboard_res
         const auto view = focused_view(workbench);
         for (std::size_t i = 0; i < sections_.size(); ++i) if (const auto at = pair(i, 0)) {
             if (at->first != view && at->second != view) continue;
+            workbench.set_focus_origin(FocusOrigin::Keyboard);
             const int direction = at->first == view ? keyboard_resize : -keyboard_resize;
             if (!resize(*at, static_cast<float>(direction) * 18.f * scale_)) return false;
             layout_.prefer(view);
@@ -192,8 +198,10 @@ bool ViewStack::input(Workbench& workbench, const Input& input, int keyboard_res
 }
 
 void ViewStack::dispatch(Workbench& workbench) {
-    if (!blocked_ && !workbench.quick_pick_open())
+    // Pressing a section takes RmlUi focus before it is known to be a click or a drag.
+    if (!blocked_ && !workbench.quick_pick_open() && !workbench.view_drag_active())
         if (const auto view = focused_view(workbench); !view.empty() && layout_.visible(view) &&
+                (workbench.focus_origin() == FocusOrigin::Keyboard || workbench.collection_focused(view)) &&
                 layout_.selected_container(layout_.area(view)) == id_)
             layout_.prefer(view);
     bool handled = false;
@@ -210,7 +218,7 @@ void ViewStack::dispatch(Workbench& workbench) {
             } else if (i + 1 < sections_.size() && action == view_header_id(ViewHeaderAction::Later, section.view)) {
                 if (!layout_.place_view({section.view, id_, sections_[i + 1].view, true})) continue;
             } else continue;
-            focus(workbench, section.view);
+            focus(workbench, section.view, workbench.focus_origin());
             handled = true;
         }
     }

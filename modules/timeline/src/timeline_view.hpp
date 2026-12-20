@@ -51,6 +51,7 @@ public:
     virtual void seek(Time time, bool snap) = 0;
     // Runs a transport or key action as the action registry would, when its status is enabled.
     virtual bool run_action(std::string_view id) = 0;
+    virtual void run_shortcut(std::string_view id) = 0;
     virtual ActionStatus action_status(std::string_view id) const = 0;
     virtual Selection& timeline_selection() = 0;
     // A refused or failed run of the view's input, or an applied one, which outdates the refusals.
@@ -68,10 +69,12 @@ public:
 class TimelineView final : private Rml::EventListener {
     struct Command {
         std::string name, row, value;
-        // The key a strip field showed.
+        // The key a strip field or playhead button showed.
         std::string target;
         double wheel = 0;
         bool shift = false, ctrl = false;
+
+        bool at_playhead() const { return name == "edit-key" || name == "delete-key"; }
     };
     // A toolbar button that runs an action, with the label it shows while the action is enabled.
     struct ActionButton {
@@ -194,7 +197,7 @@ class TimelineView final : private Rml::EventListener {
     // The drafts that a hide took from the strip, queued by a blur or Enter or still in the focused field, committed in
     // the next tick or by commit_draft(), in that order.
     std::vector<Command> held_drafts_;
-    std::string strip_key_, strip_form_, strip_caption_text_;
+    std::string strip_key_, strip_playhead_key_, strip_form_, strip_caption_text_;
     std::unordered_map<std::string, std::string> strip_shown_;
     std::unordered_set<std::string> strip_refused_;
     std::uint64_t strip_selection_ = 0, strip_revision_ = 0;
@@ -247,6 +250,7 @@ class TimelineView final : private Rml::EventListener {
     void sync();
     void sync_headers();
     void sync_picker();
+    void sync_empty_state();
     void sync_toolbar();
     void sync_focus();
     // Raises the menu for an item, or for empty space without one, at a content point and a view box; with_row, the
@@ -262,9 +266,9 @@ class TimelineView final : private Rml::EventListener {
     // Commits a strip control's draft to a key. A refusal goes to the host's report unless report is false.
     OperatorResult commit_strip(const std::string& key, const std::string& control, const std::string& draft,
         bool report = true);
-    void build_strip(const std::vector<PropertyField>& fields, bool keep_focus);
+    void build_strip(const std::vector<PropertyField>& fields, bool keep_focus, bool edit_value);
     void refresh_strip(const std::vector<PropertyField>& fields);
-    void sync_strip();
+    void sync_strip(bool edit_value = false);
     void strip_event(Rml::Event& event);
     void push(Canvas& canvas, std::string_view name, int order, const CanvasLayer& layer, CanvasLayer& pushed);
     void ProcessEvent(Rml::Event& event) override;
@@ -284,7 +288,7 @@ public:
     // field's. Returns the first refusal's sentence without reporting it, or empty. The module calls it before it
     // detaches.
     std::string commit_draft();
-    // Moves keyboard focus to the rows canvas, now or when it is made.
+    // Moves keyboard focus to the rows, or Add Sequence when empty, now or when placed.
     bool focus();
     // Follows a change of the document; a replace starts the view state over.
     void document_changed(const Document& document, const DocumentChange& change);

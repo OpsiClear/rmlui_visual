@@ -193,7 +193,9 @@ private:
         MergeKey merge_key);
     // Fills initial values into filled, then refuses parameters that break the declaration or a disabled poll.
     OperatorResult admit(const Entry& entry, const OperatorParams& params, const ActionContext& context,
-        OperatorParams& filled) const;
+        OperatorParams& filled, bool require_visible = false) const;
+    OperatorResult run_impl(std::string_view id, const OperatorParams& params, const ActionContext& context,
+        const ActionTarget* target);
     // The status of the operator as an action, which passes no parameters. Sets prompts when the action would call
     // the prompt instead of running.
     ActionStatus action_status(const Entry& entry, const ActionContext& context, bool& prompts) const;
@@ -221,6 +223,9 @@ public:
     // operator is not available." and the message in OperatorResult::error, and the action's status is disabled
     // with that reason, without the message, because hosts ask for it every frame.
     OperatorResult run(std::string_view id, const OperatorParams& params = {}, const ActionContext& context = {});
+    // As run, but only for a declared operator whose captured action is still bound, visible and enabled
+    // with these parameters. The caller cannot substitute a different context.
+    OperatorResult run_captured(const ActionTarget& target, const OperatorParams& params = {});
     // Answers as run() would without executing: the same refusal and reason, or done with nothing created. It
     // checks the current document, so it cannot foresee a refusal that an earlier run of a batch would cause.
     OperatorResult poll(std::string_view id, const OperatorParams& params = {},

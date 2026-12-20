@@ -73,12 +73,21 @@ Deno.test("serializeAppearancePreferences round-trips user preferences", () => {
 Deno.test("createAppearancePreferencesStorageKey scopes preferences by viewer context", () => {
   assertEquals(
     createAppearancePreferencesStorageKey("viewer|ws://localhost:8080"),
-    "viser.appearance-preferences.v1:viewer%7Cws%3A%2F%2Flocalhost%3A8080",
+    "rmlui_visual.appearance-preferences.v1:viewer%7Cws%3A%2F%2Flocalhost%3A8080",
   );
   assertEquals(
     createAppearancePreferencesStorageKey(null),
-    "viser.appearance-preferences.v1",
+    "rmlui_visual.appearance-preferences.v1",
   );
+});
+
+Deno.test("high contrast is a theme, not a mode that can override the host", () => {
+  const highContrast = JSON.stringify({ name: "Readable", type: "hcLight", colors: {} });
+  const preferences = parseAppearancePreferences('{"mode":"hc-dark"}');
+  const resolved = resolveAppearanceState({ preferences, serverDefaultVSCodeThemeJson: highContrast });
+  assertEquals(resolved.source, "server-default");
+  assertEquals(resolved.mode, "light");
+  assertEquals(resolved.effectiveVSCodeThemeJson, highContrast);
 });
 
 Deno.test("resolveAppearanceState prefers user-selected theme over server defaults", () => {
@@ -184,6 +193,25 @@ Deno.test("readStoredAppearancePreferences migrates from the legacy unscoped key
       vscodeThemeJson: LIGHT_THEME_JSON,
     },
   );
+});
+
+Deno.test("switching themes keeps named profiles isolated from legacy and workspace overrides", () => {
+  const alice = createAppearancePreferencesStorageKey("one", "Alice:Blue");
+  const defaultKey = createAppearancePreferencesStorageKey("one");
+  const json = (vscodeThemeJson: string) =>
+    serializeAppearancePreferences({ mode: null, vscodeThemeJson });
+  const values: Record<string, string> = {
+    [APPEARANCE_PREFERENCES_STORAGE_KEY]: json(DARK_THEME_JSON),
+    [defaultKey]: json(DARK_THEME_JSON),
+    [alice]: json(LIGHT_THEME_JSON),
+  };
+  const storage = { getItem: (key: string) => values[key] ?? null };
+  const theme = (key: string) => readStoredAppearancePreferences(storage, key).vscodeThemeJson;
+  assertEquals(theme(defaultKey), DARK_THEME_JSON);
+  assertEquals(theme(alice), LIGHT_THEME_JSON);
+  assertEquals(theme(createAppearancePreferencesStorageKey("one", "Bob")), null);
+  assertEquals(theme(createAppearancePreferencesStorageKey("two", "Alice:Blue")), null);
+  assertEquals(theme(defaultKey), DARK_THEME_JSON);
 });
 
 Deno.test("getAppearanceStatus reports a local theme override over the active server theme", () => {

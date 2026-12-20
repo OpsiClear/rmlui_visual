@@ -43,8 +43,6 @@ const HDRI_ASSET_PATHS: Record<HdriPreset, string> = {
   warehouse: "/hdri/empty_warehouse_01_1k.hdr",
 };
 
-const environmentTextureCache = new Map<string, Promise<THREE.Texture>>();
-
 function isTextureLike(
   value: unknown,
 ): value is THREE.Texture {
@@ -108,37 +106,14 @@ export function applyEnvironmentMapState(
   }
 }
 
-export function loadEnvironmentMapTexture(
-  renderer: THREE.WebGLRenderer,
-  hdri: HdriPreset | null,
-): Promise<THREE.Texture | null> {
-  const assetPath = resolveHdriAssetPath(hdri);
-  if (assetPath === null) {
-    return Promise.resolve(null);
-  }
-
-  const cached = environmentTextureCache.get(assetPath);
-  if (cached) {
-    return cached;
-  }
-
-  const loadPromise = new RGBELoader().loadAsync(assetPath).then((texture) => {
-    texture.mapping = THREE.EquirectangularReflectionMapping;
-
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    pmremGenerator.compileEquirectangularShader();
-
-    try {
-      const envTexture = pmremGenerator.fromEquirectangular(texture).texture;
-      texture.dispose();
-      return envTexture;
-    } finally {
-      pmremGenerator.dispose();
-    }
-  });
-
-  environmentTextureCache.set(assetPath, loadPromise);
-  return loadPromise;
+export async function loadEnvironmentMapTexture(
+  hdri: HdriPreset,
+): Promise<THREE.Texture> {
+  const texture = await new RGBELoader().loadAsync(HDRI_ASSET_PATHS[hdri]);
+  // Three caches PMREM targets per renderer and releases them on source disposal.
+  // A converted render target cannot be reused in another viewport's GL context.
+  texture.mapping = THREE.EquirectangularReflectionMapping;
+  return texture;
 }
 
 export function disposeTextureValue(textureValue: unknown): void {

@@ -4,7 +4,7 @@ import type {
 } from "../../workbench/types.ts";
 import type { TileCoord } from "./pyramidPlan.ts";
 
-const elementSizes = {
+export const elementSizes = {
   RGBA8: 4,
   R8: 1,
   R16UInt: 2,
@@ -22,7 +22,14 @@ export interface TilePixels {
   pixels: Uint8Array | Uint16Array | Float32Array;
 }
 
-export function decodeTile(headers: Headers, bytes: ArrayBuffer): TilePixels {
+export type TileFilter = (tile: Pick<TilePixels, "format" | "width" | "height"> & { stride?: number }) => boolean;
+
+interface TileMetadata extends Omit<TilePixels, "pixels"> {
+  row: number;
+  stride: number;
+}
+
+function tileMetadata(headers: Headers): TileMetadata {
   const format = headers.get("X-Tile-Format") as TileFormat;
   const width = Number(headers.get("X-Tile-Width")),
     height = Number(headers.get("X-Tile-Height"));
@@ -35,11 +42,18 @@ export function decodeTile(headers: Headers, bytes: ArrayBuffer): TilePixels {
   const row = width * elementSizes[format];
   const stride = Number(headers.get("X-Tile-Stride-Bytes")) || row;
   if (
-    !Number.isSafeInteger(stride) || stride < row ||
-    bytes.byteLength < stride * (height - 1) + row
-  ) {
-    throw new Error("Invalid tile stride or payload");
-  }
+    !Number.isSafeInteger(row) ||
+    !Number.isSafeInteger(stride) ||
+    stride < row ||
+    !Number.isSafeInteger(row * height) ||
+    !Number.isSafeInteger(stride * height)
+  ) throw new Error("Invalid tile stride or payload");
+  return { format, width, height, revision, row, stride };
+}
+
+function unpackTile(metadata: TileMetadata, bytes: ArrayBuffer): TilePixels {
+  const { format, width, height, revision, row, stride } = metadata;
+  if (bytes.byteLength < stride * (height - 1) + row) throw new Error("Invalid tile stride or payload");
   let packed = bytes;
   if (stride !== row || bytes.byteLength !== row * height) {
     const src = new Uint8Array(bytes), dst = new Uint8Array(row * height);
@@ -54,6 +68,42 @@ export function decodeTile(headers: Headers, bytes: ArrayBuffer): TilePixels {
     ? new Uint16Array(packed)
     : new Uint8Array(packed);
   return { width, height, format, revision, pixels };
+}
+
+export function decodeTile(headers: Headers, bytes: ArrayBuffer): TilePixels {
+  return unpackTile(tileMetadata(headers), bytes);
+}
+
+// Preview dimensions are supplied by the host, not by the tile grid. Enforce
+// the accepted byte bound even for a chunked or compressed response.
+async function previewBytes(response: Response, metadata: TileMetadata, accept: TileFilter) {
+  const { row, stride, height } = metadata;
+  const limit = stride * height, length = Number(response.headers.get("Content-Length"));
+  if (!accept(metadata) || length > limit) {
+    await response.body?.cancel();
+    return null;
+  }
+  if (!response.body) {
+    const buffer = await response.arrayBuffer();
+    return buffer.byteLength <= limit ? buffer : null;
+  }
+  if (length > 0 && !response.headers.has("Content-Encoding")) {
+    const buffer = await response.arrayBuffer();
+    return buffer.byteLength <= limit ? buffer : null;
+  }
+  const reader = response.body.getReader();
+  const data = new Uint8Array(limit);
+  let offset = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return offset >= stride * (height - 1) + row ? data.buffer : null;
+    if (offset + value.length > limit) {
+      await reader.cancel();
+      return null;
+    }
+    data.set(value, offset);
+    offset += value.length;
+  }
 }
 
 export class TileHttpSource {
@@ -87,6 +137,7 @@ export class TileHttpSource {
     coord: TileCoord,
     camera: Viewport2DCamera,
     signal: AbortSignal,
+    accept?: TileFilter,
   ) {
     if (!layer.tileUrlTemplate) return null;
     const variables: Record<string, number | string> = {
@@ -123,13 +174,16 @@ export class TileHttpSource {
     const headers = new Headers();
     if (this.token) headers.set("Authorization", `Bearer ${this.token}`);
     if (cached) headers.set("If-None-Match", cached.etag);
-    const response = await this.fetchTile(url, {
+    // Browser fetch must not receive the tile source as its Window receiver.
+    const { fetchTile } = this;
+    const response = await fetchTile(url, {
       headers,
       signal,
       redirect: "error",
       cache: "no-store",
     });
     if (response.status === 304 && cached) {
+      if (accept && !accept(cached.tile)) return null;
       const headerRev = response.headers.get("X-Tile-Revision")?.trim();
       const parsedRev = headerRev ? Number(headerRev) : NaN;
       const revision = Number.isSafeInteger(parsedRev) && parsedRev >= 0
@@ -144,7 +198,10 @@ export class TileHttpSource {
     if (!response.ok) {
       throw new Error(`Tile request failed (${response.status})`);
     }
-    const tile = decodeTile(response.headers, await response.arrayBuffer());
+    const metadata = tileMetadata(response.headers);
+    const bytes = accept ? await previewBytes(response, metadata, accept) : await response.arrayBuffer();
+    if (!bytes) return null;
+    const tile = unpackTile(metadata, bytes);
     const etag = response.headers.get("ETag");
     if (etag && !signal.aborted && tile.pixels.byteLength <= this.maxBytes) {
       const previous = this.cache.get(key);

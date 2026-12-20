@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -29,7 +30,7 @@ std::shared_ptr<JobState> make_state() { return std::make_shared<JobState>(); }
 
 void JobProgress::report(double fraction, std::string phase) {
     std::lock_guard<std::mutex> lock(state_->mutex);
-    state_->fraction = std::clamp(fraction, 0.0, 1.0);
+    state_->fraction = std::isnan(fraction) ? 0.0 : std::clamp(fraction, 0.0, 1.0);
     state_->phase = std::move(phase);
 }
 
@@ -95,25 +96,28 @@ struct JobSystem::Impl {
                 job.state->running = true;
             }
             job.run();
+            job.run = {};
             // The completion is queued and the host woken before finished is set, so wait() then drain() always
             // sees it.
+            auto state = std::move(job.state);
+            auto job_notify = std::move(job.on_ready);
             std::shared_ptr<const std::function<void()>> notify;
             bool notify_job;
             {
                 std::lock_guard<std::mutex> lock(mutex);
-                live.erase(std::remove(live.begin(), live.end(), job.state), live.end());
-                ready.push_back(job);
+                live.erase(std::remove(live.begin(), live.end(), state), live.end());
+                ready.push_back({state, {}, std::move(job.complete), {}});
                 if (!stopping) notify = on_ready;
                 notify_job = !stopping;
             }
             if (notify) (*notify)();
-            if (notify_job && job.on_ready) job.on_ready();
+            if (notify_job && job_notify) job_notify();
             {
-                std::lock_guard<std::mutex> lock(job.state->mutex);
-                job.state->running = false;
-                job.state->finished = true;
+                std::lock_guard<std::mutex> lock(state->mutex);
+                state->running = false;
+                state->finished = true;
             }
-            job.state->done.notify_all();
+            state->done.notify_all();
         }
     }
 };

@@ -15,6 +15,7 @@ undo e166
 redo e15a
 folder e2c7
 folder_open e2c8
+folder_copy ebbd
 description e873
 extension e87b
 account_tree e97a
@@ -79,6 +80,8 @@ pentagon eb50
 polyline ebbb
 scatter_plot e268
 shape_line f8d3
+brush e3ae
+straighten e41c
 donut_large e917
 image e3f4
 format_shapes e25e

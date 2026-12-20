@@ -53,7 +53,7 @@ Deno.test("createPreferencesStore updates and persists folder collapsed state", 
 
     assertEquals(store.actions.isFolderCollapsed("folder-a"), true);
     assertEquals(
-      storage.get("viser_preferences"),
+      storage.get("rmlui_visual.preferences"),
       JSON.stringify({
         version: 1,
         folderCollapsed: { "folder-a": true },
@@ -71,7 +71,7 @@ Deno.test("createPreferencesStore updates and persists folder collapsed state", 
 Deno.test("createPreferencesStore restores persisted preferences and clears them", async () => {
   await withMockLocalStorage((storage) => {
     storage.set(
-      "viser_preferences",
+      "rmlui_visual.preferences",
       JSON.stringify({
         version: 1,
         folderCollapsed: {
@@ -87,6 +87,6 @@ Deno.test("createPreferencesStore restores persisted preferences and clears them
     store.actions.clearPreferences();
 
     assertEquals(store.actions.isFolderCollapsed("restored"), false);
-    assertEquals(storage.has("viser_preferences"), false);
+    assertEquals(storage.has("rmlui_visual.preferences"), false);
   });
 });

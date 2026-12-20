@@ -3,7 +3,8 @@ export function clampTimelineTime(
   duration: number,
   loop: boolean,
 ) {
-  if (duration <= 0) {
+  if (!Number.isFinite(time)) return 0;
+  if (!Number.isFinite(duration) || duration <= 0) {
     return Math.max(0, time);
   }
   if (loop) {
@@ -133,8 +134,11 @@ export function startTimelineClockLoop(
   }
 
   let frameHandle: number | null = null;
+  let stopped = false;
 
   const tick = () => {
+    frameHandle = null;
+    if (stopped) return;
     options.onTick(
       extrapolateTimelineTime(
         anchorTime,
@@ -145,11 +149,12 @@ export function startTimelineClockLoop(
         options.loop,
       ),
     );
-    frameHandle = scheduleFrame(() => tick());
+    if (!stopped) frameHandle = scheduleFrame(() => tick());
   };
 
-  frameHandle = scheduleFrame(() => tick());
+  if (!stopped) frameHandle = scheduleFrame(() => tick());
   return () => {
+    stopped = true;
     if (frameHandle !== null) {
       cancelFrame(frameHandle);
       frameHandle = null;

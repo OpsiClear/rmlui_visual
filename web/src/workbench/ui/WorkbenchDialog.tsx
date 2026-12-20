@@ -27,6 +27,8 @@ import {
   useContext,
 } from "solid-js";
 import { Dialog } from "@kobalte/core/dialog";
+import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
+import { fitOverlay } from "./overlayViewport.ts";
 
 // =============================================================================
 // Context
@@ -58,6 +60,7 @@ interface WorkbenchDialogProps {
   open: boolean;
   /** Callback when open state changes */
   onOpenChange: (open: boolean) => void;
+  onOpenAutoFocus?: (event: Event) => void;
   /** Dialog size: sm (400px), md (500px), lg (700px) */
   size?: "sm" | "md" | "lg";
   /** Dialog content (use compound components) */
@@ -67,14 +70,33 @@ interface WorkbenchDialogProps {
 function WorkbenchDialogRoot(props: WorkbenchDialogProps) {
   const size = () => props.size ?? "md";
   const close = () => props.onOpenChange(false);
+  let previousFocus: Element | null;
 
   return (
     <WorkbenchDialogContext.Provider value={{ size, close }}>
       <Dialog open={props.open} onOpenChange={props.onOpenChange}>
         <Dialog.Portal>
-          <Dialog.Overlay class="viser-dialog-overlay">
+          <Dialog.Overlay class="rvis-dialog-overlay" ref={fitOverlay}>
             <Dialog.Content
-              class={`viser-dialog-content viser-dialog-content-${size()}`}
+              class={`rvis-dialog-content rvis-dialog-content-${size()}`}
+              aria-modal="true"
+              onEscapeKeyDown={(event) => {
+                const target = event.target;
+                if (
+                  event.isComposing || event.repeat ||
+                  (target instanceof Element && target.closest("[data-shortcut-recorder]"))
+                ) event.preventDefault();
+              }}
+              onOpenAutoFocus={(event) => {
+                // These controlled dialogs have no Dialog.Trigger to return to.
+                previousFocus = document.activeElement;
+                props.onOpenAutoFocus?.(event);
+              }}
+              onCloseAutoFocus={(event) => {
+                if (!event.defaultPrevented && previousFocus instanceof HTMLElement && previousFocus.isConnected) {
+                  previousFocus.focus({ preventScroll: true });
+                }
+              }}
               onClick={(e) => e.stopPropagation()}
             >
               {props.children}
@@ -96,7 +118,7 @@ interface WorkbenchDialogHeaderProps {
 
 function WorkbenchDialogHeader(props: WorkbenchDialogHeaderProps) {
   return (
-    <div class="viser-dialog-header">
+    <div class="rvis-dialog-header">
       {props.children}
     </div>
   );
@@ -112,7 +134,7 @@ interface WorkbenchDialogTitleProps {
 
 function WorkbenchDialogTitle(props: WorkbenchDialogTitleProps) {
   return (
-    <Dialog.Title class="viser-dialog-title">
+    <Dialog.Title class="rvis-dialog-title">
       {props.children}
     </Dialog.Title>
   );
@@ -123,14 +145,19 @@ function WorkbenchDialogTitle(props: WorkbenchDialogTitleProps) {
 // =============================================================================
 
 interface WorkbenchDialogCloseButtonProps {
-  /** Custom content for the close button (default: x) */
   children?: JSX.Element;
+  disabled?: boolean;
 }
 
 function WorkbenchDialogCloseButton(props: WorkbenchDialogCloseButtonProps) {
   return (
-    <Dialog.CloseButton class="viser-dialog-close-button">
-      {props.children ?? <span>&times;</span>}
+    <Dialog.CloseButton
+      class="rvis-dialog-close-button workbench-icon-button"
+      aria-label="Close"
+      title="Close"
+      disabled={props.disabled}
+    >
+      {props.children ?? <WorkbenchIcon name="close" />}
     </Dialog.CloseButton>
   );
 }
@@ -151,9 +178,9 @@ function WorkbenchDialogBody(props: WorkbenchDialogBodyProps) {
   return (
     <>
       <Show when={showSeparator()}>
-        <div class="viser-dialog-separator" />
+        <div class="rvis-dialog-separator" />
       </Show>
-      <div class="viser-dialog-body">
+      <div class="rvis-dialog-body">
         {props.children}
       </div>
     </>
@@ -176,9 +203,9 @@ function WorkbenchDialogFooter(props: WorkbenchDialogFooterProps) {
   return (
     <>
       <Show when={showSeparator()}>
-        <div class="viser-dialog-separator" />
+        <div class="rvis-dialog-separator" />
       </Show>
-      <div class="viser-dialog-footer">
+      <div class="rvis-dialog-footer">
         {props.children}
       </div>
     </>
@@ -190,12 +217,13 @@ function WorkbenchDialogFooter(props: WorkbenchDialogFooterProps) {
 // =============================================================================
 
 interface WorkbenchDialogHintProps {
+  id?: string;
   children: JSX.Element | string;
 }
 
 function WorkbenchDialogHint(props: WorkbenchDialogHintProps) {
   return (
-    <div class="viser-dialog-hint">
+    <div id={props.id} class="rvis-dialog-hint">
       {props.children}
     </div>
   );
@@ -208,6 +236,7 @@ function WorkbenchDialogHint(props: WorkbenchDialogHintProps) {
 type WorkbenchDialogComponent = typeof WorkbenchDialogRoot & {
   Header: typeof WorkbenchDialogHeader;
   Title: typeof WorkbenchDialogTitle;
+  Description: typeof Dialog.Description;
   CloseButton: typeof WorkbenchDialogCloseButton;
   Body: typeof WorkbenchDialogBody;
   Footer: typeof WorkbenchDialogFooter;
@@ -217,6 +246,7 @@ type WorkbenchDialogComponent = typeof WorkbenchDialogRoot & {
 const WorkbenchDialog = WorkbenchDialogRoot as WorkbenchDialogComponent;
 WorkbenchDialog.Header = WorkbenchDialogHeader;
 WorkbenchDialog.Title = WorkbenchDialogTitle;
+WorkbenchDialog.Description = Dialog.Description;
 WorkbenchDialog.CloseButton = WorkbenchDialogCloseButton;
 WorkbenchDialog.Body = WorkbenchDialogBody;
 WorkbenchDialog.Footer = WorkbenchDialogFooter;

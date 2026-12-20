@@ -51,6 +51,11 @@ Deno.test("parseTimelineDisplayValue rejects invalid timecode components", () =>
   assertEquals(parseTimelineDisplayValue("00:61:00:00", "timecode", 24), null);
 });
 
+Deno.test("interior frame ticks align with keys at the same time", () => {
+  const labels = createTimelineRulerLabels(1, "frames", 10, 5);
+  assertEquals(labels.find((tick) => tick.time === 0.4)?.percent, 40);
+});
+
 Deno.test("createTimelineRulerLabels follows the chosen display mode", () => {
   assertEquals(
     createTimelineRulerLabels(2, "frames", 24, 4).map((label) => label.label),

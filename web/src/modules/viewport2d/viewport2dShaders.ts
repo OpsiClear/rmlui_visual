@@ -1,12 +1,18 @@
 import type { TileFormat } from "./tileHttp.ts";
 
-export type Sampling = TileFormat | "overlay";
+export type Sampling = TileFormat | "overlay" | "overviewArea" | "overview";
 
 export const tileVertexShader = `#version 300 es
 layout(location = 0) in vec2 xy;
 layout(location = 1) in vec2 texcoord;
 out vec2 uv;
 void main() { gl_Position = vec4(xy, 0, 1); uv = texcoord; }
+`;
+
+const rgbaBytes = `
+ivec4 readBytes(ivec2 q) {
+  return ivec4(floor(255.0 * texelFetch(tile, q, 0) + 0.5));
+}
 `;
 
 export function tileFragmentShader(mode: Sampling): string {
@@ -34,16 +40,101 @@ ivec2 safeCoord(ivec2 q) { return clamp(q, ivec2(0), textureSize(tile, 0) - 1); 
   if (mode === "overlay") {
     return header + "void main() { color = texture(tile, uv); }";
   }
-  if (mode === "RGBA8" || mode === "R8") {
-    return header + `void main() {
-      vec4 c = texture(tile, uv);
-      color = paint(adjustValue(${mode === "R8" ? "vec3(c.r)" : "c.rgb"}), ${
-      mode === "R8" ? "1.0" : "c.a"
-    });
+  if (mode === "overviewArea") {
+    // Sum premultiplied bytes across tile seams. Both FBOs are bottom-up.
+    return header + rgbaBytes + `
+uniform ivec2 outputSize;
+void main() {
+  ivec2 size = textureSize(tile, 0);
+  ivec2 lo = ivec2(gl_FragCoord.xy) * size;
+  ivec2 hi = lo + size;
+  ivec2 first = lo / outputSize;
+  ivec2 end = (hi + outputSize - 1) / outputSize;
+  int weight = size.x * size.y;
+  ivec4 sum = ivec4(0), whole = ivec4(0);
+  for (int y = first.y; y < end.y; ++y) {
+    for (int x = first.x; x < end.x; ++x) {
+      ivec2 p = ivec2(x, y) * outputSize;
+      ivec2 overlap = min(hi, p + outputSize) - max(lo, p);
+      sum += readBytes(ivec2(x, y)) * (overlap.x * overlap.y);
+      if (weight > 8388608 && any(greaterThan(sum, ivec4(1073741824)))) {
+        whole += sum / weight;
+        sum %= weight;
+      }
+    }
+  }
+  color = vec4(whole + (sum + weight / 2) / weight) / 255.0;
+}`;
+  }
+  // At rotated T-junctions, independent rasterizer rounding of a long edge
+  // and two short ones can leave a hole or blend a translucent pixel twice.
+  const raster = header + `
+uniform bool rotated;
+uniform vec4 camera;
+uniform vec4 clipBox;
+void shade();
+void main() {
+  if (rotated) {
+    vec2 p = vec2(gl_FragCoord.x - camera.z, camera.w - gl_FragCoord.y);
+    vec2 v = vec2(dot(camera.xy, p), dot(vec2(-camera.y, camera.x), p));
+    if (any(lessThan(v, clipBox.xy)) || any(greaterThanEqual(v, clipBox.zw))) discard;
+  }
+  shade();
+}
+`;
+  if (mode === "RGBA8" || mode === "overview") {
+    // Keep weights in top-down image space. Only the premultiplied FBO
+    // needs a row flip, after rounding the sample to 1/256 of a texel.
+    const overview = mode === "overview";
+    const bilinear = raster + rgbaBytes + `
+uniform float targetHeight;
+uniform vec4 texelTransform;
+ivec4 tap(ivec2 q) {
+  q = safeCoord(q);
+  ${overview ? "q.y = textureSize(tile, 0).y - 1 - q.y;" : ""}
+  return readBytes(q);
+}
+ivec4 bilinearSum() {
+  vec2 pixel = vec2(gl_FragCoord.x, targetHeight - gl_FragCoord.y);
+  vec2 s = (pixel - texelTransform.xy) * texelTransform.zw - 0.5;
+  ivec2 at = ivec2(floor(s * 256.0 + 0.5));
+  ivec2 q = at >> 8, f = at & 255;
+  ivec4 a = tap(q) * (256 - f.x) + tap(q + ivec2(1, 0)) * f.x;
+  ivec4 b = tap(q + ivec2(0, 1)) * (256 - f.x) + tap(q + ivec2(1, 1)) * f.x;
+  return a * (256 - f.y) + b * f.y;
+}
+vec4 roundedBytes(ivec4 sum) {
+  return vec4((sum + 32768) >> 16) / 255.0;
+}
+`;
+    if (overview) return bilinear + `
+void shade() {
+  color = rotated ? texture(tile, vec2(uv.x, 1.0 - uv.y)) : roundedBytes(bilinearSum());
+}`;
+    return bilinear + `
+void shade() {
+  vec4 c;
+  if (rotated) {
+    c = texture(tile, uv);
+  } else {
+    ivec4 sum = bilinearSum();
+    if (sum.a == 255 * 65536 && range == vec4(0, 1, 1, 1) && tint == vec4(1)) {
+      color = roundedBytes(sum);
+      return;
+    }
+    // Keep sub-byte gradients through channel adjustment and premultiplication.
+    c = vec4(sum) / (255.0 * 65536.0);
+  }
+  color = paint(adjustValue(c.rgb), c.a);
+}`;
+  }
+  if (mode === "R8") {
+    return raster + `void shade() {
+      color = paint(adjustValue(vec3(texture(tile, uv).r)), 1.0);
     }`;
   }
   if (mode === "R8UInt" || mode === "R16Label") {
-    return header + `
+    return raster + `
 uniform highp usampler2D west, east, north, south;
 uniform ivec4 borders;
 uint adjacent(highp usampler2D neighbor, ivec2 q) {
@@ -61,7 +152,7 @@ uint labelAt(vec2 samplePoint) {
   if (q.y >= size.y && borders.w != 0) return adjacent(south, q - ivec2(0, size.y));
   return texelFetch(tile, safeCoord(q), 0).r;
 }
-void main() {
+void shade() {
   vec2 at = uv * vec2(textureSize(tile, 0));
   uint id = texelFetch(tile, safeCoord(ivec2(floor(at))), 0).r;
   if (id == 0u) { color = vec4(0); return; }
@@ -74,9 +165,9 @@ void main() {
   color = vec4(c.rgb * a, a);
 }`;
   }
-  return header + `
+  return raster + `
 float scalarAt(ivec2 q) { return float(texelFetch(tile, safeCoord(q), 0).r); }
-void main() {
+void shade() {
   vec2 at = uv * vec2(textureSize(tile, 0)) - 0.5;
   ivec2 q = ivec2(floor(at));
   vec2 f = fract(at);

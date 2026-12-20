@@ -244,33 +244,40 @@ export function decodePlotSeries(
   if (yShape.length === 2 && yShape[0] > 0 && yShape[1] > 0) {
     const rows = yShape[0];
     const cols = yShape[1];
-    if (rows === n && cols !== n) {
-      // Shape [N, S]: column-major series extraction per sample row.
-      for (let s = 0; s < cols; s++) {
-        const values = new Array<number>(n);
-        for (let i = 0; i < n; i++) {
-          values[i] = Number(y[i * cols + s]);
+    if (
+      Number.isSafeInteger(rows) &&
+      Number.isSafeInteger(cols) &&
+      rows <= y.length &&
+      cols <= Math.floor(y.length / rows)
+    ) {
+      if (rows === n && cols !== n) {
+        // Shape [N, S]: column-major series extraction per sample row.
+        for (let s = 0; s < cols; s++) {
+          const values = new Array<number>(n);
+          for (let i = 0; i < n; i++) {
+            values[i] = Number(y[i * cols + s]);
+          }
+          series.push({
+            label: labels[s] ?? `series ${s + 1}`,
+            values,
+          });
+        }
+        return { x: xOut, series };
+      }
+      // Shape [S, N] (including S === N square fallback).
+      const count = Math.min(n, cols);
+      for (let s = 0; s < rows; s++) {
+        const values = new Array<number>(count);
+        for (let i = 0; i < count; i++) {
+          values[i] = Number(y[s * cols + i]);
         }
         series.push({
           label: labels[s] ?? `series ${s + 1}`,
           values,
         });
       }
-      return { x: xOut, series };
+      return { x: xOut.slice(0, count), series };
     }
-    // Shape [S, N] (including S === N square fallback).
-    const count = Math.min(n, cols);
-    for (let s = 0; s < rows; s++) {
-      const values = new Array<number>(count);
-      for (let i = 0; i < count; i++) {
-        values[i] = Number(y[s * cols + i]);
-      }
-      series.push({
-        label: labels[s] ?? `series ${s + 1}`,
-        values,
-      });
-    }
-    return { x: xOut.slice(0, count), series };
   }
 
   const count = Math.min(n, y.length);
@@ -315,15 +322,17 @@ export function rgbaFromImageBlob(
     return { width, height, rgba };
   }
   const rgba = new Uint8ClampedArray(pixelCount * 4);
-  for (let i = 0; i < pixelCount; i++) {
-    const src = i * 3;
-    const dst = i * 4;
+  writeRgbPixels(bytes, rgba);
+  return { width, height, rgba };
+}
+
+export function writeRgbPixels(bytes: Uint8Array, rgba: Uint8ClampedArray) {
+  for (let src = 0, dst = 0; dst < rgba.length; src += 3, dst += 4) {
     rgba[dst] = bytes[src];
     rgba[dst + 1] = bytes[src + 1];
     rgba[dst + 2] = bytes[src + 2];
     rgba[dst + 3] = 255;
   }
-  return { width, height, rgba };
 }
 
 export interface GuiNodeTreeShape<
@@ -347,4 +356,12 @@ export function indexGuiNodes<T extends { id: string; children: readonly T[] }>(
     visit(root);
   }
   return { rootIds, byId };
+}
+
+export function filterGuiRootIds<T extends { id: string; children: readonly T[] }>(
+  indexed: GuiNodeTreeShape<T>,
+  rootId?: string,
+): string[] {
+  if (!rootId) return indexed.rootIds;
+  return indexed.byId.has(rootId) ? [rootId] : [];
 }

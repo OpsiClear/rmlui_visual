@@ -6,41 +6,43 @@
  */
 
 import {
-  createContext,
-  createEffect,
-  createMemo,
-  createSignal,
-  on,
-  onCleanup,
-  type ParentComponent,
-  useContext,
+    batch,
+    createContext,
+    createEffect,
+    createMemo,
+    createSignal,
+    on,
+    onCleanup,
+    type ParentComponent,
+    useContext,
 } from "solid-js";
 import {
-  clearThemeColors,
-  parseThemeJson,
-  type VSCodeTheme,
-  type VSCodeThemeColors,
+    clearThemeColors,
+    parseThemeJson,
+    type VSCodeTheme,
+    type VSCodeThemeColors,
 } from "./VSCodeTheme.ts";
 import {
-  type ColorCustomizations,
-  formatCssColor,
-  resolveColorRegistry,
-  resolveThemeVariablesFromResolved,
+    type ColorCustomizations,
+    formatCssColor,
+    resolveColorRegistry,
+    resolveThemeVariablesFromResolved,
 } from "./colorResolver.ts";
+import { appearanceSettings } from "./generated/appearanceContract.ts";
 import { VSCODE_COLOR_REGISTRY } from "./generated/vscodeColorRegistry.generated.ts";
 import { getDefaultVSCodeTheme } from "./themes/vscode/index.ts";
 import type {
-  ThemeAppearanceStatus,
-  ThemeContextValue,
-  ThemeMode,
+    ProfileAppearanceStore, ThemeContextValue,
+    ThemeMode
 } from "./types.ts";
 import {
-  createAppearancePreferencesStorageKey,
-  createInitialAppearancePreferences,
-  getAppearanceStatus,
-  readStoredAppearancePreferences,
-  resolveAppearanceState,
-  serializeAppearancePreferences,
+    type AppearancePreferences,
+    createAppearancePreferencesStorageKey,
+    createInitialAppearancePreferences,
+    presetFor,
+    readStoredAppearancePreferences,
+    resolveAppearance,
+    serializeAppearancePreferences,
 } from "./appearancePreferences.ts";
 
 // =============================================================================
@@ -66,7 +68,7 @@ export function useTheme(): ThemeContextValue {
 // =============================================================================
 
 export interface ThemeProviderProps {
-  /** Initial theme mode (default: "dark") */
+  /** Optional fallback when no user or host theme is active. */
   defaultMode?: ThemeMode;
   /** Initial backend-provided default VS Code theme JSON (optional) */
   initialVSCodeTheme?: string;
@@ -84,9 +86,15 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
   const [appearanceStorageScope, setAppearanceStorageScope] = createSignal<
     string | null | undefined
   >(props.appearanceStorageScope);
+  const [appearanceProfile, setAppearanceProfile] = createSignal<string>();
   const appearanceStorageKey = () =>
-    createAppearancePreferencesStorageKey(appearanceStorageScope());
+    createAppearancePreferencesStorageKey(appearanceStorageScope(), appearanceProfile());
+  const transient = new Map<string, AppearancePreferences>();
+  const [appearanceSaved, setAppearanceSaved] = createSignal(true);
+  let failedWrites: Set<string> | undefined;
   const loadAppearancePreferences = (key: string) => {
+    const cached = transient.get(key);
+    if (cached) return cached;
     if (props.persistAppearance === false) {
       return createInitialAppearancePreferences();
     }
@@ -97,16 +105,20 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
       );
 
       if (
-        key !== createAppearancePreferencesStorageKey(undefined) &&
+        !key.includes(":profile:") && key !== createAppearancePreferencesStorageKey(undefined) &&
         globalThis.localStorage?.getItem(key) === null &&
         globalThis.localStorage?.getItem(
             createAppearancePreferencesStorageKey(undefined),
           ) !== null
       ) {
-        globalThis.localStorage?.setItem(
-          key,
-          serializeAppearancePreferences(next),
-        );
+        try {
+          globalThis.localStorage?.setItem(
+            key,
+            serializeAppearancePreferences(next),
+          );
+        } catch {
+          // Ignore quota/storage errors during preference migration.
+        }
       }
 
       return next;
@@ -114,53 +126,85 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
       return createInitialAppearancePreferences();
     }
   };
+  let loadedKey = appearanceStorageKey();
   const [appearancePreferences, setAppearancePreferences] = createSignal(
-    loadAppearancePreferences(appearanceStorageKey()),
+    loadAppearancePreferences(loadedKey),
   );
+  const [profileStore, setProfileStore] = createSignal<ProfileAppearanceStore>();
+  const retainedAppearance = createMemo(() =>
+    profileStore()?.read(appearanceProfile()) ?? appearancePreferences()
+  );
+  const [liveHost, setLiveHost] = createSignal(false);
   const [serverDefaultVSCodeThemeJson, setServerDefaultVSCodeThemeJson] =
     createSignal<string | null>(props.initialVSCodeTheme ?? null);
 
-  const commitAppearancePreferences = (
-    nextPreferences:
-      | ReturnType<typeof createInitialAppearancePreferences>
-      | ((
-        current: ReturnType<typeof createInitialAppearancePreferences>,
-      ) => ReturnType<typeof createInitialAppearancePreferences>),
-  ) => {
-    setAppearancePreferences((current) => {
-      const next = typeof nextPreferences === "function"
-        ? nextPreferences(current)
-        : nextPreferences;
-      const storageKey = appearanceStorageKey();
+  function saveAppearance(key: string, next: AppearancePreferences) {
+    if (props.persistAppearance === false) {
+      transient.set(key, next);
+      return;
+    }
+    // A profile switch can synchronously reload the key before a microtask runs.
+    try {
+      globalThis.localStorage.setItem(key, serializeAppearancePreferences(next));
+      transient.delete(key);
+      if (failedWrites?.delete(key)) setAppearanceSaved(!failedWrites.size);
+    } catch {
+      transient.set(key, next);
+      (failedWrites ??= new Set()).add(key);
+      setAppearanceSaved(false);
+    }
+  }
 
-      if (props.persistAppearance === false) return next;
-      queueMicrotask(() => {
-        try {
-          globalThis.localStorage?.setItem(
-            storageKey,
-            serializeAppearancePreferences(next),
-          );
-        } catch {
-          // Ignore localStorage failures.
-        }
-      });
+  function commitAppearancePreferences(
+    value: AppearancePreferences | ((current: AppearancePreferences) => AppearancePreferences),
+  ) {
+    const next = typeof value === "function" ? value(retainedAppearance()) : value;
+    writeProfileAppearance(appearanceProfile(), next);
+  }
 
-      return next;
+  const keyForProfile = (name: string | undefined) =>
+    createAppearancePreferencesStorageKey(appearanceStorageScope(), name);
+  function writeProfileAppearance(name: string | undefined, value: AppearancePreferences) {
+    batch(() => {
+      if (name === appearanceProfile()) setLiveHost(false);
+      const store = profileStore();
+      if (store) return store.write(name, value);
+      const key = keyForProfile(name);
+      saveAppearance(key, value);
+      if (key === loadedKey) setAppearancePreferences(value);
     });
-  };
+  }
+
+  const view = globalThis.document?.defaultView;
+  if (view) {
+    const changed = (event: StorageEvent) => {
+      if (props.persistAppearance === false || transient.has(loadedKey) ||
+        (event.key !== null && event.key !== loadedKey)) return;
+      if (event.storageArea && event.storageArea !== globalThis.localStorage) return;
+      setAppearancePreferences(loadAppearancePreferences(loadedKey));
+    };
+    view.addEventListener("storage", changed);
+    onCleanup(() => view.removeEventListener("storage", changed));
+  }
 
   createEffect(() => {
     setAppearanceStorageScope(props.appearanceStorageScope);
   });
 
-  createEffect(
-    on(appearanceStorageKey, (key, previousKey) => {
-      if (previousKey !== undefined && previousKey !== key) {
-        setServerDefaultVSCodeThemeJson(props.initialVSCodeTheme ?? null);
-      }
+  createEffect(on(appearanceStorageScope, () => {
+    setServerDefaultVSCodeThemeJson(props.initialVSCodeTheme ?? null);
+  }, { defer: true }));
+  createEffect(on(appearanceStorageKey, (key) => {
+    if (loadedKey !== key) {
+      loadedKey = key;
+      setLiveHost(false);
       setAppearancePreferences(loadAppearancePreferences(key));
-    }),
-  );
+    }
+  }));
+
+  createEffect(on(retainedAppearance, (next, prior) => {
+    if (next.mode !== prior?.mode || next.vscodeThemeJson !== prior?.vscodeThemeJson) setLiveHost(false);
+  }, { defer: true }));
 
   const setMode = (newMode: ThemeMode) => {
     commitAppearancePreferences((current) => ({
@@ -170,18 +214,11 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
   };
 
   const resolvedAppearance = createMemo(() =>
-    resolveAppearanceState({
-      preferences: appearancePreferences(),
+    resolveAppearance({
+      preferences: retainedAppearance(),
       serverDefaultVSCodeThemeJson: serverDefaultVSCodeThemeJson(),
-      fallbackMode: props.defaultMode ?? "dark",
-    })
-  );
-  const appearanceStatus = createMemo<ThemeAppearanceStatus>(() =>
-    getAppearanceStatus({
-      preferences: appearancePreferences(),
-      serverDefaultVSCodeThemeJson: serverDefaultVSCodeThemeJson(),
-      fallbackMode: props.defaultMode ?? "dark",
-    })
+      fallbackMode: props.defaultMode,
+    }, liveHost())
   );
 
   // Resolved mode is derived from local appearance preferences first, then
@@ -189,42 +226,20 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
   const mode = createMemo<ThemeMode>(
     () => resolvedAppearance().mode,
   );
-  const resolvedMode = createMemo<"light" | "dark">(() => mode());
+  const resolvedMode = createMemo<ThemeMode>(() => mode());
 
-  let lastInvalidThemeJson: string | null = null;
-
-  const resolvedUserOrServerTheme = createMemo<VSCodeTheme | null>(() => {
-    const vscodeThemeJson = resolvedAppearance().effectiveVSCodeThemeJson;
-    if (vscodeThemeJson === null) {
-      lastInvalidThemeJson = null;
-      return null;
-    }
-
-    try {
-      const parsedTheme = parseThemeJson(vscodeThemeJson);
-      lastInvalidThemeJson = null;
-      return parsedTheme;
-    } catch (error) {
-      if (vscodeThemeJson !== lastInvalidThemeJson) {
-        lastInvalidThemeJson = vscodeThemeJson;
-        console.error("Failed to load VS Code theme:", error);
-      }
-      return null;
-    }
-  });
-
-  // Memoize the resolved VS Code theme and its colors
-  // This prevents recalculating on every effect run
   const resolvedVSCodeTheme = createMemo(() => {
-    const currentMode = resolvedMode();
-    const theme = resolvedUserOrServerTheme();
-    const baseTheme = theme ?? getDefaultVSCodeTheme(currentMode);
-    const themeType = baseTheme.type ||
-      (currentMode === "dark" ? "dark" : "light");
+    const { theme, status, presetColors } = resolvedAppearance();
+    const baseTheme = theme ?? getDefaultVSCodeTheme(resolvedMode());
+    // Keep host colors out of the retained preset and below explicit customizations.
+    const preset = presetColors && (status.usesLocalThemeOverride || status.usesLocalModeOverride)
+      ? presetFor(retainedAppearance(), theme)
+      : undefined;
+    const palette = preset && preset !== "custom" ? presetColors?.[preset] : undefined;
     return {
       theme: baseTheme,
-      type: themeType,
-      colors: baseTheme.colors,
+      type: baseTheme.type,
+      colors: palette ? { ...baseTheme.colors, ...palette } : baseTheme.colors,
     };
   });
 
@@ -272,7 +287,7 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
 
     // Set data attributes for CSS selectors (useful for legacy styles and High Contrast detection)
     root.dataset.theme = currentMode;
-    root.dataset.viserTheme = currentMode;
+    root.dataset.rvisTheme = currentMode;
 
     // Set VS Code theme kind attribute for High Contrast CSS selectors
     // Maps internal theme types to VS Code theme kind strings
@@ -336,7 +351,7 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
 
     // Remove data attributes
     delete root.dataset.theme;
-    delete root.dataset.viserTheme;
+    delete root.dataset.rvisTheme;
     root.removeAttribute("data-vscode-theme-kind");
     root.classList.remove("dark");
     root.style.colorScheme = "";
@@ -344,7 +359,18 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
 
   // VS Code theme methods
   const setServerDefaultVSCodeTheme = (json: string | null): void => {
-    setServerDefaultVSCodeThemeJson(json);
+    batch(() => {
+      setLiveHost(false);
+      setServerDefaultVSCodeThemeJson(json);
+    });
+  };
+
+  const setServerLiveTheme = (json: string | null): void => {
+    // A live host temporarily controls rendering, not the user's saved selection.
+    batch(() => {
+      setLiveHost(true);
+      setServerDefaultVSCodeThemeJson(json);
+    });
   };
 
   const loadVSCodeTheme = (json: string): boolean => {
@@ -366,7 +392,7 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
 
   const setVSCodeTheme = (
     colors: VSCodeThemeColors,
-    type: "dark" | "light" | "hc" | "hcLight" = "dark",
+    type: VSCodeTheme["type"] = appearanceSettings.theme.default,
   ): void => {
     // Clone colors to avoid SolidJS store proxy issues (causes stack overflow when spreading)
     const plainColors = structuredClone(colors) as VSCodeThemeColors;
@@ -396,9 +422,6 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
     });
   };
 
-  const hasVSCodeTheme = (): boolean => {
-    return resolvedAppearance().effectiveVSCodeThemeJson !== null;
-  };
 
   // Context value
   const contextValue: ThemeContextValue = {
@@ -411,15 +434,29 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
     },
     mode,
     resolvedMode,
-    appearanceStatus,
+    appearanceStatus: () => resolvedAppearance().status,
+    appearanceStorageScope,
+    setAppearanceProfile,
+    bindProfileAppearance(store) {
+      setProfileStore(store);
+      return () => setProfileStore(undefined);
+    },
+    retainedAppearance,
+    readProfileAppearance: (name) => profileStore()?.read(name) ?? loadAppearancePreferences(keyForProfile(name)),
+    writeProfileAppearance,
+    appearanceSaved,
+    themeName: () => resolvedVSCodeTheme().theme.name,
     setMode,
     setAppearanceStorageScope,
     setServerDefaultVSCodeTheme,
+    setServerLiveTheme,
     loadVSCodeTheme,
     setVSCodeTheme,
     clearVSCodeTheme,
     resetAppearanceOverrides,
-    hasVSCodeTheme,
+    hasVSCodeTheme: (): boolean => {
+        return resolvedAppearance().theme !== undefined;
+    },
   };
 
   return (

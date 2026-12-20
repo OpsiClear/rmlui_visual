@@ -10,6 +10,7 @@
 #include "scene_gpu_cache.hpp"
 #include "scene_pipelines.hpp"
 #include "scene_shaders.hpp"
+#include "viewport_tools.hpp"
 
 #include <webgpu/webgpu_cpp.h>
 
@@ -83,6 +84,7 @@ struct SceneRenderer::Impl {
     std::uint64_t drawn_document = 0;
     std::uint64_t drawn_stream_revision = 0;
     bool drawn_valid = false;
+    bool labels_drawn = false, selection_drawn = false;
     std::array<double, 4> clear_color;
     std::array<double, 4> active_clear_color;
 
@@ -101,13 +103,28 @@ struct SceneRenderer::Impl {
     GpuMesh unit_cube_gpu;
     wgpu::Buffer billboard_quad_buffer;
     wgpu::Buffer textured_quad_buffer;
+    GpuLineSet grid, axes, orbit_grid;
+    wgpu::Buffer handles;
+    std::uint32_t editor_offset = 0, orbit_offset = 0;
 
-    mutable std::unordered_map<std::string, GpuMesh> mesh_cache;
-    mutable std::unordered_map<std::string, GpuLineSet> line_cache;
-    mutable std::unordered_map<std::string, GpuPointSet> point_cache;
-    mutable std::unordered_map<std::string, GpuSplatSet> splat_cache;
-    mutable std::unordered_map<std::string, GpuGlbAsset> glb_cache;
-    std::unordered_map<std::string, GpuTextureQuad> texture_cache;
+    struct TransparentStringHash {
+        using is_transparent = void;
+        std::size_t operator()(std::string_view sv) const noexcept { return std::hash<std::string_view>{}(sv); }
+        std::size_t operator()(const std::string& s) const noexcept { return std::hash<std::string_view>{}(s); }
+    };
+    template <typename Value>
+    using StringCacheMap = std::unordered_map<std::string, Value, TransparentStringHash, std::equal_to<>>;
+
+    mutable StringCacheMap<GpuMesh> mesh_cache;
+    mutable StringCacheMap<GpuLineSet> line_cache;
+    mutable StringCacheMap<GpuPointSet> point_cache;
+    mutable StringCacheMap<GpuSplatSet> splat_cache;
+    mutable StringCacheMap<GpuGlbAsset> glb_cache;
+    StringCacheMap<GpuTextureQuad> texture_cache;
+    std::size_t texture_cache_bytes = 0;
+    mutable std::size_t gpu_cache_bytes = 0;
+    std::uint32_t max_texture_dim_2d = 8192;
+    std::uint64_t max_buffer_size = 256ull * 1024 * 1024;
 
     std::vector<ObjectUniforms> uniforms;
     std::vector<MeshDrawCmd> opaque_meshes;
@@ -116,6 +133,8 @@ struct SceneRenderer::Impl {
     std::vector<PointDrawCmd> point_draws;
     std::vector<QuadDrawCmd> depth_quads;
     std::vector<QuadDrawCmd> overlay_quads;
+    std::vector<SplatInstance> splat_scratch;
+    std::vector<std::pair<float, std::uint32_t>> splat_order;
     std::vector<SplatInstance> sorted_splats;
     wgpu::Buffer splat_instance_buffer;
     std::size_t splat_instance_capacity = 0;
@@ -126,6 +145,8 @@ struct SceneRenderer::Impl {
     };
     std::vector<DepthBuffer> depths;
     std::uint64_t frames = 0;
+    std::uint64_t texture_frame = 0;
+    std::uint64_t texture_sweep_frame = 0;
 
 
     Impl(GpuDevice& gpu, const EvaluatedView& scene, const Selection& selected, const std::array<double, 4>& clear);
@@ -173,7 +194,10 @@ struct SceneRenderer::Impl {
     Aabb fallback_bounds(std::string_view id, std::string_view type) const;
     std::unordered_map<std::string_view, Matrix4> compute_world_map() const;
     std::unordered_map<std::string_view, bool> compute_visibility_map() const;
-    void collect(const ViewportCamera& camera, int width, int height);
+    enum class Pass { Display, Capture, CleanCapture };
+    void collect(const ViewportCamera& camera, int width, int height, Pass pass,
+        viewport_detail::ViewControls* controls = nullptr);
+    void prepare_controls(const viewport_detail::ViewControls& controls, const std::array<float, 16>& projection);
 
     template <typename Visit>
     void each_drawable(const Visit& visit) const {

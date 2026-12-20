@@ -231,7 +231,6 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
     std::size_t uniform_slots = 0;
     // The current frame's draws. They are uploaded before the frame is submitted.
     std::vector<DrawUniforms> uniforms;
-    wgpu::Texture stencil;
     wgpu::TextureView stencil_view;
     // The unsupported kinds of rendering that have logged their warning.
     std::unordered_set<std::string_view> warned;
@@ -413,7 +412,7 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
         bind_geometry_pipeline();
     }
 
-    void begin(const GpuFrame& frame) {
+    void begin(const GpuFrame& frame, WGPUTextureView mask) {
         width = frame.width;
         height = frame.height;
         projection = frame_projection(width, height);
@@ -424,15 +423,7 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
         layers = 0;
         uniforms.clear();
         target = wgpu::Texture(frame.texture).CreateView();
-        const auto w = static_cast<std::uint32_t>(width), h = static_cast<std::uint32_t>(height);
-        if (!stencil || stencil.GetWidth() != w || stencil.GetHeight() != h) {
-            wgpu::TextureDescriptor descriptor;
-            descriptor.usage = wgpu::TextureUsage::RenderAttachment;
-            descriptor.size = {w, h, 1};
-            descriptor.format = wgpu::TextureFormat::Stencil8;
-            stencil = device.CreateTexture(&descriptor);
-            stencil_view = stencil.CreateView();
-        }
+        stencil_view = wgpu::TextureView(mask);
         encoder = device.CreateCommandEncoder();
         open_pass(wgpu::LoadOp::Load);
     }
@@ -445,6 +436,7 @@ struct DawnBackend::Impl final : Rml::RenderInterface {
         const auto commands = encoder.Finish();
         encoder = nullptr;
         target = nullptr;
+        stencil_view = nullptr;
         queue.Submit(1, &commands);
     }
 
@@ -588,7 +580,15 @@ void DawnBackend::begin_frame(int width, int height) {
     if (!frame.texture) throw std::logic_error("DawnBackend::begin_frame needs an active GpuDevice frame");
     if (width != frame.width || height != frame.height)
         throw std::invalid_argument("The DawnBackend frame size differs from the GpuDevice frame");
-    impl_->begin(frame);
+    impl_->begin(frame, impl_->gpu.stencil_view());
+}
+
+void DawnBackend::begin_surface(GpuSurface& surface) {
+    if (surface.device() != impl_->gpu.device())
+        throw std::invalid_argument("The surface belongs to a different GPU device");
+    const auto& frame = surface.frame();
+    if (!frame.texture) throw std::logic_error("DawnBackend::begin_surface needs an active GpuSurface frame");
+    impl_->begin(frame, surface.stencil_view());
 }
 
 void DawnBackend::end_frame() {

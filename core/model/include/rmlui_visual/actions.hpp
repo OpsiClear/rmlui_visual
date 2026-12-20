@@ -20,11 +20,24 @@ struct ActionPlacement {
     int group = 0, order = 0;
 };
 
+// Toolbar choices share a named selection, independent of placement and overflow groups.
+// Omitted metadata preserves the host's existing checked-button presentation.
+enum class ToolbarRole { Command, Choice, Toggle, Legacy };
+
+struct ToolbarPresentation {
+    ToolbarRole role = ToolbarRole::Legacy;
+    std::string group;
+    std::string unchecked_icon;  // Optional Material Symbol in place of a toggle's regular icon when off.
+    void validate() const;
+};
+
 struct ActionDefinition {
     std::string id, title, category, shortcut, keywords;
     std::vector<ActionPlacement> placements;
     std::string when;
     std::string enablement;
+    ToolbarPresentation toolbar;
+    bool parameterized = false;  // The action's owner also accepts explicit arguments.
 };
 
 struct ActionStatus {
@@ -83,6 +96,9 @@ private:
     };
     std::map<std::string, std::shared_ptr<const Binding>, std::less<>> bindings_;
     const ContextKeyService* context_keys_ = nullptr;
+    static ActionTarget make_target(const std::shared_ptr<const Binding>& binding, const ActionContext& context,
+        int group = 0);
+    ActionStatus apply_conditions(const Binding& binding, ActionStatus status) const;
     ActionStatus effective_status(const Binding& binding, const ActionContext& context) const;
 
 public:
@@ -95,10 +111,20 @@ public:
     ActionStatus status(std::string_view id, const ActionContext& context = {}) const;
     bool invoke(std::string_view id, const ActionContext& context = {}) const;
     std::vector<ActionPresentation> actions_at(std::string_view surface, const ActionContext& context = {}) const;
+    std::vector<ActionPresentation> all_actions(const ActionContext& context = {}) const;
     std::optional<ActionTarget> capture_action(std::string_view id, const ActionContext& context = {}) const;
     std::vector<ActionTarget> capture_actions(std::string_view surface, const ActionContext& context = {}) const;
+    // Visit visible bindings in ID order, stopping on false. Metadata and target come from the same binding,
+    // including when a callback replaces another action. A short page need not materialize the whole registry.
+    void visit_visible(const ActionContext& context,
+        const std::function<bool(const ActionPresentation&, ActionTarget)>& visit) const;
+    std::optional<ActionPresentation> present_action(const ActionTarget& target) const;
     std::vector<ActionPresentation> present(const std::vector<ActionTarget>& targets) const;
     bool invoke(const ActionTarget& target) const;
+    // A parameterized owner polls with the supplied arguments, not with the menu's empty arguments.
+    // This checks the captured binding and context-key conditions without running that empty poll.
+    bool permits_parameters(const ActionTarget& target) const;
+    bool conditions_allow(std::string_view id) const;
 };
 
 }

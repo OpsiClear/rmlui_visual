@@ -1,4 +1,9 @@
 #include "check_harness.hpp"
+#include <rmlui_visual/scene_model.hpp>
+#include "../studio_table.hpp"
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+#include "../studio_web_bridge.hpp"
+#endif
 
 namespace rmlui_visual::studio_check {
 
@@ -38,6 +43,242 @@ void check_title_bar(Studio& studio) {
     const Position gap{static_cast<int>((view.x + view.width + center.x) / 2), static_cast<int>(header / 2)};
     check(shows(frame_pixel(studio, gap), over(theme_color(studio, "titleBar.activeBackground"),
         theme_color(studio, "editor.background"))), "Title bar: the bar does not paint titleBar.activeBackground");
+}
+
+namespace {
+
+void check_command_history(Studio& studio) {
+    auto& workbench = studio.workbench;
+    auto& actions = studio.actions;
+    bool enabled = true;
+    std::vector<std::string> captured;
+    constexpr auto id = "check.inspect";
+    actions.add_contextual({id, "Inspect Current Cube", "Review", "Alt+9", "properties", {{"palette"}}},
+        [&](const ActionContext& context) { captured.push_back(context.item); },
+        [&](const ActionContext&) { return ActionStatus{true, enabled, false, enabled ? "" : "Select a specimen."}; });
+    studio.selection.select("cube-1");
+    run_from_palette(studio, U"Review properties Alt+9");
+    studio.selection.clear();
+    studio.open_palette("");
+    draw(studio);
+    replace_query(studio, U">");
+    const auto& rows = studio.picker->search->rows();
+    check(!rows.empty() && rows.front().id == id && rows.front().priority > 0 &&
+        std::count_if(rows.begin(), rows.end(), [&](const auto& row) { return row.id == id; }) == 1 &&
+        std::none_of(rows.begin(), rows.end(), [](const auto& row) { return row.id == "studio.commands"; }) &&
+        workbench.quick_pick_bounds(id, QuickPickPart::Separator).height > 0,
+        "Palette: the most recent command did not lead Quick Open's commands in a separate group");
+    auto* list = Rml::GetContext("rmlui-visual-quick-pick")->GetDocument(0)->GetElementById("quick-pick-results");
+    Rml::ElementList headings;
+    list->GetElementsByClassName(headings, "quick-pick-separator");
+    check(headings.size() == 2 && shown_text(*headings.front()) == "Recently Used" &&
+        shown_text(*headings.back()) == "Other Commands", "Palette: duplicated categories or missing history headings");
+    const auto bottom = list->GetAbsoluteOffset(Rml::BoxArea::Border).y + list->GetClientHeight();
+    bool aligned = false;
+    for (int i = 0; i < list->GetNumChildren(); ++i) {
+        auto* child = list->GetChild(i);
+        if (!child->IsClassSet("quick-pick-row")) continue;
+        const auto edge = child->GetAbsoluteOffset(Rml::BoxArea::Border).y + child->GetBox().GetSize(Rml::BoxArea::Border).y;
+        if (std::abs(edge - bottom) < .5f) aligned = true;
+    }
+    check(aligned, "Palette: the initial list clipped its last row");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Accept}});
+    draw(studio);
+    check(captured == std::vector<std::string>{"cube-1", ""},
+        "Palette: reusing a command retained the previous selection");
+    press_key(studio.window, GLFW_KEY_F1);
+    draw(studio);
+    const auto command = workbench.quick_pick_bounds(id);
+    const auto shortcut = workbench.quick_pick_bounds(id, QuickPickPart::Shortcut);
+    const auto metric = [&](const char* name) { return design_metric(content_document(studio), name) * studio.frame.scale; };
+    const auto inset = metric("--space-3") + metric("--border-width");
+    check(std::abs(command.height - metric("--size-row")) <= .5f && shortcut.height > 0 &&
+        shortcut.height <= command.height && shortcut.width > shortcut.height &&
+        std::abs(shortcut.x + shortcut.width + inset - command.x - command.width) <= .5f,
+        "Palette: F1 did not show Alt+9 in a single-line chip at the right of a compact row");
+    enabled = false;
+    draw(studio);
+    check(workbench.quick_pick_bounds(id).height == 0, "Palette: a disabled command remained in history");
+    replace_query(studio, U">specimen");
+    check(workbench.quick_pick_bounds(id, QuickPickPart::Reason).height > 0 &&
+        workbench.quick_pick_bounds(id, QuickPickPart::Separator).height == 0,
+        "Palette: unavailable commands could not be found by reason outside history");
+    enabled = true;
+    replace_query(studio, U">check.inspect");
+    check(actions.remove(id), "Palette: could not withdraw the inspection command");
+    actions.add({id, "Inspect Current Cube", "Review", "", "", {{"palette"}}},
+        [&] { captured.emplace_back("replacement"); });
+    draw(studio);
+    check(studio.picker->search->rows().empty(), "Palette: an existing result rebound to a replacement command");
+    actions.remove(id);
+    retype(studio, U">Clear Command History");
+    check(!workbench.quick_pick_open() && !actions.status("studio.ui.clear-command-history").visible &&
+        captured.size() == 2, "Palette: clearing recorded itself or invoked a stale command");
+}
+
+}
+
+void check_ui_navigation(Studio& studio) {
+    auto& workbench = studio.workbench;
+    auto& controller = studio.controller;
+    auto* window = studio.window;
+    check(studio.actions.invoke(add_object_operator), "Objects table: Add Cube failed");
+    check_command_history(studio);
+    studio.selection.clear();
+    run_from_palette(studio, U"Objects Table");
+    check(controller.editors().active() == objects_view && !workbench.quick_pick_open(),
+        "Objects table: Command Palette did not open its editor");
+    press_key(window, GLFW_KEY_DOWN);
+    draw(studio);
+    check(!studio.document.preorder().empty() && studio.selection.primary() == studio.document.preorder().front(),
+        "Objects table: the grid's first row did not select its object");
+    press_key(window, GLFW_KEY_TAB, GLFW_MOD_SHIFT);
+    draw(studio);
+    check(studio.accessibility.focused.rfind("host/table/", 0) == 0,
+        "Objects table: Shift+Tab from the grid did not reach a header");
+
+    const auto name_header = [&]() {
+        const auto& controls = studio.accessibility.controls;
+        const auto header = std::find_if(controls.begin(), controls.end(), [](const AccessibleControl& control) {
+            return control.id.rfind("host/table/", 0) == 0 && control.name == "Name" && control.focusable;
+        });
+        check(header != controls.end(), "Objects table: Name has no accessible column header");
+        return *header;
+    };
+    const auto before = name_header();
+    check(studio.route_accessibility({AccessibleAction::Focus, before.id, {}}),
+        "Objects table: the Name header did not take focus");
+    press_key(window, GLFW_KEY_RIGHT);
+    draw(studio);
+    const auto wider = name_header();
+    const auto& controls = studio.accessibility.controls;
+    check(studio.accessibility.focused == before.id && wider.bounds.width > before.bounds.width &&
+        wider.value != before.value && std::any_of(controls.begin(), controls.end(), [&](const auto& item) {
+            return item.live && item.name.find("Name") != std::string::npos &&
+                item.name.find(wider.value) != std::string::npos;
+        }), "Objects table: resizing did not retain focus, widen the column and announce its width");
+    press_key(window, GLFW_KEY_HOME);
+    draw(studio);
+    check(name_header().value == before.value && studio.accessibility.focused == before.id,
+        "Objects table: Home did not restore the width at the same header");
+
+    check(studio.shortcut(GLFW_KEY_W, GLFW_REPEAT, GLFW_MOD_CONTROL) &&
+        studio.controller.editors().active() == objects_view,
+        "Close Editor: a held shortcut closed another tab");
+    press_key(window, GLFW_KEY_P, GLFW_MOD_CONTROL);
+    draw(studio);
+    check(workbench.quick_pick_bounds(viewport_view).height > 0 && workbench.quick_pick_bounds(undo_action).height == 0,
+        "Quick Open: Ctrl+P showed commands instead of open editors");
+    press_key(window, GLFW_KEY_ESCAPE);
+    draw(studio);
+    check(!workbench.quick_pick_open() && studio.accessibility.focused == before.id &&
+        studio.controller.editors().active() == objects_view, "Quick Open: Escape lost the invoking table header");
+    click(studio, workbench.bounds(command_center_control(CommandCenterAction::QuickOpen)));
+    check(workbench.quick_pick_open(), "Quick Open: the command center did not open a picker");
+    answer(studio, U"Viewport");
+    draw(studio);
+    check(controller.editors().active() == viewport_view && studio.content->GetFocusElement() ==
+        studio.viewport.view()->element() && !studio.route_accessibility({AccessibleAction::Focus, before.id, {}}),
+        "Quick Open: did not transfer focus from the Objects table to the viewport");
+    {
+        auto& camera = studio.viewport.view()->camera();
+        const auto original = camera;
+        const auto revision = studio.document.revision();
+        const auto selection = studio.selection.objects();
+        press_key(window, GLFW_KEY_P, GLFW_MOD_CONTROL);
+        draw(studio);
+        const auto session = workbench.quick_pick_session();
+        workbench.input_quick_pick({{}, U"?@", {QuickPickKey::Accept}});
+        draw(studio);
+        check(workbench.quick_pick_open() && workbench.quick_pick_session() == session &&
+            workbench.quick_pick_query() == "@", "Quick Open: choosing a provider closed the picker or left the old query");
+        answer(studio, U"absent-guaranteed-31592");
+        check(workbench.quick_pick_open() && studio.selection.objects() == selection && camera == original,
+            "Quick Open: an unmatched object query invoked the previous row");
+        retype(studio, U":12.25, -3.5 0");
+        check(workbench.quick_pick_open() && camera == original, "Go to Location: ignored an extra coordinate");
+        retype(studio, U":12.25, -3.5");
+        auto expected = original;
+        expected.target.x = 12.25;
+        expected.target.y = -3.5;
+        check(!workbench.quick_pick_open() && camera == expected && studio.selection.objects() == selection,
+            "Go to Location: changed depth, orbit, zoom or selection");
+        studio.selection.clear();
+        press_key(window, GLFW_KEY_O, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT);
+        draw(studio);
+        const auto id = studio.document.preorder().front();
+        const auto world = object_world_matrix(studio.evaluated, id);
+        expected.target = {world[12], world[13], world[14]};
+        const std::u32string query(id.begin(), id.end());
+        answer(studio, query.c_str());
+        check(studio.selection.primary() == id && camera == expected && studio.document.revision() == revision,
+            "Go to Object: did not select and center an existing object without editing it");
+        camera = original;
+    }
+    const auto previous_region = [&] {
+        press_key(window, GLFW_KEY_F6, GLFW_MOD_SHIFT);
+        draw(studio);
+    };
+    previous_region();
+    check(workbench.view_header_focused(command_center_mount), "Shift+F6: did not reach the Command Center");
+    press_key(window, GLFW_KEY_F6);
+    draw(studio);
+    check(!workbench.keyboard_active() && studio.content->GetFocusElement() == studio.viewport.view()->element(),
+        "F6: did not reverse Shift+F6 and restore the editor");
+    previous_region();
+    previous_region();
+    check(workbench.status_bar_focused(), "Shift+F6: did not reach the status bar");
+    previous_region();
+    check(workbench.view_header_focused(), "Shift+F6: did not reach the panel header");
+    previous_region();
+    check(workbench.view_header_focused("secondary"), "Shift+F6: did not reach the secondary side bar");
+    previous_region();
+    check(workbench.focused_control() == editor_tab(studio, viewport_view), "Shift+F6: missed the active editor tab");
+    previous_region();
+    check(workbench.toolbar_focused(), "Shift+F6: did not reach the toolbar");
+    previous_region();
+    check(workbench.view_header_focused("primary"), "Shift+F6: did not reach the primary side bar");
+    previous_region();
+    check(!workbench.keyboard_active() && studio.content->GetFocusElement() == studio.viewport.view()->element(),
+        "Shift+F6: leaving the primary side bar did not restore the editor");
+    check(controller.split_editor(objects_view, SplitDirection::Right),
+        "Objects table: could not split the table beside the viewport");
+    draw(studio);
+    press_key(window, GLFW_KEY_1, GLFW_MOD_CONTROL);
+    draw(studio);
+    check(controller.editors().active() == viewport_view &&
+        studio.route_accessibility({AccessibleAction::Focus, before.id, {}}) &&
+        controller.editors().active() == objects_view, "Accessibility: the focused header left the viewport active");
+    draw(studio);
+    check(studio.accessibility.focused == before.id, "Accessibility: activating a split stole focus from its header");
+    press_key(window, GLFW_KEY_W, GLFW_MOD_CONTROL);
+    draw(studio);
+    check(controller.editors().active() == viewport_view && !controller.editors().location(objects_view),
+        "Close Editor: did not close the split that received accessibility focus");
+
+    auto& prefs = studio.preferences;
+    check(prefs.edit(SettingScope::User, true, rename_object_operator, "F2").empty(),
+        "Shortcuts: could not bind Rename Object");
+    press_key(window, GLFW_KEY_F2);
+    draw(studio);
+    check(studio.prompt.active(), "Shortcuts: Rename Object did not target the selection");
+    answer(studio, U"Renamed");
+    check(name_of(studio, "cube-1") == "Renamed" && studio.actions.invoke(undo_action) &&
+        studio.actions.invoke(undo_action) && studio.document.objects().empty() &&
+        prefs.edit(SettingScope::User, true, rename_object_operator, {}).empty(),
+        "Shortcuts: rename did not apply to the selected cube as one undoable change");
+
+    auto& layout = studio.layout;
+    check(layout.move_container(outliner_view, ViewArea::Panel), "Sidebar: could not move Outliner to the Panel");
+    draw(studio);
+    const auto unavailable = studio.actions.status(primary_side_bar_action);
+    check(!unavailable.enabled && !unavailable.checked && !studio.actions.invoke(primary_side_bar_action) &&
+        controller.last_layout().primary_sidebar.width == 0, "Sidebar: the empty region still offered a toggle");
+    check(layout.move_container(outliner_view, ViewArea::PrimarySideBar), "Sidebar: could not return Outliner");
+    layout.close(outliner_view);
+    check(!studio.actions.status(primary_side_bar_action).checked && studio.actions.invoke(primary_side_bar_action) &&
+        layout.selected(ViewArea::PrimarySideBar) == outliner_view, "Sidebar: the toggle did not reopen a closed view");
+    draw(studio);
 }
 
 // 11. Menus. A title opens its menu, which lists the actions on its menubar.* surface. Right moves to the next menu,
@@ -170,12 +411,27 @@ void check_theme(Studio& studio) {
     expect("Theme: the Properties pane or its field does not paint the dark theme's colors");
     check(theme_class("vs-dark"), "Theme: the content body does not carry vs-dark alone in the dark theme");
     const auto dark = theme_color(studio, "sideBar.background");
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+    ColorTheme published;
+    check(update_studio_web_theme(published, workbench), "Web theme: the initial colors were missing");
+    studio.preferences.set(&StudioPreferenceValues::density, "compact");
+    draw(studio);
+    check(!update_studio_web_theme(published, workbench),
+        "Web theme: changing only native density reset the browser's live theme");
+    studio.preferences.set(&StudioPreferenceValues::density, "default");
+    draw(studio);
+#endif
     studio.frame.light = true;
     check(studio.frame_needed(), "Theme: a theme change did not ask for a frame");
     draw(studio);
     check(theme_color(studio, "sideBar.background") != dark, "Theme: the light theme has the dark side bar color");
     expect("Theme: the Properties pane or its field did not follow the light theme");
     check(theme_class("vs"), "Theme: the content body does not carry vs alone in the light theme");
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+    check(update_studio_web_theme(published, workbench) && published.type == ColorThemeType::Light &&
+        published.colors.at("sideBar.background") == theme_color(studio, "sideBar.background"),
+        "Web theme: the browser did not receive the changed sidebar color");
+#endif
     studio.frame.contrast = ContrastColors{0x000000, 0xffffff, 0x1aebff, 0x000000, 0x3ff23f};
     draw(studio);
     check(theme_class("hc-black"), "Theme: the content body does not carry hc-black alone in a dark high contrast");
@@ -491,6 +747,14 @@ void check_editor_tab(Studio& studio, GLFWwindow* window) {
         key(window, code, 0, GLFW_RELEASE, 0);
     };
     check(key && studio.content->GetFocusElement() == copy.element(), "Editor tab: Split Right did not focus the copy");
+    press_key(window, GLFW_KEY_TAB, GLFW_MOD_SHIFT);
+    check(studio.content->GetFocusElement() == first->element(), "Editor tab: Shift+Tab did not reach the first viewport");
+    check(controller.editors().active() == viewport_view,
+        "Editor tab: reverse tabbing into the first viewport did not activate its split");
+    press(GLFW_KEY_TAB);
+    check(studio.content->GetFocusElement() == copy.element(), "Editor tab: Tab did not reach the second viewport");
+    check(controller.editors().active() == "viewport.2",
+        "Editor tab: tabbing into the second viewport left the other split active");
     const auto turned = copy.camera();
     press(GLFW_KEY_LEFT);
     press(GLFW_KEY_B);
@@ -694,14 +958,15 @@ void check_failures(Studio& studio, std::vector<std::string>& logged) {
 
     // A Split Right whose copy cannot mount is refused, with the alert and the log.
     auto* panes = studio.context.content;
+    constexpr auto missing_id = "check-missing-row";
     bool threw = false, restored = false;
     try {
         with_unmounted_content(studio, [&] {
             context_click(studio, workbench.bounds(editor_tab(studio, viewport_view)));
-            choose(studio, "check-missing-row");
+            choose(studio, missing_id);
         });
     } catch (const std::runtime_error& error) {
-        threw = std::string_view(error.what()) == "The open Quick Pick does not show a row it should";
+        threw = std::string_view(error.what()) == missing_quick_pick_row(missing_id);
         restored = studio.context.content == panes;
     }
     studio.context.content = panes;
@@ -949,11 +1214,7 @@ void check_toolbar_keys(Studio& studio) {
     expect_settles(studio, "Toolbar keys: the studio did not idle with the primary side bar shown again");
     check(!disabled(), "Toolbar keys: the studio idled with the toggle disabled after present() showed the side bar");
     check(actions.remove(toggle), "Toolbar keys: the keyed toggle was not removed");
-    actions.add(definition, invoke, [&studio] {
-        ActionStatus status;
-        status.checked = !studio.layout.collapsed(ViewArea::SecondarySideBar);
-        return status;
-    });
+    register_side_bar_toggle(studio, ViewArea::SecondarySideBar);
     expect_settles(studio, "Toolbar keys: the studio did not idle with the toggle restored");
 }
 

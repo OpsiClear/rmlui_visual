@@ -365,6 +365,11 @@ void bad_layers_are_refused() {
     auto wide = shape("wide", CanvasShape::Polyline, {{0, 0}, {1, 1}}, {}, "charts.red");
     wide.style.stroke_dp = std::numeric_limits<float>::infinity();
     check(refusal(canvas, "a", {wide}) == "Non-finite value in canvas item: wide", "an infinite size was not refused");
+    auto label = shape("label", CanvasShape::Text, {{0, 0}, {50, 20}}, "editor.foreground");
+    label.text_inset_dp = -1;
+    check(refusal(canvas, "a", {label}) == "Negative size in canvas item: label", "a negative inset was not refused");
+    label.text_inset_dp = std::numeric_limits<float>::quiet_NaN();
+    check(refusal(canvas, "a", {label}) == "Non-finite value in canvas item: label", "a NaN inset was not refused");
     check(refusal(canvas, "a", {rect("odd", 0, 0, 1, 1, "no.such.color")}) == "Unknown color ID: no.such.color",
         "an unknown color ID was not refused");
     check(canvas.remove_layer("b") == false, "remove_layer removed a layer that does not exist");
@@ -673,6 +678,40 @@ void thin_shapes_draw_one_pixel_at_the_alpha() {
     check(h.log.empty(), "RmlUi logged a message");
 }
 
+void hairlines_keep_their_content_extent() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    canvas.set_view({{1, -100}, 1084.0 / 250, 1});
+    // The reversed x edges project to the same double. The y edges straddle the snap to the first row of a tile.
+    auto row = shape("row", CanvasShape::RoundedRect, {{10, -0.5}, {20, std::nextafter(-0.5, 0.0)}}, "charts.blue");
+    row.radius_dp = 4;
+    canvas.set_layer("a", 0, layer_of({rect("column", std::nextafter(15.0, 16.0), 20, 15, 10, "charts.blue"), row,
+        rect("empty", 20, 10, 20, 20, "charts.blue"), rect("flat", 10, -10, 20, -10, "charts.blue")}));
+    h.frame();
+    const auto column = canvas.item_bounds("column"), line = canvas.item_bounds("row");
+    check(column && column->x == 61 && column->width == 1 && line && line->y == 100 && line->height == 1,
+        "a hairline lost its pixel in item_bounds");
+    const auto pixels = h.pixels();
+    const auto blue = h.theme_color("charts.blue"), background = h.theme_color("editor.background");
+    for (int x = 60; x <= 83; ++x) {
+        check(same_rgb(pixel_at(pixels, 640, x, 115), x == 61 ? blue : background),
+            "the vertical hairline or zero-width rectangle drew the wrong column");
+        check(canvas.hit({x + 0.5, 115.5}).value_or("") == (x == 61 ? "column" : ""),
+            "the column hit differs from its pixels");
+    }
+    for (int y = 90; y <= 101; ++y) {
+        check(same_rgb(pixel_at(pixels, 640, 60, y), y == 100 ? blue : background),
+            "the tile-edge hairline or zero-height rectangle drew the wrong row");
+        check(canvas.hit({60.5, y + 0.5}).value_or("") == (y == 100 ? "row" : ""),
+            "the row hit differs from its pixels");
+    }
+    check(canvas.hit_rect({61.25f, 115, 0.5f, 1}) == std::vector<std::string>{"column"} &&
+        canvas.hit_rect({60, 100.25f, 1, 0.5f}) == std::vector<std::string>{"row"},
+        "a rectangle query missed the interior of a hairline");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
 // The coverage of the region, in pixels of the full color, read from the channel where it differs most from the
 // background.
 double coverage(const std::vector<std::uint8_t>& pixels, int x0, int y0, int x1, int y1, const Rgba& full,
@@ -834,6 +873,41 @@ Rml::FontFaceHandle face_at(CanvasHarness& h, int px) {
         Rml::Style::FontStyle::Normal, Rml::Style::FontWeight::Normal, px);
 }
 
+void missing_italic_slants_only_until_registered() {
+    CanvasHarness h(1, 640, 400);
+    h.frame();
+    auto* engine = Rml::GetFontEngineInterface();
+    const auto& family = h.body().GetComputedValues().font_family();
+    constexpr auto style = Rml::Style::FontStyle::Italic;
+    constexpr auto weight = Rml::Style::FontWeight::Normal;
+    const auto italic = [&] { return engine->GetFontFaceHandle(family, style, weight, 24); };
+    const auto normal = face_at(h, 24);
+    const Rml::String language, text = "g";
+    const Rml::TextShapingContext context{language};
+    const int width = engine->GetStringWidth(normal, text, context);
+    const auto draw = [&](Rml::FontFaceHandle face) {
+        check(face && engine->GetStringWidth(face, text, context) == width, "missing face or changed glyph advance");
+        Rml::TexturedMeshList meshes;
+        const int advance = engine->GenerateString(h.context().GetRenderManager(), face, 0, text, {20, 40},
+            Rml::ColourbPremultiplied(255, 255), 1, context, meshes);
+        check(advance == width && meshes.size() == 1 && meshes.front().mesh.vertices.size() == 4,
+            "expected one glyph at the measured advance");
+        return std::move(meshes.front());
+    };
+    const auto upright = draw(normal);
+    const auto slanted = draw(italic());
+    const auto& before = upright.mesh.vertices;
+    const auto& after = slanted.mesh.vertices;
+    check(slanted.texture == upright.texture && after.front().position.x > before.front().position.x &&
+        after.back().position.x < before.back().position.x, "italic did not shear the glyph about its baseline");
+
+    // Register the same outlines as italic so a second, unwanted slant is visible in the geometry.
+    check(engine->LoadFontFace(RMLUI_VISUAL_TEST_FONT, 0, family, style, weight, false), "cannot register italic");
+    const auto registered = draw(italic());
+    check(registered.mesh.vertices.front().position == before.front().position &&
+        registered.mesh.vertices.back().position == before.back().position, "registered italic was still synthesized");
+}
+
 void text_draws_in_the_document_font() {
     CanvasHarness h(1, 640, 400);
     Canvas canvas(h.body(), "c");
@@ -973,6 +1047,42 @@ Crop crop(const std::vector<std::uint8_t>& pixels, int x0, int y0, int width, in
             out.insert(out.end(), p.begin(), p.end());
         }
     return out;
+}
+
+void text_insets_stay_fixed_under_zoom() {
+    CanvasHarness h(2, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    h.frame();
+    const Rml::String language;
+    const auto ellipsis = Rml::GetFontEngineInterface()->GetStringWidth(face_at(h, 24), ellipsis_text,
+        Rml::TextShapingContext{language});
+    // At double zoom the box fits just the ellipsis between two 9 px insets (4.25 dp at ratio 2).
+    const double right = 20 + (ellipsis + 18) / 4.0;
+    auto label = text_item("label", 20, 20, right, 40, "A long clip title", 12);
+    label.text_inset_dp = 4.25f;
+    label.pixel_snap = true;
+    canvas.set_view({{}, 2, 1});
+    canvas.set_layer("a", 0, layer_of({label, text_item("reference", 22.25, 60, 100, 80, ellipsis_text, 12)}));
+    h.frame();
+    const auto pixels = h.pixels();
+    check(ink(pixels, 80, 40, 240, 80, h.theme_color("editor.background")).count > 0 &&
+        crop(pixels, 80, 40, 160, 40) == crop(pixels, 80, 120, 160, 40),
+        "the inset label did not draw just the ellipsis at the padded edge");
+    const auto bounds = canvas.item_bounds("label");
+    check(bounds && bounds->x == 40 && bounds->width == (ellipsis + 18) / 2.0 &&
+        canvas.hit({41, 30}).value_or("") == "label", "text padding shrank the item's bounds or hit area");
+
+    label.pixel_snap = false;
+    label.points[1].x -= 0.25;
+    canvas.set_layer("a", 0, layer_of({label}));
+    h.frame();
+    check(canvas.stats().strings_generated == 0, "a label one pixel short of the padded ellipsis drew text");
+    canvas.set_view({{}, 0.25, 1});
+    h.frame();
+    check(canvas.stats().strings_generated == 0 && canvas.hit({5.5, 30}).value_or("") == "label",
+        "overlapping insets drew text or hid the item from picking");
+    check(h.log.empty(), "RmlUi logged a message");
 }
 
 // Every frame moves the text by the whole-pixel translation the canvas uses, round(offset - S(origin)), so its pixels
@@ -1798,6 +1908,133 @@ Events presses(Canvas& canvas) {
         return event.type == Type::Move || event.type == Type::Focus;
     }), events.end());
     return events;
+}
+
+void pixel_snapping_aligns_shapes_and_text() {
+    CanvasHarness h(2, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    h.frame();
+    const Rml::String language;
+    const auto ellipsis = Rml::GetFontEngineInterface()->GetStringWidth(face_at(h, 24), ellipsis_text,
+        Rml::TextShapingContext{language});
+    // Half-pixel edges, a diamond centred just before a tile boundary and a label just short of its ellipsis.
+    auto clip = shape("clip", CanvasShape::RoundedRect, {{239.75, 20.25}, {271.75, 39.75}}, "charts.blue");
+    clip.radius_dp = 3;
+    auto key = marker("key", 255.75, 59.75, 8);
+    auto label = text_item("label", 240, 80, 240 + (ellipsis - 0.25) / 2, 100, "A long label", 12);
+    const auto draw = [&] {
+        canvas.set_layer("a", 0, layer_of({clip, key, label}));
+        h.frame();
+        return h.pixels();
+    };
+    const auto background = h.theme_color("editor.background");
+    check(ink(draw(), 470, 150, 560, 210, background).count == 0 && canvas.item_bounds("clip")->x == 239.75 &&
+        canvas.item_bounds("key")->x == 251.75, "an unaligned item lost its fractional placement");
+    clip.pixel_snap = key.pixel_snap = label.pixel_snap = true;
+    const auto pixels = draw();
+    const auto box = canvas.item_bounds("clip"), diamond = canvas.item_bounds("key");
+    check(box && box->x == 240 && box->y == 20.5 && box->width == 32 && box->height == 19.5 &&
+        diamond && diamond->x == 252 && diamond->y == 56, "pixel snapping did not align the shape bounds");
+    check(!canvas.hit({239.875, 30}) && canvas.hit({271.875, 30}).value_or("") == "clip" &&
+        !canvas.hit({240.125, 20.625}) && canvas.hit({262.875, 60}).value_or("") == "key",
+        "picking did not follow the snapped rounded corners and diamond");
+    check(ink(pixels, 470, 150, 560, 210, background).count > 0, "the aligned label did not fit its ellipsis");
+    label.pixel_snap = false;
+    clip.points = {{240, 20.5}, {272, 40}};
+    key.points = {{256, 60}};
+    label.points[1].x = 240 + ellipsis / 2.0;
+    check(crop(pixels, 470, 30, 90, 180) == crop(draw(), 470, 30, 90, 180),
+        "snapping differs from aligning the shapes and text to whole pixels");
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+void snapped_ink_follows_the_shape_across_tiles() {
+    CanvasHarness h(1, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    const Rgba black{0, 0, 0, 255}, blue{0, 0, 255, 255}, fill{255, 0, 0, 128}, stroke{0, 255, 0, 128};
+    for (const bool outlined : {false, true}) {
+        std::vector<CanvasItem> items;
+        const auto pair = [&](int x, int y, const Rgba& back) {
+            const auto id = std::to_string(x);
+            auto paper = rect("back" + id, x - 12, y - 2, x + 34, y + 40, {});
+            paper.style.fill_rgba = back;
+            auto box = shape("box" + id, CanvasShape::RoundedRect, {{double(x), double(y)}, {x + 32.0, y + 16.0}}, {});
+            box.radius_dp = 2;
+            auto key = marker("key" + id, x - 3, y + 32, 9);
+            for (auto* item : {&box, &key}) {
+                item->pixel_snap = true;
+                item->style.fill_rgba = fill;
+                if (outlined) item->style.stroke_rgba = stroke;
+            }
+            items.push_back(std::move(paper));
+            items.push_back(std::move(box));
+            items.push_back(std::move(key));
+        };
+        pair(100, 40, black);
+        pair(511, 139, black); // The tile boundary cuts the corner and the diamond's right tip.
+        pair(260, 240, blue);
+        canvas.set_layer("a", 0, layer_of(std::move(items)));
+        h.frame();
+        const auto pixels = h.pixels();
+        check(crop(pixels, 88, 38, 46, 42) == crop(pixels, 499, 137, 46, 42),
+            "translating a snapped shape across a tile changed its pixels");
+        const auto at = [&](int x, int y) { return pixel_at(pixels, 640, x, y); };
+        const auto body = over(fill, black), rim = outlined ? over(stroke, body) : body;
+        check(close_rgb(at(110, 48), body) && close_rgb(at(97, 72), body) && close_rgb(at(110, 40), rim),
+            "the snapped fill or inside stroke lost its alpha");
+        const int c = outlined ? 1 : 0;
+        check(at(100, 40)[c] > 0 && at(100, 40)[c] < at(101, 40)[c] && at(101, 40)[c] < rim[c] &&
+            at(101, 40) == at(100, 41) && at(100, 40) == at(131, 55), "a rounded corner lost its feather");
+        const auto tip = at(101, 72), edge = at(100, 72);
+        const auto rgba = [](const Rgba& p) {
+            return std::to_string(p[0]) + "," + std::to_string(p[1]) + "," + std::to_string(p[2]) + "," +
+                std::to_string(p[3]);
+        };
+        const std::string kind = outlined ? "outlined diamond" : "filled diamond";
+        if (!(tip[c] > 0 && tip[c] < edge[c] && edge[c] < rim[c]))
+            throw std::runtime_error(kind + " lost its feather: tip " + rgba(tip) + ", edge " + rgba(edge) +
+                ", full " + rgba(rim));
+        for (int y = -6; y < 6; ++y)
+            for (int x = -6; x < 6; ++x) {
+                const int d = (std::abs(2 * x + 1) + std::abs(2 * y + 1)) / 2;
+                const auto expected = d > 5 ? black : at(96 + d, 72);
+                const auto actual = at(97 + x, 72 + y);
+                if (actual != expected)
+                    throw std::runtime_error(kind + " at (" + std::to_string(97 + x) + "," + std::to_string(72 + y) +
+                        ") has " + rgba(actual) + ", expected " + rgba(expected) + " at distance " + std::to_string(d));
+            }
+        check(at(261, 240)[2] > at(270, 240)[2] && at(261, 272)[2] > at(260, 272)[2] &&
+            close_rgb(at(257, 272), over(fill, blue)), "a snapped shape hid the underlying item");
+    }
+    check(h.log.empty(), "RmlUi logged a message");
+}
+
+void snapped_outlines_keep_one_device_pixel() {
+    constexpr float ratio = 0.9f;
+    CanvasHarness h(ratio, 640, 400);
+    Canvas canvas(h.body(), "c");
+    fill_frame(h, canvas);
+    auto box = shape("box", CanvasShape::RoundedRect, {{100, 20}, {150, 60}}, {}, "charts.blue");
+    box.radius_dp = 3;
+    auto key = marker("key", 200, 40, 10, {});
+    key.style.stroke = "charts.blue";
+    box.pixel_snap = key.pixel_snap = true;
+    const auto draw = [&](float width) {
+        box.style.stroke_dp = key.style.stroke_dp = width;
+        canvas.set_layer("a", 0, layer_of({box, key}));
+        h.frame();
+        return h.pixels();
+    };
+    const auto background = h.theme_color("editor.background");
+    const auto nominal = draw(1);
+    check(ink(nominal, 85, 15, 140, 60, background).count && ink(nominal, 170, 25, 190, 45, background).count,
+        "the rounded or diamond outline was missing");
+    check(crop(nominal, 85, 15, 105, 45) == crop(draw(1 / ratio), 85, 15, 105, 45),
+        "a one-dp outline thinned below a device pixel at 90% density");
+    check(ink(draw(0), 85, 15, 190, 60, background).count == 0, "pixel snapping painted a zero-width outline");
+    check(h.log.empty(), "RmlUi logged a message");
 }
 
 void hit_picks_the_topmost_item() {
@@ -3585,6 +3822,37 @@ void cancelled_drags_do_not_pan_further() {
         "the pointer went on panning after the press was cancelled");
     check(h.log.empty(), "RmlUi logged a message");
 }
+
+void dashed_strokes_and_diagram_2d_navigation() {
+    CanvasHarness h(1, 640, 400);
+    fill_body(h);
+    Canvas canvas(h.body(), "c");
+    canvas.element()->SetProperty("width", "400px");
+    canvas.element()->SetProperty("height", "300px");
+
+    CanvasItem dashed;
+    dashed.id = "dash";
+    dashed.shape = CanvasShape::Bezier;
+    dashed.points = {{20, 40}, {120, 40}, {180, 200}, {300, 200}};
+    dashed.style.stroke = "charts.blue";
+    dashed.style.stroke_dp = 2.0f;
+    dashed.style.dash_dp = 6.0f;
+    dashed.style.gap_dp = 4.0f;
+    canvas.set_layer("a", 0, layer_of({dashed}));
+    h.frame();
+    check(canvas.stats().items_built > 0u && canvas.stats().dropped_items == 0u,
+        "dashed bezier curve rendered cleanly");
+
+    CanvasNavigation nav = CanvasNavigation::diagram_2d();
+    check(nav.wheel_zooms && nav.zoom_x && nav.zoom_y && nav.middle_drag_pans,
+        "diagram_2d enables uniform zoom and middle drag pan");
+    canvas.set_view({{0, 0}, 1, 1});
+    check(navigate_canvas(canvas, nav, wheel_at({200, 150}, -1, false)),
+        "plain wheel zooms in diagram_2d mode");
+    check(near(canvas.view().scale_x, canvas.view().scale_y) && canvas.view().scale_x > 1.0,
+        "plain wheel zoomed both axes uniformly");
+    check(h.log.empty(), "dashed stroke and diagram_2d navigation logged no errors");
+}
 }
 
 int main() {
@@ -3614,13 +3882,16 @@ int main() {
         {"selection_rebuilds_its_tiles", selection_rebuilds_its_tiles},
         {"unchanged_selection_costs_a_comparison", unchanged_selection_costs_a_comparison},
         {"thin_shapes_draw_one_pixel_at_the_alpha", thin_shapes_draw_one_pixel_at_the_alpha},
+        {"hairlines_keep_their_content_extent", hairlines_keep_their_content_extent},
         {"coverage_grows_with_size", coverage_grows_with_size},
         {"layers_draw_by_order_then_name", layers_draw_by_order_then_name},
         {"clipped_parent_limits_visible_tiles", clipped_parent_limits_visible_tiles},
         {"draws_far_from_the_origin", draws_far_from_the_origin},
+        {"missing_italic_slants_only_until_registered", missing_italic_slants_only_until_registered},
         {"text_draws_in_the_document_font", text_draws_in_the_document_font},
         {"text_is_generated_at_its_pixel_size", text_is_generated_at_its_pixel_size},
         {"long_text_is_elided", long_text_is_elided},
+        {"text_insets_stay_fixed_under_zoom", text_insets_stay_fixed_under_zoom},
         {"text_sizes_stay_bounded", text_sizes_stay_bounded},
         {"fractional_pan_moves_text_by_whole_pixels", fractional_pan_moves_text_by_whole_pixels},
         {"new_glyphs_refresh_built_tiles", new_glyphs_refresh_built_tiles},
@@ -3645,6 +3916,9 @@ int main() {
         {"text_without_a_font_face_draws_nothing", text_without_a_font_face_draws_nothing},
         {"broken_variables_log_once_per_sheet", broken_variables_log_once_per_sheet},
         {"color_ids_dedupe_in_linear_steps", color_ids_dedupe_in_linear_steps},
+        {"pixel_snapping_aligns_shapes_and_text", pixel_snapping_aligns_shapes_and_text},
+        {"snapped_ink_follows_the_shape_across_tiles", snapped_ink_follows_the_shape_across_tiles},
+        {"snapped_outlines_keep_one_device_pixel", snapped_outlines_keep_one_device_pixel},
         {"hit_picks_the_topmost_item", hit_picks_the_topmost_item},
         {"hit_matches_drawn_pixels", hit_matches_drawn_pixels},
         {"hit_respects_clipping_and_cover", hit_respects_clipping_and_cover},
@@ -3686,5 +3960,6 @@ int main() {
         {"navigation_zooms_about_the_pointer", navigation_zooms_about_the_pointer},
         {"navigation_reports_what_it_consumed", navigation_reports_what_it_consumed},
         {"cancelled_drags_do_not_pan_further", cancelled_drags_do_not_pan_further},
+        {"dashed_strokes_and_diagram_2d_navigation", dashed_strokes_and_diagram_2d_navigation},
     });
 }

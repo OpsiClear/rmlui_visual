@@ -142,6 +142,6 @@ Deno.test(
     assertEquals(DISCONNECT_NOTIFICATION_ID.length > 0, true);
     // The ID is used both to show and to hide; making it a constant
     // protects against drift between the two call sites in the component.
-    assertEquals(DISCONNECT_NOTIFICATION_ID, "viser-connection-lost");
+    assertEquals(DISCONNECT_NOTIFICATION_ID, "rvis-connection-lost");
   },
 );

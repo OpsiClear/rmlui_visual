@@ -11,6 +11,8 @@ enum class ViewHeaderAction { Container, View, Menu, Collapse, Earlier, Later, M
 
 std::string view_header_id(ViewHeaderAction action, std::string_view target);
 
+enum class PinnedTabSizing { Normal, Shrink, Compact };
+
 struct ViewHeaderItem {
     std::string id, title;
     std::string glyph;
@@ -18,14 +20,21 @@ struct ViewHeaderItem {
     unsigned row;
     bool selected = false, enabled = true;
     bool draggable = true;
+    // A host can opt a title or a view tab into moving its whole container.
+    std::string drag_container;
     bool expanded = true;
     bool editor = false;
     bool pinned = false;
+    PinnedTabSizing pinned_sizing = PinnedTabSizing::Normal;
     bool dirty = false;
+    bool preview = false, marked = false;
     // An entry of the view menu. The workbench shows it in a popup under the selected Menu item, not in the row.
     bool menu_entry = false;
     // The first section of a stack draws no separator above it, as VS Code's first pane does not.
     bool first_section = false;
+    // Toggle commands report selected as a pressed state, independently of the active view tab.
+    ToolbarRole command_role = ToolbarRole::Legacy;
+    std::string help;  // Optional tooltip separate from the accessible title.
 private:
     ViewHeaderAction action;
     std::string target, single_view_;
@@ -39,8 +48,8 @@ public:
     std::string_view editor_tab() const { return editor && action == ViewHeaderAction::View ? target : std::string_view{}; }
     std::string_view editor_close() const { return action == ViewHeaderAction::EditorClose ? target : std::string_view{}; }
     std::string_view container_tab() const { return action == ViewHeaderAction::Container ? target : std::string_view{}; }
-    // The only visible view of a container tab's container. The tab stands for that view, which has no tab of its own.
-    std::string_view single_view() const { return action == ViewHeaderAction::Container ? single_view_ : std::string_view{}; }
+    // A merged title or tab stands for both its group and its only visible view.
+    std::string_view single_view() const { return single_view_; }
     bool is_menu() const { return action == ViewHeaderAction::Menu || is_overflow(); }
     bool is_overflow() const { return action == ViewHeaderAction::Overflow; }
     bool is_command() const { return action == ViewHeaderAction::Command; }
@@ -54,9 +63,14 @@ std::vector<ViewHeaderItem> mounted_view_tabs(const ViewLayout& layout,
 std::string_view view_tab_target(const std::vector<ViewHeaderItem>& tabs, std::string_view command);
 std::string view_mount_control_id(std::string_view mount, std::string_view command);
 
+// A momentary icon button for a region action. An empty title uses the registered action's title.
+struct ViewHeaderCommandIcon {
+    std::string id, glyph, title;
+};
+
 // One header mounts the containers and active view in one workbench region as one title row, as VS Code's parts do.
-// A primary side bar names its active container while the activity bar is on the side and shows its containers as
-// icons otherwise; a panel or secondary side bar shows them as text tabs. The view menu's entries follow the row.
+// A primary side bar names its active container beside a separate activity strip and shows its containers as icons
+// otherwise; a panel or secondary side bar shows them as text tabs. The view menu's entries follow the row.
 // Its host renders the body identified by content_view(). Region actions can
 // come from the same registry as the host's menus and shortcuts.
 class ViewHeader {
@@ -66,6 +80,8 @@ class ViewHeader {
     std::string surface_, options_for_;
     std::function<ActionContext(std::string_view)> context_;
     std::function<std::string(std::string_view)> container_glyph_;
+    std::vector<ViewHeaderCommandIcon> command_icons_;
+    bool activity_strip_ = false;
     std::vector<ActionTarget> menu_actions_;
     std::vector<ViewHeaderItem> items_;
 
@@ -76,6 +92,8 @@ public:
         std::string region_actions = {}, std::function<ActionContext(std::string_view)> context = {});
     // Supplies the glyph of a container's icon tab, such as its activity bar glyph. An empty glyph shows the title.
     void use_container_glyphs(std::function<std::string(std::string_view)> glyph) { container_glyph_ = std::move(glyph); }
+    void use_command_icons(std::vector<ViewHeaderCommandIcon> icons) { command_icons_ = std::move(icons); }
+    void set_activity_strip(bool visible) { activity_strip_ = visible; }
     ViewArea area() const { return area_; }
     const std::vector<ViewHeaderItem>& present(const Translate& translate = {}, bool blocked = false);
     const std::vector<ViewHeaderItem>& items() const { return items_; }

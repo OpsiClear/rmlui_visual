@@ -1,33 +1,22 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  type JSX,
-  onCleanup,
-  Show,
-} from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, Index, onCleanup, Show } from "solid-js";
+import { Portal } from "solid-js/web";
 import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
-import { listEditorGroups, shouldShowEditorTabBar } from "../editorGroups.ts";
-import type {
-  EditorGroupLeaf,
-  EditorSplitNode,
-  EditorTabItem,
-} from "../types.ts";
+import { shouldShowEditorTabBar } from "../editorGroups.ts";
+import { EditorSash, splitTracks } from "../editorWindowsSplit.tsx";
+import type { EditorGroupLeaf, EditorSplitNode } from "../types.ts";
 import type { WorkbenchStore } from "../workbenchStore.ts";
-
-interface EditorAreaProps {
-  store: WorkbenchStore;
-  viewport: JSX.Element;
-  renderTab?: (tab: EditorTabItem) => JSX.Element;
-  onViewportContextMenu?: (event: MouseEvent) => void;
-}
+import { createEditorDrag, type EditorDropCue } from "./editorDrag.ts";
+import { createEditorSurfaces, type EditorAreaProps } from "./editorSurfaces.tsx";
+import { type EditorControls, EditorTabStrip } from "./EditorTabStrip.tsx";
+import { revealSelectedTab, tabId } from "./tabNavigation.ts";
+import "./editorArea.css";
 
 interface EditorTreeProps {
   store: WorkbenchStore;
   node: EditorSplitNode;
+  controls: EditorControls;
   registerBody: (id: string, element: HTMLDivElement) => () => void;
-  renderTab?: EditorAreaProps["renderTab"];
+  cue?: EditorDropCue;
 }
 
 function EditorTree(props: EditorTreeProps) {
@@ -39,165 +28,118 @@ function EditorTree(props: EditorTreeProps) {
       when={leaf()}
       fallback={
         <Show when={split()}>
-          {(branch) => {
-            const horizontal = () => branch().orientation === "horizontal";
-            const tracks = () => {
-              const ratio = branch().ratio;
-              return `minmax(0, ${ratio}fr) var(--border-indicator) minmax(0, ${
-                1 - ratio
-              }fr)`;
-            };
-            let element!: HTMLDivElement;
-            return (
-              <div
-                ref={element}
-                class="workbench-editor-split"
-                style={{
-                  [
-                    horizontal()
-                      ? "grid-template-columns"
-                      : "grid-template-rows"
-                  ]: tracks(),
-                }}
-              >
-                <EditorTree
-                  store={props.store}
-                  node={branch().first}
-                  registerBody={props.registerBody}
-                  renderTab={props.renderTab}
-                />
-                <div
-                  class={`workbench-sash workbench-sash--${
-                    horizontal() ? "vertical" : "horizontal"
-                  }`}
-                  aria-hidden="true"
-                  onPointerDown={(event) => {
-                    if (event.button !== 0) return;
-                    event.currentTarget.setPointerCapture(event.pointerId);
-                    event.preventDefault();
-                  }}
-                  onPointerMove={(event) => {
-                    if (
-                      !event.currentTarget.hasPointerCapture(event.pointerId)
-                    ) return;
-                    const bounds = element.getBoundingClientRect();
-                    const fraction = horizontal()
-                      ? (event.clientX - bounds.left) / bounds.width
-                      : (event.clientY - bounds.top) / bounds.height;
-                    props.store.resizeEditorSplit(branch().id, fraction);
-                  }}
-                />
-                <EditorTree
-                  store={props.store}
-                  node={branch().second}
-                  registerBody={props.registerBody}
-                  renderTab={props.renderTab}
-                />
-              </div>
-            );
-          }}
+          {(branch) => (
+            <div class="workbench-editor-split" style={splitTracks(branch().orientation, branch().ratio)}>
+              <EditorTree {...props} node={branch().first} />
+              <EditorSash
+                orientation={branch().orientation}
+                ratio={branch().ratio}
+                resize={(ratio) => props.store.resizeEditorSplit(branch().id, ratio)}
+              />
+              <EditorTree {...props} node={branch().second} />
+            </div>
+          )}
         </Show>
       }
     >
-      {(group) => (
-        <EditorGroup
-          store={props.store}
-          group={group()}
-          registerBody={props.registerBody}
-          renderTab={props.renderTab}
-        />
-      )}
+      {(group) => <EditorGroup {...props} group={group()} />}
     </Show>
   );
 }
 
-function EditorGroup(
-  props: Omit<EditorTreeProps, "node"> & { group: EditorGroupLeaf },
-) {
-  let body!: HTMLDivElement;
-  createEffect(() => onCleanup(props.registerBody(props.group.id, body)));
-  const currentTab = createMemo(() =>
-    props.group.tabs.find((tab) => tab.id === props.group.activeTabId)
+function EditorGroup(props: EditorTreeProps & { group: EditorGroupLeaf }) {
+  const { store, controls } = props;
+  let mount!: HTMLDivElement;
+  const panelId = createUniqueId();
+  const groupId = createMemo(() => props.group.id);
+  const selected = createMemo(() => props.group.activeTabId);
+  const active = createMemo(() => store.activeEditorGroupId() === groupId());
+  const floating = createMemo(() => {
+    const id = selected();
+    return id && controls.floating(id) ? id : undefined;
+  });
+  const showTabs = createMemo(() =>
+    store.editorGroups().kind === "split" || shouldShowEditorTabBar(props.group)
   );
+  const toolbar = createMemo(() => {
+    const id = selected();
+    return id && !floating() ? controls.toolbar(id) : undefined;
+  });
+  const selectedTab = createMemo(() => props.group.tabs.find((tab) => tab.id === selected()));
+  const view = createMemo(() => selectedTab()?.viewId ?? selected() ?? undefined);
+  const crumbs = createMemo(() => toolbar() && !props.group.breadcrumbs.length
+    ? store.actionsAt("editor.breadcrumb", { view: view() })
+    : []);
+  const compact = createMemo(() => {
+    const [tab] = props.group.tabs;
+    return props.group.tabs.length === 1 && tab.closable === false && !tab.pinned &&
+      !props.group.breadcrumbs.length && !crumbs().length;
+  });
+  const reopen = () => {
+    const action = store.describeAction("local.editor.reopenClosed");
+    return action?.status.enabled && action.definition;
+  };
+  const cue = () => props.cue?.target.groupId === groupId() ? props.cue : undefined;
+  createEffect(() => onCleanup(props.registerBody(groupId(), mount)));
 
   return (
     <section
       class="workbench-editor-group"
-      aria-label="Editor group"
-      onPointerDown={() => props.store.setActiveEditorGroup(props.group.id)}
-      onFocusIn={() => props.store.setActiveEditorGroup(props.group.id)}
+      data-group-id={groupId()}
+      classList={{
+        active: active(),
+        "is-dimmed": !active() && store.preferences.values().dimInactive,
+        locked: props.group.locked,
+      }}
+      aria-label={active() ? "Active editor group" : "Editor group"}
+      aria-description={props.group.locked ? "Locked" : undefined}
+      onPointerDown={(event) => {
+        if (!(event.target as Element).closest(".workbench-editor-tab")) store.setActiveEditorGroup(groupId());
+      }}
+      onFocusIn={(event) => {
+        if (event.currentTarget.contains(event.target as Node)) store.setActiveEditorGroup(groupId());
+      }}
     >
-      <Show
-        when={shouldShowEditorTabBar(props.group) || !props.group.tabs.length}
-      >
-        <header class="workbench-editor-tabs">
-          <div
-            class="workbench-editor-tab-list"
-            role="group"
-            aria-label="Editor tabs"
-          >
-            <For each={props.group.tabs}>
-              {(tab) => {
-                const active = () => props.group.activeTabId === tab.id;
-                return (
-                  <div
-                    class="workbench-editor-tab"
-                    classList={{ active: active() }}
-                  >
-                    <button
-                      type="button"
-                      class="workbench-editor-tab-label"
-                      aria-pressed={active()}
-                      title={tab.title}
-                      onClick={() =>
-                        props.store.activateEditorTab(props.group.id, tab.id)}
-                    >
-                      <Show when={tab.icon}>
-                        <WorkbenchIcon name={tab.icon!} />
-                      </Show>
-                      <IconLabel text={tab.title} />
-                    </button>
-                    <Show when={tab.closable !== false}>
-                      <button
-                        type="button"
-                        class="workbench-editor-tab-close"
-                        classList={{ dirty: tab.dirty }}
-                        aria-label={`Close ${tab.title}`}
-                        title={`Close ${tab.title}`}
-                        onClick={() =>
-                          props.store.closeEditorTab(props.group.id, tab.id)}
-                      >
-                        <WorkbenchIcon name="close" />
-                      </button>
-                    </Show>
-                  </div>
-                );
-              }}
-            </For>
-          </div>
-          <div class="workbench-editor-actions">
-            <button
-              type="button"
-              class="workbench-icon-button"
-              aria-label="Split Editor Right"
-              title="Split Editor Right"
-              onClick={() =>
-                props.store.splitEditorGroup("horizontal", props.group.id)}
-            >
-              <WorkbenchIcon name="splitscreen" />
-            </button>
-          </div>
-        </header>
+      <Show when={showTabs() || !selected()}>
+        <EditorTabStrip
+          store={store} group={props.group} panelId={panelId} controls={controls}
+          toolbar={toolbar()} compact={compact()} view={view()}
+        />
       </Show>
-      <Show when={props.group.breadcrumbs.length}>
+      <Show when={props.group.breadcrumbs.length || crumbs().length}>
         <nav class="workbench-breadcrumbs" aria-label="Breadcrumbs">
+          <Index each={crumbs()}>
+            {(action, index) => {
+              const label = createMemo(() => {
+                const { id, title } = action().definition;
+                const tab = selectedTab();
+                const labels = tab?.breadcrumbLabels;
+                if (labels && Object.hasOwn(labels, id)) return labels[id] || title;
+                if (tab?.retained && !active()) return title;
+                const collections = store.collections();
+                return Object.hasOwn(collections, id) && collections[id].label || title;
+              });
+              return <>
+                <Show when={index > 0}><WorkbenchIcon name="chevron_right" /></Show>
+                <button
+                  type="button"
+                  class="workbench-breadcrumb-action"
+                  title={action().status.disabledReason || label()}
+                  disabled={!action().status.enabled}
+                  onClick={() => store.invokeAction(action().definition.id, { view: view() })}
+                >
+                  {label()}
+                </button>
+              </>;
+            }}
+          </Index>
           <For each={props.group.breadcrumbs}>
             {(item, index) => (
               <>
                 <Show when={index() > 0}>
                   <WorkbenchIcon name="chevron_right" />
                 </Show>
-                <span class="workbench-breadcrumb-label">
+                <span class="workbench-breadcrumb-label" title={item.label}>
                   <Show when={item.icon}>
                     <WorkbenchIcon name={item.icon!} />
                   </Show>
@@ -208,76 +150,139 @@ function EditorGroup(
           </For>
         </nav>
       </Show>
-      <div ref={body} class="workbench-editor-body">
-        <Show
-          when={currentTab()}
-          keyed
-          fallback={<div class="workbench-editor-empty">No editor open</div>}
-        >
-          {(tab) => (
-            <Show when={tab.id !== "viewer3d"}>
-              <div class="workbench-editor-view">
-                {props.renderTab?.(tab) ?? (
-                  <div class="workbench-editor-empty">
-                    <IconLabel text={tab.title} />
-                  </div>
-                )}
-              </div>
-            </Show>
+      <div
+        class="workbench-editor-body"
+        id={panelId}
+        role={showTabs() && selected() ? "tabpanel" : undefined}
+        aria-labelledby={showTabs() && selected()
+          ? tabId(panelId, selected()!)
+          : undefined}
+        tabIndex={showTabs() && selected() ? 0 : -1}
+      >
+        <div ref={mount} class="workbench-editor-surface" hidden={!selected() || !!floating()} />
+        <Show when={floating()}>
+          {(id) => (
+            <div class="workbench-editor-start">
+              <button type="button" onClick={() => controls.toggleWindow(id())}>
+                <WorkbenchIcon name="open_in_new" />
+                Return Editor to Main Window
+              </button>
+            </div>
           )}
         </Show>
+        <Show when={!selected()}>
+          <div class="workbench-editor-start">
+            <button
+              type="button"
+              aria-label="Command Palette"
+              onClick={() => store.invokeAction("workbench.action.showCommands")}
+            >
+              <WorkbenchIcon name="terminal" />
+              Command Palette
+              <Show when={store.preferences.shortcut("workbench.action.showCommands")}>
+                {(label) => <kbd class="workbench-keybinding-chip">{label()}</kbd>}
+              </Show>
+            </button>
+            <Show when={reopen()}>
+              {(action) => (
+                <button
+                  type="button"
+                  aria-label={action().title}
+                  aria-keyshortcuts={action().shortcut?.replace("Ctrl+", "Control+")}
+                  onClick={() => store.invokeAction(action().id)}
+                >
+                  <WorkbenchIcon name="history" />
+                  {action().title}
+                  <Show when={action().shortcut}>
+                    {(label) => <kbd class="workbench-keybinding-chip">{label()}</kbd>}
+                  </Show>
+                </button>
+              )}
+            </Show>
+            <Show when={store.editorLeaves().some((group) => group.tabs.length)}>
+              <button type="button" onClick={() => store.quickOpen()}>
+                <WorkbenchIcon name="search" />
+                Show Open Editors
+              </button>
+            </Show>
+          </div>
+        </Show>
       </div>
+      <Show when={cue()}>
+        {(drop) => (
+          <div
+            class="workbench-editor-drop-target"
+            aria-hidden="true"
+            data-drop={drop().position}
+            style={drop().style}
+          />
+        )}
+      </Show>
     </section>
   );
 }
 
 export function WorkbenchEditorArea(props: EditorAreaProps) {
-  const [bodies, setBodies] = createSignal(new Map<string, HTMLDivElement>());
-  const registerBody = (id: string, element: HTMLDivElement) => {
-    setBodies((previous) => new Map(previous).set(id, element));
+  const { store } = props;
+  let area!: HTMLElement;
+  const mounts = new Map<string, HTMLDivElement>();
+  const [mountVersion, changed] = createSignal(0);
+  function registerBody(id: string, mount: HTMLDivElement) {
+    mounts.set(id, mount);
+    changed((version) => version + 1);
     return () => {
-      if (bodies().get(id) !== element) return;
-      setBodies((previous) => {
-        const next = new Map(previous);
-        next.delete(id);
-        return next;
-      });
+      if (mounts.get(id) !== mount) return;
+      mounts.delete(id);
+      changed((version) => version + 1);
     };
+  }
+  function focusEditor() {
+    if (store.dialog()?.open || store.quickPick()) return;
+    const group = store.activeEditorGroup();
+    if (group.activeTabId && windows.focus(group.activeTabId)) return;
+    const body = mounts.get(group.id)?.parentElement;
+    const target = body?.parentElement?.querySelector<HTMLElement>(
+      '.workbench-editor-tab-label[tabindex="0"], .workbench-editor-start button',
+    );
+    const list = target?.closest<HTMLElement>(".workbench-editor-tab-list");
+    if (list) revealSelectedTab(list);
+    const control = body?.ownerDocument.activeElement;
+    if (control && body?.contains(control) &&
+      control.closest<HTMLElement>("[data-editor-id]")?.dataset.editorId === group.activeTabId) return;
+    (target ?? body)?.focus({ preventScroll: true });
+  }
+  function groupHost(id: string) {
+    mountVersion();
+    return mounts.get(id);
+  }
+  const { windows, toolbar, EditorSurfaces } = createEditorSurfaces(props, groupHost, focusEditor);
+  const drag = createEditorDrag(store, () => area, windows.detach);
+  const controls: EditorControls = {
+    toolbar,
+    focusEditor,
+    floating: windows.floating,
+    toggleWindow: windows.toggle,
+    windowActions: windows.menu,
+    beginDrag: drag.begin,
+    allowsClick: drag.allowsClick,
   };
-  const viewerGroup = createMemo(() =>
-    listEditorGroups(props.store.editorGroups()).find((group) =>
-      group.tabs.some((tab) => tab.id === "viewer3d")
-    )
-  );
+  onCleanup(store.onEditorFocus(focusEditor));
 
-  let parking!: HTMLDivElement;
-  let viewport!: HTMLDivElement;
-  createEffect(() => {
-    const group = viewerGroup();
-    const target = group?.activeTabId === "viewer3d" ? bodies().get(group.id) : undefined;
-    const parent = target ?? parking;
-    if (viewport.parentElement !== parent) parent.appendChild(viewport);
-  });
-
-  // The shell owns the viewport. The changing split tree only supplies its DOM parent.
   return (
-    <main class="workbench-editor-area">
+    <main ref={area} class="workbench-editor-area">
       <EditorTree
-        store={props.store}
-        node={props.store.editorGroups()}
+        store={store}
+        node={store.maximizedEditorGroupId() ? store.activeEditorGroup() : store.editorGroups()}
         registerBody={registerBody}
-        renderTab={props.renderTab}
+        controls={controls}
+        cue={drag.cue()}
       />
-      <div ref={parking} hidden>
-        <div
-          ref={viewport}
-          class="workbench-editor-viewport"
-          hidden={viewerGroup()?.activeTabId !== "viewer3d"}
-          onContextMenu={(event) => props.onViewportContextMenu?.(event)}
-        >
-          {props.viewport}
-        </div>
-      </div>
+      <Show when={drag.detaching()}>
+        <Portal mount={area?.ownerDocument.body ?? document.body}>
+          <div class="workbench-window-drop" role="status">Release to open in a new window · Escape to cancel</div>
+        </Portal>
+      </Show>
+      <EditorSurfaces />
     </main>
   );
 }

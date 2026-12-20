@@ -415,6 +415,28 @@ int main(int argc, char** argv) {
             check(throws_runtime([&] { save_project(document, temp.path() / "never.rvis-project"); }) &&
                 fs::is_empty(temp.path()), "a refused save wrote a file");
         }},
+        {"atomic_file_replacement_preserves_binary_and_empty_payloads", [] {
+            TempDirectory temp;
+            const auto path = temp.path() / "settings";
+            const std::string bytes("a\0b", 3);
+            check(!save_file_atomically(path, bytes) && read_file(path) == bytes,
+                "an embedded NUL truncated the atomic write");
+            check(!save_file_atomically(path, {}) && fs::is_empty(path),
+                "an empty replacement kept stale bytes");
+            const auto blocked = temp.path() / "folder";
+            fs::create_directory(blocked);
+            check(save_file_atomically(blocked, bytes) && fs::is_directory(blocked) &&
+                names_in(temp.path()) == std::vector<std::string>{"folder", "settings"},
+                "a failed replacement changed the destination or left temporary bytes");
+        }},
+        {"atomic_create_never_overwrites_a_competing_writer", [] {
+            TempDirectory temp;
+            const auto path = temp.path() / "export";
+            const std::string first("a\0b", 3);
+            check(!create_file_atomically(path, first) && create_file_atomically(path, "other") &&
+                read_file(path) == first && names_in(temp.path()) == std::vector<std::string>{"export"},
+                "a second create replaced the first writer's bytes or left a temporary file");
+        }},
         {"failed_save_leaves_the_old_file", [] {
             TempDirectory temp;
             const auto path = temp.path() / "scene.rvis-project";

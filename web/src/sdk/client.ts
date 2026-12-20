@@ -1,5 +1,12 @@
 import { decode, encode } from "@msgpack/msgpack";
-import { VISER_VERSION } from "../protocol/version.ts";
+import {
+  type AgentSnapshot,
+  isAgentCommand,
+  isAgentSnapshot,
+  isAgentToolMessage,
+  type WorkbenchAgentToolMessage,
+} from "../protocol/agent.ts";
+import { WEBSOCKET_PROTOCOL } from "../protocol/version.ts";
 import { isLayer1ViewMessage } from "../protocol/layer1Messages.ts";
 import { applyLayer1ViewMessage, emptyLayer1ViewState } from "../protocol/layer1ViewState.ts";
 import type {
@@ -10,6 +17,8 @@ import type {
   Layer1InboundMessage,
   WorkbenchOperatorResultMessage,
 } from "../protocol/layer1Messages.ts";
+import { AgentApi, type AgentListener } from "./agentApi.ts";
+import { AgentToolRegistry } from "./agentTools.ts";
 import { GuiApi, SceneApi } from "./sceneApi.ts";
 import type {
   BlobInput,
@@ -107,10 +116,30 @@ export function isBlobInput(value: unknown): value is BlobInput {
     isBlobSpec(value);
 }
 
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
+function asArrayBufferBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (bytes.buffer instanceof ArrayBuffer) {
+    return bytes as Uint8Array<ArrayBuffer>;
+  }
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
-  const digest = await crypto.subtle.digest("SHA-256", copy.buffer);
+  return copy;
+}
+
+function asExactArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  if (
+    bytes.buffer instanceof ArrayBuffer &&
+    bytes.byteOffset === 0 &&
+    bytes.byteLength === bytes.buffer.byteLength
+  ) {
+    return bytes.buffer;
+  }
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", asArrayBufferBytes(bytes));
   const view = new Uint8Array(digest);
   let hex = "";
   for (let i = 0; i < view.length; i++) {
@@ -143,6 +172,7 @@ export function resolveEndpointUrls(
 export class RmluiVisualClient {
   readonly scene: SceneApi;
   readonly gui: GuiApi;
+  readonly agent: AgentApi;
 
   private readonly httpBase: string;
   private readonly wsUrl: string;
@@ -164,10 +194,18 @@ export class RmluiVisualClient {
   private evaluatedMap: Record<string, Record<string, DocumentValueJson>> = {};
   private streamMap: Record<string, Record<string, DocumentValueJson>> = {};
   private views = emptyLayer1ViewState();
-  private readonly uploadedHashes = new Set<string>();
+  private agentState: AgentSnapshot | null = null;
+  private cachedViews?: ReturnType<typeof emptyLayer1ViewState>;
+  private cachedObjects?: Record<string, DocumentObjectJson>;
+  private cachedAgent?: AgentSnapshot | null;
+  private readonly closeAbort = new AbortController();
+  private agentTools?: AgentToolRegistry;
+  private readonly agentListeners = new Set<AgentListener>();
+  private readonly uploadedHashes = new Map<string, string>();
   private readonly inFlightUploads = new Map<string, Promise<string>>();
   private readonly waiters = new Set<Waiter>();
   private readonly listeners = new Set<DocumentListener>();
+  private readonly pendingRequests = new Set<string>();
   private readonly pendingResults = new Map<
     string,
     WorkbenchOperatorResultMessage
@@ -175,10 +213,7 @@ export class RmluiVisualClient {
   private idCounter = 0;
   private nextRequestId = 0;
 
-  private constructor(
-    url: string,
-    options: ClientOptions = {},
-  ) {
+  private constructor(url: string, options: ClientOptions) {
     const resolved = resolveEndpointUrls(url, options.token);
     this.httpBase = resolved.httpBase;
     this.wsUrl = resolved.wsUrl;
@@ -189,6 +224,36 @@ export class RmluiVisualClient {
       ((u, protocols) => new WebSocket(u, protocols));
     this.scene = new SceneApi(this);
     this.gui = new GuiApi(this);
+    const requireAssistant = () => {
+      if (this.closed || !this.agentState) {
+        throw new Error(this.closed
+          ? "Client WebSocket is closed"
+          : "Assistant unavailable: no assistant shared by this session");
+      }
+    };
+    this.agent = new AgentApi(
+      (command) => {
+        requireAssistant();
+        const { op } = command;
+        if (!isAgentCommand(command)) {
+          throw new TypeError(op === "send"
+            ? "Provide nonblank text and only PNG or JPEG data URLs within the assistant limits"
+            : `Invalid assistant ${op} request`);
+        }
+        this.sendPayload({ type: "WorkbenchAgentCommandMessage", command });
+      },
+      () => this.agentState,
+      this.agentListeners,
+      (options) => {
+        requireAssistant();
+        this.agentTools ??= new AgentToolRegistry(
+          (message) => this.sendToolMessage(message),
+          (ready, label) => this.waitForCondition(ready, label),
+          () => this.agentState?.tools,
+        );
+        return this.agentTools.register(options);
+      },
+    );
   }
 
   static async connect(
@@ -201,58 +266,66 @@ export class RmluiVisualClient {
   }
 
   private async openAndWaitForSnapshot(): Promise<void> {
-    const ws = this.wsFactory(this.wsUrl, [`viser-v${VISER_VERSION}`]);
+    const ws = this.wsFactory(this.wsUrl, [WEBSOCKET_PROTOCOL]);
     ws.binaryType = "arraybuffer";
     this.ws = ws;
 
     const snapshotReady = this.waitForCondition(
-      () => this.hasSnapshot,
-      "initial DocumentSnapshotMessage",
+      () => this.hasSnapshot || this.agentState !== null,
+      "initial DocumentSnapshotMessage or AgentSnapshotMessage",
     );
+    snapshotReady.catch(() => {});
 
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const timer = setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          reject(new Error("Timed out waiting for WebSocket open"));
-        }
-      }, this.timeoutMs);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            reject(new Error("Timed out waiting for WebSocket open"));
+          }
+        }, this.timeoutMs);
 
-      ws.addEventListener("open", () => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          resolve();
-        }
+        ws.addEventListener("open", () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            resolve();
+          }
+        });
+
+        ws.addEventListener("error", () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            reject(new Error("WebSocket error during connection"));
+          }
+        });
+
+        ws.addEventListener("close", () => {
+          if (this.closed) return;
+          this.closed = true;
+          this.ws = null;
+          this.rejectAllWaiters(new Error("WebSocket closed"));
+          this.resetSessionState();
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            reject(new Error("WebSocket closed before opening"));
+          }
+        });
+
+        ws.addEventListener("message", (rawEvent: unknown) => {
+          const event = rawEvent as { data?: unknown };
+          this.handleBinaryFrame(event.data);
+        });
       });
 
-      ws.addEventListener("error", () => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          reject(new Error("WebSocket error during connection"));
-        }
-      });
-
-      ws.addEventListener("close", () => {
-        this.closed = true;
-        this.views = emptyLayer1ViewState();
-        this.rejectAllWaiters(new Error("WebSocket closed"));
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          reject(new Error("WebSocket closed before opening"));
-        }
-      });
-
-      ws.addEventListener("message", (rawEvent: unknown) => {
-        const event = rawEvent as { data?: unknown };
-        this.handleBinaryFrame(event.data);
-      });
-    });
-
-    await snapshotReady;
+      await snapshotReady;
+    } catch (error) {
+      this.close();
+      throw error;
+    }
   }
 
   private handleBinaryFrame(data: unknown): void {
@@ -262,20 +335,57 @@ export class RmluiVisualClient {
     const bytes = data instanceof ArrayBuffer
       ? new Uint8Array(data)
       : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-    const decoded = decode(bytes) as { messages?: unknown[]; replayBroadcast?: boolean } | null;
+    let decoded: { messages?: unknown[]; replayBroadcast?: boolean } | null;
+    try {
+      decoded = decode(bytes) as { messages?: unknown[]; replayBroadcast?: boolean } | null;
+    } catch {
+      return;
+    }
     if (!decoded || !Array.isArray(decoded.messages)) return;
+    const previousAgent = this.agentState;
     let changed = decoded.replayBroadcast === true;
-    if (changed) this.views = emptyLayer1ViewState();
+    if (changed) {
+      this.views = emptyLayer1ViewState();
+      this.agentState = null;
+      this.cachedViews = undefined;
+      this.cachedAgent = undefined;
+    }
     for (const msg of decoded.messages) {
       if (isLayer1ViewMessage(msg)) {
         this.views = applyLayer1ViewMessage(this.views, msg);
+        this.cachedViews = undefined;
         changed = true;
-      } else if (this.applyMessage(msg as Layer1InboundMessage)) {
+      } else if (this.applyMessage(msg as Layer1InboundMessage, decoded.replayBroadcast)) {
         changed = true;
       }
     }
     this.flushWaiters();
-    if (changed && this.listeners.size > 0) {
+    if (changed) this.publishState(previousAgent !== this.agentState);
+  }
+
+  private resetSessionState(): void {
+    this.agentTools?.clear();
+    this.pendingRequests.clear();
+    this.pendingResults.clear();
+    this.uploadedHashes.clear();
+    this.views = emptyLayer1ViewState();
+    this.cachedViews = undefined;
+    this.cachedObjects = undefined;
+    if (this.agentState) {
+      this.agentState = null;
+      this.cachedAgent = undefined;
+      this.publishState(true);
+    } else {
+      this.cachedAgent = undefined;
+    }
+  }
+
+  private publishState(agentChanged: boolean): void {
+    if (agentChanged && this.agentListeners.size > 0) {
+      const state = this.agent.snapshot();
+      for (const listener of this.agentListeners) listener(state);
+    }
+    if (this.listeners.size > 0) {
       const snap = this.snapshot();
       for (const listener of this.listeners) {
         listener(snap);
@@ -283,15 +393,26 @@ export class RmluiVisualClient {
     }
   }
 
-  private applyMessage(msg: Layer1InboundMessage): boolean {
+  private applyMessage(msg: Layer1InboundMessage, replayBroadcast?: boolean): boolean {
     if (!msg || typeof msg !== "object" || !("type" in msg)) return false;
     switch (msg.type) {
+      case "AgentToolMessage":
+        if (!replayBroadcast && this.agentTools && isAgentToolMessage(msg)) this.agentTools.receive(msg);
+        return false;
+      case "AgentSnapshotMessage":
+        if (!isAgentSnapshot(msg.state)) return false;
+        // A refusal can update this client's status without advancing shared state.
+        if (this.agentState && msg.state.revision < this.agentState.revision) return false;
+        this.agentState = msg.state;
+        this.cachedAgent = undefined;
+        return true;
       case "DocumentSnapshotMessage":
         this.docRevision = Number(msg.revision ?? 0);
         this.rootIds = [...msg.roots];
         this.objectMap = Object.fromEntries(
           Object.entries(msg.objects).map(([k, v]) => [k, { ...v }]),
         );
+        this.cachedObjects = undefined;
         this.evaluatedMap = {};
         this.streamSeq = 0;
         this.streamMap = {};
@@ -300,6 +421,7 @@ export class RmluiVisualClient {
       case "DocumentPatchMessage":
         this.docRevision = Number(msg.revision ?? this.docRevision);
         this.rootIds = [...msg.roots];
+        this.cachedObjects = undefined;
         if (msg.replaced) {
           this.objectMap = Object.fromEntries(
             Object.entries(msg.objects).map(([k, v]) => [k, { ...v }]),
@@ -343,7 +465,7 @@ export class RmluiVisualClient {
         this.streamMap = { ...msg.overrides };
         return true;
       case "WorkbenchOperatorResultMessage":
-        if (msg.requestId) {
+        if (msg.requestId && this.pendingRequests.has(msg.requestId)) {
           this.pendingResults.set(msg.requestId, msg);
         }
         return true;
@@ -396,6 +518,13 @@ export class RmluiVisualClient {
     }
   }
 
+  private fetchSignal(): AbortSignal {
+    const timeout = AbortSignal.timeout(this.timeoutMs);
+    return typeof AbortSignal.any === "function"
+      ? AbortSignal.any([this.closeAbort.signal, timeout])
+      : timeout;
+  }
+
   private authHeaders(
     extra: Record<string, string> = {},
   ): Record<string, string> {
@@ -403,11 +532,27 @@ export class RmluiVisualClient {
     return { ...extra, Authorization: `Bearer ${this.token}` };
   }
 
-  private sendPayload(payload: Record<string, unknown>): void {
+  private sendToolMessage(message: WorkbenchAgentToolMessage): void {
+    try {
+      this.sendPayload(message);
+    } catch (error) {
+      // Only disconnect reliably revokes a registration when delivery is uncertain.
+      this.close();
+      if (message.op !== "result") throw error;
+    }
+  }
+
+  private sendPayload(payload: Record<string, unknown> | WorkbenchAgentToolMessage): void {
     if (!this.ws || this.closed) {
       throw new Error("Client WebSocket is closed");
     }
-    this.ws.send(encode(payload, { ignoreUndefined: true }));
+    const record = payload as Record<string, unknown>;
+    const forceIntegerToFloat =
+      (record.type === "WorkbenchOperatorInvokeMessage" &&
+        (record.id === "doc.setProperty" || record.id === "scene.set_property") &&
+        typeof (record.params as Record<string, unknown> | undefined)?.value === "number") ||
+      (record.type === "WorkbenchStreamOverrideMessage" && typeof record.value === "number");
+    this.ws.send(encode(payload, { ignoreUndefined: true, ...(forceIntegerToFloat ? { forceIntegerToFloat: true } : {}) }));
   }
 
   nextId(prefix: string): string {
@@ -424,27 +569,33 @@ export class RmluiVisualClient {
     if (!isBlobInput(value)) return value;
     const normalized = normalizeBlobInput(value);
     const localHash = await sha256Hex(normalized.bytes);
-    let serverHash = localHash;
-    if (!this.uploadedHashes.has(localHash)) {
+    const cachedServerHash = this.uploadedHashes.get(localHash);
+    let serverHash = cachedServerHash ?? localHash;
+    if (cachedServerHash === undefined) {
       let pending = this.inFlightUploads.get(localHash);
       if (!pending) {
         pending = (async () => {
-          const bodyCopy = new Uint8Array(normalized.bytes.byteLength);
-          bodyCopy.set(normalized.bytes);
           const response = await this.fetchFn(`${this.httpBase}/blobs`, {
             method: "POST",
             headers: this.authHeaders({
               "Content-Type": "application/octet-stream",
             }),
-            body: bodyCopy.buffer,
-            signal: AbortSignal.timeout(this.timeoutMs),
+            body: asExactArrayBuffer(normalized.bytes),
+            signal: this.fetchSignal(),
           });
           if (!response.ok) {
             throw new Error(`POST /blobs failed with HTTP ${response.status}`);
           }
           const json = (await response.json()) as { hash: string };
-          this.uploadedHashes.add(localHash);
-          this.uploadedHashes.add(json.hash);
+          if (!this.closed && json.hash) {
+            if (this.uploadedHashes.has(localHash)) {
+              this.uploadedHashes.delete(localHash);
+            } else if (this.uploadedHashes.size >= 4096) {
+              const oldest = this.uploadedHashes.keys().next().value;
+              if (oldest !== undefined) this.uploadedHashes.delete(oldest);
+            }
+            this.uploadedHashes.set(localHash, json.hash);
+          }
           return json.hash;
         })().finally(() => {
           this.inFlightUploads.delete(localHash);
@@ -470,29 +621,34 @@ export class RmluiVisualClient {
     label: string,
   ): Promise<OperatorResult> {
     const reqId = `js-${++this.nextRequestId}`;
-    this.sendPayload({ ...payload, requestId: reqId });
+    this.pendingRequests.add(reqId);
     try {
-      await this.waitForCondition(
-        () => this.pendingResults.has(reqId),
-        label,
-      );
-    } catch {
+      this.sendPayload({ ...payload, requestId: reqId });
+      try {
+        await this.waitForCondition(
+          () => this.pendingResults.has(reqId),
+          label,
+        );
+      } catch {
+        this.pendingResults.delete(reqId);
+        return {
+          done: false,
+          reason: "Timed out waiting for operator confirmation",
+          error: "",
+          created: [],
+        };
+      }
+      const res = this.pendingResults.get(reqId)!;
       this.pendingResults.delete(reqId);
       return {
-        done: false,
-        reason: "Timed out waiting for operator confirmation",
-        error: "",
-        created: [],
+        done: Boolean(res.done),
+        reason: res.reason ?? "",
+        error: res.error ?? "",
+        created: [...(res.created ?? [])],
       };
+    } finally {
+      this.pendingRequests.delete(reqId);
     }
-    const res = this.pendingResults.get(reqId)!;
-    this.pendingResults.delete(reqId);
-    return {
-      done: Boolean(res.done),
-      reason: res.reason ?? "",
-      error: res.error ?? "",
-      created: [...(res.created ?? [])],
-    };
   }
 
   async runOperator(
@@ -624,9 +780,9 @@ export class RmluiVisualClient {
   }
 
   objects(): Record<string, DocumentObjectJson> {
-    return Object.fromEntries(
+    return (this.cachedObjects ??= Object.fromEntries(
       Object.entries(this.objectMap).map(([k, v]) => [k, { ...v }]),
-    );
+    ));
   }
 
   documentRevision(): number {
@@ -669,7 +825,7 @@ export class RmluiVisualClient {
     const response = await this.fetchFn(`${this.httpBase}/blobs/${meta.hash}`, {
       method: "GET",
       headers: this.authHeaders(),
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal: this.fetchSignal(),
     });
     if (!response.ok) {
       throw new Error(
@@ -696,14 +852,17 @@ export class RmluiVisualClient {
   }
 
   snapshot(): ClientStateSnapshot {
+    const views = (this.cachedViews ??= structuredClone(this.views));
+    const agent = this.cachedAgent === undefined ? (this.cachedAgent = this.agent.snapshot()) : this.cachedAgent;
     return {
+      agent,
       documentRevision: this.docRevision,
       streamSequence: this.streamSeq,
       roots: [...this.rootIds],
       objects: this.objects(),
       evaluatedValues: { ...this.evaluatedMap },
       streamValues: { ...this.streamMap },
-      ...structuredClone(this.views),
+      ...views,
     };
   }
 
@@ -717,7 +876,7 @@ export class RmluiVisualClient {
   close(): void {
     if (this.closed) return;
     this.closed = true;
-    this.views = emptyLayer1ViewState();
+    this.closeAbort.abort(new Error("Client closed"));
     this.rejectAllWaiters(new Error("Client closed"));
     try {
       this.ws?.close(1000);
@@ -725,6 +884,7 @@ export class RmluiVisualClient {
       // Ignore already-closed WebSocket errors during teardown.
     }
     this.ws = null;
+    this.resetSessionState();
   }
 }
 

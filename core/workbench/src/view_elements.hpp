@@ -8,7 +8,15 @@
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
 
+#include <cstdint>
+
 namespace rmlui_visual::view_elements {
+
+// A queued assistive action must not address a new overlay, even if it reuses the same ID and revision.
+inline std::uint64_t next_overlay_session() {
+    static std::uint64_t next = 0;
+    return ++next;
+}
 
 inline Rml::Element* append(Rml::Element& parent, const char* tag, const char* css = nullptr,
         const std::string& text = {}) {

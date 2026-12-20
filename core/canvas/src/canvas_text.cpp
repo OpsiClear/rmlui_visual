@@ -1,5 +1,7 @@
 #include "canvas_text.hpp"
 
+#include <rmlui_visual/detail/text_layout.hpp>
+
 #include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
@@ -74,23 +76,29 @@ int CanvasText::largest_px() const {
     return largest;
 }
 
-const CanvasText::Size* CanvasText::size(float size_dp, float ratio, CanvasStats& stats) {
+const CanvasText::Size* CanvasText::size(float size_dp, float ratio, CanvasStats& stats, bool bold) {
     // Clamped before rounding, so a huge size cannot overflow the integer.
     const double scaled = std::clamp(double(size_dp) * ratio, 0.0, double(canvas_max_text_px));
     const int px = std::clamp(int(std::lround(scaled)), canvas_min_text_px, canvas_max_text_px);
+    const int key = px * 2 + (bold ? 1 : 0);
     for (const auto& s : sizes_)
-        if (s.px == px) return &s;
+        if (s.key == key) return &s;
     if (sizes_.size() == canvas_max_text_sizes) {
         ++stats.text_size_fallbacks;
-        return &*std::min_element(sizes_.begin(), sizes_.end(),
-            [px](const Size& a, const Size& b) { return std::abs(a.px - px) < std::abs(b.px - px); });
+        return &*std::min_element(sizes_.begin(), sizes_.end(), [px, bold](const Size& a, const Size& b) {
+            const int da = (a.bold != bold ? 1000 : 0) + std::abs(a.px - px);
+            const int db = (b.bold != bold ? 1000 : 0) + std::abs(b.px - px);
+            return da < db;
+        });
     }
     auto* engine = Rml::GetFontEngineInterface();
-    const auto face = engine->GetFontFaceHandle(family_, Rml::Style::FontStyle::Normal, Rml::Style::FontWeight::Normal,
-        px);
+    const auto weight = bold ? Rml::Style::FontWeight::Bold : Rml::Style::FontWeight::Normal;
+    const auto face = engine->GetFontFaceHandle(family_, Rml::Style::FontStyle::Normal, weight, px);
     if (!face) return nullptr;
     Size size;
     size.px = px;
+    size.key = key;
+    size.bold = bold;
     size.face = face;
     size.effects = engine->PrepareFontEffects(face, {});
     const auto& metrics = engine->GetFontMetrics(face);
@@ -110,6 +118,8 @@ float CanvasText::width(const Size& size, std::string_view text) const {
 std::string CanvasText::elide(const Size& size, std::string_view text, float max_width) const {
     if (text.empty() || !(max_width > 0)) return {};
     if (width(size, text) <= max_width) return std::string(text);
+    if (auto line = text_detail::elide(size.face, language_.c_str(), text, static_cast<int>(max_width)))
+        return std::move(*line);
     const std::string_view mark =
         Rml::GetFontEngineInterface()->GetFontMetrics(size.face).has_ellipsis ? "\xE2\x80\xA6" : "...";
     const auto cuts = elision_cuts(text);
@@ -155,9 +165,9 @@ void CanvasText::generate(Rml::RenderManager& rm, const Size& size, std::string_
     }
 }
 
-int CanvasText::version(int px) const {
+int CanvasText::version(int key) const {
     for (const auto& s : sizes_)
-        if (s.px == px) return Rml::GetFontEngineInterface()->GetVersion(s.face);
+        if (s.key == key) return Rml::GetFontEngineInterface()->GetVersion(s.face);
     return 0;
 }
 
@@ -168,7 +178,7 @@ std::vector<int> CanvasText::changed_versions() {
         const int now = engine->GetVersion(s.face);
         if (now == s.version) continue;
         s.version = now;
-        changed.push_back(s.px);
+        changed.push_back(s.key);
     }
     return changed;
 }

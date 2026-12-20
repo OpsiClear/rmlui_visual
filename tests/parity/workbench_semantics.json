@@ -1,0 +1,47 @@
+{
+  "tabs": {
+    "label": "Editor tabs",
+    "items": [{ "id": "records", "title": "Records" }, { "id": "tasks", "title": "Tasks" }],
+    "initial": "Records", "activate": 1, "selected": "Tasks"
+  },
+  "table": {
+    "viewId": "records", "column": { "id": "name", "label": "Name" },
+    "rows": [
+      { "id": "z", "text": "Zebra" },
+      { "id": "a", "text": "Apricot" },
+      { "id": "b", "text": "Berry" }
+    ],
+    "initialSelection": ["b"],
+    "sort": { "viewId": "records", "query": { "offset": 0, "limit": 100, "ascending": true, "sortColumn": "name", "filterText": "" } },
+    "sortedPage": ["a", "b", "z"], "orderedLabels": ["Apricot", "Berry", "Zebra"],
+    "select": { "viewId": "records", "rowId": "a", "ctrl": true, "shift": false },
+    "selectedIds": ["b", "a"], "selectedLabels": ["Apricot", "Berry"]
+  },
+  "job": {
+    "viewId": "tasks", "id": "index", "label": "Index", "maximum": 100,
+    "initial": { "fraction": 0.25, "phase": "Reading", "percent": 25, "live": "Index: Reading, 25%" },
+    "running": { "fraction": 0.625, "phase": "Writing", "percent": 63, "live": "Index: Writing, 63%" },
+    "cancelled": { "phase": "Writing - Cancelled", "percent": 63, "live": "Index: Writing - Cancelled, 63%" },
+    "cancelLabel": "Cancel Index", "dismissLabel": "Dismiss Index",
+    "cancel": { "viewId": "tasks", "jobId": "index", "command": "cancel" },
+    "dismiss": { "viewId": "tasks", "jobId": "index", "command": "dismiss" },
+    "empty": "No jobs."
+  },
+  "dialog": {
+    "id": "rename", "title": "Rename", "input": "Response",
+    "actions": [
+      { "id": "cancel", "label": "Cancel", "primary": false, "destructive": false },
+      { "id": "apply", "label": "Apply", "primary": true, "destructive": false }
+    ],
+    "steps": [
+      {
+        "revision": 7, "message": "Name the draft", "initial": "Draft", "edit": "Published", "button": "Apply",
+        "response": { "dialogId": "rename", "actionId": "apply", "cancelled": false, "inputText": "Published" }
+      },
+      {
+        "revision": 8, "message": "Name the copy", "initial": "Copy", "edit": "Discarded", "button": "Cancel",
+        "response": { "dialogId": "rename", "actionId": "cancel", "cancelled": true, "inputText": "Discarded" }
+      }
+    ]
+  }
+}

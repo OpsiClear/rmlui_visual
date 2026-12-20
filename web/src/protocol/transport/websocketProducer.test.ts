@@ -164,18 +164,72 @@ Deno.test("attachWebsocketProducer manages Layer 1 connection, encoding, replay 
     worker.onmessage?.({
       data: {
         type: "closed",
-        versionMismatch: true,
-        closeReason: "version mismatch",
+        closeCode: 1002,
+        closeReason: "Invalid frame",
       },
     } as MessageEvent<WsWorkerOutgoing>);
     assertEquals(h.connectedStates, [true, false]);
-    assertEquals(h.loggerErrors.length, 1);
+    assertEquals(h.loggerErrors, ["WebSocket protocol error (1002): Invalid frame"]);
 
     h.dispose();
     assertEquals(
       worker.posts.some((p: WsWorkerIncoming) => p.type === "close"),
       true,
     );
+  } finally {
+    h.dispose();
+  }
+});
+
+Deno.test("attachWebsocketProducer reports a protocol error without a server reason", async () => {
+  const h = createHarness();
+  try {
+    await flushEffects();
+    h.workers[0].onmessage?.({
+      data: { type: "closed", closeCode: 1002, closeReason: "" },
+    } as MessageEvent<WsWorkerOutgoing>);
+    assertEquals(h.loggerErrors, ["WebSocket protocol error (1002)"]);
+  } finally {
+    h.dispose();
+  }
+});
+
+Deno.test("attachWebsocketProducer preserves session across resumed reconnect without replay reset", async () => {
+  const h = createHarness();
+  try {
+    await flushEffects();
+    const worker = h.workers[0];
+
+    worker.onmessage?.({
+      data: {
+        type: "connected",
+        replayBroadcast: true,
+        broadcastGeneration: 1,
+      },
+    } as MessageEvent<WsWorkerOutgoing>);
+    assertEquals(h.resetCount.value, 1);
+    assertEquals(h.connectedStates, [true]);
+
+    worker.onmessage?.({
+      data: {
+        type: "closed",
+        closeCode: 1006,
+        closeReason: "socket dropped",
+      },
+    } as MessageEvent<WsWorkerOutgoing>);
+    assertEquals(h.connectedStates, [true, false]);
+    assertEquals(h.loggerErrors, []);
+
+    // Resumed reconnect emits replayBroadcast: false -> no resetProtocolState(), connection restored.
+    worker.onmessage?.({
+      data: {
+        type: "connected",
+        replayBroadcast: false,
+        broadcastGeneration: 1,
+      },
+    } as MessageEvent<WsWorkerOutgoing>);
+    assertEquals(h.resetCount.value, 1);
+    assertEquals(h.connectedStates, [true, false, true]);
   } finally {
     h.dispose();
   }

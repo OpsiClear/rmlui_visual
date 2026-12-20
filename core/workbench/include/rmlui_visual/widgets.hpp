@@ -17,6 +17,7 @@ struct SashDelta {
     std::string id;
     float delta = 0.f;
     bool reset = false;
+    bool cancel = false;
 };
 
 struct BreadcrumbItem {
@@ -58,10 +59,12 @@ struct OverlayEvent {
 struct ActionBarItem {
     std::string id, label, glyph, disabled_reason;
     bool enabled = true, selected = false;
+    bool show_label = false;
 };
 
 struct EditorDropZone {
     std::string mount;
+    // The editor body, excluding tab rows and other chrome. Headers have their own insertion targets.
     Rect bounds;
     bool allow_split = true;
 };
@@ -78,6 +81,8 @@ class SashController {
         std::string id;
         Orientation orientation = Orientation::Vertical;
         float last_pos = 0.f;
+        float total_delta = 0.f;
+        bool moved = false;
     };
     std::optional<ActiveDrag> active_;
     std::string hovered_;

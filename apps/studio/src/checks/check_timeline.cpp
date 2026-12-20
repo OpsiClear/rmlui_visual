@@ -71,6 +71,12 @@ void check_animation(Studio& studio, GLFWwindow* window, std::vector<std::string
     name->Blur();
     check(undo.state() == steps && timeline.sequence().empty(),
         "Animation: K keyed, or I keyed while a field held the keyboard");
+    check(studio.preferences.edit(SettingScope::User, true, key_transform_action, "").empty(),
+        "Animation: Key Transform could not be unbound");
+    press_key(window, GLFW_KEY_I);
+    check(undo.state() == steps && timeline.sequence().empty() &&
+        studio.preferences.edit(SettingScope::User, true, key_transform_action, {}).empty(),
+        "Animation: removing I still inserted an animation key or could not be reset");
     // I keys every component of the transform at frame 1 in one step, and the key made the sequence, frames 1 to 250,
     // that the timeline follows.
     press_key(window, GLFW_KEY_I);
@@ -325,7 +331,8 @@ void check_key_buttons(Studio& studio, GLFWwindow* window, std::vector<std::stri
     expect_settles(studio, "Key buttons: the studio did not idle after the key");
     auto* x_key = content_element(studio, "inspector-location-x-key");
     auto* x_field = text_field(studio, "inspector-location-x");
-    check(x_key && x_field && x_key->IsClassSet("property-keyed") && !x_key->IsClassSet("property-animated"),
+    check(x_key && x_field && x_key->IsClassSet("property-keyed") && !x_key->IsClassSet("property-animated") &&
+        x_key->GetAttribute<Rml::String>("aria-pressed", "") == "true",
         "Key buttons: Location X's button is not keyed on the frame of its key");
     mark(*x_key);
     mark(*x_field);
@@ -334,7 +341,8 @@ void check_key_buttons(Studio& studio, GLFWwindow* window, std::vector<std::stri
     draw(studio);
     check(marked(content_element(studio, "inspector-location-x-key")) &&
         marked(text_field(studio, "inspector-location-x")) && x_key->IsClassSet("property-animated") &&
-        !x_key->IsClassSet("property-keyed"), "Key buttons: a time change did not flip the button's class in place");
+        !x_key->IsClassSet("property-keyed") && x_key->GetAttribute<Rml::String>("aria-pressed", "") == "false",
+        "Key buttons: a time change did not update the button's state in place");
     expect_idle(studio, "Key buttons: the frame after the time change left another frame to draw");
 
     // (c) A half-typed Location X keeps its text, focus and caret through an in-place state change, and through the
@@ -711,6 +719,9 @@ void check_timeline_view(Studio& studio, GLFWwindow* window, double& seconds) {
     const auto& undo = studio.undo;
     const auto& published = studio.accessibility;
     const auto focus_key = [&] { return studio.keys.get(timeline_focus_key) == ContextValue{true}; };
+    // Keep the panel background below the rows visible for sampling even with the Bezier handles open.
+    const auto panel = studio.layout.extent(ViewArea::Panel);
+    studio.layout.extent(ViewArea::Panel).resize(300, check_height);
 
     // cube-1 keyed at frames 1 and 49: a track with one clip, and the cube's rows below it.
     studio.document.replace(Document());
@@ -933,12 +944,31 @@ void check_timeline_view(Studio& studio, GLFWwindow* window, double& seconds) {
         "Timeline view: a Focus request did not focus the clip and the rows, or Invoke did not select the diamond");
     expect_settles(studio, "Timeline view: the requests left frames to draw");
 
-    for (int part = 0; part < 3; ++part) {
+    const auto next_region = [&] {
         press_key(window, GLFW_KEY_F6);
         draw(studio);
-    }
-    check(focused(studio, rows.element()) && !workbench.keyboard_active(),
-        "F6 return: cycling through toolbar and status bar did not restore the canvas focus");
+    };
+    const auto header = [&](std::string_view mount, const char* failure) {
+        next_region();
+        auto* button = workbench_document().GetContext()->GetFocusElement();
+        check(workbench.view_header_focused(mount) && button && button->IsPseudoClassSet("focus-visible") &&
+            !focused(studio, rows.element()) && !canvas_controls(published), failure);
+    };
+    header("primary", "F6: the primary side bar header did not take visible keyboard focus");
+    next_region();
+    check(workbench.toolbar_focused(), "F6: the toolbar did not take focus after the primary side bar");
+    next_region();
+    check(workbench.focused_control() == editor_tab(studio, studio.controller.editors().active()),
+        "F6: the active editor tab did not take focus after the toolbar");
+    header("secondary", "F6: the secondary side bar header did not take visible keyboard focus");
+    header({}, "F6: the panel header did not take visible keyboard focus");
+    next_region();
+    check(workbench.status_bar_focused(), "F6: the status bar did not take focus after the panel");
+    header(command_center_mount, "F6: the Command Center did not take visible keyboard focus");
+    next_region();
+    check(focused(studio, rows.element()) && !workbench.keyboard_active() && rows.focused_item() == clip_item &&
+        timeline.selection().objects() == chosen && canvas_controls(published),
+        "F6 return: leaving the Command Center did not restore the canvas focus and selection");
     press_key(window, GLFW_KEY_DOWN, GLFW_MOD_CONTROL);
     draw(studio);
     check(rows.focused_item() != clip_item, "F6 return: the next arrow did not reach the canvas");
@@ -956,6 +986,9 @@ void check_timeline_view(Studio& studio, GLFWwindow* window, double& seconds) {
     workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
     draw(studio);
     studio.frame.blocked = true;
+    press_key(window, GLFW_KEY_F6);
+    check(!workbench.keyboard_active() && focused(studio, rows.element()),
+        "F6: a blocked frame let the workbench take canvas focus");
     check(!studio.route_accessibility({AccessibleAction::Focus, control, ""}) &&
         !studio.route_accessibility({AccessibleAction::Invoke, control, ""}),
         "Modal accessibility: background canvas requests were accepted while the frame was blocked");
@@ -1117,6 +1150,7 @@ void check_timeline_view(Studio& studio, GLFWwindow* window, double& seconds) {
 
     studio.selection.clear();
     studio.document.replace(Document());
+    studio.layout.extent(ViewArea::Panel) = panel;
     expect_settles(studio, "Timeline view: the studio did not idle after the step");
     expect_no_device_errors(studio, "Timeline view: end");
 }
@@ -1335,6 +1369,15 @@ void check_strip_drafts(Studio& studio, GLFWwindow* window) {
     // Ctrl+S with 7 typed and no Enter saves the 7, and the document is saved after it.
     check(value->Focus(), "Strip drafts: the value took no focus");
     value->SetValue("7");
+    press_key(window, GLFW_KEY_END);
+    press_key(window, GLFW_KEY_F6);
+    draw_once(studio);
+    check(workbench.keyboard_active() && !undo.modified(), "F6: leaving the key strip committed its draft");
+    press_key(window, GLFW_KEY_BACKSPACE);
+    press_key(window, GLFW_KEY_F6, GLFW_MOD_SHIFT);
+    draw_once(studio);
+    check(!workbench.keyboard_active() && focused(studio, value) && value->GetValue() == "7" && !undo.modified(),
+        "Shift+F6: a workbench key edited the draft or the field lost focus on return");
     check(studio.shortcut(GLFW_KEY_S, GLFW_PRESS, GLFW_MOD_CONTROL) && studio.file_operation == FileOperation::Save,
         "Strip drafts: Ctrl+S did not start a save");
     finish_file_job(studio, "Strip drafts: the save of the draft did not complete");
@@ -1412,6 +1455,9 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
     studio.selection.clear();
     studio.alert.clear();
     studio.layout.set_collapsed(ViewArea::Panel, false);
+    // Reserve space for the empty-area clicks before recording the viewport's reference poses.
+    const auto panel = studio.layout.extent(ViewArea::Panel);
+    studio.layout.extent(ViewArea::Panel).resize(300, check_height);
     check(!undo.can_undo() && !undo.can_redo() && timeline.sequence().empty() && !transport.playing() &&
         transport.loop() && playhead_at(1), "Timeline: the empty document does not rest paused on frame 1");
     std::vector<std::string> points{write_project(document)};
@@ -1512,6 +1558,23 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
     check(focused(studio, rows->element()) && studio.keys.get(timeline_focus_key) == ContextValue{true},
         "Timeline: a click on empty space did not focus the rows");
     expect_workbench_follows(studio, "Timeline: the studio did not idle with the rows focused");
+    auto& preferences = studio.preferences;
+    check(preferences.edit(SettingScope::User, true, next_frame_action, "Ctrl+Shift+F11").empty() &&
+        preferences.edit(SettingScope::Workspace, true, last_frame_action, "").empty(),
+        "Timeline: transport shortcuts could not be reassigned");
+    press_key(window, GLFW_KEY_RIGHT);
+    press_key(window, GLFW_KEY_RIGHT, GLFW_MOD_SHIFT);
+    press_key(window, GLFW_KEY_END);
+    draw(studio);
+    check(playhead_at(1), "Timeline: a reassigned or removed transport shortcut still moved the playhead");
+    press_key(window, GLFW_KEY_F11, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT);
+    draw(studio);
+    check(playhead_at(2), "Timeline: the replacement shortcut failed to advance the playhead");
+    press_key(window, GLFW_KEY_LEFT);
+    draw(studio);
+    check(playhead_at(1) && preferences.edit(SettingScope::User, true, next_frame_action, {}).empty() &&
+        preferences.edit(SettingScope::Workspace, true, last_frame_action, {}).empty(),
+        "Timeline: changing a binding disturbed an unrelated key or could not be reset");
     for (std::int64_t number = 2; number <= 49; ++number) {
         const auto before = rows->item_bounds("playhead");
         press_key(window, GLFW_KEY_RIGHT);
@@ -1962,6 +2025,7 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
         "Timeline: redo did not reach the delete, or its undo the last edit");
     studio.selection.select("cube-1");
     view->camera() = camera;
+    studio.layout.extent(ViewArea::Panel) = panel;
     draw(studio);
     expect_workbench_follows(studio, "Timeline: the studio did not idle after the step");
 }

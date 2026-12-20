@@ -3,9 +3,13 @@
 #include <rmlui_visual/workbench.hpp>
 #include <RmlUi/Core.h>
 
+#include <chrono>
+
 namespace Rml { class ElementFormControlInput; }
 
 namespace rmlui_visual {
+
+Rml::Input::KeyIdentifier quick_pick_key(QuickPickKey key);
 
 class QuickPickView final : private Rml::EventListener {
     struct Item {
@@ -17,32 +21,47 @@ class QuickPickView final : private Rml::EventListener {
         explicit Item(const CommandContribution&);
         bool matches(const CommandContribution&) const;
         CommandContribution view() const;
-        std::string description() const;
+    };
+
+    struct MenuLabel {
+        std::string_view text, icon;
+        std::string folded;
+        explicit MenuLabel(std::string_view title);
     };
 
     Rml::Context* context_;
     Rml::ElementDocument* document_ = nullptr;
     Rml::ElementFormControlInput* search_ = nullptr;
     Rml::Element *surface_ = nullptr, *list_ = nullptr, *controls_ = nullptr, *message_ = nullptr;
-    Rml::Element* submit_ = nullptr;
+    Rml::Element *submit_ = nullptr, *help_ = nullptr, *hint_ = nullptr;
     QuickPickHeader header_;
     std::vector<Rml::Element*> buttons_;
     std::vector<Item> items_;
+    std::vector<MenuLabel> menu_labels_;
+    std::string menu_prefix_;
+    std::chrono::steady_clock::time_point last_menu_text_;
+    bool type_menu(std::u32string_view text, bool space);
     std::vector<CommandContribution> commands_;
+    std::shared_ptr<QuickInput> input_;
+    const std::vector<CommandContribution>& commands() const { return input_ ? input_->rows() : commands_; }
+    void choose_provider(std::string_view prefix);
+    void toggle_help();
+    void update_provider();
+    void move_page(bool down);
     std::vector<Rml::Element*> rows_, separators_;
     QuickPick model_;
     std::optional<QuickPickResult> result_;
-    std::string query_, empty_, accessibility_id_;
+    std::string query_, empty_, placeholder_, accessibility_id_;
     std::string selection_action_, submit_caption_;
     std::string stylesheet_, theme_sheet_;
     ColorThemeType theme_type_ = ColorThemeType::Dark;
     std::optional<ContrastColors> contrast_;
     float ratio_ = 1;
-    // The last pointer position, so that only a moved pointer ends keyboard navigation.
+    // A resting pointer must not take a menu's selection from the keyboard.
     std::optional<std::pair<float, float>> pointer_;
     QuickPickPresentation presentation_ = QuickPickPresentation::Picker;
     bool open_ = false, dirty_ = false;
-    bool menu() const { return presentation_ == QuickPickPresentation::Menu; }
+    bool reduced_motion_ = false;
     bool multiple() const { return !menu() && !selection_action_.empty(); }
     bool search_visible() const { return !menu() && header_.search; }
 
@@ -64,15 +83,17 @@ public:
 
     // A menu opened by keyboard starts in keyboard mode, with its selection border shown.
     void open(QuickPickPrompt prompt, std::uint64_t session, bool keyboard = false);
+    void show_keyboard_navigation(bool keyboard);
     void update(QuickPickPrompt, const QuickPickHeader&, std::optional<std::string_view> query);
     bool is_open() const { return open_; }
+    bool menu() const { return presentation_ == QuickPickPresentation::Menu; }
     double next_update_delay() const { return context_->GetNextUpdateDelay(); }
     std::string_view query() const { return query_; }
     void close();
     // A theme sheet or type that differs from the document's replaces it in place.
     Rect present(const Frame&, std::string_view theme_sheet, ColorThemeType theme_type,
         const std::vector<CommandContribution>& items, const Rect& limits, std::optional<Rect> anchor = {},
-        bool menu_bar = false);
+        bool menu_bar = false, bool centered = false);
     void input(const QuickPickInput&);
     std::optional<QuickPickResult> take_result();
     Rect bounds(std::string_view id, QuickPickPart part) const;

@@ -4,6 +4,7 @@ import {
   decodeGuiHistogram,
   decodeGuiScatter,
   decodePlotSeries,
+  filterGuiRootIds,
   indexGuiNodes,
   parseDropdownOptions,
   parseGuiChannels,
@@ -221,4 +222,9 @@ Deno.test("indexGuiNodes preserves stable string IDs across refreshed trees", ()
   const indexed2 = indexGuiNodes(refreshed);
   assertEquals(indexed2.rootIds, indexed.rootIds);
   assertEquals(indexed2.byId.get("slider-1")?.value, 0.75);
+
+  assertEquals(filterGuiRootIds(indexed2), ["folder-1", "btn-1"]);
+  assertEquals(filterGuiRootIds(indexed2, "folder-1"), ["folder-1"]);
+  assertEquals(filterGuiRootIds(indexed2, "slider-1"), ["slider-1"]);
+  assertEquals(filterGuiRootIds(indexed2, "missing"), []);
 });

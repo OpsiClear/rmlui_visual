@@ -1,4 +1,4 @@
-import { type Accessor, createRenderEffect, onCleanup } from "solid-js";
+import { type Accessor, batch as solidBatch, createRenderEffect, onCleanup } from "solid-js";
 import { encode } from "@msgpack/msgpack";
 
 import type {
@@ -33,11 +33,13 @@ export interface WebsocketProducerParams {
 interface WebsocketProducerReactiveApi {
   createEffect: (fn: () => void) => void;
   onCleanup: typeof onCleanup;
+  batch?: typeof solidBatch;
 }
 
 const defaultReactiveApi: WebsocketProducerReactiveApi = {
   createEffect: createRenderEffect,
   onCleanup,
+  batch: solidBatch,
 };
 
 export function attachWebsocketProducer(
@@ -45,6 +47,7 @@ export function attachWebsocketProducer(
   reactiveApi: WebsocketProducerReactiveApi = defaultReactiveApi,
 ) {
   const logger = params.logger ?? console;
+  const runBatch = reactiveApi.batch ?? solidBatch;
 
   reactiveApi.createEffect(() => {
     const serverValue = params.server();
@@ -62,42 +65,51 @@ export function attachWebsocketProducer(
       }
       const data: WsWorkerOutgoing = event.data;
       if (data.type === "connected") {
-        if (data.replayBroadcast) {
-          params.resetProtocolState();
-        }
-        params.setWebsocketConnected(true);
-        params.setLayer1Transport((value) => {
-          const message = value as {
-            type?: string;
-            id?: string;
-            params?: Record<string, unknown>;
-          };
-          // The native document operator distinguishes real numbers from integers by
-          // their MessagePack tags. Tagged int/time values use the default encoder.
-          const forceIntegerToFloat =
-            message.type === "WorkbenchOperatorInvokeMessage" &&
-            (message.id === "doc.setProperty" ||
-              message.id === "scene.set_property") &&
-            typeof message.params?.value === "number";
-          try {
-            sendBytes(encode(value, { ignoreUndefined: true, forceIntegerToFloat }));
-            return true;
-          } catch {
-            return false;
+        runBatch(() => {
+          if (data.replayBroadcast) {
+            params.resetProtocolState();
           }
+          params.setLayer1Transport((value) => {
+            const message = value as {
+              type?: string;
+              id?: string;
+              params?: Record<string, unknown>;
+            };
+            // The native document operator distinguishes real numbers from integers by
+            // their MessagePack tags. Tagged int/time values use the default encoder.
+            const forceIntegerToFloat =
+              (message.type === "WorkbenchOperatorInvokeMessage" &&
+                (message.id === "doc.setProperty" ||
+                  message.id === "scene.set_property") &&
+                typeof message.params?.value === "number") ||
+              (message.type === "WorkbenchStreamOverrideMessage" &&
+                typeof (message as { value?: unknown }).value === "number");
+            try {
+              sendBytes(encode(value, { ignoreUndefined: true, forceIntegerToFloat }));
+              return true;
+            } catch {
+              return false;
+            }
+          });
+          params.setWebsocketConnected(true);
         });
       } else if (data.type === "closed") {
-        params.setWebsocketConnected(false);
         params.setLayer1Transport(null);
-        if (data.versionMismatch) {
-          logger.error(`[Connection rejected] ${data.closeReason}`);
+        params.setWebsocketConnected(false);
+        if (data.closeCode === 1002) {
+          const detail = data.closeReason ? `: ${data.closeReason}` : "";
+          logger.error(`WebSocket protocol error (1002)${detail}`);
         }
+      } else if (data.type === "send_failed") {
+        logger.warn("WebSocket send failed; message was not delivered");
       } else if (data.type === "message_batch") {
-        for (const message of data.messages) {
-          if (isLayer1InboundMessage(message)) {
-            params.onLayer1Message(message);
+        runBatch(() => {
+          for (const message of data.messages) {
+            if (isLayer1InboundMessage(message)) {
+              params.onLayer1Message(message);
+            }
           }
-        }
+        });
       }
     };
 
@@ -107,8 +119,8 @@ export function attachWebsocketProducer(
       disposed = true;
       worker.onmessage = null;
       params.resetProtocolState();
-      params.setWebsocketConnected(false);
       params.setLayer1Transport(null);
+      params.setWebsocketConnected(false);
       postToWorker({ type: "close" });
     });
   });

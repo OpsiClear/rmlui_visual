@@ -1,0 +1,96 @@
+.rvis-workbench-host {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  font: var(--font-body) / var(--line-body) var(--workbench-font-family);
+  color: var(--vscode-foreground);
+  background-color: var(--vscode-editor-background);
+}
+
+.rvis-workbench-host :is(.app-canvas-area, .workbench-editor-view, .workbench-editor-viewport:not([hidden])),
+.rvis-workbench-view {
+  display: flex;
+  flex-direction: column;
+}
+
+.rvis-workbench-view,
+.rvis-workbench-host .app-canvas-area > .workbench-editor-area {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.rvis-workbench-view > :only-child,
+.rvis-workbench-host :is(.workbench-status-spacer, .workbench-breadcrumbs) > :only-child {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Retain the native caption inset while space permits, without adding
+   non-functional window buttons to the browser's tab order. */
+.rvis-workbench-host .workbench-titlebar:not(.workbench-titlebar--compact) .workbench-titlebar-end::after {
+  content: "";
+  flex: 0 1 calc(3 * var(--size-window-control));
+}
+
+.rvis-workbench-host .workbench-titlebar:not(.workbench-titlebar--compact, .workbench-titlebar--menu-controls) .workbench-command-center-label {
+  margin-block-end: var(--border-width);
+  padding-inline-end: var(--space-1);
+}
+
+/* Layout indicators retain the native caption contrast when unavailable. */
+.rvis-workbench-host .workbench-titlebar .workbench-dock-toggle:disabled {
+  --opacity-disabled: var(--opacity-secondary);
+}
+
+/* As in ViewStack, reserve a header and two rows plus padding, then
+   distribute the remaining height by weight. The sash overlays the split. */
+.rvis-workbench-host .workbench-view-container > .workbench-view-section.expanded {
+  flex-basis: calc(3 * var(--size-row) + var(--space-3));
+  min-height: calc(3 * var(--size-row) + var(--space-3));
+  flex-shrink: 1;
+}
+
+.rvis-workbench-host .workbench-view-container > .workbench-stack-sash {
+  margin-block-end: calc(-1 * var(--workbench-border-width, var(--border-width)));
+}
+
+.rvis-workbench-host .workbench-breadcrumbs:has(> [hidden]:only-child) {
+  display: none;
+}
+
+/* Horizontal inline destinations replace the title in the primary header.
+   Keep its labelling relationship with the region and the layout menu. */
+.rvis-workbench-host .workbench-sidebar-header > .workbench-activity-bar {
+  --activity-size: var(--size-view-header);
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  background-color: var(--vscode-sideBar-background);
+}
+
+.rvis-workbench-host .workbench-sidebar-header > .workbench-activity-bar ~ .workbench-sidebar-title[tabindex="-1"] {
+  display: none;
+}
+
+.rvis-application-toolbar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  overflow-x: auto;
+  color: var(--vscode-foreground);
+  background-color: var(--vscode-sideBar-background);
+}
+
+.rvis-application-toolbar > .workbench-titlebar-text-action {
+  width: auto;
+  padding-inline: var(--space-2);
+  white-space: nowrap;
+}

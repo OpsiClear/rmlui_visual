@@ -1,25 +1,5 @@
 import * as THREE from "three";
 
-const MATERIAL_TEXTURE_KEYS = [
-  "map",
-  "lightMap",
-  "bumpMap",
-  "normalMap",
-  "specularMap",
-  "envMap",
-  "alphaMap",
-  "aoMap",
-  "displacementMap",
-  "emissiveMap",
-  "gradientMap",
-  "metalnessMap",
-  "roughnessMap",
-] as const;
-
-type MaterialWithTextureSlots = THREE.Material & Partial<
-  Record<(typeof MATERIAL_TEXTURE_KEYS)[number], THREE.Texture | null>
->;
-
 function isDisposable(
   value: unknown,
 ): value is { dispose: () => void } {
@@ -39,10 +19,49 @@ function isTroikaTextDisposable(
     isDisposable(value);
 }
 
+function closeTextureBitmap(tex: THREE.Texture | null | undefined): void {
+  const image = tex?.image as { close?: unknown } | null | undefined;
+  if (image && typeof image.close === "function") {
+    try {
+      (image as { close: () => void }).close();
+    } catch {
+      // Ignore already-closed ImageBitmap.
+    }
+    if (tex) tex.image = null;
+  }
+}
+
+function disposeTexture(
+  tex: THREE.Texture,
+  disposed: Set<THREE.Texture>,
+): void {
+  if (disposed.has(tex)) return;
+  disposed.add(tex);
+  closeTextureBitmap(tex);
+  tex.dispose();
+}
+
 function disposeMaterialResources(material: THREE.Material): void {
-  const texturedMaterial = material as MaterialWithTextureSlots;
-  for (const key of MATERIAL_TEXTURE_KEYS) {
-    texturedMaterial[key]?.dispose();
+  const seen = new Set<THREE.Texture>();
+  const record = material as unknown as Record<string, unknown>;
+  for (const key of Object.keys(material)) {
+    const val = record[key];
+    if (val instanceof THREE.Texture) {
+      disposeTexture(val, seen);
+    }
+  }
+  if ("uniforms" in material && material.uniforms && typeof material.uniforms === "object") {
+    const uniforms = material.uniforms as Record<string, { value?: unknown } | undefined>;
+    for (const key of Object.keys(uniforms)) {
+      const val = uniforms[key]?.value;
+      if (val instanceof THREE.Texture) {
+        disposeTexture(val, seen);
+      } else if (Array.isArray(val)) {
+        for (const item of val) {
+          if (item instanceof THREE.Texture) disposeTexture(item, seen);
+        }
+      }
+    }
   }
   material.dispose();
 }

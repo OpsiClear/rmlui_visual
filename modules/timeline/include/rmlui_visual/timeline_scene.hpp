@@ -8,6 +8,7 @@
 #include <rmlui_visual/timeline_model.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -72,8 +73,9 @@ TimelineRows timeline_rows(const Document& document, std::string_view sequence,
 // - rows: "separator/<row id>", a hairline in panel.border at the bottom of each row, across the sequence's range
 //   widened by its duration on each side.
 // - clips: "clip/<clip>", a RoundedRect over the clip's frames on its track row, named after the clip, in charts.blue,
-//   or disabledForeground on a muted track; "label/<clip>", its name in editor.foreground, not hit-testable. The clips
-//   come track by track in the rows' order, from the top, so the accessibility order follows the picture.
+//   or disabledForeground on a muted track; "label/<clip>", its name inset past the trim handles, not hit-testable.
+//   The timeline keeps editor.foreground where readable on the current fill. The clips come track by track in the
+//   rows' order, from the top, so the accessibility order follows the picture.
 // - clips.outside: the clips, with their labels, that lie wholly outside the sequence's range widened by its duration
 //   on each side, so a far clip does not spread the clips layer.
 // - keys: "keys/<property row id>/<flicks>", a Marker for the keys of a property row at one sequence time in flicks,
@@ -139,6 +141,7 @@ private:
     // The sequence's descendants, the channels' targets and the keys with a time and finite values as of the last
     // update().
     std::unordered_set<std::string> descendants_, targets_, placed_keys_;
+    std::unordered_map<std::int64_t, std::string> single_keys_;
     TimeAxis axis_;
     double frames_per_second_ = 0, frame_ = 0, height_ = 0;
     Builds builds_;
@@ -151,6 +154,8 @@ public:
     // edit of a key's value, handles or interpolation alone does not count while the key's time and values stay
     // finite or stay not, because the scene reads only the time and whether the values are finite. Costs the change.
     bool affected_by(const Document& document, const DocumentChange& change) const;
+    // The only unmuted in-clip key at this sequence time, even in a collapsed row. Empty for a partial drag scene.
+    std::string_view single_key_at(Time time) const;
     void set_ruler(const TimeAxis& axis, double frames_per_second);
     void set_playhead(double frame, double height);
     const TimelineRows& rows() const { return rows_; }

@@ -6,6 +6,8 @@ add_library(rmlui_visual_viewport STATIC
   src/scene_renderer.cpp
   src/viewport_camera.cpp
   src/viewport_module.cpp
+  src/viewport_stats.cpp
+  src/viewport_tools.cpp
   src/viewport_view.cpp)
 add_library(rmlui_visual::viewport ALIAS rmlui_visual_viewport)
 set_target_properties(rmlui_visual_viewport PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME viewport)

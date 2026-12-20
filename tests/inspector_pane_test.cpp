@@ -158,13 +158,6 @@ void a_refused_draft_asks_for_a_frame() {
     check(!p.requested, "the frame after the refusal asked for another");
 }
 
-std::string text_content_of(Rml::Element* element) {
-    if (!element) return {};
-    std::string out;
-    element->GetInnerRML(out);
-    return out;
-}
-
 void controls_pane_renders_and_commits_all_12_gui_types() {
     PaneFixture p;
     p.h.add_content_sheet(inspector_stylesheet);
@@ -258,6 +251,12 @@ void controls_pane_renders_and_commits_all_12_gui_types() {
     chk->Click();
     p.settle();
     check(std::get<bool>(*p.document.get("g-chk", "value")), "checkbox click should set value true");
+    chk->GetParentNode()->GetLastChild()->Click();
+    p.settle();
+    check(!std::get<bool>(*p.document.get("g-chk", "value")), "checkbox label should clear the value");
+    chk->GetParentNode()->GetLastChild()->Click();
+    p.settle();
+    check(std::get<bool>(*p.document.get("g-chk", "value")), "checkbox label should restore the value");
 
     check(num->Focus(), "number input failed to focus");
     num->SetValue("25");
@@ -278,6 +277,24 @@ void controls_pane_renders_and_commits_all_12_gui_types() {
     p.settle();
     check(std::abs(std::get<double>(*p.document.get("g-sld", "value")) - 0.8) < 1e-6,
         "slider change should commit value");
+    auto* gain = p.input("gui-slider-val-g-sld");
+    check(gain && gain->GetValue() == "0.8" && sld->Focus(), "slider value or focus missing");
+    p.h.context().ProcessKeyDown(Rml::Input::KI_RIGHT, 0);
+    p.h.context().ProcessKeyUp(Rml::Input::KI_RIGHT, 0);
+    p.settle();
+    check(std::abs(std::stod(gain->GetValue()) - 0.9) < 1e-6 && gain->Focus(),
+        "the keyboard step did not reach the editable slider value");
+    gain->SetValue("1.3");
+    gain->Blur();
+    p.settle();
+    check(std::abs(std::get<double>(*p.document.get("g-sld", "value")) - 1.3) < 1e-6 && gain->GetValue() == "1.3",
+        "editing the slider number did not change the document");
+    check(gain->Focus(), "slider value failed to re-focus");
+    gain->SetValue("1.5x");
+    gain->Blur();
+    p.settle();
+    check(p.inspector.take_refusal().has_value() && gain->GetValue() == "1.3",
+        "invalid slider draft should refuse and restore the committed value");
 
     check(vec_y->Focus(), "vec3 y failed to focus");
     vec_y->SetValue("3.5");
@@ -306,9 +323,9 @@ void controls_pane_renders_and_commits_all_12_gui_types() {
     streams["g-sld"]["value"] = 1.75;
     p.inspector.set_stream_overrides(&streams, 1);
     p.settle();
-    check(text_content_of(doc.GetElementById("gui-slider-val-g-sld")) == "1.75",
-        "stream override should update slider readout without mutating document");
-    check(std::abs(std::get<double>(*p.document.get("g-sld", "value")) - 0.8) < 1e-6,
+    gain = p.input("gui-slider-val-g-sld");
+    check(gain && gain->GetValue() == "1.75", "stream override should update slider readout");
+    check(std::abs(std::get<double>(*p.document.get("g-sld", "value")) - 1.3) < 1e-6,
         "stream override must not mutate document value");
     p.inspector.set_stream_overrides(nullptr, 2);
     p.settle();

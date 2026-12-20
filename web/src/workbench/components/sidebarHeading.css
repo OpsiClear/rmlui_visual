@@ -1,0 +1,77 @@
+.workbench-sidebar-title[role="heading"] {
+  box-sizing: border-box;
+  height: min(100%, var(--size-view-header));
+  line-height: var(--line-view-header);
+  font-size: var(--font-caption);
+  font-weight: normal;
+  text-transform: uppercase;
+  color: var(--vscode-sideBarTitle-foreground);
+}
+
+.workbench-view-container[role="region"]:focus-visible {
+  outline: var(--border-width) solid var(--vscode-focusBorder);
+  outline-offset: calc(var(--border-width) * -1);
+}
+
+:root:is(.contrast, .hc-black, .hc-light) .workbench-view-container[role="region"]:focus-visible {
+  outline: var(--border-indicator) solid var(--vscode-contrastActiveBorder);
+  outline-offset: calc(var(--border-indicator) * -1);
+}
+
+.workbench-view-container > .workbench-child-tabs {
+  padding-inline: 0;
+  gap: 0;
+  background-color: var(--tab-surface);
+  border-block-end: var(--border-width) solid var(--vscode-sideBarSectionHeader-border);
+}
+
+.workbench-view-container > .workbench-view-section {
+  position: relative;
+  flex: none;
+}
+
+.workbench-view-container > .workbench-view-section.expanded {
+  /* One header and one content row stay usable even at the smallest weight. */
+  min-height: calc(2 * var(--size-row));
+  flex-basis: calc(2 * var(--size-row));
+}
+
+.workbench-view-section:has(> .workbench-section-actions) > .workbench-section-header {
+  width: calc(100% - var(--size-row));
+  min-width: 0;
+  overflow: hidden;
+}
+
+.workbench-view-section > .workbench-section-actions {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  height: var(--size-row);
+  width: var(--size-row);
+}
+
+@media (hover: hover) and (pointer: fine) and (forced-colors: none) and (prefers-contrast: no-preference) {
+  :root:not(.contrast, .hc-black, .hc-light)
+    .workbench-view-section:not(:hover, :focus-within) > .workbench-section-actions:not([aria-expanded="true"]) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+.workbench-view-container > .workbench-stack-sash {
+  position: relative;
+  flex: 0 0 var(--workbench-border-width, var(--border-width));
+}
+
+.workbench-stack-sash::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  height: var(--space-icon);
+}
+
+.workbench-stack-sash + .workbench-view-section > .workbench-section-header {
+  border-top-color: transparent;
+}

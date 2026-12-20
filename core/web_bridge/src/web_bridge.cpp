@@ -2,11 +2,13 @@
 
 #include "http_ws_server.hpp"
 
+#include <rmlui_visual/detail/operator_json.hpp>
+#include <rmlui_visual/detail/ui_config_json.hpp>
 #include <rmlui_visual/evaluated_view.hpp>
+#include <rmlui_visual/grid.hpp>
 #include <rmlui_visual/operators.hpp>
 #include <rmlui_visual/protocol_contract.hpp>
 #include <rmlui_visual/sha256.hpp>
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
@@ -18,6 +20,7 @@
 #include <limits>
 #include <list>
 #include <mutex>
+#include <random>
 #include <set>
 #include <stdexcept>
 #include <type_traits>
@@ -29,6 +32,7 @@ namespace {
 
 using Json = nlohmann::json;
 using Bytes = std::vector<std::uint8_t>;
+using operator_json::read_integer;
 using web_bridge_detail::HttpWsServer;
 using web_bridge_detail::WsEvent;
 
@@ -58,9 +62,18 @@ class BlobStore {
 
     std::mutex mutex_;
     std::unordered_map<std::string, DocBlobEntry> doc_;
+    std::size_t next_doc_prune_ = 256;
     std::unordered_map<std::string, UploadedBlob> uploaded_;
     std::list<std::string> uploaded_lru_;
     std::size_t uploaded_bytes_ = 0;
+
+    void prune_expired_locked() {
+        for (auto it = doc_.begin(); it != doc_.end();) {
+            if (it->second.data.expired()) it = doc_.erase(it);
+            else ++it;
+        }
+        next_doc_prune_ = std::max<std::size_t>(256, doc_.size() * 2);
+    }
 
 public:
     struct Lookup {
@@ -71,15 +84,13 @@ public:
     void index_doc_blob(const Blob& blob) {
         if (blob.hash.empty() || !blob.data) return;
         std::lock_guard<std::mutex> lock(mutex_);
+        if (doc_.size() >= next_doc_prune_) prune_expired_locked();
         doc_[blob.hash] = {blob.data, blob.mime};
     }
 
     void index_document(const Document& document) {
         std::lock_guard<std::mutex> lock(mutex_);
-        for (auto it = doc_.begin(); it != doc_.end();) {
-            if (it->second.data.expired()) it = doc_.erase(it);
-            else ++it;
-        }
+        prune_expired_locked();
         for (const auto& id : document.preorder()) {
             for (const auto& [name, val] : document.properties(id)) {
                 (void)name;
@@ -90,7 +101,7 @@ public:
         }
     }
 
-    std::optional<std::pair<std::string, std::size_t>> put_uploaded(Bytes bytes) {
+    std::optional<std::pair<std::string, std::size_t>> put_uploaded(const Bytes& bytes) {
         if (bytes.size() > max_uploaded_blob_bytes) return std::nullopt;
         const std::size_t byte_size = bytes.size();
         const std::string hash = sha256_hex(bytes.data(), byte_size);
@@ -109,7 +120,7 @@ public:
                 uploaded_.erase(it);
             }
         }
-        auto shared = std::make_shared<const Bytes>(std::move(bytes));
+        auto shared = std::make_shared<const Bytes>(bytes);
         uploaded_lru_.push_back(hash);
         uploaded_bytes_ += byte_size;
         uploaded_.emplace(hash, UploadedBlob{std::move(shared), std::prev(uploaded_lru_.end())});
@@ -177,7 +188,9 @@ WebHttpHandler make_http_handler(std::shared_ptr<BlobStore> store, WebHttpHandle
             WebHttpResponse res;
             res.status = 200;
             res.content_type = !found->mime.empty() ? found->mime : "application/octet-stream";
-            res.headers["Cache-Control"] = "public, max-age=31536000, immutable";
+            res.headers["Cache-Control"] = req.auth_required
+                ? "private, max-age=31536000, immutable"
+                : "public, max-age=31536000, immutable";
             res.headers["X-Content-Type-Options"] = "nosniff";
             if (req.method == "HEAD") {
                 res.headers["Content-Length"] = std::to_string(found->data->size());
@@ -200,47 +213,157 @@ WebHttpHandler make_http_handler(std::shared_ptr<BlobStore> store, WebHttpHandle
     };
 }
 
-// Limit nesting before the MessagePack reader recursively builds the DOM.
-struct MessageDepth : nlohmann::json_sax<Json> {
-    std::size_t depth = 0;
-    bool null() override { return true; }
-    bool boolean(bool) override { return true; }
-    bool number_integer(number_integer_t) override { return true; }
-    bool number_unsigned(number_unsigned_t) override { return true; }
-    bool number_float(number_float_t, const string_t&) override { return true; }
-    bool string(string_t&) override { return true; }
-    bool binary(binary_t&) override { return true; }
-    bool start_object(std::size_t) override { return ++depth <= 64; }
-    bool key(string_t&) override { return true; }
-    bool end_object() override { --depth; return true; }
-    bool start_array(std::size_t) override { return ++depth <= 64; }
-    bool end_array() override { --depth; return true; }
-    bool parse_error(std::size_t, const std::string&, const nlohmann::detail::exception&) override { return false; }
+// Build DOM in a single pass while enforcing the MessagePack nesting cap.
+struct BoundedJsonBuilder final : nlohmann::json_sax<Json> {
+    struct Frame {
+        Json node;
+        std::string key;
+        bool has_key = false;
+    };
+    static constexpr std::size_t max_depth = 64;
+    static constexpr std::size_t max_reserve = 65536;
+
+    std::vector<Frame> stack;
+    Json root;
+    std::string pending_key;
+    bool has_pending_key = false;
+    bool failed = false;
+
+    bool push_value(Json value) {
+        if (stack.empty()) {
+            root = std::move(value);
+            return true;
+        }
+        auto& top = stack.back();
+        if (top.has_key) {
+            top.node[std::move(top.key)] = std::move(value);
+            top.has_key = false;
+        } else {
+            top.node.push_back(std::move(value));
+        }
+        return true;
+    }
+
+    bool null() override { return push_value(nullptr); }
+    bool boolean(bool value) override { return push_value(value); }
+    bool number_integer(number_integer_t value) override { return push_value(value); }
+    bool number_unsigned(number_unsigned_t value) override { return push_value(value); }
+    bool number_float(number_float_t value, const string_t&) override { return push_value(value); }
+    bool string(string_t& value) override { return push_value(std::move(value)); }
+    bool binary(binary_t& value) override { return push_value(Json::binary(std::move(value))); }
+    bool start_object(std::size_t) override {
+        if (stack.size() >= max_depth) {
+            failed = true;
+            return false;
+        }
+        stack.push_back({Json::object(), std::move(pending_key), std::exchange(has_pending_key, false)});
+        return true;
+    }
+    bool key(string_t& value) override {
+        if (stack.empty()) {
+            failed = true;
+            return false;
+        }
+        stack.back().key = std::move(value);
+        stack.back().has_key = true;
+        return true;
+    }
+    bool end_object() override {
+        if (stack.empty()) {
+            failed = true;
+            return false;
+        }
+        auto finished = std::move(stack.back());
+        stack.pop_back();
+        if (stack.empty()) {
+            root = std::move(finished.node);
+            return true;
+        }
+        auto& parent = stack.back();
+        if (parent.has_key) {
+            parent.node[std::move(parent.key)] = std::move(finished.node);
+            parent.has_key = false;
+        } else {
+            parent.node.push_back(std::move(finished.node));
+        }
+        return true;
+    }
+    bool start_array(std::size_t size) override {
+        if (stack.size() >= max_depth) {
+            failed = true;
+            return false;
+        }
+        Json arr = Json::array();
+        if (size != std::size_t(-1) && size <= max_reserve) {
+            arr.get_ref<Json::array_t&>().reserve(size);
+        }
+        stack.push_back({std::move(arr), std::move(pending_key), std::exchange(has_pending_key, false)});
+        return true;
+    }
+    bool end_array() override { return end_object(); }
+    bool parse_error(std::size_t, const std::string&, const nlohmann::detail::exception&) override {
+        failed = true;
+        return false;
+    }
 };
 
 Json decode(const Bytes& bytes) {
-    MessageDepth depth;
-    if (!Json::sax_parse(bytes, &depth, Json::input_format_t::msgpack)) return Json();
-    return Json::from_msgpack(bytes, true, false);
+    BoundedJsonBuilder builder;
+    if (!Json::sax_parse(bytes, &builder, Json::input_format_t::msgpack) || builder.failed ||
+            !builder.stack.empty()) {
+        return Json();
+    }
+    return std::move(builder.root);
 }
 
-std::optional<std::uint64_t> parse_resume_generation(std::string_view query) {
+std::string agent_tool_json(const Json& message) {
+    try {
+        return message.dump();
+    } catch (const Json::type_error&) {
+        // A MessagePack string can contain invalid UTF-8. Preserve routing so the host can fail a malformed result.
+        if (message.at("op") != "result") throw;
+        return Json{{"type", protocol::msg_workbench_agent_tool}, {"op", "result"}, {"id", message.at("id")},
+            {"callId", message.at("callId")}}.dump();
+    }
+}
+
+std::optional<std::string_view> parse_query_param(std::string_view query, std::string_view key) {
     while (!query.empty()) {
         const auto amp = query.find('&');
         const auto part = query.substr(0, amp);
         const auto eq = part.find('=');
-        if (eq != std::string_view::npos && part.substr(0, eq) == "resume_broadcast_generation") {
-            const auto val = part.substr(eq + 1);
-            if (val.empty()) return {};
-            std::uint64_t generation = 0;
-            const auto parsed = std::from_chars(val.data(), val.data() + val.size(), generation);
-            if (parsed.ec != std::errc() || parsed.ptr != val.data() + val.size() || generation == 0) return {};
-            return generation;
+        if (eq != std::string_view::npos && part.substr(0, eq) == key) {
+            return part.substr(eq + 1);
         }
         if (amp == std::string_view::npos) break;
         query.remove_prefix(amp + 1);
     }
     return {};
+}
+
+std::optional<std::uint64_t> parse_resume_generation(std::string_view query) {
+    const auto val = parse_query_param(query, "resume_broadcast_generation");
+    if (!val || val->empty()) return {};
+    std::uint64_t generation = 0;
+    const auto parsed = std::from_chars(val->data(), val->data() + val->size(), generation);
+    if (parsed.ec != std::errc() || parsed.ptr != val->data() + val->size() || generation == 0) return {};
+    return generation;
+}
+
+std::string make_session_id() {
+    std::random_device rd;
+    const auto now = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+    std::seed_seq seed{rd(), rd(), static_cast<unsigned>(now & 0xffffffffu), static_cast<unsigned>(now >> 32)};
+    std::mt19937_64 rng(seed);
+    constexpr char hex[] = "0123456789abcdef";
+    std::string out(32, '0');
+    for (int part = 0; part < 2; ++part) {
+        std::uint64_t v = rng();
+        for (int i = 0; i < 16; ++i) {
+            out[static_cast<std::size_t>(part * 16 + i)] = hex[(v >> (60 - i * 4)) & 0xf];
+        }
+    }
+    return out;
 }
 
 Json vec3_json(const Vec3& value) {
@@ -274,89 +397,36 @@ Json value_json(const DocumentValue& value, BlobStore* store = nullptr) {
     }, value);
 }
 
-std::int64_t read_integer(const Json& value) {
-    if (!value.is_number_integer() || (value.is_number_unsigned() &&
-        value.get<std::uint64_t>() > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())))
-        throw std::invalid_argument("Expected a signed 64-bit integer");
-    return value.get<std::int64_t>();
-}
-
-double read_real(const Json& value) {
-    const auto result = value.get<double>();
-    if (!std::isfinite(result)) throw std::invalid_argument("Expected a finite number");
-    return result;
-}
-
-Vec3 read_vec3(const Json& value) {
-    if (!value.is_array() || value.size() != 3) throw std::invalid_argument("Expected three vector components");
-    return {read_real(value[0]), read_real(value[1]), read_real(value[2])};
-}
-
 DocumentValue read_value(const Json& value, std::optional<ParameterType> expected, BlobStore* store = nullptr) {
-    if (value.is_boolean()) return value.get<bool>();
-    if (value.is_number_integer() && expected != ParameterType::Real) return read_integer(value);
-    if (value.is_number()) return read_real(value);
-    if (value.is_array()) return read_vec3(value);
-    if (value.is_string() && expected != ParameterType::Color) return value.get<std::string>();
-
-    const auto type = value.is_string() ? std::string("color") : value.at("$type").get<std::string>();
-    if (type == "int") return read_integer(value.at("value"));
-    if (type == "vec3") return read_vec3(value.at("value"));
-    if (type == "transform")
-        return Transform{read_vec3(value.at("translation")), read_vec3(value.at("rotation")),
-            read_vec3(value.at("scale"))};
-    if (type == "color") {
-        const auto color = parse_color((value.is_string() ? value : value.at("value")).get<std::string>());
-        if (color) return *color;
-    }
-    if (type == "ref") return Ref{value.at("id").get<std::string>()};
-    if (type == "time") return Time{read_integer(value.at("flicks"))};
-    if (type == "blob") {
-        const auto dtype = parse_blob_dtype(value.value("dtype", "bytes"));
-        if (!dtype) throw std::invalid_argument("Invalid blob dtype");
-        std::vector<std::uint64_t> shape;
-        if (const auto shape_it = value.find("shape"); shape_it != value.end()) {
-            if (!shape_it->is_array()) throw std::invalid_argument("Expected blob shape array");
-            for (const auto& dim : *shape_it) {
-                const auto signed_dim = read_integer(dim);
-                if (signed_dim < 0) throw std::invalid_argument("Negative blob shape dimension");
-                shape.push_back(static_cast<std::uint64_t>(signed_dim));
-            }
-        }
-        const auto mime = value.value("mime", std::string());
-        if (const auto data_it = value.find("data"); data_it != value.end() && !data_it->is_null()) {
+    return operator_json::read_value(value, expected, [store](const Json& blob_json, BlobDType dtype,
+            std::vector<std::uint64_t> shape, std::string mime) {
+        if (const auto data_it = blob_json.find("data"); data_it != blob_json.end() && !data_it->is_null()) {
             if (!data_it->is_binary()) throw std::invalid_argument("Expected MessagePack binary blob data");
             const auto& bin = data_it->get_binary();
-            Blob blob = Blob::from_bytes(Bytes(bin.begin(), bin.end()), *dtype, std::move(shape), mime);
+            Blob blob = Blob::from_bytes(Bytes(bin.begin(), bin.end()), dtype, std::move(shape), std::move(mime));
             if (store) store->index_doc_blob(blob);
             return blob;
         }
         if (!store) throw std::invalid_argument("Missing blob store");
-        const auto hash = value.at("hash").get<std::string>();
+        const auto& hash = blob_json.at("hash").get_ref<const std::string&>();
         const auto found = store->find(hash);
         if (!found) throw std::invalid_argument("Unknown blob hash");
-        return Blob::from_shared(found->data, *dtype, std::move(shape), mime);
-    }
-    throw std::invalid_argument("Invalid document value");
+        return Blob::from_shared_verified(found->data, hash, dtype, std::move(shape), std::move(mime));
+    });
 }
 
 OperatorParams read_params(const Json& message, const std::optional<OperatorDescription>& description,
         BlobStore* store = nullptr) {
-    OperatorParams params;
-    const auto values = message.find("params");
-    if (values == message.end()) return params;
-    if (!values->is_object()) throw std::invalid_argument("Expected an operator parameter map");
-    for (const auto& [key, value] : values->items()) {
-        std::optional<ParameterType> expected;
-        if (description) {
-            const auto& parameters = description->parameters;
-            const auto param = std::find_if(parameters.begin(), parameters.end(),
-                [&](const OperatorParameter& item) { return item.name == key; });
-            if (param != parameters.end()) expected = param->type;
-        }
-        params.emplace(key, read_value(value, expected, store));
-    }
-    return params;
+    return operator_json::read_params(message, description, [store](const Json& value, std::optional<ParameterType> type) {
+        return read_value(value, type, store);
+    });
+}
+
+std::optional<std::string_view> command_editor(const Json& message) {
+    const auto target = message.find("editorId");
+    if (target == message.end()) return std::string_view{};
+    if (!target->is_string()) return std::nullopt;
+    return target->get_ref<const std::string&>();
 }
 
 ActionContext read_context(const Json& message) {
@@ -384,8 +454,41 @@ Json document_snapshot(const Document& document, BlobStore* store = nullptr) {
         {"objects", objects_json(document, store)}};
 }
 
-Json layout_snapshot(const ViewLayout& layout) {
-    return {{"type", protocol::msg_layout_snapshot}, {"snapshot", layout.serialize()}};
+Json layout_snapshot(std::string snapshot, std::string_view request_id = {}) {
+    Json message = {{"type", protocol::msg_layout_snapshot}, {"snapshot", std::move(snapshot)}};
+    if (!request_id.empty()) message["requestId"] = request_id;
+    return message;
+}
+
+Json action_states_json(const ActionRegistry& actions, const ActionContext& context,
+        const std::function<bool(std::string_view)>& allow_action) {
+    auto states = Json::object();
+    for (const auto& entry : actions.all_actions(context)) {
+        if (allow_action && !allow_action(entry.definition.id)) continue;
+        Json item = {
+            {"visible", entry.status.visible},
+            {"enabled", entry.status.enabled},
+            {"checked", entry.status.checked},
+        };
+        if (!entry.status.disabled_reason.empty()) item["disabledReason"] = entry.status.disabled_reason;
+        states[entry.definition.id] = std::move(item);
+    }
+    return {{"type", protocol::msg_action_state_snapshot}, {"states", std::move(states)}};
+}
+
+Json context_keys_json(const ContextKeyService& keys) {
+    auto out = Json::object();
+    for (const auto& [key, val] : keys.flatten()) {
+        std::visit([&](const auto& v) {
+            using T = std::decay_t<decltype(v)>;
+            if constexpr (std::is_same_v<T, double>) {
+                if (std::isfinite(v)) out[key] = v;
+            } else {
+                out[key] = v;
+            }
+        }, val);
+    }
+    return {{"type", protocol::msg_context_keys_snapshot}, {"keys", std::move(out)}};
 }
 
 const char* theme_type(ColorThemeType type) {
@@ -397,21 +500,20 @@ const char* theme_type(ColorThemeType type) {
     }
 }
 
-Json theme_tokens(const ColorTheme& theme, const ColorCustomizations& customizations) {
-    auto colors = Json::object();
-    auto overrides = Json::object();
-    for (const auto& [id, color] : theme.colors) colors[id] = css_color(color);
-    for (const auto& [id, color] : customizations) overrides[id] = color ? Json(css_color(*color)) : Json(nullptr);
-    return {{"type", protocol::msg_theme_tokens},
-        {"theme", {{"name", theme.label}, {"type", theme_type(theme.type)}, {"colors", std::move(colors)}}},
-        {"customizations", std::move(overrides)}};
+Json theme_colors(const ResolvedColors& colors) {
+    auto result = Json::object();
+    for (const auto& [id, color] : colors) result[id] = css_color(color);
+    return result;
 }
 
-// Use the UI config serializer so live view data and config bindings carry the same field names and values.
-Json binding_json(UiViewBinding binding) {
-    UiConfig config;
-    config.view_bindings.emplace("view", std::move(binding));
-    return Json::parse(serialize_ui_config_json(config)).at("views").at("view");
+void set_theme_tokens(Json& message, const ColorTheme& theme, const ColorCustomizations& customizations) {
+    auto& tokens = message["theme"];
+    tokens["name"] = theme.label;
+    tokens["type"] = theme_type(theme.type);
+    tokens["colors"] = theme_colors(theme.colors);
+    auto overrides = Json::object();
+    for (const auto& [id, color] : customizations) overrides[id] = color ? Json(css_color(*color)) : Json(nullptr);
+    message["customizations"] = std::move(overrides);
 }
 
 Json selection_json(const WebSelectionState& selection) {
@@ -419,18 +521,27 @@ Json selection_json(const WebSelectionState& selection) {
 }
 
 Json timeline_json(const WebTimelineState& timeline) {
-    return {{"type", protocol::msg_timeline_state}, {"sequenceId", timeline.sequence_id},
+    Json message = {{"type", protocol::msg_timeline_state}, {"sequenceId", timeline.sequence_id},
         {"timeFlicks", timeline.time_flicks}, {"startFlicks", timeline.start_flicks},
         {"durationFlicks", timeline.duration_flicks}, {"rateNumerator", timeline.rate_numerator},
         {"rateDenominator", timeline.rate_denominator}, {"playing", timeline.playing}, {"loop", timeline.loop},
         {"keyTimesFlicks", timeline.key_times_flicks}};
+    if (const auto& selection = timeline.selection)
+        message["selection"] = {{"primary", selection->primary}, {"objects", selection->objects}};
+    return message;
 }
 
 Json status_bar_json(const std::vector<UiStatusBarItemConfig>& items) {
-    UiConfig config;
-    config.status_bar = items;
-    return {{"type", protocol::msg_status_bar_snapshot},
-        {"items", Json::parse(serialize_ui_config_json(config)).at("contributions").at("statusBar")}};
+    auto payload = ui_config_detail::write_status_bar(items);
+    // MessagePack accepts malformed UTF-8. Ask the JSON writer for its exact error only on invalid strings.
+    for (const auto& item : payload) {
+        for (const auto& field : item) {
+            const auto* text = field.get_ptr<const std::string*>();
+            if (text && !web_bridge_detail::valid_utf8(reinterpret_cast<const std::uint8_t*>(text->data()), text->size()))
+                (void)field.dump();
+        }
+    }
+    return {{"type", protocol::msg_status_bar_snapshot}, {"items", std::move(payload)}};
 }
 
 Json evaluated_json(const Document& document, const EvaluatedView& view, BlobStore* store = nullptr) {
@@ -481,6 +592,94 @@ Integer read_integer(const Json& value) {
         }
     }
     throw std::invalid_argument("Integer out of range");
+}
+
+template<class Integer>
+bool parse_integer(std::string_view text, Integer& value) {
+    if (text.empty()) return false;
+    const auto end = text.data() + text.size();
+    const auto result = std::from_chars(text.data(), end, value);
+    return result.ec == std::errc{} && result.ptr == end;
+}
+
+Json editor_snapshot(const WebEditorSession& session) {
+    auto groups = Json::array();
+    for (const auto& group : session.groups) {
+        auto tabs = Json::array();
+        for (const auto& tab : group.tabs) {
+            tabs.push_back({{"id", tab.id}, {"title", tab.title}, {"sourceItem", tab.source_item},
+                {"pinned", tab.pinned}, {"preview", tab.preview}, {"selected", tab.selected},
+                {"modified", tab.modified}, {"closable", tab.closable}, {"split", tab.split}});
+            if (!tab.breadcrumb_labels.empty()) tabs.back()["breadcrumbLabels"] = tab.breadcrumb_labels;
+        }
+        groups.push_back({{"tabs", std::move(tabs)}, {"active", group.active}, {"locked", group.locked}});
+    }
+    return {{"type", protocol::msg_layout_snapshot}, {"snapshot", ""}, {"editorSession", {
+        {"viewId", session.view_id}, {"sourceView", session.source_view}, {"grid", session.grid},
+        {"revision", session.revision}, {"focused", session.focused}, {"maximized", session.maximized},
+        {"groups", std::move(groups)}}}};
+}
+
+std::optional<WebEditorSession> editor_update(const Json& request, const Json& published) {
+    if (request.at("viewId") != published.at("viewId") ||
+        request.at("revision") != published.at("revision")) return {};
+    WebEditorSession session;
+    session.view_id = published.at("viewId").get<std::string>();
+    session.source_view = published.at("sourceView").get<std::string>();
+    session.revision = read_integer<std::uint64_t>(request.at("revision"));
+    session.grid = request.at("grid").get<std::string>();
+    session.focused = read_integer<std::size_t>(request.at("focused"));
+    session.maximized = request.at("maximized").get<bool>();
+    const auto& groups = request.at("groups");
+    Grid grid;
+    if (!groups.is_array() || groups.size() > 64 || session.focused >= groups.size() ||
+        !grid.restore(session.grid) || !grid.contains(std::to_string(session.focused))) return {};
+    for (const auto& id : grid.leaves()) {
+        std::size_t index = 0;
+        if (!parse_integer(id, index) || index >= groups.size() || id != std::to_string(index)) return {};
+    }
+
+    // Clients can arrange or close existing documents, never invent documents,
+    // change ownership or turn a dirty document into a replaceable preview.
+    std::map<std::string_view, const Json*, std::less<>> remaining;
+    for (const auto& group : published.at("groups"))
+        for (const auto& tab : group.at("tabs"))
+            remaining.emplace(tab.at("id").get_ref<const std::string&>(), &tab);
+    for (const auto& item : groups) {
+        auto& group = session.groups.emplace_back();
+        group.active = item.at("active").get<std::string>();
+        group.locked = item.at("locked").get<bool>();
+        const auto& tabs = item.at("tabs");
+        if (!tabs.is_array() || (!tabs.empty() && !grid.contains(std::to_string(session.groups.size() - 1)))) return {};
+        bool found = false, unpinned = false, preview = false;
+        for (const auto& value : tabs) {
+            auto& tab = group.tabs.emplace_back();
+            tab.id = value.at("id").get<std::string>();
+            const auto previous = remaining.find(tab.id);
+            if (previous == remaining.end()) return {};
+            const auto& source = *previous->second;
+            remaining.erase(previous);
+            tab.title = source.at("title").get<std::string>();
+            tab.source_item = source.at("sourceItem").get<std::string>();
+            if (const auto labels = source.find("breadcrumbLabels"); labels != source.end())
+                labels->get_to(tab.breadcrumb_labels);
+            tab.closable = source.at("closable").get<bool>();
+            tab.modified = source.at("modified").get<bool>();
+            tab.pinned = value.at("pinned").get<bool>();
+            tab.preview = value.at("preview").get<bool>();
+            tab.selected = value.at("selected").get<bool>();
+            tab.split = value.at("split").get<std::string>();
+            if (!tab.split.empty() && tab.split != "horizontal" && tab.split != "vertical") return {};
+            if (tab.pinned && unpinned) return {};
+            if (tab.preview && (preview || tab.pinned || tab.modified || !source.at("preview").get<bool>())) return {};
+            if (!tab.pinned) unpinned = true;
+            if (tab.preview) preview = true;
+            if (tab.id == group.active) found = true;
+        }
+        if (tabs.empty() ? !group.active.empty() : !found) return {};
+    }
+    for (const auto& tab : remaining) if (!tab.second->at("closable").get<bool>()) return {};
+    return session;
 }
 
 double read_finite(const Json& value) {
@@ -561,6 +760,9 @@ Json rgba_json(Rgba8 color) {
 Json viewport_json(const Viewport2DState& state) {
     auto layers = Json::array(), vectors = Json::array();
     for (const auto& layer : state.layers) {
+        if (layer.overview_source_pixel_limit &&
+                (*layer.overview_source_pixel_limit == 0 || *layer.overview_source_pixel_limit > 64 * 1024 * 1024))
+            throw std::invalid_argument("Overview source pixel limit must be between 1 and 67108864");
         auto channels = Json::array(), palette = Json::array();
         for (const auto& channel : layer.channels)
             channels.push_back({{"id", channel.id}, {"label", channel.label}, {"minVal", channel.min_val},
@@ -574,17 +776,41 @@ Json viewport_json(const Viewport2DState& state) {
             {"levelScales", layer.level_scales}, {"maxLevel", layer.max_level}, {"channels", std::move(channels)},
             {"palette", std::move(palette)}, {"outlineWidthPx", layer.outline_width_px},
             {"tileUrlTemplate", layer.tile_url_template}, {"revision", layer.revision}});
+        if (layer.overview_source_pixel_limit)
+            layers.back()["overviewSourcePixelLimit"] = *layer.overview_source_pixel_limit;
+        if (!layer.overview_tile_url_template.empty())
+            layers.back()["overviewTileUrlTemplate"] = layer.overview_tile_url_template;
     }
-    for (const auto& item : state.vectors)
+    for (const auto& item : state.vectors) {
         vectors.push_back({{"id", item.id}, {"layerId", item.layer_id}, {"label", item.label},
             {"geometry", geometry_json(item.geometry)}, {"fill", rgba_json(item.fill)}, {"stroke", rgba_json(item.stroke)},
             {"selectedFill", rgba_json(item.selected_fill)}, {"selectedStroke", rgba_json(item.selected_stroke)},
             {"strokePx", item.stroke_px}, {"radiusPx", item.radius_px}, {"selected", item.selected},
             {"hitTestable", item.hit_testable}});
-    return {{"type", protocol::msg_viewport2d_state}, {"viewId", state.view_id}, {"revision", state.revision},
+        if (item.label_anchor && std::isfinite(item.label_anchor->x) && std::isfinite(item.label_anchor->y))
+            vectors.back()["labelAnchor"] = {{"x", item.label_anchor->x}, {"y", item.label_anchor->y}};
+    }
+    Json result = {{"type", protocol::msg_viewport2d_state}, {"viewId", state.view_id}, {"revision", state.revision},
         {"camera", camera_json(state.camera)}, {"activeTool", tools.at(static_cast<std::size_t>(state.active_tool))},
         {"unitName", state.unit_name}, {"unitsPerWorld", state.units_per_world},
         {"layers", std::move(layers)}, {"vectors", std::move(vectors)}};
+    if (state.microns_per_world) {
+        const auto spacing = *state.microns_per_world;
+        if (!(spacing.x > 0 && spacing.y > 0 && std::isfinite(spacing.x) && std::isfinite(spacing.y)))
+            throw std::invalid_argument("Physical spacing requires two finite positive axes");
+        result["micronsPerWorld"] = {{"x", spacing.x}, {"y", spacing.y}};
+        const bool square = spacing.x == spacing.y;
+        result["unitName"] = square ? "um" : "px";
+        result["unitsPerWorld"] = square ? spacing.x : 1.;
+    }
+    if (!state.source_scale_caption.empty()) result["sourceScaleCaption"] = state.source_scale_caption;
+    if (state.report_size) result["reportSize"] = true;
+    if (state.read_only) result["readOnly"] = true;
+    if (!state.empty_message.empty()) result["emptyMessage"] = state.empty_message;
+    if (!state.fit_layer_id.empty()) result["fitLayerId"] = state.fit_layer_id;
+    if (state.camera_epoch) result["cameraEpoch"] = *state.camera_epoch;
+    if (state.modified) result["modified"] = true;
+    return result;
 }
 
 TableQuery read_table_query(const Json& json) {
@@ -624,14 +850,6 @@ Viewport2DGeometry read_geometry(const Json& json) {
         for (const auto& ring : *it) geometry.holes.push_back(read_points(ring));
     }
     return geometry;
-}
-
-template<class Integer>
-bool parse_integer(std::string_view text, Integer& value) {
-    if (text.empty()) return false;
-    const auto end = text.data() + text.size();
-    const auto result = std::from_chars(text.data(), end, value);
-    return result.ec == std::errc{} && result.ptr == end;
 }
 
 std::string_view trim_http(std::string_view value) {
@@ -703,24 +921,29 @@ bool read_tile_query(std::string_view query, TileCoord2D& coord, std::optional<s
     return true;
 }
 
-} // namespace
+WebHttpResponse unavailable_tile(TileUnavailable reason = TileUnavailable::Missing) {
+    WebHttpResponse response;
+    const bool superseded = reason == TileUnavailable::Superseded;
+    response.status = superseded ? 204 : 404;
+    response.status_text = superseded ? "No Content" : "Not Found";
+    if (superseded) response.content_type.clear();
+    response.headers["Cache-Control"] = "no-store";
+    return response;
+}
 
-WebHttpHandler make_tile_http_handler(TileFetchFn fetch) {
+template<class Fetch>
+WebHttpHandler tile_http_handler(Fetch fetch) {
     return [fetch = std::move(fetch)](const WebHttpRequest& request) -> std::optional<WebHttpResponse> {
         constexpr std::string_view prefix = "/tiles/";
         const auto path = std::string_view(request.raw_path.empty() ? request.path : request.raw_path);
         if ((request.method != "GET" && request.method != "HEAD") ||
             path.substr(0, prefix.size()) != prefix) return std::nullopt;
 
-        WebHttpResponse not_found;
-        not_found.status = 404;
-        not_found.status_text = "Not Found";
-        not_found.headers["Cache-Control"] = "no-store";
         auto rest = path.substr(prefix.size());
         std::array<std::string_view, 4> parts;
         for (std::size_t i = 0; i < parts.size(); ++i) {
             const auto slash = rest.find('/');
-            if ((i + 1 == parts.size()) != (slash == rest.npos)) return not_found;
+            if ((i + 1 == parts.size()) != (slash == rest.npos)) return unavailable_tile();
             parts[i] = rest.substr(0, slash);
             if (slash != rest.npos) rest.remove_prefix(slash + 1);
         }
@@ -728,12 +951,19 @@ WebHttpHandler make_tile_http_handler(TileFetchFn fetch) {
         std::optional<std::uint64_t> revision;
         if (!fetch || parts[0].empty() || !parse_integer(parts[1], coord.level) || coord.level < 0 ||
             !parse_integer(parts[2], coord.tx) || coord.tx < 0 || !parse_integer(parts[3], coord.ty) || coord.ty < 0 ||
-            !read_tile_query(request.query, coord, revision)) return not_found;
+            !read_tile_query(request.query, coord, revision)) return unavailable_tile();
         const auto layer_id = request.raw_path.empty()
             ? std::optional<std::string>(parts[0]) : decode_tile_layer(parts[0]);
-        if (!layer_id) return not_found;
-        auto tile = fetch(*layer_id, coord, revision);
-        if (!tile) return not_found;
+        if (!layer_id) return unavailable_tile();
+        auto result = fetch(*layer_id, coord, revision);
+        TileData2D* tile;
+        if constexpr (std::is_same_v<Fetch, TileFetchFn>) {
+            if (!result) return unavailable_tile();
+            tile = &*result;
+        } else {
+            if (const auto* reason = std::get_if<TileUnavailable>(&result)) return unavailable_tile(*reason);
+            tile = &std::get<TileData2D>(result);
+        }
 
         const auto format = pixel_formats.at(static_cast<std::size_t>(tile->format));
         const auto width = std::to_string(tile->width), height = std::to_string(tile->height);
@@ -767,6 +997,49 @@ WebHttpHandler make_tile_http_handler(TileFetchFn fetch) {
     };
 }
 
+} // namespace
+
+std::vector<std::string> web_action_items(std::string_view item) {
+    static constexpr int max_depth = 1;
+    std::vector<std::string> result;
+    struct Collector : nlohmann::json_sax<Json> {
+        std::vector<std::string>& out;
+        int depth = 0;
+        bool valid = true;
+        explicit Collector(std::vector<std::string>& target) : out(target) {}
+        bool null() override { return false; }
+        bool boolean(bool) override { return false; }
+        bool number_integer(number_integer_t) override { return false; }
+        bool number_unsigned(number_unsigned_t) override { return false; }
+        bool number_float(number_float_t, const string_t&) override { return false; }
+        bool binary(binary_t&) override { return false; }
+        bool start_object(std::size_t) override { return false; }
+        bool key(string_t&) override { return false; }
+        bool end_object() override { return false; }
+        bool start_array(std::size_t) override { return ++depth <= max_depth; }
+        bool end_array() override { --depth; return depth == 0; }
+        bool string(string_t& value) override {
+            if (depth != 1) return false;
+            out.push_back(std::move(value));
+            return true;
+        }
+        bool parse_error(std::size_t, const std::string&, const nlohmann::detail::exception&) override {
+            valid = false;
+            return false;
+        }
+    } sax(result);
+    if (!Json::sax_parse(item.begin(), item.end(), &sax) || !sax.valid) return {};
+    return result;
+}
+
+WebHttpHandler make_tile_http_handler(TileFetchFn fetch) {
+    return tile_http_handler(std::move(fetch));
+}
+
+WebHttpHandler make_revisioned_tile_http_handler(RevisionedTileFetchFn fetch) {
+    return tile_http_handler(std::move(fetch));
+}
+
 class WebBridge::Impl {
 public:
     struct HistoryEntry {
@@ -774,41 +1047,77 @@ public:
         Bytes payload;
     };
 
+    struct DialogRequest {
+        std::string id;
+        std::uint64_t revision;
+        std::function<void(const DialogResponse&)> respond;
+    };
+
     Impl(WebBridgeOptions options, WebBridgeHost host, std::optional<std::string> config_text)
         : host(std::move(host)),
-          config_message(config_text ? Json{{"type", protocol::msg_workbench_config}, {"config", Json::parse(*config_text)}} :
+          share_agent(this->host.on_agent_command && !options.auth_token.empty()),
+          share_agent_tools(this->host.on_agent_tool && !options.auth_token.empty()),
+          allow_action(std::move(options.allow_action)),
+          config_message(options.ui_config ? Json{{"type", protocol::msg_workbench_config},
+              {"config", ui_config_detail::write_config(*options.ui_config, ui_config_detail::PixelEncoding::Binary)}} :
               Json()),
           default_theme(options.ui_config ? resolve_ui_config_theme(*options.ui_config) :
               builtin_color_theme(BuiltinTheme::Dark2026)),
-          theme(theme_tokens(this->host.theme ? *this->host.theme : default_theme, [&] {
-              auto customization = options.ui_config ? options.ui_config->theme.customizations : ColorCustomizations{};
-              for (const auto& [id, color] : this->host.color_customizations) customization[id] = color;
-              return customization;
-          }())),
           blobs(std::make_shared<BlobStore>()),
           server({std::move(options.host), options.port, std::move(options.static_dir), std::move(config_text),
               this->host.on_wake, std::move(options.auth_token),
-              make_http_handler(blobs, this->host.on_http_request)}) {}
+              make_http_handler(blobs, this->host.on_http_request)}) {
+        auto customizations = options.ui_config ? std::move(options.ui_config->theme.customizations) :
+            ColorCustomizations{};
+        for (const auto& [id, color] : this->host.color_customizations) customizations[id] = color;
+        set_theme(this->host.theme, customizations);
+        for (const auto& [preset, colors] : this->host.preset_colors)
+            theme["theme"]["presetColors"][preset] = theme_colors(colors);
+    }
 
     WebBridgeHost host;
+    const bool share_agent;
+    const bool share_agent_tools;
+    const std::function<bool(std::string_view)> allow_action;
     const Json config_message;
     const ColorTheme default_theme;
-    Json theme;
+    Json theme = {{"type", protocol::msg_theme_tokens}};
     std::shared_ptr<BlobStore> blobs;
     HttpWsServer server;
+    std::uint64_t runtime_epoch = 0;
     std::uint64_t generation = 1;
     bool ever_replayed = false;
     std::size_t subscription = 0;
     // Only clients that have queued their initial replay or resume can receive incremental broadcasts.
     std::vector<std::uint64_t> ready;
+    std::optional<std::uint64_t> current_client;
+    std::uint64_t dialog_revision = 0;
+    std::map<std::uint64_t, DialogRequest> dialog_requests;
     std::deque<HistoryEntry> history;
     std::size_t history_bytes = 0;
+    std::uint64_t resume_floor = 1;
+    // A streamed transcript supersedes all its previous revisions; retain only the latest for resume.
+    std::uint64_t agent_generation = 0;
+    std::uint64_t stream_generation = 0;
+    Json agent_state;
     std::map<std::string, Json, std::less<>> collections, panels, tables, jobs, viewports;
     Json selection_state, timeline_state, status_bar_state, stream_state, dialog;
+    Json action_states_state, context_keys_state, editor_state;
+    std::string layout_state;
+    std::string session_id = make_session_id();
     std::map<std::string, std::string, std::less<>> parents;
     std::vector<Json> patches;
+    std::size_t patches_bytes = 0;
+
+    void set_theme(const ColorTheme* value, const ColorCustomizations& customizations) {
+        const auto& resolved = value ? *value : default_theme;
+        set_theme_tokens(theme, resolved, customizations);
+        server.set_light_color_scheme(resolved.type == ColorThemeType::Light ||
+            resolved.type == ColorThemeType::HighContrastLight);
+    }
 
     bool start(std::string* error);
+    void reset_runtime();
     void stop();
     void poll();
     void record_patch(const DocumentChange& change);
@@ -816,47 +1125,75 @@ public:
     void flush_patches();
     void replay(std::uint64_t client);
     void connect_client(std::uint64_t client, std::string_view query);
+    void notify_disconnect(std::uint64_t client) noexcept;
     void dispatch(const WsEvent& event);
+    void dispatch_command(const WsEvent& event, const Json& message, std::string_view type);
+    void dispatch_agent(std::uint64_t client, const Json& message);
+    void dispatch_agent_tool(std::uint64_t client, const Json& message);
+    void send_direct(std::uint64_t client, Json message);
     Bytes pack(Json messages, std::uint64_t batch_generation, std::optional<bool> replay = std::nullopt);
     void record_history(std::uint64_t batch_generation, const Bytes& bytes);
-    void broadcast(Json messages);
-    void publish(Json message);
+    void broadcast(Json messages, std::optional<std::uint64_t> except = {});
+    template<class Message>
+    void publish(Message&& message, std::optional<std::uint64_t> except = {});
     void send_operator_result(std::uint64_t client, std::string_view request_id, std::string_view id, bool done,
         std::string_view reason, std::string_view error, const std::vector<std::string>& created);
-    void layout_changed();
+    void publish_layout(std::string snapshot, std::string_view request_id = {});
+    void layout_changed(std::string_view request_id = {}, std::string snapshot = {});
 };
 
 bool WebBridge::Impl::start(std::string* error) {
+    if ((host.on_agent_command && !share_agent) || (host.on_agent_tool && !share_agent_tools)) {
+        if (error) *error = "Sharing the assistant requires a web authentication token";
+        return false;
+    }
     if (server.running()) return server.start(error);
-    stop();
+    reset_runtime();
+    session_id = make_session_id();
     if (!server.start(error)) return false;
     if (host.document) {
         try {
             reset_parents();
             subscription = host.document->subscribe([this](const DocumentChange& change) { record_patch(change); });
         } catch (...) {
-            stop();
+            reset_runtime();
             throw;
         }
     }
     return true;
 }
 
-void WebBridge::Impl::stop() {
+void WebBridge::Impl::reset_runtime() {
+    ++runtime_epoch;
+    current_client.reset();
+    dialog_requests.clear();
     if (subscription) {
         host.document->unsubscribe(subscription);
         subscription = 0;
     }
     server.stop();
-    ready.clear();
+    for (const auto client : std::exchange(ready, {})) notify_disconnect(client);
     history.clear();
     history_bytes = 0;
+    resume_floor = 1;
+    agent_generation = 0;
+    stream_generation = 0;
     ever_replayed = false;
+    layout_state.clear();
     generation = 1;
     patches.clear();
+    patches_bytes = 0;
     parents.clear();
     stream_state = Json();
     blobs->clear();
+}
+
+void WebBridge::Impl::stop() {
+    reset_runtime();
+    agent_state = Json();
+    dialog = Json();
+    action_states_state = Json();
+    context_keys_state = Json();
 }
 
 void WebBridge::Impl::reset_parents() {
@@ -921,9 +1258,26 @@ void WebBridge::Impl::record_patch(const DocumentChange& report) {
         }
     }
     if (track) {
+        static constexpr std::size_t max_pending_patches = 2048;
+        static constexpr std::size_t max_pending_patch_bytes = 16u * 1024 * 1024;
+        const std::size_t est_bytes = 128 + changes.size() * 64 + objects.size() * 256 + property_patches.size() * 128;
+        if (patches.size() >= max_pending_patches || patches_bytes + est_bytes > max_pending_patch_bytes) {
+            patches.clear();
+            patches_bytes = 0;
+            history.clear();
+            history_bytes = 0;
+            const auto next_gen = ++generation;
+            resume_floor = next_gen;
+            if (!ready.empty()) {
+                server.broadcast_binary_to(ready,
+                    pack(Json::array({document_snapshot(document, blobs.get())}), next_gen));
+            }
+            return;
+        }
         Json msg = {{"type", protocol::msg_document_patch}, {"revision", report.revision}, {"replaced", report.replaced},
             {"roots", document.roots()}, {"changes", std::move(changes)}, {"objects", std::move(objects)}};
         if (!property_patches.empty()) msg["propertyPatches"] = std::move(property_patches);
+        patches_bytes += est_bytes;
         patches.push_back(std::move(msg));
     }
 }
@@ -931,7 +1285,7 @@ void WebBridge::Impl::record_patch(const DocumentChange& report) {
 Bytes WebBridge::Impl::pack(Json messages, std::uint64_t batch_generation, std::optional<bool> replay) {
     const auto seconds = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
     Json batch = {{"messages", std::move(messages)}, {"timestampSec", seconds},
-        {"broadcastGeneration", batch_generation}};
+        {"broadcastGeneration", batch_generation}, {"sessionId", session_id}};
     if (replay) batch["replayBroadcast"] = *replay;
     return Json::to_msgpack(batch);
 }
@@ -940,10 +1294,12 @@ void WebBridge::Impl::record_history(std::uint64_t batch_generation, const Bytes
     if (bytes.size() > max_history_bytes) {
         history.clear();
         history_bytes = 0;
+        resume_floor = batch_generation;
         return;
     }
     while (!history.empty() &&
             (history.size() >= max_history_entries || history_bytes + bytes.size() > max_history_bytes)) {
+        resume_floor = history.front().generation;
         history_bytes -= history.front().payload.size();
         history.pop_front();
     }
@@ -951,33 +1307,48 @@ void WebBridge::Impl::record_history(std::uint64_t batch_generation, const Bytes
     history.push_back({batch_generation, bytes});
 }
 
-void WebBridge::Impl::broadcast(Json messages) {
+void WebBridge::Impl::broadcast(Json messages, std::optional<std::uint64_t> except) {
     if (!ever_replayed && ready.empty()) return;
     const auto next_gen = ++generation;
     auto bytes = pack(std::move(messages), next_gen);
     record_history(next_gen, bytes);
-    if (!ready.empty()) server.broadcast_binary_to(ready, bytes);
+    if (ready.empty()) return;
+    if (!except) return server.broadcast_binary_to(ready, bytes);
+    if (ready.size() > 1) {
+        std::vector<std::uint64_t> peers;
+        peers.reserve(ready.size() - 1);
+        for (const auto client : ready)
+            if (client != *except) peers.push_back(client);
+        server.broadcast_binary_to(peers, bytes);
+    }
 }
 
 void WebBridge::Impl::flush_patches() {
     if (patches.empty()) return;
     if (ever_replayed || !ready.empty()) broadcast(std::move(patches));
     patches.clear();
+    patches_bytes = 0;
 }
 
-void WebBridge::Impl::publish(Json message) {
+template<class Message>
+void WebBridge::Impl::publish(Message&& message, std::optional<std::uint64_t> except) {
     flush_patches();
     if (!ever_replayed && ready.empty()) return;
     auto messages = Json::array();
+    messages.push_back(std::forward<Message>(message));
+    broadcast(std::move(messages), except);
+}
+
+void WebBridge::Impl::send_direct(std::uint64_t client, Json message) {
+    flush_patches();
+    auto messages = Json::array();
     messages.push_back(std::move(message));
-    broadcast(std::move(messages));
+    server.send_binary(client, pack(std::move(messages), generation));
 }
 
 void WebBridge::Impl::send_operator_result(std::uint64_t client, std::string_view request_id, std::string_view id,
         bool done, std::string_view reason, std::string_view error, const std::vector<std::string>& created) {
-    flush_patches();
-    auto messages = Json::array();
-    messages.push_back({
+    send_direct(client, {
         {"type", protocol::msg_workbench_operator_result},
         {"requestId", request_id},
         {"id", id},
@@ -986,69 +1357,242 @@ void WebBridge::Impl::send_operator_result(std::uint64_t client, std::string_vie
         {"error", error},
         {"created", created},
     });
-    server.send_binary(client, pack(std::move(messages), generation));
 }
 
 void WebBridge::Impl::replay(std::uint64_t client) {
     auto messages = Json::array();
     if (!config_message.is_null()) messages.push_back(config_message);
     messages.push_back(theme);
-    if (host.layout) messages.push_back(layout_snapshot(*host.layout));
+    if (host.layout) {
+        auto snapshot = host.layout->serialize();
+        // A late joiner can see an unsynced native edit. No single baseline then covers every peer.
+        if (!ever_replayed) layout_state = snapshot;
+        else if (layout_state != snapshot) layout_state.clear();
+        messages.push_back(layout_snapshot(std::move(snapshot)));
+    }
     if (host.document) messages.push_back(document_snapshot(*host.document, blobs.get()));
     for (const auto& item : collections) messages.push_back(item.second);
     for (const auto& item : panels) messages.push_back(item.second);
     for (const auto& item : tables) messages.push_back(item.second);
     for (const auto& item : jobs) messages.push_back(item.second);
     for (const auto& item : viewports) messages.push_back(item.second);
+    if (!editor_state.is_null()) messages.push_back(editor_state);
+    if (!agent_state.is_null()) messages.push_back(agent_state);
     if (!dialog.is_null()) messages.push_back(dialog);
     if (!selection_state.is_null()) messages.push_back(selection_state);
     if (!timeline_state.is_null()) messages.push_back(timeline_state);
     if (!status_bar_state.is_null()) messages.push_back(status_bar_state);
     if (host.document && host.evaluated) messages.push_back(evaluated_json(*host.document, *host.evaluated, blobs.get()));
     if (!stream_state.is_null()) messages.push_back(stream_state);
+    if (!action_states_state.is_null()) {
+        messages.push_back(action_states_state);
+    } else if (host.actions) {
+        auto states = action_states_json(*host.actions, {}, allow_action);
+        if (!states.at("states").empty()) {
+            action_states_state = states;
+            messages.push_back(std::move(states));
+        }
+    }
+    if (!context_keys_state.is_null()) {
+        messages.push_back(context_keys_state);
+    } else if (host.context_keys) {
+        auto keys = context_keys_json(*host.context_keys);
+        if (!keys.at("keys").empty()) {
+            context_keys_state = keys;
+            messages.push_back(std::move(keys));
+        }
+    }
     server.send_binary(client, pack(std::move(messages), generation, true));
     ever_replayed = true;
     ready.push_back(client);
 }
 
 void WebBridge::Impl::connect_client(std::uint64_t client, std::string_view query) {
-    if (ever_replayed) {
-        if (const auto resume = parse_resume_generation(query)) {
-            const bool up_to_date = *resume == generation;
-            const bool covered = *resume < generation && !history.empty() &&
-                history.front().generation <= *resume + 1;
-            if (up_to_date || covered) {
-                server.send_binary(client, pack(Json::array(), *resume, false));
-                if (covered) {
-                    for (const auto& entry : history)
-                        if (entry.generation > *resume) server.send_binary(client, entry.payload);
+    const auto resume_sid = parse_query_param(query, "resume_session_id");
+    const bool session_ok = !resume_sid || *resume_sid == session_id;
+    if (ever_replayed && session_ok) {
+        const auto resume = parse_resume_generation(query);
+        if (resume && *resume >= resume_floor && *resume <= generation) {
+            server.send_binary(client, pack(Json::array(), *resume, false));
+            auto entry = history.begin();
+            const auto send_through = [&](std::uint64_t last) {
+                for (; entry != history.end() && entry->generation <= last; ++entry)
+                    if (entry->generation > *resume) server.send_binary(client, entry->payload);
+            };
+            if (agent_generation > *resume && !stream_state.is_null() && stream_generation > *resume) {
+                if (agent_generation <= stream_generation) {
+                    send_through(agent_generation);
+                    server.send_binary(client, pack(Json::array({agent_state}), agent_generation));
+                    send_through(stream_generation);
+                    server.send_binary(client, pack(Json::array({stream_state}), stream_generation));
+                } else {
+                    send_through(stream_generation);
+                    server.send_binary(client, pack(Json::array({stream_state}), stream_generation));
+                    send_through(agent_generation);
+                    server.send_binary(client, pack(Json::array({agent_state}), agent_generation));
                 }
-                ready.push_back(client);
-                return;
+            } else if (agent_generation > *resume) {
+                send_through(agent_generation);
+                server.send_binary(client, pack(Json::array({agent_state}), agent_generation));
+            } else if (!stream_state.is_null() && stream_generation > *resume) {
+                send_through(stream_generation);
+                server.send_binary(client, pack(Json::array({stream_state}), stream_generation));
             }
+            if (*resume < generation) send_through(generation);
+            ready.push_back(client);
+            return;
         }
     }
     replay(client);
 }
 
-void WebBridge::Impl::layout_changed() {
+void WebBridge::Impl::notify_disconnect(std::uint64_t client) noexcept {
+    dialog_requests.erase(client);
+    if (!host.on_disconnect) return;
+    try {
+        host.on_disconnect(client);
+    } catch (...) {
+        // Finish tearing down the other clients even when stop runs from the destructor.
+    }
+}
+
+void WebBridge::Impl::publish_layout(std::string snapshot, std::string_view request_id) {
+    if (!ever_replayed) return;
+    // Only the sender gets the acknowledgement. Other peers and resume history get the same
+    // canonical layout at the same generation, without this connection's request ID.
+    if (request_id.empty() || snapshot != layout_state) {
+        layout_state = std::move(snapshot);
+        publish(layout_snapshot(layout_state), request_id.empty() ? std::nullopt : current_client);
+    }
+    if (!request_id.empty() && current_client)
+        send_direct(*current_client, layout_snapshot(layout_state, request_id));
+}
+
+void WebBridge::Impl::layout_changed(std::string_view request_id, std::string snapshot) {
     if (host.on_layout_changed) host.on_layout_changed();
-    publish(layout_snapshot(*host.layout));
+    if (snapshot.empty() || host.on_layout_changed) snapshot = host.layout->serialize();
+    publish_layout(std::move(snapshot), request_id);
+}
+
+void WebBridge::Impl::dispatch_agent(std::uint64_t client, const Json& message) {
+    if (!share_agent) return;
+    const auto refuse = [&](std::string_view reason) {
+        if (agent_state.is_null()) return;
+        // A refusal is local to the sender. Never invalidate another client's pending approval.
+        auto reply = agent_state;
+        auto& state = reply.at("state");
+        state["status"] = reason;
+        if (state["phase"] != "running" && state["phase"] != "approval") state["phase"] = "error";
+        send_direct(client, std::move(reply));
+    };
+    const auto command = message.find("command");
+    if (command == message.end() || !command->is_object()) {
+        refuse("Expected an assistant command object");
+        return;
+    }
+    try {
+        if (host.allow_editor_command) {
+            // Even a text-only send can request a document tool or invoke /undo. Keep cancel and reject available.
+            const auto op = command->find("op");
+            if (op != command->end() && (*op == "send" || *op == "approve" || *op == "allow" || *op == "undo")) {
+                const auto editor = command_editor(message);
+                if (!editor || !host.allow_editor_command(*editor)) {
+                    refuse("The active editor changed. Retry in the intended editor.");
+                    return;
+                }
+            }
+        }
+        host.on_agent_command(command->dump());
+    } catch (const std::invalid_argument& error) {
+        refuse(error.what());
+    } catch (const std::exception&) {
+        refuse("Could not process the assistant command");
+    }
+}
+
+void WebBridge::Impl::dispatch_agent_tool(std::uint64_t client, const Json& message) {
+    if (share_agent_tools) {
+        try {
+            host.on_agent_tool(client, agent_tool_json(message));
+            return;
+        } catch (const std::exception&) {
+            // Do not send host exceptions to the peer.
+        }
+    }
+    const auto op = message.find("op");
+    if (op == message.end() || (*op != "register" && *op != "unregister")) return;
+    std::string_view id;
+    if (const auto it = message.find("id"); it != message.end() && it->is_string())
+        id = it->get_ref<const std::string&>();
+    send_direct(client, {{"type", protocol::msg_agent_tool}, {"op", *op == "register" ? "registered" : "unregistered"},
+        {"id", id.size() <= 64 ? id : std::string_view{}}, {"ok", false},
+        {"text", share_agent_tools ? "Could not process the assistant tool request" :
+            "Assistant tool registration is disabled"}});
 }
 
 void WebBridge::Impl::dispatch(const WsEvent& event) {
     const auto message = decode(event.payload);
     if (!message.is_object()) return;
     const auto type = message.value("type", "");
+    struct ClientScope {
+        std::optional<std::uint64_t>& current;
+        std::optional<std::uint64_t> previous;
+        ~ClientScope() { if (current) current = previous; } // stop() invalidates the entire dispatch stack.
+    } scope{current_client, std::exchange(current_client, event.client_id)};
+    if (type == protocol::msg_workbench_agent_command) return dispatch_agent(event.client_id, message);
+    if (type == protocol::msg_workbench_agent_tool) return dispatch_agent_tool(event.client_id, message);
+    if (type == protocol::msg_agent_snapshot || type == protocol::msg_agent_tool) return;
+    if (!host.on_client_command) return dispatch_command(event, message, type);
+
+    host.on_client_command(event.client_id, true);
+    try {
+        dispatch_command(event, message, type);
+    } catch (...) {
+        host.on_client_command(event.client_id, false);
+        throw;
+    }
+    host.on_client_command(event.client_id, false);
+}
+
+void WebBridge::Impl::dispatch_command(const WsEvent& event, const Json& message, std::string_view type) {
     const auto read_request_id = [](const Json& msg) -> std::string {
         const auto it = msg.find("requestId");
         return (it != msg.end() && it->is_string()) ? it->get<std::string>() : std::string();
     };
+    // Edits can follow a tab switch in the same poll, before the host has
+    // committed the new active document. Keep dialog replies and per-viewport
+    // commands independently routed by their own identities.
+    if (host.allow_editor_command && (type == protocol::msg_workbench_action_invoke ||
+            type == protocol::msg_workbench_undo_redo || type == protocol::msg_workbench_operator_invoke ||
+            type == protocol::msg_workbench_property_change || type == protocol::msg_workbench_collection_interaction ||
+            type == protocol::msg_workbench_table_interaction || type == protocol::msg_workbench_selection_update ||
+            type == protocol::msg_workbench_timeline_command || type == protocol::msg_workbench_stream_override ||
+            type == protocol::msg_workbench_job_command)) {
+        const auto editor = command_editor(message);
+        if (!editor) return;
+        if (!host.allow_editor_command(*editor)) {
+            if (type == protocol::msg_workbench_undo_redo || type == protocol::msg_workbench_operator_invoke) {
+                const auto request_id = read_request_id(message);
+                if (!request_id.empty())
+                    send_operator_result(event.client_id, request_id, message.value("id", message.value("operation", "")),
+                        false, "The active editor changed.", "", {});
+            } else if (type == protocol::msg_workbench_property_change) {
+                const auto view_id = message.value("viewId", "");
+                if (const auto it = panels.find(view_id); it != panels.end()) send_direct(event.client_id, it->second);
+            }
+            return;
+        }
+    }
     if (type == protocol::msg_workbench_action_invoke) {
         if (!host.actions) return;
+        const auto& id = message.at("id").get_ref<const std::string&>();
+        if (allow_action && !allow_action(id)) return;
         const auto before = host.layout ? host.layout->serialize() : std::string();
-        host.actions->invoke(message.at("id").get<std::string>(), read_context(message));
-        if (host.layout && before != host.layout->serialize()) layout_changed();
+        host.actions->invoke(id, read_context(message));
+        if (host.layout) {
+            auto after = host.layout->serialize();
+            if (before != after) layout_changed({}, std::move(after));
+        }
     } else if (type == protocol::msg_workbench_operator_invoke) {
         const auto request_id = read_request_id(message);
         const auto id = message.at("id").get<std::string>();
@@ -1059,8 +1603,11 @@ void WebBridge::Impl::dispatch(const WsEvent& event) {
             return;
         }
         try {
-            const auto result = host.operators->run(id, read_params(message, host.operators->describe(id), blobs.get()),
-                read_context(message));
+            const auto params = read_params(message, host.operators->describe(id), blobs.get());
+            auto context = read_context(message);
+            const auto result = host.run_timeline_operator && context.view == "timeline" && !context.scope.empty()
+                ? host.run_timeline_operator(id, params, std::move(context))
+                : host.operators->run(id, params, context);
             if (!request_id.empty()) {
                 send_operator_result(event.client_id, request_id, id, bool(result), result.reason, result.error,
                     result.created);
@@ -1070,19 +1617,41 @@ void WebBridge::Impl::dispatch(const WsEvent& event) {
             send_operator_result(event.client_id, request_id, id, false, "", e.what(), {});
         }
     } else if (type == protocol::msg_workbench_layout_update) {
-        if (host.layout && host.layout->restore(message.at("snapshot").get<std::string>())) layout_changed();
+        if (message.contains("editorSession")) {
+            if (editor_state.is_null()) return;
+            if (host.on_editor_session_change) {
+                const auto update = editor_update(message.at("editorSession"), editor_state.at("editorSession"));
+                if (update && host.on_editor_session_change(*update)) return;
+            }
+            // Undo optimistic local changes for this client without echoing a stale layout to all peers.
+            send_direct(event.client_id, editor_state);
+        } else if (host.layout) {
+            const auto request_id = read_request_id(message);
+            const auto snapshot = message.find("snapshot");
+            const bool restored = snapshot != message.end() && snapshot->is_string() &&
+                host.layout->restore_user_layout(snapshot->get_ref<const std::string&>());
+            if (restored) layout_changed(request_id);
+            else if (!request_id.empty())
+                send_direct(event.client_id, layout_snapshot(host.layout->serialize(), request_id));
+        }
     } else if (type == protocol::msg_workbench_undo_redo) {
         const auto request_id = read_request_id(message);
         const auto operation = message.value("operation", message.value("action", ""));
-        if (!host.undo) {
+        if (!host.undo && !host.on_undo_redo) {
             if (!request_id.empty()) {
                 send_operator_result(event.client_id, request_id, operation, false, "No undo stack.", "", {});
             }
             return;
         }
         bool ok = false;
-        if (operation == "undo") ok = host.undo->undo();
-        else if (operation == "redo") ok = host.undo->redo();
+        try {
+            if (operation == "undo") ok = host.undo ? host.undo->undo() : host.on_undo_redo(false);
+            else if (operation == "redo") ok = host.undo ? host.undo->redo() : host.on_undo_redo(true);
+        } catch (const std::exception& e) {
+            if (request_id.empty()) throw;
+            send_operator_result(event.client_id, request_id, operation, false, "", e.what(), {});
+            return;
+        }
         if (!request_id.empty()) {
             const std::string_view reason = ok ? std::string_view()
                 : (operation == "undo" ? std::string_view("Nothing to undo.")
@@ -1095,9 +1664,16 @@ void WebBridge::Impl::dispatch(const WsEvent& event) {
             host.on_property_change(message.at("viewId").get<std::string>(), message.at("fieldId").get<std::string>(),
                 message.value("value", Json()).dump(), message.value("draft", ""));
     } else if (type == protocol::msg_workbench_collection_interaction) {
-        if (host.on_collection_interaction)
-            host.on_collection_interaction(message.at("viewId").get<std::string>(), message.at("rowId").get<std::string>(),
-                message.value("expandToggle", false));
+        const auto view_id = message.at("viewId").get<std::string>();
+        const auto row_id = message.at("rowId").get<std::string>();
+        const bool expand_toggle = message.value("expandToggle", false);
+        const bool ctrl = message.value("ctrl", false);
+        const bool shift = message.value("shift", false);
+        if (host.on_collection_event) {
+            host.on_collection_event({view_id, row_id, expand_toggle, ctrl, shift});
+        } else if (host.on_collection_interaction) {
+            host.on_collection_interaction(view_id, row_id, expand_toggle);
+        }
     } else if (type == protocol::msg_workbench_selection_update) {
         if (host.on_selection_change) {
             WebSelectionState selection;
@@ -1112,6 +1688,19 @@ void WebBridge::Impl::dispatch(const WsEvent& event) {
         if (host.on_timeline_command) {
             WebTimelineCommand command;
             command.command = message.at("command").get<std::string>();
+            const auto& known = protocol::timeline_commands;
+            if (std::find(known.begin(), known.end(), command.command) == known.end()) return;
+            if (command.command == "chooseSequence" || command.command == "selectItems") {
+                if (!timeline_state.contains("selection")) return;
+                command.sequence_id = message.at("sequenceId").get<std::string>();
+                if (command.sequence_id.empty()) return;
+                if (command.command == "selectItems") {
+                    const auto& selection = message.at("selection");
+                    auto& next = command.selection.emplace();
+                    next.primary = selection.at("primary").get<std::string>();
+                    next.objects = selection.at("objects").get<std::vector<std::string>>();
+                }
+            }
             if (const auto flicks = message.find("timeFlicks"); flicks != message.end() && !flicks->is_null())
                 command.time_flicks = read_integer(*flicks);
             if (const auto frames = message.find("frames"); frames != message.end() && !frames->is_null())
@@ -1133,7 +1722,7 @@ void WebBridge::Impl::dispatch(const WsEvent& event) {
     } else if (type == protocol::msg_workbench_table_interaction) {
         if (host.on_table_interaction) {
             WebTableInteraction interaction{message.at("viewId").get<std::string>(), message.value("rowId", ""),
-                message.value("ctrl", false), message.value("shift", false), std::nullopt};
+                message.value("ctrl", false), message.value("shift", false), std::nullopt, message.value("scope", "")};
             if (message.contains("query")) interaction.query = read_table_query(message.at("query"));
             if (interaction.query || !interaction.row_id.empty()) host.on_table_interaction(interaction);
         }
@@ -1141,17 +1730,55 @@ void WebBridge::Impl::dispatch(const WsEvent& event) {
         if (host.on_job_command) host.on_job_command({message.at("viewId").get<std::string>(),
             message.at("jobId").get<std::string>(), message.at("command").get<std::string>()});
     } else if (type == protocol::msg_workbench_dialog_response) {
-        if (message.contains("revision") && (dialog.is_null() ||
-            message.at("dialogId") != dialog.at("id") ||
-            message.at("revision") != dialog.at("revision"))) return;
-        if (host.on_dialog_response) host.on_dialog_response({message.at("dialogId").get<std::string>(),
-            message.value("actionId", ""), message.value("inputText", ""), message.value("selectedPath", ""),
-            message.value("cancelled", false)});
+        const auto request = dialog_requests.find(event.client_id);
+        if (request != dialog_requests.end()) {
+            if (message.at("dialogId") != request->second.id || !message.contains("revision") ||
+                    read_integer<std::uint64_t>(message.at("revision")) != request->second.revision) return;
+        } else if (!host.on_dialog_response || dialog.is_null() || message.at("dialogId") != dialog.at("id") ||
+                (message.contains("revision") &&
+                    read_integer<std::uint64_t>(message.at("revision")) != dialog.at("revision").get<std::uint64_t>()))
+            return;
+        const DialogResponse response{message.at("dialogId").get<std::string>(), message.value("actionId", ""),
+            message.value("inputText", ""), message.value("selectedPath", ""), message.value("cancelled", false)};
+        if (request == dialog_requests.end()) return host.on_dialog_response(response);
+
+        DialogState closed;
+        closed.id = std::move(request->second.id);
+        closed.revision = request->second.revision;
+        auto respond = std::move(request->second.respond);
+        dialog_requests.erase(request);
+        send_direct(event.client_id, dialog_json(closed));
+        if (respond) respond(response);
     } else if (type == protocol::msg_workbench_viewport2d_command) {
         if (host.on_viewport2d_command) {
             WebViewport2DCommand command;
             command.view_id = message.at("viewId").get<std::string>();
             command.command = message.at("command").get<std::string>();
+            const auto view = viewports.find(command.view_id);
+            if (command.command == "resize") {
+                if (view == viewports.end() || !view->second.contains("reportSize")) return;
+                command.width = read_integer<std::uint16_t>(message.at("width"));
+                command.height = read_integer<std::uint16_t>(message.at("height"));
+                if (!command.width || !command.height) return;
+                host.on_viewport2d_command(command);
+                return;
+            }
+            // A camera drag or wheel event can cross a host override in flight.
+            // Older clients don't echo an epoch and retain their existing navigation behavior.
+            if (command.command == "setCamera" && message.contains("cameraEpoch")) {
+                command.camera_epoch = read_integer<std::uint32_t>(message.at("cameraEpoch"));
+                if (view == viewports.end() || !view->second.contains("cameraEpoch") ||
+                    view->second.at("cameraEpoch") != *command.camera_epoch) return;
+            }
+            if (message.contains("stateRevision"))
+                command.state_revision = read_integer<std::uint64_t>(message.at("stateRevision"));
+            if (view != viewports.end()) {
+                if (view->second.contains("emptyMessage")) return;
+                if (view->second.contains("readOnly") &&
+                    (command.command == "createGeometry" || command.command == "editGeometry" ||
+                     (command.command == "setTool" && message.at("tool") != "select" && message.at("tool") != "measure")))
+                    return;
+            }
             command.layer_id = message.value("layerId", "");
             command.item_id = message.value("itemId", "");
             if (message.contains("camera")) command.camera = read_camera(message.at("camera"));
@@ -1168,19 +1795,25 @@ void WebBridge::Impl::dispatch(const WsEvent& event) {
 
 void WebBridge::Impl::poll() {
     flush_patches();
+    const auto epoch = runtime_epoch;
     for (const auto& event : server.drain_events()) {
         if (event.kind == WsEvent::Connected) {
             connect_client(event.client_id, event.query);
         } else if (event.kind == WsEvent::Disconnected) {
-            ready.erase(std::remove(ready.begin(), ready.end(), event.client_id), ready.end());
+            const auto peer = std::find(ready.begin(), ready.end(), event.client_id);
+            if (peer == ready.end()) continue;
+            ready.erase(peer);
+            notify_disconnect(event.client_id);
         } else {
             try {
                 dispatch(event);
             } catch (const std::exception&) {
                 // Invalid inputs and refused edits leave the connection usable.
             }
-            flush_patches();
         }
+        // A host callback can stop and even restart the bridge while this batch is being dispatched.
+        if (runtime_epoch != epoch) return;
+        flush_patches();
     }
 }
 
@@ -1197,21 +1830,51 @@ std::size_t WebBridge::client_count() const { return impl_->server.client_count(
 void WebBridge::poll() { impl_->poll(); }
 
 void WebBridge::publish_theme(const ColorTheme* theme, const ColorCustomizations& customizations) {
-    impl_->theme = theme_tokens(theme ? *theme : impl_->default_theme, customizations);
+    impl_->set_theme(theme, customizations);
     impl_->publish(impl_->theme);
 }
 
 void WebBridge::publish_layout() {
-    if (impl_->host.layout) impl_->publish(layout_snapshot(*impl_->host.layout));
+    if (impl_->host.layout && impl_->ever_replayed) impl_->publish_layout(impl_->host.layout->serialize());
+}
+
+void WebBridge::sync_layout() {
+    if (!impl_->host.layout || !impl_->ever_replayed) return;
+    auto snapshot = impl_->host.layout->serialize();
+    if (snapshot != impl_->layout_state) impl_->publish_layout(std::move(snapshot));
+}
+
+void WebBridge::publish_editor_session(const WebEditorSession& session) {
+    impl_->editor_state = editor_snapshot(session);
+    impl_->publish(impl_->editor_state);
+}
+
+void WebBridge::clear_editor_session() {
+    if (impl_->editor_state.is_null()) return;
+    impl_->editor_state = Json();
+    impl_->publish(Json{{"type", protocol::msg_layout_snapshot}, {"snapshot", ""}, {"editorSession", nullptr}});
+}
+
+void WebBridge::publish_action_states(const ActionContext& context) {
+    if (!impl_->host.actions || (!impl_->ever_replayed && impl_->ready.empty())) return;
+    auto next = action_states_json(*impl_->host.actions, context, impl_->allow_action);
+    if (next == impl_->action_states_state) return;
+    impl_->action_states_state = next;
+    impl_->publish(std::move(next));
+}
+
+void WebBridge::publish_context_keys() {
+    if (!impl_->host.context_keys || (!impl_->ever_replayed && impl_->ready.empty())) return;
+    auto next = context_keys_json(*impl_->host.context_keys);
+    if (next == impl_->context_keys_state) return;
+    impl_->context_keys_state = next;
+    impl_->publish(std::move(next));
 }
 
 void WebBridge::publish_collection(const CollectionSnapshot& snapshot) {
-    UiViewBinding binding;
-    binding.kind = UiViewKind::Collection;
-    binding.collection = snapshot;
+    auto payload = ui_config_detail::write_collection(snapshot, ui_config_detail::PixelEncoding::Binary);
     auto& message = impl_->collections[snapshot.id];
-    message = {{"type", protocol::msg_collection_snapshot}, {"viewId", snapshot.id},
-        {"snapshot", binding_json(std::move(binding)).at("collection")}};
+    message = {{"type", protocol::msg_collection_snapshot}, {"viewId", snapshot.id}, {"snapshot", std::move(payload)}};
     impl_->publish(message);
 }
 
@@ -1239,8 +1902,44 @@ void WebBridge::publish_jobs(const JobsSnapshot& snapshot) {
     impl_->publish(message);
 }
 
+void WebBridge::publish_agent(std::string_view state_json) {
+    if (!impl_->share_agent) return;
+    auto state = Json::parse(state_json.begin(), state_json.end(), nullptr, false);
+    if (!state.is_object()) throw std::invalid_argument("Expected an assistant state object");
+    impl_->agent_state = {{"type", protocol::msg_agent_snapshot}, {"state", std::move(state)}};
+    impl_->flush_patches();
+    if (!impl_->ever_replayed) return;
+    impl_->agent_generation = ++impl_->generation;
+    if (!impl_->ready.empty())
+        impl_->server.broadcast_binary_to(impl_->ready, impl_->pack(Json::array({impl_->agent_state}), impl_->generation));
+}
+
+void WebBridge::send_agent_tool(std::uint64_t client_id, std::string_view message_json) {
+    if (!impl_->share_agent_tools ||
+        std::find(impl_->ready.begin(), impl_->ready.end(), client_id) == impl_->ready.end()) return;
+    auto message = Json::parse(message_json.begin(), message_json.end(), nullptr, false);
+    const auto type = message.find("type");
+    if (type == message.end() || !type->is_string() || type->get_ref<const std::string&>() != protocol::msg_agent_tool)
+        throw std::invalid_argument("Expected an AgentToolMessage object");
+    impl_->send_direct(client_id, std::move(message));
+}
+
+std::optional<std::uint64_t> WebBridge::current_client() const { return impl_->current_client; }
+
+void WebBridge::request_dialog(DialogState state, std::function<void(const DialogResponse&)> respond) {
+    if (!impl_->current_client || !impl_->dialog.is_null()) return;
+    const auto peer = *impl_->current_client;
+    state.open = true;
+    state.revision = ++impl_->dialog_revision;
+    auto message = dialog_json(state);
+    impl_->dialog_requests.insert_or_assign(peer, Impl::DialogRequest{std::move(state.id), state.revision,
+        std::move(respond)});
+    impl_->send_direct(peer, std::move(message));
+}
+
 void WebBridge::publish_dialog(const DialogState& state) {
     auto message = dialog_json(state);
+    impl_->dialog_requests.clear();
     impl_->dialog = state.open ? message : Json();
     impl_->publish(std::move(message));
 }
@@ -1254,8 +1953,8 @@ void WebBridge::clear_dialog() {
 }
 
 void WebBridge::publish_viewport2d(const Viewport2DState& state) {
-    auto& message = impl_->viewports[state.view_id];
     auto next = viewport_json(state);
+    auto& message = impl_->viewports[state.view_id];
     if (!message.is_null()) {
         for (auto& layer : next.at("layers")) {
             const auto& previous = message.at("layers");
@@ -1268,6 +1967,18 @@ void WebBridge::publish_viewport2d(const Viewport2DState& state) {
     }
     message = std::move(next);
     impl_->publish(message);
+}
+
+void WebBridge::remove_viewport2d(std::string_view view_id) {
+    const auto it = impl_->viewports.find(view_id);
+    if (it == impl_->viewports.end()) return;
+    Viewport2DState empty;
+    empty.view_id = it->first;
+    empty.revision = it->second.at("revision").get<std::uint64_t>();
+    impl_->viewports.erase(it);
+    auto message = viewport_json(empty);
+    message["removed"] = true;
+    impl_->publish(std::move(message));
 }
 
 void WebBridge::invalidate_viewport2d(std::string_view view_id, std::string_view layer_id, std::uint64_t revision,
@@ -1290,12 +2001,10 @@ void WebBridge::invalidate_viewport2d(std::string_view view_id, std::string_view
 }
 
 void WebBridge::publish_property_panel(std::string_view view_id, const std::vector<UiPropertyFieldConfig>& fields) {
-    UiViewBinding binding;
-    binding.kind = UiViewKind::PropertyPanel;
-    binding.fields = fields;
+    auto payload = ui_config_detail::write_fields(fields, ui_config_detail::PixelEncoding::Binary);
     auto& message = impl_->panels[std::string(view_id)];
-    message = {{"type", protocol::msg_property_panel}, {"viewId", view_id},
-        {"fields", binding_json(std::move(binding)).value("fields", Json::array())}};
+    message = {{"type", protocol::msg_property_panel}, {"viewId", view_id}};
+    message["fields"] = std::move(payload);
     impl_->publish(message);
 }
 
@@ -1339,10 +2048,17 @@ void WebBridge::publish_stream_frame(std::uint64_t sequence,
         {"sequence", sequence},
         {"overrides", std::move(objects)},
     };
-    impl_->publish(impl_->stream_state);
+    impl_->flush_patches();
+    if (!impl_->ever_replayed && impl_->ready.empty()) return;
+    impl_->stream_generation = ++impl_->generation;
+    if (!impl_->ready.empty())
+        impl_->server.broadcast_binary_to(impl_->ready,
+            impl_->pack(Json::array({impl_->stream_state}), impl_->generation));
 }
 
-void WebBridge::broadcast_viser_message_msgpack(std::string_view message_type, const Bytes& bytes) {
+void WebBridge::broadcast_message_msgpack(std::string_view message_type, const Bytes& bytes) {
+    if (message_type == protocol::msg_agent_snapshot || message_type == protocol::msg_workbench_agent_command ||
+        message_type == protocol::msg_agent_tool || message_type == protocol::msg_workbench_agent_tool) return;
     auto message = decode(bytes);
     if (!message.is_object()) return;
     message["type"] = message_type;

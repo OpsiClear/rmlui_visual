@@ -2,6 +2,9 @@
 
 #include <rmlui_visual/provider_plugin.h>
 #include <algorithm>
+#include <cstddef>
+#include <memory>
+#include <set>
 #include <stdexcept>
 
 #ifdef _WIN32

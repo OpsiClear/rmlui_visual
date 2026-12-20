@@ -1,0 +1,201 @@
+.wb-preferences,
+.wb-preferences [role="tabpanel"]:where(:not([hidden])),
+.wb-user-data,
+.wb-profiles,
+.wb-profiles > label,
+.wb-preference-info,
+.wb-key-recorder {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: var(--space-2);
+}
+
+.wb-preferences {
+  /* Keep the search field and tabs still as results and pages change. */
+  container: preferences / inline-size;
+  height: var(--size-quick-pick);
+  min-height: 0;
+  gap: 0;
+}
+
+.wb-preference-pages {
+  display: flex;
+  flex-wrap: wrap;
+  flex: none;
+  max-height: 40%;
+  overflow: auto;
+  padding-inline: var(--space-2);
+}
+
+/* The long page names share a column instead of leaving Sync on its own row. */
+@container preferences (width < 64ch) {
+  .wb-preference-pages {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+}
+
+.wb-preference-pages .workbench-panel-tab {
+  min-width: min(100%, var(--size-command-center-min));
+  height: auto;
+  min-height: var(--size-view-header);
+  padding-block: var(--space-2);
+  line-height: var(--line-body);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.wb-preferences [role="tabpanel"],
+.wb-profiles {
+  gap: var(--space-3);
+}
+
+.wb-preferences .rvis-dialog-body > :is([role="alert"], .wb-preference-controls) {
+  margin-bottom: var(--space-3);
+}
+
+.wb-user-data,
+.wb-preference-controls {
+  overflow-wrap: anywhere;
+}
+
+.wb-user-data {
+  gap: var(--space-3);
+}
+
+.wb-sync-review {
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--vscode-focusBorder);
+}
+
+.wb-sync-differences {
+  white-space: pre-wrap;
+  padding: var(--space-2) 0;
+}
+
+.wb-sync-review summary {
+  cursor: pointer;
+}
+
+.wb-setting-category {
+  margin: var(--space-3) 0 0;
+  padding-bottom: var(--space-2);
+  border-bottom: var(--border-width) solid var(--vscode-editorWidget-border);
+  color: var(--vscode-foreground);
+  font-size: var(--font-body);
+}
+
+.wb-preference-row,
+.wb-preference-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.wb-preference-row {
+  border-top: var(--border-width) solid var(--vscode-editorWidget-border);
+  padding-top: var(--space-3);
+  gap: var(--space-3);
+  justify-content: space-between;
+}
+
+.wb-preference-info {
+  flex: 1 1 var(--size-menu-min);
+  overflow-wrap: anywhere;
+}
+
+.wb-preference-controls > input:not([type="checkbox"]) {
+  flex: 1 1 var(--size-editor-tab);
+}
+
+.wb-preference-controls.wb-setting-search,
+.wb-preference-controls.wb-setting-filters {
+  gap: var(--space-3);
+}
+
+.wb-setting-search > input[type="search"] {
+  flex-basis: var(--size-command-center-compact);
+}
+
+.wb-setting-filters [role="status"] {
+  margin-inline-start: auto;
+}
+
+.wb-setting-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--size-command-center-compact)), 1fr));
+  align-items: baseline;
+  border-top: none;
+  border-inline-start: var(--border-indicator) solid transparent;
+  padding-block: var(--space-2);
+  padding-inline-start: var(--space-3);
+}
+
+.wb-setting-row .wb-preference-info {
+  gap: var(--space-1);
+}
+
+.wb-setting-modified {
+  border-inline-start-color: var(--vscode-focusBorder);
+}
+
+.wb-setting-value {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(35%);
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+.wb-setting-reset {
+  grid-column: 2;
+  min-width: 0;
+  min-height: var(--size-control);
+  padding: 0 var(--space-icon);
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--vscode-textLink-foreground);
+  font: inherit;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.wb-setting-reset:enabled:hover {
+  color: var(--vscode-textLink-activeForeground);
+  background: var(--vscode-toolbar-hoverBackground);
+}
+
+.wb-setting-reset:disabled {
+  color: var(--vscode-disabledForeground);
+  cursor: default;
+}
+
+/* Keep the value column stable when an override makes Reset available. */
+.wb-setting-row:not(:hover, :focus-within) .wb-setting-reset:disabled {
+  opacity: 0;
+}
+
+.wb-key-recorder {
+  flex-basis: 100%;
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--vscode-focusBorder);
+}
+
+.wb-preferences .rvis-input-base {
+  max-width: 100%;
+}
+
+.wb-preferences [role="alert"] {
+  color: var(--vscode-errorForeground);
+}
+
+.wb-preferences :is(button, input, select, summary):where(
+  :not([type="checkbox"], [type="radio"], .workbench-panel-tab)
+):focus-visible {
+  outline: var(--border-indicator) solid var(--vscode-focusBorder);
+  outline-offset: var(--border-width);
+}

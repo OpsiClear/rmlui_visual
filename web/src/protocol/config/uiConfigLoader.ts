@@ -1,7 +1,7 @@
 import { batch } from "solid-js";
 import type { ColorCustomizations } from "../../theme/colorResolver.ts";
 import { VSCODE_BUILTIN_THEMES } from "../../theme/generated/vscodeBuiltinThemes.generated.ts";
-import { listEditorGroups } from "../../workbench/editorGroups.ts";
+import { listEditorGroups, type PrimaryViewportView } from "../../workbench/editorGroups.ts";
 import type {
   ActionContext,
   CollectionSnapshot,
@@ -9,7 +9,9 @@ import type {
   PropertyField,
 } from "../../workbench/types.ts";
 import { ViewLayout } from "../../workbench/viewLayout.ts";
+import type { ActionAvailability, ActionHandler } from "../../workbench/workbenchActions.ts";
 import type { WorkbenchStore } from "../../workbench/workbenchStore.ts";
+import type { DocumentStore } from "../documentStore.ts";
 import {
   parseUiConfig,
   resolveUiConfigContributions,
@@ -17,7 +19,10 @@ import {
   type UiThemeConfig,
 } from "./uiConfigSchema.ts";
 
-export function buildViewLayoutFromUiConfig(config: UiConfig): {
+export function buildViewLayoutFromUiConfig(
+  config: UiConfig,
+  configureLayout?: (layout: ViewLayout) => void,
+): {
   layout: ViewLayout;
   diagnostics: string[];
 } {
@@ -28,6 +33,7 @@ export function buildViewLayoutFromUiConfig(config: UiConfig): {
   layout.setSideBarPosition(workbench?.sideBarPosition ?? "Left");
   layout.setPanelPosition(workbench?.panelPosition ?? "Bottom");
   layout.setPanelAlignment(workbench?.panelAlignment ?? "FullWidth");
+  configureLayout?.(layout);
   const diagnostics: string[] = [];
   if (workbench?.layoutSnapshot && !layout.restore(workbench.layoutSnapshot)) {
     diagnostics.push("Could not restore workbench.layoutSnapshot");
@@ -77,33 +83,68 @@ export function resolveUiConfigTheme(themeConfig: UiThemeConfig): {
 }
 
 interface ApplyUiConfigOptions {
-  config: UiConfig;
+  config: UiConfig | null;
+  documentStore?: DocumentStore;
   setServerDefaultVSCodeTheme: (json: string | null) => void;
   setColorCustomizations: (customizations: ColorCustomizations) => void;
   workbenchStore: WorkbenchStore;
+  configureLayout?: (layout: ViewLayout) => void;
+  actionBindings?: ReadonlyMap<string, { invoke: ActionHandler; status?: ActionAvailability }>;
   onAction?: (id: string, context: ActionContext) => void;
 }
 
 const configActions = new WeakMap<WorkbenchStore, string[]>();
 const configTabs = new WeakMap<WorkbenchStore, Set<string>>();
 
+export function syncPrimaryViewport(
+  store: WorkbenchStore,
+  documentStore?: DocumentStore,
+  view?: PrimaryViewportView | null,
+) {
+  // A host editor session owns its entire tab set, including an empty one.
+  if (store.parkedEditorLeaves().length) return;
+  const kinds = store.viewKinds();
+  let enabled: boolean | undefined;
+  for (const id in kinds) {
+    if (kinds[id] === "viewport3d") {
+      enabled = true;
+      break;
+    }
+    if (kinds[id] === "viewport2d") enabled = false;
+  }
+  // Older scene producers send documents without declaring any viewport.
+  enabled ??= documentStore?.hasScene() ?? false;
+  // Documents only change availability. A new config replaces the title and view context, even with null.
+  if (view !== undefined || enabled !== store.primaryViewportEnabled()) {
+    store.setPrimaryViewportEnabled(enabled, view);
+  }
+}
+
 export function applyUiConfigToRuntime({
   config,
+  documentStore,
   setServerDefaultVSCodeTheme,
   setColorCustomizations,
   workbenchStore: store,
+  configureLayout,
+  actionBindings,
   onAction,
 }: ApplyUiConfigOptions): { diagnostics: string[] } {
-  const { layout, diagnostics } = buildViewLayoutFromUiConfig(config);
-  const theme = resolveUiConfigTheme(config.theme ?? {});
-  const titleBar = config.workbench?.titleBar;
-  const contributions = config.contributions;
-  const bindings = Object.entries(config.views ?? {});
+  const { layout, diagnostics } = config
+    ? buildViewLayoutFromUiConfig(config, configureLayout)
+    : { layout: new ViewLayout(), diagnostics: [] as string[] };
+  const workbench = config?.workbench;
+  const titleBar = workbench?.titleBar;
+  const contributions = config?.contributions;
+  const bindings = Object.entries(config?.views ?? {});
+  const toolbarTools: Record<string, readonly string[]> = Object.create(null);
   const collections: [string, CollectionSnapshot][] = [];
   const propertyPanels: [string, readonly PropertyField[]][] = [];
   const logs: [string, readonly string[]][] = [];
   const tabs: EditorTabItem[] = [];
+  let primary: PrimaryViewportView | null = null;
   for (const [id, binding] of bindings) {
+    if (binding.toolbarTools !== undefined) toolbarTools[id] = binding.toolbarTools;
     switch (binding.kind) {
       case "collection":
         collections.push([
@@ -112,6 +153,10 @@ export function applyUiConfigToRuntime({
             { id, label: binding.title ?? id, state: "Empty", rows: [] },
         ]);
         break;
+      case "table":
+      case "jobs":
+        if (binding.collection) collections.push([id, binding.collection]);
+        break;
       case "propertyPanel":
         propertyPanels.push([id, binding.fields ?? []]);
         break;
@@ -119,35 +164,56 @@ export function applyUiConfigToRuntime({
         logs.push([id, binding.lines ?? []]);
         break;
     }
-    if (
-      binding.kind !== "viewport3d" && layout.hasView(id) &&
-      layout.area(id) === "Editor" && layout.open(id)
-    ) {
-      tabs.push({
-        id,
-        viewId: id,
-        title: layout.viewTitle(id),
-        kind: binding.kind,
-      });
+    if (!layout.hasView(id) || layout.area(id) !== "Editor" || !layout.open(id)) continue;
+    const contribution = contributions?.views?.find((view) => view.id === id);
+    const closable = !contribution?.fixedContainer;
+    if (binding.kind === "viewport3d") {
+      // An unnamed fixed canvas keeps the legacy tab-free layout.
+      if (!primary && (closable || contribution?.title || binding.title)) {
+        primary = { viewId: id, title: layout.viewTitle(id), closable };
+      }
+      continue;
     }
+    tabs.push({ id, viewId: id, title: layout.viewTitle(id), kind: binding.kind, closable });
   }
   const nextTabs = new Set(tabs.map((tab) => tab.id));
+  const viewBindings = Object.fromEntries(
+    bindings.flatMap(([id, binding]) => {
+      const target = binding.tableBinding ?? binding.jobsBinding ??
+        binding.viewport2dBinding;
+      return target ? [[id, target]] : [];
+    }),
+  );
 
   batch(() => {
+    // Picker entries are snapshots; their IDs can be reused by the next config.
+    store.dismissQuickPick();
     store.setViewKinds(Object.fromEntries(bindings.map(([id, binding]) => [id, binding.kind])));
-    setServerDefaultVSCodeTheme(theme.themeJson ?? null);
-    setColorCustomizations(theme.colorCustomizations);
+    store.setViewBindings(viewBindings);
+    store.setToolbarTools(toolbarTools);
+    if (config) {
+      const theme = resolveUiConfigTheme(config.theme ?? {});
+      setServerDefaultVSCodeTheme(theme.themeJson ?? null);
+      setColorCustomizations(theme.colorCustomizations);
+    }
+    store.setTitleBarHeightDp(workbench?.titleBarHeightDp ?? 0);
+    store.setStatusBarHeightDp(workbench?.statusBarHeightDp ?? 0);
+    store.setMenuControls(workbench?.menuControls ?? false);
+    store.setInsetSidebars(workbench?.insetSidebars ?? false);
+    store.setQuickOpenCollection(workbench?.quickOpenCollection ?? "");
+    store.setEditorToolbar(workbench?.editorToolbar ?? false);
+    store.setProductTitle(config?.title ?? "");
     store.setTitleBar({
       visible: titleBar?.visible ?? true,
       appIcon: titleBar?.appIcon ?? "",
-      title: titleBar?.title ?? config.title ?? "",
+      title: titleBar?.title ?? config?.title ?? "",
       commandCenter: titleBar?.commandCenter ?? true,
       layoutControls: titleBar?.layoutControls ?? true,
       menus: titleBar?.menus ?? [],
     });
     store.setActivityDestinations(
       (contributions?.containers ?? []).flatMap((container) =>
-        container.activityIcon
+        container.activityIcon !== undefined
           ? [{
             id: container.id,
             title: layout.containerTitle(container.id),
@@ -168,6 +234,7 @@ export function applyUiConfigToRuntime({
     const registered: string[] = [];
     for (const action of contributions?.actions ?? []) {
       try {
+        const binding = actionBindings?.get(action.id);
         store.addAction({
           ...action,
           placements: (action.placements ?? []).map((
@@ -177,7 +244,7 @@ export function applyUiConfigToRuntime({
             group,
             order,
           })),
-        }, (context) => onAction?.(action.id, context));
+        }, binding?.invoke ?? (onAction && ((context) => onAction(action.id, context))), binding?.status);
         registered.push(action.id);
       } catch (error) {
         diagnostics.push(String(error));
@@ -190,7 +257,7 @@ export function applyUiConfigToRuntime({
     for (const group of groups) {
       for (const tab of group.tabs) {
         if (previousTabs?.has(tab.id) && !nextTabs.has(tab.id)) {
-          store.closeEditorTab(group.id, tab.id);
+          store.closeEditorTab(group.id, tab.id, "unregister");
         }
       }
     }
@@ -210,62 +277,38 @@ export function applyUiConfigToRuntime({
       registeredTabs.add(tab.id);
     }
     configTabs.set(store, registeredTabs);
-    store.setPrimaryViewportEnabled(
-      !bindings.some(([, binding]) => binding.kind === "viewport2d") ||
-        bindings.some(([, binding]) => binding.kind === "viewport3d"),
-    );
+    syncPrimaryViewport(store, config ? documentStore : undefined, primary);
     store.replaceLayout(layout);
   });
 
   return { diagnostics };
 }
 
-export const DEFAULT_STANDALONE_CONFIG_URL = "./configs/studio_workbench.json";
-
-// Keep offline boot usable without bundling a second copy of the studio fixture.
-export const DEFAULT_STANDALONE_CONFIG: UiConfig = {
-  schemaVersion: 1,
-  title: "Studio Workbench",
-  mode: "web",
-  theme: { builtin: "Dark2026" },
-  contributions: {
-    views: [
-      { id: "scene.tree", title: "Scene", defaultArea: "PrimarySideBar" },
-      {
-        id: "inspector.properties",
-        title: "Properties",
-        defaultArea: "SecondarySideBar",
-      },
-      { id: "output.log", title: "Output", defaultArea: "Panel" },
-    ],
-  },
-  views: {
-    "scene.tree": { kind: "collection" },
-    "inspector.properties": { kind: "propertyPanel" },
-    "output.log": {
-      kind: "log",
-      lines: ["Studio started with the offline configuration."],
-    },
-  },
-};
+export interface StandaloneDefaults {
+  configUrl: string;
+  offline: UiConfig;
+}
 
 export interface StandaloneBootConfig {
   standalone: boolean;
+  defaults: StandaloneDefaults;
   configUrl?: string;
   inlineConfig?: UiConfig;
   diagnostics: string[];
 }
 
 export function detectStandaloneBootConfig(options: {
+  defaults: StandaloneDefaults;
   search: string;
   embeddedJsonText?: string | null;
   globalConfig?: unknown;
 }): StandaloneBootConfig {
+  const { defaults } = options;
   const query = new URLSearchParams(options.search);
   const diagnostics: string[] = [];
   const forced = query.get("standalone") === "1";
   if (query.has("websocket") && !forced) {
-    return { standalone: false, diagnostics };
+    return { standalone: false, defaults, diagnostics };
   }
 
   const configUrl = query.get("config") || undefined;
@@ -292,9 +335,9 @@ export function detectStandaloneBootConfig(options: {
     inlineConfig !== undefined;
   return {
     standalone,
+    defaults,
     inlineConfig,
-    configUrl: configUrl ??
-      (explicitStandalone ? DEFAULT_STANDALONE_CONFIG_URL : undefined),
+    configUrl: configUrl ?? (explicitStandalone ? defaults.configUrl : undefined),
     diagnostics,
   };
 }
@@ -310,8 +353,7 @@ export async function loadStandaloneUiConfig(
   let configUrl = baseUrl;
   if (!config) {
     try {
-      configUrl =
-        new URL(boot.configUrl ?? DEFAULT_STANDALONE_CONFIG_URL, baseUrl).href;
+      configUrl = new URL(boot.configUrl ?? boot.defaults.configUrl, baseUrl).href;
       const response = await fetch(configUrl, { signal });
       if (!response.ok) throw new Error("HTTP " + response.status);
       configUrl = response.url || configUrl;
@@ -321,7 +363,7 @@ export async function loadStandaloneUiConfig(
       config = parsed.config;
     } catch (error) {
       diagnostics.push("Could not load UI config: " + String(error));
-      return { config: DEFAULT_STANDALONE_CONFIG, diagnostics };
+      return { config: boot.defaults.offline, diagnostics };
     }
   }
   if (config.theme?.path) {

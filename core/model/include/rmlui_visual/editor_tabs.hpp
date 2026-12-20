@@ -12,6 +12,10 @@ struct EditorTab {
     std::string id, title;
     bool selected, pinned, enabled;
     bool dirty = false;
+    PinnedTabSizing pinned_sizing = PinnedTabSizing::Normal;
+    unsigned row = 1;
+    bool preview = false, marked = false;
+    bool closable = true;
 };
 
 // The strip lists the tabs, their overflow and then the actions, which must be Command items. The workbench draws the
@@ -27,48 +31,77 @@ struct EditorTabGesture {
     bool after = false;
     std::string target_mount;
     std::optional<SplitDirection> split_direction;
+    // Arrow navigation selects the tab without transferring keyboard focus into its content.
+    bool select_only = false;
+    bool toggle = false, extend = false, keep_open = false;
+    // Only an explicit release outside the native window can request a detach.
+    std::optional<std::pair<float, float>> outside;
 };
 
-template<class Id>
-std::vector<CommandContribution> editor_tab_menu(const EditorGroups<Id>& groups, const Id& tab) {
+struct EditorWindowRequest {
+    bool group = false, copy = false;
+    std::optional<std::pair<float, float>> outside;
+};
+
+void append_editor_window_actions(std::vector<CommandContribution>& rows, bool allow_copy, bool allow_group);
+std::optional<EditorWindowRequest> editor_window_action(std::string_view id);
+
+template<class Id, class CloseActions>
+std::vector<CommandContribution> editor_tab_menu(const EditorGroups<Id>& groups, const Id& tab, CloseActions close_actions) {
     const auto source = groups.location(tab);
     if (!source) return {};
     const auto& src_group = groups.group(*source);
-    const bool has_unpinned_others = std::any_of(src_group.tabs.begin(), src_group.tabs.end(),
-        [&](const Id& candidate) { return candidate != tab && !groups.pinned(candidate); });
-    const bool can_split = src_group.tabs.size() > 1;
+    const bool multi = groups.target_count(tab) > 1;
+    const bool can_split = src_group.tabs.size() > groups.target_count(tab);
+    const bool mixed = multi && std::any_of(src_group.tabs.begin(), src_group.tabs.end(), [&](const Id& candidate) {
+        return groups.selected(candidate) && groups.pinned(candidate) != groups.pinned(tab);
+    });
     std::optional<std::size_t> other_group;
     for (const auto idx : groups.active_groups()) {
         if (idx != *source) { other_group = idx; break; }
     }
     using Definition = std::tuple<std::string_view, std::string_view, bool>;
     const Definition choices[]{
-        {"close", "Close Tab", true},
-        {"close-others", "Close Others", has_unpinned_others},
-        {"pin", "Pin Tab", !groups.pinned(tab)},
-        {"unpin", "Unpin Tab", groups.pinned(tab)},
-        {"earlier", "Move Tab Left", groups.neighbor(tab, -1) != Id{}},
-        {"later", "Move Tab Right", groups.neighbor(tab, 1) != Id{}},
-        {"move", "Move Tab to Other Group", groups.can_move_to_other(tab)},
+        {"pin", multi ? "Pin Selected Tabs" : "Pin Tab", mixed || !groups.pinned(tab)},
+        {"unpin", multi ? "Unpin Selected Tabs" : "Unpin Tab", mixed || groups.pinned(tab)},
+        {"keep", "Keep Open", groups.preview(tab)},
+        {"earlier", multi ? "Move Selected Tabs Left" : "Move Tab Left", groups.target_neighbor(tab, -1) != Id{}},
+        {"later", multi ? "Move Selected Tabs Right" : "Move Tab Right", groups.target_neighbor(tab, 1) != Id{}},
+        {"move", multi ? "Move Selected Tabs to Other Group" : "Move Tab to Other Group", groups.can_move_to_other(tab)},
         {"split-right", "Split Right", can_split},
         {"split-down", "Split Down", can_split},
         {"focus", "Focus Other Editor Group", other_group.has_value()},
+        {"select-all", "Select All Tabs", src_group.tabs.size() > groups.target_count(tab)},
     };
     std::vector<CommandContribution> rows;
+    close_actions(rows, src_group, multi);
     for (const auto& [id, title, enabled] : choices)
         if (enabled) rows.push_back({id, title, {}, {}, true, {}, {}, {}});
     return rows;
 }
 
+// Hosts that manage their own document lifetimes get only the close actions handled by apply_editor_tab_action.
+template<class Id>
+std::vector<CommandContribution> editor_tab_menu(const EditorGroups<Id>& groups, const Id& tab) {
+    return editor_tab_menu(groups, tab, [&](auto& rows, const auto& group, bool multi) {
+        rows.push_back({"close", multi ? "Close Selected Tabs" : "Close Tab", {}, {}, true});
+        if (std::any_of(group.tabs.begin(), group.tabs.end(), [&](const Id& id) {
+                return !groups.targeted(tab, id) && !groups.pinned(id) && !groups.dirty(id);
+            })) rows.push_back({"close-others", "Close Others", {}, {}, true});
+    });
+}
+
 template<class Id>
 bool apply_editor_tab_action(EditorGroups<Id>& groups, const Id& tab, std::size_t group, std::string_view action) {
     if (groups.location(tab) != group) return false;
-    if (action == "close") return groups.close(tab);
+    if (action == "close") return groups.close_targets(tab);
     if (action == "close-others") return groups.close_others(tab);
-    if (action == "pin" || action == "unpin") return groups.set_pinned(tab, action == "pin");
+    if (action == "pin" || action == "unpin") return groups.pin_targets(tab, action == "pin");
+    if (action == "keep") return groups.keep_open(tab);
+    if (action == "select-all") return groups.select_all(group);
     if (action == "move") return groups.move_to_other(tab);
-    if (action == "split-right") return groups.split_with_tab(tab, group, SplitDirection::Right);
-    if (action == "split-down") return groups.split_with_tab(tab, group, SplitDirection::Down);
+    if (action == "split-right") return groups.split_targets(tab, group, SplitDirection::Right);
+    if (action == "split-down") return groups.split_targets(tab, group, SplitDirection::Down);
     if (action == "focus") {
         for (const auto idx : groups.active_groups())
             if (idx != group) return groups.focus(idx);
@@ -76,7 +109,7 @@ bool apply_editor_tab_action(EditorGroups<Id>& groups, const Id& tab, std::size_
     }
     if (action != "earlier" && action != "later") return false;
     const bool later = action == "later";
-    return groups.reorder(tab, groups.neighbor(tab, later ? 1 : -1), later);
+    return groups.move_targets(tab, group, groups.target_neighbor(tab, later ? 1 : -1), later);
 }
 
 }

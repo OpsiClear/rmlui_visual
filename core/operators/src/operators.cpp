@@ -134,6 +134,7 @@ void OperatorRegistry::add_entry(ActionDefinition definition, OperatorDescriptio
     description.id = definition.id;
     description.title = definition.title;
     description.category = definition.category;
+    definition.parameterized = true;
     auto entry = std::make_shared<const Entry>(Entry{definition.title, std::move(execute), std::move(poll),
         std::move(merge_key), std::move(description)});
     actions_.add_contextual(std::move(definition),
@@ -202,7 +203,7 @@ std::vector<OperatorDescription> OperatorRegistry::list() const {
 }
 
 OperatorResult OperatorRegistry::admit(const Entry& entry, const OperatorParams& params, const ActionContext& context,
-        OperatorParams& filled) const {
+        OperatorParams& filled, bool require_visible) const {
     filled = params;
     if (entry.description.declared) {
         auto fault = parameter_fault(entry.description, params);
@@ -210,10 +211,11 @@ OperatorResult OperatorRegistry::admit(const Entry& entry, const OperatorParams&
         for (const auto& parameter : entry.description.parameters)
             if (parameter.initial && !filled.count(parameter.name)) filled.emplace(parameter.name, *parameter.initial);
     }
+    if (!actions_.conditions_allow(entry.description.id)) return refused(unavailable);
     if (entry.poll) {
         std::string error;
         const auto status = guarded_poll(entry.poll, document_, filled, context, error);
-        if (!status.enabled) {
+        if (!status.enabled || (require_visible && !status.visible)) {
             auto result = refused(status.disabled_reason.empty() ? unavailable : status.disabled_reason);
             result.error = std::move(error);
             return result;
@@ -253,18 +255,30 @@ OperatorResult OperatorRegistry::poll(std::string_view id, const OperatorParams&
         const ActionContext& context) const {
     const auto found = entries_.find(id);
     if (found == entries_.end()) return refused("There is no operator " + std::string(id) + ".");
+    const auto entry = found->second;
     OperatorParams filled;
-    return admit(*found->second, params, context, filled);
+    return admit(*entry, params, context, filled);
 }
 
 OperatorResult OperatorRegistry::run(std::string_view id, const OperatorParams& params,
         const ActionContext& context) {
+    return run_impl(id, params, context, nullptr);
+}
+
+OperatorResult OperatorRegistry::run_captured(const ActionTarget& target, const OperatorParams& params) {
+    return run_impl(target.id(), params, target.context(), &target);
+}
+
+OperatorResult OperatorRegistry::run_impl(std::string_view id, const OperatorParams& params,
+        const ActionContext& context, const ActionTarget* target) {
     const auto found = entries_.find(id);
     if (found == entries_.end()) return refused("There is no operator " + std::string(id) + ".");
     const auto entry = found->second;
+    if (target && (!entry->description.declared || !actions_.permits_parameters(*target))) return refused(unavailable);
     OperatorParams filled;
-    auto result = admit(*entry, params, context, filled);
+    auto result = admit(*entry, params, context, filled, target != nullptr);
     if (!result) return result;
+    if (target && !actions_.permits_parameters(*target)) return refused(unavailable);
     const auto change = entry->execute(document_, filled, context);
     if (change.empty()) return result;
     undo_.commit(entry->title, change, entry->merge_key ? entry->merge_key(filled, context) : std::string());

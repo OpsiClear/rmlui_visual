@@ -90,6 +90,7 @@ Aabb SceneRenderer::Impl::fallback_bounds(std::string_view id, std::string_view 
 std::unordered_map<std::string_view, Matrix4> SceneRenderer::Impl::compute_world_map() const {
     std::unordered_map<std::string_view, Matrix4> map;
     const auto& document = view->document();
+    map.reserve(document.preorder().size());
     for (const auto& id : document.preorder()) {
         Matrix4 parent = identity_matrix;
         if (const auto p = document.parent(id); !p.empty()) {
@@ -105,6 +106,7 @@ std::unordered_map<std::string_view, Matrix4> SceneRenderer::Impl::compute_world
 std::unordered_map<std::string_view, bool> SceneRenderer::Impl::compute_visibility_map() const {
     std::unordered_map<std::string_view, bool> map;
     const auto& document = view->document();
+    map.reserve(document.preorder().size());
     for (const auto& id : document.preorder()) {
         bool vis = true;
         if (const auto p = document.parent(id); !p.empty()) {
@@ -116,7 +118,9 @@ std::unordered_map<std::string_view, bool> SceneRenderer::Impl::compute_visibili
     return map;
 }
 
-void SceneRenderer::Impl::collect(const ViewportCamera& camera, int width, int height) {
+void SceneRenderer::Impl::collect(const ViewportCamera& camera, int width, int height, Pass pass,
+        ViewControls* controls) {
+    ++texture_frame;
     uniforms.clear();
     opaque_meshes.clear();
     alpha_meshes.clear();
@@ -125,7 +129,10 @@ void SceneRenderer::Impl::collect(const ViewportCamera& camera, int width, int h
     depth_quads.clear();
     overlay_quads.clear();
     sorted_splats.clear();
-    drawn.clear();
+    if (pass == Pass::Display) {
+        drawn.clear();
+        labels_drawn = selection_drawn = false;
+    }
 
     const double aspect = static_cast<double>(width) / height;
     const auto view_projection = camera.view_projection(aspect);
@@ -142,6 +149,30 @@ void SceneRenderer::Impl::collect(const ViewportCamera& camera, int width, int h
         const auto it = stream_worlds.find(id);
         return it != stream_worlds.end() ? it->second : identity_matrix;
     };
+
+    if (controls) {
+        controls->clear();
+        controls->selection_revision = selection.revision();
+        const auto primary = selection.primary();
+        if (controls->orbit_origin()) {
+            controls->build(camera, width, height, identity_matrix);
+        } else if (controls->tool() != ViewportTool::Select && document.contains(primary) && visible_map.at(primary) &&
+                (!controls->types || controls->types->spatial(document.type(primary)))) {
+            const auto parent = document.parent(primary);
+            const auto* pose = effective_get(primary, object_transform_property);
+            if ((!pose || std::holds_alternative<Transform>(*pose)) &&
+                    (parent.empty() || inverse_linear(world_of(parent)))) {
+                auto world = world_of(primary);
+                if (controls->tool() == ViewportTool::Scale) {
+                    const auto rotation = world_rotation(*view, primary, stream_overrides);
+                    for (int i = 0; i < 3; ++i)
+                        for (int j = 0; j < 3; ++j) world[i * 4 + j] = rotation[j][i];
+                }
+                controls->build(camera, width, height, world);
+            }
+        }
+        prepare_controls(*controls, view_projection);
+    }
 
     // 1. Collect lights (matching default lighting identically when zero visible lights exist).
     SceneLightUniforms scene_u{};
@@ -313,25 +344,31 @@ void SceneRenderer::Impl::collect(const ViewportCamera& camera, int width, int h
     queue.WriteBuffer(scene_uniform_buffer, 0, &scene_u, sizeof(scene_u));
 
     // 2. Collect drawables in document pre-order.
-    struct SplatSortItem {
-        float depth = 0;
-        SplatInstance splat{};
-    };
-    std::vector<SplatSortItem> splat_items;
+    splat_scratch.clear();
+    splat_order.clear();
 
     for (const auto& id : document.preorder()) {
         const auto vis_it = visible_map.find(id);
         if (vis_it != visible_map.end() && !vis_it->second) continue;
         const auto type = document.type(id);
         if (is_non_drawable_type(type)) continue;
+        if (type == label_object_type && pass != Pass::Display) continue;
 
         const auto& world = world_of(id);
-        const bool selected = selection.contains(id);
+        const bool selected = pass != Pass::CleanCapture && selection.contains(id);
+        // A filtered readback must not replace the displayed scene's picking bounds or layer inventory.
+        const auto remember = [&](const Aabb& bounds) {
+            if (pass != Pass::Display) return;
+            drawn.push_back({id, world, bounds});
+            labels_drawn |= type == label_object_type;
+            selection_drawn |= selected;
+        };
         const auto obj_col = selected ? selected_color : get_color(effective_get(id, object_color_property),
             base_color);
         const auto rot_fn = [&] { return world_rotation(*view, id, stream_overrides); };
         const double dx = world[12] - eye.x, dy = world[13] - eye.y, dz = world[14] - eye.z;
-        const double depth_sq = dx * dx + dy * dy + dz * dz;
+        const double raw_depth_sq = dx * dx + dy * dy + dz * dz;
+        const double depth_sq = std::isfinite(raw_depth_sq) ? raw_depth_sq : 0.0;
 
         if (type == cube_object_type) {
             std::array<float, 4> opaque_col = obj_col;
@@ -340,7 +377,7 @@ void SceneRenderer::Impl::collect(const ViewportCamera& camera, int width, int h
             const auto off = push_uniforms(draw.uniforms);
             opaque_meshes.push_back({unit_cube_gpu.vertices, unit_cube_gpu.indices, unit_cube_gpu.index_count, off,
                 draw.mirrored, false, false, depth_sq});
-            drawn.push_back({id, world, {{-0.5, -0.5, -0.5}, {0.5, 0.5, 0.5}, true}});
+            remember({{-0.5, -0.5, -0.5}, {0.5, 0.5, 0.5}, true});
             continue;
         }
 
@@ -382,7 +419,7 @@ void SceneRenderer::Impl::collect(const ViewportCamera& camera, int width, int h
 
             if (pick_bounds.valid) {
                 pick_bounds.pad_min_half_extent(0.01);
-                drawn.push_back({id, world, pick_bounds});
+                remember(pick_bounds);
             }
             if (!mesh_gpu || mesh_gpu->index_count == 0) continue;
 
@@ -410,7 +447,7 @@ void SceneRenderer::Impl::collect(const ViewportCamera& camera, int width, int h
             pick_bounds.min = {pick_bounds.min.x * scale, pick_bounds.min.y * scale, pick_bounds.min.z * scale};
             pick_bounds.max = {pick_bounds.max.x * scale, pick_bounds.max.y * scale, pick_bounds.max.z * scale};
             pick_bounds.pad_min_half_extent(0.01);
-            drawn.push_back({id, world, pick_bounds});
+            remember(pick_bounds);
 
             const Matrix4 scaled_world = matrix_product(world, scale_matrix(scale, scale, scale));
             for (const auto& part : glb->parts) {
@@ -440,7 +477,7 @@ void SceneRenderer::Impl::collect(const ViewportCamera& camera, int width, int h
             const double pad = std::max(0.02, static_cast<double>(pt_size) * 0.5);
             pick_bounds.min = {pick_bounds.min.x - pad, pick_bounds.min.y - pad, pick_bounds.min.z - pad};
             pick_bounds.max = {pick_bounds.max.x + pad, pick_bounds.max.y + pad, pick_bounds.max.z + pad};
-            drawn.push_back({id, world, pick_bounds});
+            remember(pick_bounds);
             const float ignore_vert = (selected || !pc->has_colors) ? 1.f : 0.f;
             const auto draw = build_object_uniforms(view_projection, world, rot_fn, obj_col, ignore_vert, 1.f,
                 shape_id, pt_size);
@@ -451,11 +488,12 @@ void SceneRenderer::Impl::collect(const ViewportCamera& camera, int width, int h
         if (type == gaussian_splats_object_type) {
             const auto* splats = get_gaussian_splats(id);
             if (!splats || splats->cpu_splats.empty()) continue;
-            drawn.push_back({id, world, splats->bounds});
+            remember(splats->bounds);
             const double col0 = std::sqrt(world[0] * world[0] + world[1] * world[1] + world[2] * world[2]);
             const double col1 = std::sqrt(world[4] * world[4] + world[5] * world[5] + world[6] * world[6]);
             const double col2 = std::sqrt(world[8] * world[8] + world[9] * world[9] + world[10] * world[10]);
-            const float world_scale = static_cast<float>(std::max({col0, col1, col2, 1e-4}));
+            const double raw_world_scale = std::max({col0, col1, col2, 1e-4});
+            const float world_scale = static_cast<float>(std::isfinite(raw_world_scale) ? raw_world_scale : 1.0);
             for (const auto& s : splats->cpu_splats) {
                 const double wx = world[0] * s.position[0] + world[4] * s.position[1] +
                     world[8] * s.position[2] + world[12];
@@ -463,9 +501,11 @@ void SceneRenderer::Impl::collect(const ViewportCamera& camera, int width, int h
                     world[9] * s.position[2] + world[13];
                 const double wz = world[2] * s.position[0] + world[6] * s.position[1] +
                     world[10] * s.position[2] + world[14];
+                if (!std::isfinite(wx) || !std::isfinite(wy) || !std::isfinite(wz)) continue;
                 // Depth along camera view direction (-back).
                 const float view_depth = static_cast<float>((eye.x - wx) * back.x + (eye.y - wy) * back.y +
                     (eye.z - wz) * back.z);
+                if (!std::isfinite(view_depth)) continue;
                 SplatInstance world_splat;
                 world_splat.position[0] = static_cast<float>(wx);
                 world_splat.position[1] = static_cast<float>(wy);
@@ -478,7 +518,9 @@ void SceneRenderer::Impl::collect(const ViewportCamera& camera, int width, int h
                 } else {
                     for (int k = 0; k < 4; ++k) world_splat.color[k] = s.color[k];
                 }
-                splat_items.push_back({view_depth, world_splat});
+                const auto index = static_cast<std::uint32_t>(splat_scratch.size());
+                splat_scratch.push_back(world_splat);
+                splat_order.emplace_back(view_depth, index);
             }
             continue;
         }
@@ -487,7 +529,7 @@ void SceneRenderer::Impl::collect(const ViewportCamera& camera, int width, int h
                 type == spline_cubic_bezier_type || type == grid_object_type) {
             const auto* ls = get_lines_for_object(id, type);
             if (!ls || ls->vertex_count == 0) continue;
-            drawn.push_back({id, world, ls->bounds});
+            remember(ls->bounds);
             const bool per_vertex = (type == line_segments_object_type &&
                 get_blob(effective_get(id, "colors")) != nullptr) || (type == grid_object_type);
             const float ignore_vert = (selected || !per_vertex) ? 1.f : 0.f;
@@ -504,7 +546,7 @@ void SceneRenderer::Impl::collect(const ViewportCamera& camera, int width, int h
             const auto origin_col = selected ? selected_color :
                 get_color(effective_get(id, "origin_color"), {0.93f, 0.87f, 0.f, 1.f});
             const double ext = std::max(axes_len, origin_r);
-            drawn.push_back({id, world, {{-ext, -ext, -ext}, {ext, ext, ext}, true}});
+            remember({{-ext, -ext, -ext}, {ext, ext, ext}, true});
 
             const auto* sphere = get_icosphere_mesh(1, false, false);
             if (sphere && sphere->index_count > 0) {
@@ -528,7 +570,7 @@ void SceneRenderer::Impl::collect(const ViewportCamera& camera, int width, int h
         if (type == camera_frustum_type) {
             const auto* ls = get_lines_for_object(id, camera_frustum_type);
             if (!ls || ls->vertex_count == 0) continue;
-            drawn.push_back({id, world, ls->bounds});
+            remember(ls->bounds);
             const auto col = selected ? selected_color : get_color(effective_get(id, object_color_property),
                 {1.f, 1.f, 1.f, 1.f});
             const auto draw = build_object_uniforms(view_projection, world, rot_fn, col, 1.f, 1.f);
@@ -557,7 +599,7 @@ void SceneRenderer::Impl::collect(const ViewportCamera& camera, int width, int h
         if (type == image_object_type) {
             const double rw = std::max(0.01, get_real(effective_get(id, "render_width"), 1.0));
             const double rh = std::max(0.01, get_real(effective_get(id, "render_height"), 1.0));
-            drawn.push_back({id, world, {{-rw * 0.5, -rh * 0.5, -0.01}, {rw * 0.5, rh * 0.5, 0.01}, true}});
+            remember({{-rw * 0.5, -rh * 0.5, -0.01}, {rw * 0.5, rh * 0.5, 0.01}, true});
             if (const auto* data_blob = get_blob(effective_get(id, "data"))) {
                 const auto* tex = get_or_upload_image(blob_image_key(*data_blob),
                     [&] { return decode_image_rgba8(*data_blob); });
@@ -588,8 +630,7 @@ void SceneRenderer::Impl::collect(const ViewportCamera& camera, int width, int h
                     std::tan(camera.fov_y_degrees * pi / 360.0);
             }
             const double label_w = label_h * tex_aspect;
-            drawn.push_back({id, world,
-                {{-label_w * 0.5, -label_h * 0.5, -0.05}, {label_w * 0.5, label_h * 0.5, 0.05}, true}});
+            remember({{-label_w * 0.5, -label_h * 0.5, -0.05}, {label_w * 0.5, label_h * 0.5, 0.05}, true});
 
             const Matrix4 billboard = {
                 right.x * label_w, right.y * label_w, right.z * label_w, 0.0,
@@ -610,11 +651,14 @@ void SceneRenderer::Impl::collect(const ViewportCamera& camera, int width, int h
     std::sort(alpha_meshes.begin(), alpha_meshes.end(),
         [](const MeshDrawCmd& a, const MeshDrawCmd& b) { return a.depth_sq > b.depth_sq; });
 
-    if (!splat_items.empty()) {
-        std::sort(splat_items.begin(), splat_items.end(),
-            [](const SplatSortItem& a, const SplatSortItem& b) { return a.depth > b.depth; });
-        sorted_splats.reserve(splat_items.size());
-        for (const auto& item : splat_items) sorted_splats.push_back(item.splat);
+    if (!splat_order.empty()) {
+        std::sort(splat_order.begin(), splat_order.end(),
+            [](const auto& a, const auto& b) { return a.first > b.first; });
+        sorted_splats.reserve(splat_order.size());
+        for (const auto& [depth, index] : splat_order) {
+            (void)depth;
+            sorted_splats.push_back(splat_scratch[index]);
+        }
         if (sorted_splats.size() > splat_instance_capacity) {
             splat_instance_capacity = std::max<std::size_t>(256, splat_instance_capacity * 2);
             while (splat_instance_capacity < sorted_splats.size()) splat_instance_capacity *= 2;
@@ -627,10 +671,12 @@ void SceneRenderer::Impl::collect(const ViewportCamera& camera, int width, int h
             sorted_splats.size() * sizeof(SplatInstance));
     }
 
-    drawn_view = view;
-    drawn_document = document.revision();
-    drawn_stream_revision = stream_revision;
-    drawn_valid = true;
+    if (pass == Pass::Display) {
+        drawn_view = view;
+        drawn_document = document.revision();
+        drawn_stream_revision = stream_revision;
+        drawn_valid = true;
+    }
 
     if (uniforms.size() > object_uniform_slots) {
         auto slots = std::max<std::size_t>(initial_uniform_slots, object_uniform_slots);

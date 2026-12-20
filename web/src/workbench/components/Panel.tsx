@@ -9,9 +9,12 @@
  * committed on pointer-up.
  */
 
-import { type Component, createSignal, type JSX, Show } from "solid-js";
+import { type Component, createEffect, createSignal, type JSX, onCleanup, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import HoverTooltip from "../ui/HoverTooltip.tsx";
+import { IconLabel } from "../../icons/WorkbenchIcon.tsx";
+import { accessibleIconName } from "../../icons/iconNames.ts";
+import { MIN_SIDEBAR_WIDTH_PX } from "../layout/responsiveLayout.ts";
 import "../layout/AppLayout.css";
 
 export interface PanelProps {
@@ -19,15 +22,16 @@ export interface PanelProps {
   expanded: boolean;
   /** Panel title text. */
   title?: string;
+  /** Optional custom header content rendered instead of title when expanded. */
+  headerContent?: JSX.Element;
   /** Hover info shown on the panel header. */
   hoverInfo?: string;
   /** Tooltip shown on the collapse/expand button. */
   toggleTooltip?: string;
+  toggleLabel?: string;
   /** Callback when the collapse/expand toggle is clicked. */
   onToggle?: () => void;
-  /** Icon shown when panel is collapsed. */
   collapseIcon?: JSX.Element;
-  /** Icon shown when panel is expanded. */
   expandIcon?: JSX.Element;
   /** Extra buttons rendered in the header toolbar area. */
   toolbar?: JSX.Element;
@@ -39,7 +43,9 @@ export interface PanelProps {
   resizeEdge?: "left" | "right";
   /** Called with the final width in pixels on drag end. */
   onResize?: (widthPx: number) => void;
-  /** Minimum width in pixels (default 250). */
+  onReset?: () => void;
+  width?: number;
+  /** Minimum width in pixels. */
   minWidth?: number;
   /** Maximum width in pixels (default 800). */
   maxWidth?: number;
@@ -52,48 +58,76 @@ export interface PanelProps {
 function ResizeHandle(props: {
   edge: "left" | "right";
   onResize: (widthPx: number) => void;
+  onReset?: () => void;
+  width?: number;
   minWidth: number;
   maxWidth: number;
 }) {
   const [dragging, setDragging] = createSignal(false);
   const [previewX, setPreviewX] = createSignal(0);
-  let panelEl: HTMLElement | null = null;
+  let handle!: HTMLDivElement;
   let startRect: DOMRect | null = null;
+  let pointerId: number | undefined;
+  let origin = 0;
 
   const clampWidth = (w: number) =>
     Math.max(props.minWidth, Math.min(props.maxWidth, w));
 
   const widthFromPointer = (clientX: number): number => {
     if (!startRect) return 0;
-    if (props.edge === "right") {
-      return clampWidth(clientX - startRect.left);
-    }
-    return clampWidth(startRect.right - clientX);
+    const delta = clientX - origin;
+    return clampWidth(startRect.width + (props.edge === "right" ? delta : -delta));
   };
 
   const handlePointerDown = (e: PointerEvent) => {
+    if (e.button !== 0 || pointerId !== undefined || e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault();
-    const target = e.currentTarget as HTMLElement;
-    target.setPointerCapture(e.pointerId);
-    panelEl = target.closest(".app-panel") as HTMLElement | null;
-    startRect = panelEl?.getBoundingClientRect() ?? null;
-    setPreviewX(e.clientX);
+    handle.setPointerCapture(e.pointerId);
+    pointerId = e.pointerId;
+    startRect = handle.parentElement!.getBoundingClientRect();
+    origin = e.clientX;
+    setPreviewX(origin);
     setDragging(true);
   };
 
   const handlePointerMove = (e: PointerEvent) => {
-    if (!dragging()) return;
-    setPreviewX(e.clientX);
+    if (e.pointerId === pointerId) setPreviewX(e.clientX);
   };
 
-  const handlePointerUp = (e: PointerEvent) => {
-    if (!dragging()) return;
-    const finalWidth = widthFromPointer(e.clientX);
+  function cancelDrag() {
+    const activeId = pointerId;
     setDragging(false);
-    panelEl = null;
+    pointerId = undefined;
     startRect = null;
-    props.onResize(finalWidth);
+    if (activeId !== undefined && handle?.hasPointerCapture?.(activeId)) {
+      handle.releasePointerCapture(activeId);
+    }
+  }
+  onCleanup(cancelDrag);
+
+  const endDrag = (e: PointerEvent) => {
+    if (e.pointerId !== pointerId) return;
+    if (e.type === "pointerup" && e.clientX !== origin) props.onResize(widthFromPointer(e.clientX));
+    cancelDrag();
   };
+
+  createEffect(() => {
+    if (!dragging()) return;
+    function escape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelDrag();
+    }
+    const doc = handle.ownerDocument;
+    const view = doc.defaultView!;
+    doc.addEventListener("keydown", escape, true);
+    view.addEventListener("blur", cancelDrag);
+    onCleanup(() => {
+      doc.removeEventListener("keydown", escape, true);
+      view.removeEventListener("blur", cancelDrag);
+    });
+  });
 
   // Compute preview line position
   const previewLineX = () => {
@@ -108,49 +142,53 @@ function ResizeHandle(props: {
   return (
     <>
       <div
+        ref={handle}
+        class="workbench-sash workbench-sash--vertical app-panel-sash"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize Side Bar"
+        aria-valuemin={Math.round(props.minWidth)}
+        aria-valuemax={Math.round(props.maxWidth)}
+        aria-valuenow={props.width !== undefined ? Math.round(props.width) : undefined}
+        tabIndex={0}
+        onDblClick={props.onReset}
+        onFocus={(event) => {
+          if (props.width !== undefined) return;
+          const width = event.currentTarget.parentElement!.offsetWidth;
+          event.currentTarget.setAttribute("aria-valuenow", String(width));
+        }}
+        onKeyDown={(event) => {
+          const width = props.width ?? event.currentTarget.parentElement!.offsetWidth;
+          const step = (event.shiftKey ? 1 : 10) * (props.edge === "right" ? 1 : -1);
+          let next: number;
+          if (event.key === "ArrowLeft") next = clampWidth(width - step);
+          else if (event.key === "ArrowRight") next = clampWidth(width + step);
+          else if (event.key === "Home") next = props.minWidth;
+          else if (event.key === "End") next = props.maxWidth;
+          else return;
+          event.preventDefault();
+          props.onResize(next);
+          if (props.width === undefined) event.currentTarget.setAttribute("aria-valuenow", String(Math.round(next)));
+        }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        style={{
-          position: "absolute",
-          top: "0",
-          bottom: "0",
-          [props.edge]: "-2px",
-          width: "5px",
-          cursor: "col-resize",
-          "z-index": "10",
-          "touch-action": "none",
-          "background-color": dragging()
-            ? "var(--vscode-focusBorder)"
-            : "transparent",
-        }}
-        onMouseEnter={(e) => {
-          if (!dragging()) {
-            (e.currentTarget as HTMLElement).style.backgroundColor =
-              "var(--vscode-focusBorder)";
-          }
-        }}
-        onMouseLeave={(e) => {
-          if (!dragging()) {
-            (e.currentTarget as HTMLElement).style.backgroundColor =
-              "transparent";
-          }
-        }}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        onLostPointerCapture={endDrag}
+        style={{ [props.edge]: "calc(-1 * var(--panel-sash-width))" }}
       />
-      {/* Preview line rendered via Portal so it overlays the entire viewport */}
       <Show when={dragging()}>
-        <Portal>
+        <Portal mount={handle.ownerDocument.body}>
           <div
             style={{
               position: "fixed",
-              top: "0",
-              bottom: "0",
+              top: `${startRect!.top}px`,
+              height: `${startRect!.height}px`,
               left: `${previewLineX()}px`,
-              width: "2px",
-              "background-color": "var(--vscode-focusBorder)",
-              /* resize preview: above modal layer, below notifications */
-              "z-index": "8000",
+              transform: props.edge === "left" ? "translateX(-100%)" : undefined,
+              width: "var(--border-indicator)",
+              "background-color": "var(--vscode-sash-hoverBorder)",
+              "z-index": "var(--rvis-zIndex-dropdown)",
               "pointer-events": "none",
             }}
           />
@@ -160,8 +198,7 @@ function ResizeHandle(props: {
               position: "fixed",
               inset: "0",
               cursor: "col-resize",
-              /* col-resize cursor capture: one below preview line */
-              "z-index": "7999",
+              "z-index": "var(--rvis-zIndex-dropdown)",
               "pointer-events": "auto",
               "user-select": "none",
             }}
@@ -178,13 +215,21 @@ function ResizeHandle(props: {
 
 const Panel: Component<PanelProps> = (props) => {
   return (
-    <div class="app-panel workbench-sidebar" style={props.style}>
+    <aside
+      class="app-panel workbench-sidebar"
+      data-resize-edge={props.resizeEdge}
+      aria-label={accessibleIconName(props.title ?? "", props.hoverInfo)}
+      tabIndex={-1}
+      style={props.style}
+    >
       {/* Resize handle */}
       <Show when={props.expanded && props.resizeEdge && props.onResize}>
         <ResizeHandle
           edge={props.resizeEdge!}
           onResize={props.onResize!}
-          minWidth={props.minWidth ?? 250}
+          onReset={props.onReset}
+          width={props.width}
+          minWidth={props.minWidth ?? MIN_SIDEBAR_WIDTH_PX}
           maxWidth={props.maxWidth ?? 800}
         />
       </Show>
@@ -195,11 +240,17 @@ const Panel: Component<PanelProps> = (props) => {
           !props.expanded ? " app-panel-header--collapsed" : ""
         }`}
       >
-        {/* Title (expanded only) */}
-        <Show when={props.expanded && props.title}>
-          <HoverTooltip text={props.hoverInfo}>
-            <div class="workbench-sidebar-title">{props.title}</div>
-          </HoverTooltip>
+        {/* Title or custom header content (expanded only) */}
+        <Show when={props.expanded && props.headerContent} fallback={
+          <Show when={props.expanded && props.title}>
+            <HoverTooltip text={props.hoverInfo}>
+              <div class="workbench-sidebar-title" role="heading" aria-level={2}>
+                <IconLabel text={props.title!} />
+              </div>
+            </HoverTooltip>
+          </Show>
+        }>
+          {(header) => header()}
         </Show>
 
         {/* Collapse / expand toggle */}
@@ -211,16 +262,31 @@ const Panel: Component<PanelProps> = (props) => {
           >
             <button
               type="button"
-              class="workbench-icon-button"
-              aria-label={props.expanded ? "Collapse" : "Expand"}
+              class="workbench-icon-button workbench-sidebar-toggle"
+              aria-label={props.toggleLabel ?? (props.expanded ? "Collapse" : "Expand")}
               aria-expanded={props.expanded}
-              onClick={props.onToggle}
+              onClick={(event) => {
+                const shell = event.currentTarget.closest(".app-shell");
+                const panel = event.currentTarget.closest("aside");
+                const primary = panel?.closest(".app-left-panel-area");
+                const doc = event.currentTarget.ownerDocument;
+                const restore = panel?.contains(doc.activeElement);
+                props.onToggle?.();
+                if (restore && shell && doc.activeElement === doc.body) {
+                  const label = primary ? "Toggle Primary Side Bar" : "Toggle Secondary Side Bar";
+                  const toggle = shell.querySelector<HTMLElement>(`button[aria-label="${label}"]:enabled`);
+                  toggle?.focus({ preventScroll: true });
+                  if (doc.activeElement === doc.body) {
+                    shell.querySelector<HTMLElement>(
+                      ".workbench-editor-group.active .workbench-editor-body",
+                    )?.focus({ preventScroll: true });
+                  }
+                }
+              }}
             >
-              <div class="toolbar-button-icon">
-                <Show when={props.expanded} fallback={props.expandIcon}>
-                  {props.collapseIcon}
-                </Show>
-              </div>
+              <Show when={props.expanded} fallback={props.expandIcon}>
+                {props.collapseIcon}
+              </Show>
             </button>
           </HoverTooltip>
         </Show>
@@ -242,7 +308,7 @@ const Panel: Component<PanelProps> = (props) => {
           <div class="app-collapsed-title-text">{props.title}</div>
         </div>
       </Show>
-    </div>
+    </aside>
   );
 };
 

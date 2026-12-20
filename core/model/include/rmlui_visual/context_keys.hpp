@@ -56,6 +56,7 @@ public:
     void clear();
     std::optional<ContextValue> get(std::string_view key) const;
     bool truthy(std::string_view key) const;
+    std::map<std::string, ContextValue, std::less<>> flatten() const;
 };
 
 // Compiled boolean expression over ContextKeyService.

@@ -1,14 +1,17 @@
 #pragma once
 
 #include <rmlui_visual/accessibility.hpp>
+#include <rmlui_visual/actions.hpp>
 #include <rmlui_visual/activity_bar.hpp>
 #include <rmlui_visual/collection.hpp>
 #include <rmlui_visual/color_theme.hpp>
 #include <rmlui_visual/contrast.hpp>
+#include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/quick_pick.hpp>
 #include <rmlui_visual/render_backend.hpp>
 #include <rmlui_visual/status_bar.hpp>
 #include <rmlui_visual/view_header.hpp>
+#include <rmlui_visual/views.hpp>
 #include <rmlui_visual/editor_tabs.hpp>
 #include <rmlui_visual/widgets.hpp>
 #include <array>
@@ -27,7 +30,10 @@ namespace Rml { class Context; }
 
 namespace rmlui_visual {
 
+struct WorkbenchLayout;
+
 enum class Section { Activity, Utility, Toolbar };
+enum class FocusOrigin { Pointer, Keyboard };
 inline constexpr auto toolbar_overflow_id = "workbench-toolbar-more";
 inline constexpr auto toolbar_title_id = "workbench-toolbar-title";
 inline constexpr auto command_center_mount = "command-center";
@@ -68,6 +74,8 @@ struct TitleBarContent {
     // The menu bar's titles, after the app icon. When they leave the command center less than its minimum width,
     // they collapse into one $(menu) title.
     std::vector<MenuBarMenu> menus;
+    bool command_center_visible = true;
+    double height_dp = 0; // Positive overrides the theme height, before text scaling and zoom.
 };
 
 // The menu the user opened, in logical coordinates. The anchor is its title. The host opens it with
@@ -91,13 +99,28 @@ struct Control {
     std::string glyph;
     unsigned required_since = 1;
     unsigned overflow_priority = 0;
+    // Utilities also accept a plain Toggle. Toolbar choices select the first visible selection in each group.
+    ToolbarPresentation toolbar;
 };
+
+// Material names the wide pane, opposite the narrow dock. A top dock rotates the bottom glyph.
+constexpr const char* dock_glyph(PanelPosition edge) {
+    return edge == PanelPosition::Left ? "$(dock_to_right)" :
+        edge == PanelPosition::Right ? "$(dock_to_left)" : "$(dock_to_bottom)";
+}
 
 struct ControlState {
     std::string_view label;
     bool enabled = true;
     bool selected = false;
     bool visible = true;
+    // Section::Activity: set for destinations outside the primary side bar, as in ActivityItem.
+    std::optional<bool> expanded{};
+    // Compact toolbar: an optional short caption for the selected mode, without its accelerator.
+    std::string_view active_label{};
+    std::string_view help{};
+    // In the title bar only, show the dock's current edge instead of the registered glyph.
+    std::optional<PanelPosition> title_dock{};
 };
 
 struct ViewDropZone {
@@ -115,6 +138,8 @@ struct Input {
     bool cancel_view_drag = false;
     bool middle_down = false, middle_up = false;
     bool escape = false;
+    // Real window coordinates on release, not the outside sentinel used for hover/blur.
+    bool outside_editor_drop = false;
 };
 
 struct QuickPickInput {
@@ -130,6 +155,9 @@ struct Frame {
     bool light = false, blocked = false;
     std::uint64_t icon_revision = 0;
     std::optional<ContrastColors> contrast;
+    WorkbenchAppearance appearance;
+    // A configured title or status bar height in logical window coordinates.
+    float bar_height(double height_dp) const;
 };
 
 struct FontFace {
@@ -168,6 +196,8 @@ struct Options {
     std::string icon_element = "workbench-icon";
     std::optional<DocumentFiles> document;
     float activity_tooltip_gap = 8, toolbar_tooltip_gap = 6;
+    int activity_tooltip_delay_ms = 0;
+    int tooltip_delay_ms = 0;
     bool render_drop_indicator = true;
     // Receives the errors and warnings that RmlUi logs outside the workbench's own document loading,
     // including the load diagnostics of the host's content documents and a Debug RmlUi's asserts. It can
@@ -177,6 +207,9 @@ struct Options {
     std::function<void(std::string_view message)> log;
     // The workbench subclasses the GLFW window for TitleBar::Custom on Windows until it is destroyed.
     TitleBar title_bar = TitleBar::Native;
+    // Optional take_commands() routes for a secondary click or the keyboard context key.
+    // The toolbar route also covers the title bar's layout controls and command center.
+    std::string toolbar_context_command, status_context_command;
 };
 
 // The OpenGL constructor needs the window's OpenGL context current during creation,
@@ -187,6 +220,13 @@ class Workbench {
     struct Impl;
     std::unique_ptr<Impl> impl_;
     friend class ViewStack;
+    friend class WorkbenchController;
+    friend class GlfwInput;
+    friend class MountedPane;
+    Rect snap_bounds(Rect bounds) const;
+    std::vector<SashDescriptor> snap_docks(WorkbenchLayout& geometry, const ViewLayout& views);
+    void set_editor_presentation(std::string_view mount, const Rect& body, bool active, bool dim_inactive);
+    bool focus_editor_header();
     void start(std::unique_ptr<RenderBackend> backend);
     void set_view_sash_state(std::string_view mount, std::optional<std::size_t> hovered,
         std::optional<std::size_t> active);
@@ -216,7 +256,12 @@ public:
     // or hc-light. A host puts the same class on its own documents' bodies, so their sheets can scope rules by it.
     ColorThemeType theme_type() const;
 
+    // Thickness along each axis after set_activity_position(), zero on the other axis.
     float rail_width() const;
+    float rail_height() const;
+    void set_activity_compact(bool compact);
+    bool activity_focused() const;
+    // As with registered activity controls, only the first visible selected primary item is active.
     void set_activity(const std::vector<ActivityItem>& items);
     void set_activity_position(ActivityBarPosition position, SideBarPosition sidebar = SideBarPosition::Left);
     void place_rail(float x, float y, float height);
@@ -227,12 +272,17 @@ public:
         std::string_view overflow_label = {}, bool overflow_actions = false);
     const std::vector<std::string>& toolbar_overflow() const;
     void set_toolbar_visible(bool visible);
+    // A square icon button's side in logical pixels (22 at normal density and 100% text and UI zoom).
+    // Includes the current appearance and Frame::scale, not framebuffer scale.
+    float control_size() const;
+    // Height of one view title or tab row in logical pixels, before any host height limit.
+    float view_header_height() const;
     // The slot is the available part of the host's top bar. The bar's bottom
     // edge also marks the top of the tooltip area.
     Rect place_command_center(const Rect& slot, const CommandCenterLabels& labels,
         bool quick_open_enabled = true, bool palette_enabled = true);
     std::vector<CommandCenterAction> take_command_center_actions();
-    // Lays out the title bar across the top of the window and returns its height in logical pixels (35 × scale).
+    // Lays out the title bar across the top of the window and returns its height in logical pixels.
     // With TitleBar::Native it draws the same bar inside the client area without window controls. The command
     // center takes the bar's center, and translate names the window controls.
     float place_title_bar(const TitleBarContent& content,
@@ -257,6 +307,7 @@ public:
     void place_status_bar(const Rect& slot, const StatusBarSnapshot&);
     std::vector<StatusInvocation> take_status_actions();
     bool focus_status_bar();
+    bool focus_status_bar(FocusOrigin origin);
     bool status_bar_focused() const;
     // Positions the shared container header in the host's logical coordinates.
     // The returned height leaves room to mount the selected application view.
@@ -272,17 +323,25 @@ public:
     // when the Quick Pick is in use or nothing is omitted.
     bool open_view_header_overflow(std::string_view mount = {});
     std::vector<EditorTabGesture> take_editor_tab_gestures();
+    bool editor_header_focused() const;
+    // With a focused tab, select its neighbor, or move it within/across groups when move is true.
+    bool editor_tab_key(CollectionNavigation direction, bool move);
     void place_view_sashes(std::string_view mount, const std::vector<Rect>& sashes);
     bool focus_view_header(std::string_view mount = {});
+    bool focus_view_header(std::string_view mount, FocusOrigin origin);
     bool view_header_focused(std::string_view mount = {}) const;
     void set_view_drop_zones(std::vector<ViewDropZone> zones);
     void set_container_drop_zones(std::vector<ContainerDropZone> zones);
     void set_editor_drop_zones(std::vector<EditorDropZone> zones);
     bool view_drag_active() const;
+    bool editor_drag_active() const;
     Rect view_drop_indicator() const;
     std::optional<ViewPlacement> take_view_placement();
     std::optional<ContainerPlacement> take_container_placement();
     bool focus_view_tab(std::string_view view);
+    bool focus_view_tab(std::string_view view, FocusOrigin origin);
+    // The view represented by the focused tab or stack section, even when inactive. Empty for editor tabs and actions.
+    std::string_view focused_view_tab() const;
 
     // Interactive sashes (for region splitters and N-way editor grids).
     void place_sashes(std::string_view mount, const std::vector<SashDescriptor>& sashes);
@@ -298,7 +357,8 @@ public:
     void hide_overlay(std::string_view id);
     bool overlay_contains(float x, float y) const;
     std::optional<OverlayEvent> take_overlay_event();
-    float place_action_bar(std::string_view mount, const Rect& slot, const std::vector<ActionBarItem>& items);
+    float place_action_bar(std::string_view mount, const Rect& slot, const std::vector<ActionBarItem>& items,
+        bool floating = false, bool align_right = false);
     void hide_action_bar(std::string_view mount);
     std::vector<std::string> take_action_bar_commands(std::string_view mount);
     // Use a stable mount ID for each independently visible collection.
@@ -324,9 +384,12 @@ public:
     void select_collection_rows(std::string_view primary, const std::function<bool(std::string_view)>&,
         std::string_view mount);
     bool focus_collection(std::string_view mount = {});
+    bool focus_collection(std::string_view mount, FocusOrigin origin);
     bool collection_focused() const;
     bool collection_focused(std::string_view mount) const;
     // Quick Pick owns input while open. Render it in the host's popup layer.
+    // Vertically center the measured picker inside its limits. Anchored menus keep their own placement.
+    void set_quick_pick_centered(bool centered);
     void open_quick_pick(QuickPickPrompt prompt);
     void update_quick_pick(QuickPickPrompt, const QuickPickHeader&, std::optional<std::string_view> query = {});
     bool quick_pick_open() const;
@@ -341,24 +404,32 @@ public:
     // the entire menu, and the returned rectangle is its popup hit area.
     Rect place_view_menu(const std::vector<CommandContribution>& items, const Rect& anchor, const Rect& limits);
     void input_quick_pick(const QuickPickInput& input);
-    std::optional<QuickPickResult> take_quick_pick_result(bool keep_open = false);
+    std::optional<QuickPickResult> take_quick_pick_result(bool keep_open = false, bool keep_on_dismiss = false);
     // An empty ID returns the search field. Other IDs refer to visible rows.
     Rect quick_pick_bounds(std::string_view id = {}, QuickPickPart part = QuickPickPart::Row) const;
     std::optional<Rect> quick_pick_caret() const;
     void render_quick_pick(int framebuffer_width, int framebuffer_height);
     Rect bounds(std::string_view id) const;
     bool contains(float x, float y) const;
+    // Explicit focus requests are keyboard/assistive navigation. Pass focus_origin() for
+    // transfers and returns. Hosts consuming a press or shortcut themselves can report it here.
+    FocusOrigin focus_origin() const;
+    void set_focus_origin(FocusOrigin origin);
     bool focus_section(Section section);
+    bool focus_section(Section section, FocusOrigin origin);
     bool toolbar_focused() const;
     bool focus_control(std::string_view id);
+    bool focus_control(std::string_view id, FocusOrigin origin);
     std::string_view focused_control() const;
     void clear_focus();
     bool keyboard_active() const;
 
     // Host controls use IDs starting with "host/". Host requests run on the
     // UI thread and must recheck the current view and command availability.
-    // While a Quick Pick owns input, only its controls are exposed.
+    // A host modal takes precedence. Otherwise an open Quick Pick replaces the underlying controls.
     bool accessibility_observed() const;
+    // Adds the workbench to a host snapshot, even without a connected assistive technology client.
+    void describe_accessibility(AccessibilityFrame& host) const;
     void publish_accessibility(AccessibilityFrame host = {});
     std::vector<AccessibilityRequest> take_accessibility_requests();
 
@@ -368,10 +439,11 @@ public:
     // Seconds until the workbench's RmlUi context needs another update, for animations and caret blink.
     // Infinity when it needs none. The delay is measured from the last update, made by update(), place_*(), an input
     // call or render(), not from this call, so read it after the frame's updates. An open Quick Pick counts too, and the
-    // host keeps placing it each frame while it is open. The host's own content contexts are not included.
+    // host keeps placing it each frame while it is open. Workbench-mounted panes count, not host content contexts.
     double next_update_delay() const;
     // Updates the workbench context first, so a change made after the frame's placements, such as the row classes that
     // select_collection_rows() sets, is drawn in this frame. render_quick_pick() does the same for the Quick Pick.
+    // Draws mounted panes and chrome over the existing framebuffer without clearing host content.
     void render(int framebuffer_width, int framebuffer_height);
     // Clear and render a host context and the workbench with the same renderer.
     // Reserve transparent host regions for the workbench chrome. When the

@@ -1,0 +1,366 @@
+.wb-agent {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: min-content;
+  height: 100%;
+  gap: var(--space-icon);
+  padding: var(--space-3);
+  color: var(--vscode-sideBar-foreground);
+  font-size: var(--font-body);
+  font-weight: normal;
+  line-height: var(--line-body);
+  overflow-wrap: anywhere;
+}
+
+.wb-agent-chat:not([hidden]) {
+  display: contents;
+}
+
+.wb-agent .wb-agent-policy-button {
+  width: auto;
+  min-width: var(--size-control);
+  max-width: 100%;
+  gap: var(--space-2);
+  padding-inline: var(--space-2);
+  font-size: var(--font-small);
+}
+
+.wb-agent-permissions {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: var(--size-rail);
+  gap: var(--space-icon);
+}
+
+.wb-agent-permission-fields:not([hidden]),
+.wb-agent-permission-fields label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.wb-agent-permission-fields {
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+  border-top: var(--border-width) solid var(--vscode-panel-border);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.wb-agent-description {
+  margin: 0;
+  padding-inline: var(--space-2);
+  font: inherit;
+  white-space: pre-wrap;
+  user-select: text;
+  max-height: calc(5 * var(--line-body));
+  overflow-y: auto;
+}
+
+.wb-agent-permission-fields button {
+  justify-self: start;
+}
+
+.wb-agent-confirm .wb-agent-row,
+.wb-agent-danger {
+  flex-wrap: wrap;
+}
+
+.wb-agent-confirm .workbench-icon,
+.wb-agent-danger .workbench-icon {
+  color: var(--vscode-notificationsWarningIcon-foreground);
+}
+
+/* Scroll the chat under the warning without covering a focused control. */
+.wb-agent:has(> .wb-agent-danger) {
+  min-height: 0;
+}
+
+.wb-agent-danger + .wb-agent-chat:not([hidden]) {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  gap: inherit;
+  overflow-y: auto;
+}
+
+.wb-agent-danger {
+  flex: none;
+  padding-inline-start: var(--space-2);
+  border-inline-start: var(--border-indicator) solid var(--vscode-notificationsWarningIcon-foreground);
+  background-color: var(--vscode-sideBar-background);
+  font-size: var(--font-small);
+}
+
+.workbench-panel-area .wb-agent-danger {
+  background-color: var(--vscode-panel-background);
+}
+
+.workbench-editor-body .wb-agent-danger {
+  background-color: var(--vscode-editor-background);
+}
+
+.wb-agent-danger .wb-view-action {
+  margin-inline-start: auto;
+}
+
+.wb-agent-row,
+.wb-agent-image-count,
+.wb-agent-tools label {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--space-2);
+}
+
+.wb-agent .workbench-inspector-choice {
+  --choice-size: var(--size-control);
+  --choice-padding: var(--space-icon);
+  flex: 1 1 0;
+  min-width: min(100%, calc(2 * var(--choice-size)));
+}
+
+.wb-agent .workbench-property-select {
+  border-radius: var(--radius);
+}
+
+.wb-agent .workbench-property-select:disabled {
+  color: var(--workbench-contrast-muted);
+  background-color: transparent;
+  border-style: solid;
+  border-color: var(--workbench-contrast-input-border);
+}
+
+.wb-agent-heading .workbench-property-select:not(:hover, :focus),
+.wb-agent-heading .workbench-property-select:disabled {
+  background-color: transparent;
+  border-color: transparent;
+}
+
+.wb-agent-heading .workbench-property-select:enabled:not(:hover, :focus) {
+  color: inherit;
+}
+
+.wb-agent .wb-view-action {
+  border-radius: var(--radius);
+}
+
+.wb-agent :is(.workbench-property-select, .wb-agent-log, pre):focus-visible {
+  outline: var(--border-width) solid var(--vscode-focusBorder);
+  outline-offset: calc(-1 * var(--border-width));
+}
+
+.wb-agent-history {
+  position: relative;
+  flex: 1 1 0;
+  min-height: var(--size-rail);
+  border-top: var(--border-width) solid var(--vscode-panel-border);
+}
+
+.wb-agent-log {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.wb-agent-messages {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-height: 100%;
+  padding: calc(var(--space-3) + var(--border-width)) calc(var(--space-2) + var(--border-width));
+  gap: var(--space-5);
+}
+
+.wb-agent-empty {
+  margin: auto;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--workbench-contrast-property-label);
+}
+
+.wb-agent-latest {
+  position: absolute;
+  bottom: var(--space-3);
+  inset-inline-end: var(--space-5);
+  height: var(--size-input);
+}
+
+.wb-agent article header {
+  color: var(--workbench-contrast-property-label);
+  font-size: var(--font-small);
+  line-height: var(--line-tight);
+  margin-block-end: var(--space-1);
+}
+
+.wb-agent-text,
+.wb-agent-approval pre,
+.wb-agent-status > span,
+.wb-agent [role="alert"] {
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.wb-agent article[data-speaker="tool"] .wb-agent-text,
+.wb-agent-approval pre {
+  margin: 0;
+  padding-inline-start: var(--space-3);
+  font-family: inherit;
+  font-size: var(--font-small);
+  border-inline-start: var(--border-indicator) solid var(--vscode-panel-border);
+}
+
+.wb-agent-image-count,
+.wb-agent-status,
+.wb-agent-file,
+.wb-agent-account,
+.wb-agent-hint {
+  color: var(--workbench-contrast-property-label);
+  font-size: var(--font-small);
+  line-height: var(--line-tight);
+}
+
+.wb-agent-status > span,
+.wb-agent [role="alert"] {
+  max-height: calc(5 * var(--line-body));
+  overflow-y: auto;
+}
+
+.wb-agent-status > span {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.wb-agent-status[data-phase="running"] > span {
+  padding-inline-start: var(--space-icon);
+  border-inline-start: var(--border-indicator) solid var(--vscode-progressBar-background);
+}
+
+.wb-agent [role="alert"] {
+  color: var(--vscode-errorForeground);
+}
+
+.wb-agent-approval {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--workbench-contrast-input-border);
+  border-radius: var(--radius);
+}
+
+.wb-agent-approval header > :first-child {
+  font-size: var(--font-small);
+  line-height: var(--line-tight);
+  color: var(--workbench-contrast-property-label);
+  margin-block-end: var(--space-2);
+}
+
+.wb-agent-approval pre {
+  overflow: auto;
+  max-height: var(--size-menu-min);
+  padding-block: var(--space-2);
+  line-height: var(--line-tight);
+  border-inline-start-color: var(--vscode-focusBorder);
+}
+
+.wb-agent-approval .wb-agent-row {
+  justify-content: flex-end;
+  gap: var(--space-3);
+}
+
+.wb-agent-approval .wb-agent-row,
+.wb-agent-heading,
+.wb-agent-tools,
+.wb-agent-models {
+  flex-wrap: wrap;
+}
+
+.wb-agent-compose {
+  padding: var(--space-icon);
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: var(--border-width) solid var(--workbench-contrast-input-border);
+  border-radius: var(--radius-l);
+}
+
+.wb-agent-compose:focus-within {
+  border-color: var(--vscode-focusBorder);
+}
+
+.wb-agent-compose textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: calc(3 * var(--line-body) + 2 * var(--space-1));
+  max-height: calc(8 * var(--line-body));
+  padding: var(--space-1);
+  margin-block-end: var(--space-2);
+  resize: none;
+  field-sizing: content;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  outline: none;
+}
+
+.wb-agent-compose textarea::placeholder {
+  color: var(--workbench-contrast-placeholder);
+}
+
+.wb-agent-tools label:has(> input[type="checkbox"]) {
+  min-height: var(--size-control);
+  padding-inline: var(--space-1);
+  gap: var(--space-2);
+  border-radius: var(--radius);
+  font-size: var(--font-small);
+}
+
+.wb-agent-tools input[type="checkbox"] {
+  width: calc(var(--size-check) + 2 * var(--border-width));
+  height: calc(var(--size-check) + 2 * var(--border-width));
+}
+
+.wb-agent-tools label:hover {
+  background-color: var(--vscode-toolbar-hoverBackground);
+}
+
+.wb-agent-tools .wb-view-action {
+  margin-inline-start: auto;
+}
+
+.wb-agent-models .workbench-inspector-choice {
+  min-width: min(100%, calc(3 * var(--size-input) + var(--space-3)));
+}
+
+.wb-agent-account .workbench-icon-button {
+  flex: 1 1 0;
+  min-width: var(--size-control);
+  justify-content: flex-start;
+  text-align: start;
+  gap: var(--space-2);
+  padding-inline: var(--space-2);
+  color: inherit;
+}
+
+.wb-agent-account .workbench-icon-button:disabled {
+  opacity: 1;
+  color: var(--workbench-contrast-muted);
+}
+
+.wb-agent-account button > span:not(.workbench-icon),
+.wb-agent-file > span {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

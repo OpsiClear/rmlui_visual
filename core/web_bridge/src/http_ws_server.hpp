@@ -13,6 +13,8 @@
 
 namespace rmlui_visual::web_bridge_detail {
 
+bool valid_utf8(const std::uint8_t* bytes, std::size_t size);
+
 struct WsEvent {
     enum Kind { Connected, Disconnected, BinaryMessage };
     Kind kind;
@@ -40,6 +42,7 @@ public:
     bool running() const;
     std::uint16_t bound_port() const;
     std::size_t client_count() const;
+    void set_light_color_scheme(bool light);
 
     std::vector<WsEvent> drain_events();
     void send_binary(std::uint64_t client_id, std::vector<std::uint8_t> payload);

@@ -1,5 +1,7 @@
 #include "canvas_mesh.hpp"
 
+#include <rmlui_visual/corner_coverage.hpp>
+
 #include <RmlUi/Core/Vertex.h>
 
 #include <algorithm>
@@ -84,6 +86,34 @@ void add_vertex(Rml::Mesh& mesh, Vec position, Premultiplied color) {
 // The quad a, b, c, d in order around its edge.
 void add_quad(Rml::Mesh& mesh, std::size_t a, std::size_t b, std::size_t c, std::size_t d) {
     for (const auto index : {a, b, c, a, c, d}) mesh.indices.push_back(static_cast<int>(index));
+}
+
+void add_rect_pixels(Rml::Mesh& mesh, float left, float top, float right, float bottom, Premultiplied fill) {
+    const auto base = mesh.vertices.size();
+    add_vertex(mesh, {left, top}, fill);
+    add_vertex(mesh, {right, top}, fill);
+    add_vertex(mesh, {right, bottom}, fill);
+    add_vertex(mesh, {left, bottom}, fill);
+    add_quad(mesh, base, base + 1, base + 2, base + 3);
+}
+
+// Combine only the item's own layers. The uncovered samples must still show whatever lies underneath the item.
+Premultiplied over(Premultiplied stroke, Premultiplied fill) {
+    if (!stroke.alpha) return fill;
+    if (stroke.alpha == 255 || !fill.alpha) return stroke;
+    const auto channel = [a = 255 - stroke.alpha](int s, int f) {
+        return static_cast<Rml::byte>(s + (f * a + 127) / 255);
+    };
+    return {channel(stroke.red, fill.red), channel(stroke.green, fill.green), channel(stroke.blue, fill.blue),
+        channel(stroke.alpha, fill.alpha)};
+}
+
+Premultiplied sample(Premultiplied edge, Premultiplied fill, int outer, int inner) {
+    if (inner == 64) return fill;
+    if (outer == 64 && inner == 0) return edge;
+    const auto channel = [&](int e, int f) { return static_cast<Rml::byte>(corner_channel(0, e, f, outer, inner)); };
+    return {channel(edge.red, fill.red), channel(edge.green, fill.green), channel(edge.blue, fill.blue),
+        channel(edge.alpha, fill.alpha)};
 }
 
 }
@@ -200,12 +230,7 @@ void add_snapped_rect(Rml::Mesh& mesh, Rml::Rectanglef rect, Premultiplied fill)
     const float left = std::round(rect.Left()), top = std::round(rect.Top());
     const float right = std::round(rect.Right()), bottom = std::round(rect.Bottom());
     if (!(right > left) || !(bottom > top)) return;
-    const auto base = mesh.vertices.size();
-    add_vertex(mesh, {left, top}, fill);
-    add_vertex(mesh, {right, top}, fill);
-    add_vertex(mesh, {right, bottom}, fill);
-    add_vertex(mesh, {left, bottom}, fill);
-    add_quad(mesh, base, base + 1, base + 2, base + 3);
+    add_rect_pixels(mesh, left, top, right, bottom, fill);
 }
 
 void add_snapped_rect_stroke(Rml::Mesh& mesh, Rml::Rectanglef rect, float width, Premultiplied color) {
@@ -220,6 +245,60 @@ void add_snapped_rect_stroke(Rml::Mesh& mesh, Rml::Rectanglef rect, float width,
     add_snapped_rect(mesh, Rml::Rectanglef::FromCorners({left, bottom - s}, {right, bottom}), color);
     add_snapped_rect(mesh, Rml::Rectanglef::FromCorners({left, top + s}, {left + s, bottom - s}), color);
     add_snapped_rect(mesh, Rml::Rectanglef::FromCorners({right - s, top + s}, {right, bottom - s}), color);
+}
+
+void add_snapped_rounded_rect(Rml::Mesh& mesh, Rml::Rectanglef rect, int radius, int border, Premultiplied fill,
+        Premultiplied stroke) {
+    // The far side may have been clamped to a fractional tile pad. Round the sides independently.
+    const float left = std::round(rect.Left()), top = std::round(rect.Top());
+    const int width = static_cast<int>(std::round(rect.Right()) - left);
+    const int height = static_cast<int>(std::round(rect.Bottom()) - top);
+    const auto edge = border ? over(stroke, fill) : fill;
+    if (2 * border >= std::min(width, height)) {
+        fill = edge;
+        border = 0;
+    }
+    rounded_box_spans(width, height, radius, border, [&](int x, int y, int w, int h, int outer, int inner) {
+        const auto ink = sample(edge, fill, outer, inner);
+        if (ink.alpha) add_rect_pixels(mesh, left + x, top + y, left + x + w, top + y + h, ink);
+    });
+}
+
+void add_snapped_diamond(Rml::Mesh& mesh, Vec centre, double half, double width, Premultiplied fill,
+        Premultiplied stroke) {
+    // Pixel centres have integer |dx| + |dy|. GL's two MSAA samples can land exactly on a half-integer
+    // diagonal, so emit whole-pixel runs instead of letting the renderer feather an already sampled edge.
+    const double step = std::sqrt(0.5), inner = half - width * std::sqrt(2.0);
+    const auto edge = width > 0 ? over(stroke, fill) : fill;
+    const auto coverage = [step](double distance) {
+        return static_cast<int>(std::round(64 * std::clamp(0.5 + distance * step, 0.0, 1.0)));
+    };
+    const int radius = static_cast<int>(half + step);
+    int start = 0;
+    Premultiplied ink(0, 0);
+    for (int d = 1; d <= radius + 1; ++d) {
+        const int outer = coverage(half - d);
+        const auto next = sample(edge, fill, outer, width > 0 ? coverage(inner - d) : outer);
+        if (ink == next) continue;
+        const int end = d - 1;
+        if (ink.alpha) {
+            const auto row = [&](int y, float top, float bottom) {
+                const float left = centre.x - (end - y), right = centre.x + (end - y);
+                if (y >= start) add_rect_pixels(mesh, left, top, right, bottom, ink);
+                else {
+                    add_rect_pixels(mesh, left, top, centre.x - (start - y), bottom, ink);
+                    add_rect_pixels(mesh, centre.x + (start - y), top, right, bottom, ink);
+                }
+            };
+            row(0, centre.y - 1, centre.y + 1);
+            for (int y = 1; y < end; ++y) {
+                row(y, centre.y - y - 1, centre.y - y);
+                row(y, centre.y + y, centre.y + y + 1);
+            }
+        }
+        start = end;
+        ink = next;
+    }
 }
 
 }

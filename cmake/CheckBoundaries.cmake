@@ -18,6 +18,7 @@ set(allowed
   "scene_model=model+operators+scene_model"
   "inspector_model=model+operators+scene_model+inspector_model"
   "timeline_model=model+operators+scene_model+animation+timeline_model"
+  "node_graph_model=model+node_graph_model"
   "session=model+extensions+operators+jobs+project+animation+scene_model+inspector_model+timeline_model+web_bridge+session"
   "gpu_dawn=model+extensions+workbench+gpu_dawn"
   "module=model+extensions+workbench+operators+module"
@@ -26,9 +27,10 @@ set(allowed
   "viewport=model+extensions+workbench+operators+module+scene+scene_model+gpu_dawn+viewport"
   "viewport2d=model+extensions+workbench+operators+jobs+module+scene+scene_model+gpu_dawn+viewport2d"
   "timeline=model+extensions+workbench+operators+module+scene+scene_model+animation+timeline_model+canvas+timeline"
-  "canvas=model+extensions+workbench+canvas")
-# Targets that must stay free of RmlUi and GLFW.
-set(headless_targets model extensions operators jobs project animation scene_model inspector_model timeline_model session web_bridge)
+  "canvas=model+extensions+workbench+canvas"
+  "node_graph=model+extensions+workbench+canvas+node_graph_model+node_graph")
+# Targets that must stay free of RmlUi, GLFW and native accessibility toolkits.
+set(headless_targets model extensions operators jobs project animation scene_model inspector_model timeline_model node_graph_model session web_bridge)
 # The only targets that may include Dawn's webgpu/ and dawn/ headers.
 set(gpu_targets gpu_dawn viewport viewport2d)
 
@@ -97,14 +99,15 @@ foreach(unit IN LISTS units)
     set(number 0)
     foreach(line IN LISTS lines)
       math(EXPR number "${number} + 1")
-      if(NOT line MATCHES "^[ \t]*#[ \t]*include[ \t]*([<\"])([^>\"]+)[>\"]")
+      if(NOT line MATCHES "^[ \t]*#[ \t]*(include|import)[ \t]*([<\"])([^>\"]+)[>\"]")
         continue()
       endif()
-      set(open "${CMAKE_MATCH_1}")
-      set(what "${CMAKE_MATCH_2}")
+      set(open "${CMAKE_MATCH_2}")
+      set(what "${CMAKE_MATCH_3}")
       set(bad "")
       if((inside_unit MATCHES "^include/" OR (kind STREQUAL "target" AND target IN_LIST headless_targets)) AND
-          (what MATCHES "^(RmlUi|GLFW)/" OR what MATCHES "RmlUi_"))
+          (what MATCHES "^(RmlUi|GLFW|AppKit|Cocoa|atk|atspi)/" OR what MATCHES "RmlUi_" OR
+           what MATCHES "^(atk-bridge|uiautomation)[.]h$"))
         set(bad "${what}")
       elseif(kind STREQUAL "target" AND NOT target IN_LIST gpu_targets AND what MATCHES "^(dawn|webgpu)/")
         set(bad "${what}")

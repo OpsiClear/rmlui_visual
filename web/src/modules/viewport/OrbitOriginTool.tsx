@@ -2,15 +2,14 @@
  * OrbitOriginTool - Full-featured orbit origin manipulation tool.
  *
  * Features:
- * - Pink/magenta infinite grid at orbit origin
+ * - Pink/magenta grid at orbit origin
  * - TransformControls gizmo for dragging orbit origin
  * - Gray crosshair visible during camera interaction
  * - Bidirectional sync: gizmo <-> camera look-at
  */
 
-import { createSignal, onCleanup, onMount } from "solid-js";
+import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import * as THREE from "three";
-import { TransformControls } from "three-stdlib";
 import { asTransformControlsInternal } from "./gizmoTypes.ts";
 import {
   useViewer,
@@ -21,17 +20,13 @@ import type { ViewerMutable } from "../../session/viewerMutable.ts";
 import type { ThreeState } from "./three/ThreeContext.tsx";
 import { useThree } from "./three/useThree.ts";
 import { useFrame } from "./three/useFrame.ts";
+import { mountViewportGuide } from "./viewportGuides.ts";
 import {
   cleanupGizmoControls,
+  createViewportTransformControls,
   installTransformControlsHoverBridge,
   setupGizmoDragHandlers,
 } from "./gizmoUtils.ts";
-
-// Grid colors (pink/magenta theme)
-const GRID_SECTION_COLOR = 0xffaaff;
-const GRID_CELL_COLOR = 0xffccff;
-const GRID_SIZE = 20;
-const GRID_DIVISIONS = 20;
 
 // Pre-allocated temporaries for frame-loop math (avoid GC pressure)
 const _targetVec = new THREE.Vector3();
@@ -96,9 +91,7 @@ export function OrbitOriginTool() {
 
   // Object references
   let mainGroup: THREE.Group | undefined;
-  let gridHelper: THREE.GridHelper | undefined;
   let crosshairGroup: THREE.Group | undefined;
-  let transformControls: TransformControls | undefined;
   let targetObject: THREE.Object3D | undefined; // Invisible object that TransformControls attaches to
   let runtime: OrbitOriginMountedRuntime | null = null;
 
@@ -115,7 +108,7 @@ export function OrbitOriginTool() {
   let cameraAnimation: CameraAnimation | null = null;
 
   // Visibility conditions
-  const showOrbitOriginTool = () => viewer.showOrbitOriginTool();
+  const showOrbitOriginTool = () => viewer.showOrbitOriginTool() && !viewer.boxSelectArmed();
   const enableOrbitCrosshair = () =>
     viewer.devSettingsStore.state.enableOrbitCrosshair;
 
@@ -134,17 +127,9 @@ export function OrbitOriginTool() {
     mainGroup = new THREE.Group();
     mainGroup.name = "OrbitOriginTool";
 
-    // ==================== GRID ====================
-    gridHelper = new THREE.GridHelper(
-      GRID_SIZE,
-      GRID_DIVISIONS,
-      GRID_SECTION_COLOR,
-      GRID_CELL_COLOR,
-    );
-    gridHelper.material.transparent = true;
-    gridHelper.material.opacity = 0.5;
-    (gridHelper.material as THREE.Material).side = THREE.DoubleSide;
-    mainGroup.add(gridHelper);
+    createEffect(() => {
+      if (showOrbitOriginTool()) onCleanup(mountViewportGuide(mainGroup!, "orbit"));
+    });
 
     // ==================== CROSSHAIR (separate from mainGroup for independent visibility) ====================
     crosshairGroup = new THREE.Group();
@@ -207,47 +192,42 @@ export function OrbitOriginTool() {
     targetObject.name = "OrbitOriginTarget";
     scene.add(targetObject);
 
-    transformControls = new TransformControls(camera, canvas);
-    transformControls.attach(targetObject);
-    transformControls.setMode("translate");
-    transformControls.setSize(1.5);
-
-    // Custom axis colors (pink/magenta)
-    // TransformControls doesn't have a simple API for this, so we skip for now
-    // The default red/green/blue axes work fine
-
-    scene.add(transformControls);
-
-    // Drag handlers via shared utility
-    const dragHandlers = setupGizmoDragHandlers({
-      controls: transformControls,
-      getCameraControl,
-      resetHoveredOnEnd: true,
-      viewerMutable: interaction,
-      onDragStart: () => setIsDragging(true),
-      onDragEnd: () => {
-        setIsDragging(false);
-        updateCameraLookAtFromGizmo();
-      },
-    });
-
-    const handleChange = () => {
-      if (!dragHandlers.isDragging() || !targetObject) return;
-      mainGroup!.position.copy(targetObject.position);
-    };
-    const internal = asTransformControlsInternal(transformControls);
-    internal.addEventListener("change", handleChange);
-
-    // Hover bridge for camera control coordination
-    const cleanupHoverBridge = installTransformControlsHoverBridge(
-      canvas,
-      transformControls,
-      interaction,
-    );
-
-    // Start hidden
+    const target = targetObject;
     mainGroup.visible = false;
-    transformControls.visible = false;
+    createEffect(() => {
+      if (!showOrbitOriginTool()) return;
+      const controls = createViewportTransformControls(camera, canvas);
+      controls.attach(target);
+      controls.setMode("translate");
+      controls.setSize(1.5);
+      scene.add(controls);
+
+      const dragHandlers = setupGizmoDragHandlers({
+        controls,
+        getCameraControl,
+        resetHoveredOnEnd: true,
+        viewerMutable: interaction,
+        onDragStart: () => setIsDragging(true),
+        onDragEnd: () => {
+          setIsDragging(false);
+          updateCameraLookAtFromGizmo();
+        },
+      });
+      const handleChange = () => {
+        if (dragHandlers.isDragging()) mainGroup!.position.copy(target.position);
+      };
+      const internal = asTransformControlsInternal(controls);
+      internal.addEventListener("change", handleChange);
+      const cleanupHoverBridge = installTransformControlsHoverBridge(canvas, controls, interaction);
+      onCleanup(() => {
+        dragHandlers.cleanup();
+        internal.removeEventListener("change", handleChange);
+        cleanupHoverBridge();
+        cleanupGizmoControls(controls, scene);
+        setIsDragging(false);
+        cameraAnimation = null;
+      });
+    });
 
     scene.add(mainGroup);
 
@@ -259,12 +239,6 @@ export function OrbitOriginTool() {
       if (mainGroup && scene) scene.remove(mainGroup);
       if (crosshairGroup && scene) scene.remove(crosshairGroup);
       if (targetObject && scene) scene.remove(targetObject);
-      if (transformControls) {
-        dragHandlers.cleanup();
-        internal.removeEventListener("change", handleChange);
-        cleanupHoverBridge();
-        cleanupGizmoControls(transformControls, scene);
-      }
 
       // Dispose geometries and materials
       armGeometry.dispose();
@@ -272,7 +246,6 @@ export function OrbitOriginTool() {
       horizontalMaterial.dispose();
       verticalMaterial.dispose();
       sphereMaterial.dispose();
-      gridHelper?.dispose();
     });
   });
 
@@ -316,7 +289,7 @@ export function OrbitOriginTool() {
 
   // Frame update loop
   useFrame(() => {
-    if (!runtime || !mainGroup || !crosshairGroup || !transformControls) {
+    if (!runtime || !mainGroup || !crosshairGroup) {
       return;
     }
 
@@ -343,7 +316,6 @@ export function OrbitOriginTool() {
     // ==================== ORBIT TOOL (grid + gizmo, controlled by showOrbitOriginTool) ====================
     const toolVisible = showOrbitOriginTool();
     mainGroup.visible = toolVisible;
-    transformControls.visible = toolVisible;
 
     if (!toolVisible) return;
 

@@ -4,13 +4,12 @@
  */
 import { createSignal, onCleanup, onMount } from "solid-js";
 import { useFrame } from "./three/useFrame.ts";
+import { useThree } from "./three/useThree.ts";
 import {
   applyPressedCameraKeys,
+  bindCameraKeyboard,
   type CameraKeyboardCode,
-  clearPressedCameraKeys,
   type KeyboardNavigableCameraControl,
-  releasePressedCameraKey,
-  trackPressedCameraKey,
 } from "./keyboardControlUtils.ts";
 
 /**
@@ -24,12 +23,10 @@ export function useKeyboardControls(
     0,
   );
   const pressedKeys = new Set<CameraKeyboardCode>();
-
-  const syncKeyboardCrosshairCounter = () => {
-    setKeyboardCrosshairCounter(pressedKeys.size);
-  };
+  const three = useThree();
 
   useFrame((_, delta) => {
+    if (!pressedKeys.size) return;
     applyPressedCameraKeys({
       control: getCameraControl(),
       deltaSeconds: delta,
@@ -38,49 +35,12 @@ export function useKeyboardControls(
   });
 
   onMount(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (
-        trackPressedCameraKey({
-          activeElement: document.activeElement,
-          code: event.code,
-          pressedKeys,
-          repeat: event.repeat,
-          target: event.target as HTMLElement | null,
-        })
-      ) {
-        syncKeyboardCrosshairCounter();
-      }
-    };
-
-    const handleKeyUp = (event: KeyboardEvent) => {
-      if (
-        releasePressedCameraKey({
-          code: event.code,
-          pressedKeys,
-        })
-      ) {
-        syncKeyboardCrosshairCounter();
-      }
-    };
-
-    const handleBlur = () => {
-      if (clearPressedCameraKeys(pressedKeys)) {
-        syncKeyboardCrosshairCounter();
-      }
-    };
-
-    document.addEventListener("keydown", handleKeyDown);
-    document.addEventListener("keyup", handleKeyUp);
-    globalThis.addEventListener("blur", handleBlur);
-
-    // Cleanup on unmount
-    onCleanup(() => {
-      document.removeEventListener("keydown", handleKeyDown);
-      document.removeEventListener("keyup", handleKeyUp);
-      globalThis.removeEventListener("blur", handleBlur);
-      clearPressedCameraKeys(pressedKeys);
-      syncKeyboardCrosshairCounter();
-    });
+    const surface = three.gl.domElement.parentElement;
+    if (surface) {
+      onCleanup(
+        bindCameraKeyboard(surface, pressedKeys, setKeyboardCrosshairCounter, getCameraControl),
+      );
+    }
   });
 
   return keyboardCrosshairCounter;

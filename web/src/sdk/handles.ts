@@ -131,9 +131,9 @@ export interface GuiCommonOptions {
   disabled?: boolean;
 }
 
-export class ObjectHandle {
+abstract class Handle {
   constructor(
-    private readonly client: RmluiVisualClient,
+    protected readonly client: RmluiVisualClient,
     readonly id: string,
   ) {}
 
@@ -141,17 +141,17 @@ export class ObjectHandle {
     return this.client.typeOf(this.id);
   }
 
+  protected readProperty(name: string): unknown {
+    return decodeDocumentValue(this.client.effectiveProperty(this.id, name));
+  }
+
   visible(): boolean {
-    const v = this.getProperty("visible");
+    const v = this.readProperty("visible");
     return v === undefined ? true : Boolean(v);
   }
 
   setVisible(visible: boolean): Promise<void> {
     return this.client.scene.setVisible(this.id, visible);
-  }
-
-  getProperty(name: string): unknown {
-    return decodeDocumentValue(this.client.effectiveProperty(this.id, name));
   }
 
   getBlob(name: string): Promise<Uint8Array | null> {
@@ -160,6 +160,16 @@ export class ObjectHandle {
 
   setProperty(name: string, value: unknown): Promise<void> {
     return this.client.scene.setProperty(this.id, name, value);
+  }
+
+  remove(): Promise<void> {
+    return this.client.scene.remove(this.id);
+  }
+}
+
+export class ObjectHandle extends Handle {
+  getProperty(name: string): unknown {
+    return this.readProperty(name);
   }
 
   setTransform(
@@ -177,74 +187,33 @@ export class ObjectHandle {
   clearStream(name?: string): Promise<void> {
     return this.client.scene.clearStream(this.id, name);
   }
-
-  remove(): Promise<void> {
-    return this.client.scene.remove(this.id);
-  }
 }
 
-export class GuiHandle {
-  constructor(
-    private readonly client: RmluiVisualClient,
-    readonly id: string,
-  ) {}
-
-  get type(): string {
-    return this.client.typeOf(this.id);
-  }
-
+export class GuiHandle extends Handle {
   value(): unknown {
-    return decodeDocumentValue(this.client.effectiveProperty(this.id, "value"));
+    return this.readProperty("value");
   }
 
   setValue(value: unknown): Promise<void> {
-    return this.client.scene.setProperty(this.id, "value", value);
-  }
-
-  visible(): boolean {
-    const v = decodeDocumentValue(
-      this.client.effectiveProperty(this.id, "visible"),
-    );
-    return v === undefined ? true : Boolean(v);
-  }
-
-  setVisible(visible: boolean): Promise<void> {
-    return this.client.scene.setVisible(this.id, visible);
+    return this.setProperty("value", value);
   }
 
   disabled(): boolean {
-    const v = decodeDocumentValue(
-      this.client.effectiveProperty(this.id, "disabled"),
-    );
-    return v === undefined ? false : Boolean(v);
+    return Boolean(this.readProperty("disabled"));
   }
 
   setDisabled(disabled: boolean): Promise<void> {
-    return this.client.scene.setProperty(this.id, "disabled", disabled);
+    return this.setProperty("disabled", disabled);
   }
 
   clicks(): number {
-    const v = decodeDocumentValue(
-      this.client.effectiveProperty(this.id, "clicks"),
-    );
+    const v = this.readProperty("clicks");
     return typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : 0;
   }
 
   async click(): Promise<number> {
     const next = this.clicks() + 1;
-    await this.client.scene.setProperty(this.id, "clicks", toInt(next));
+    await this.setProperty("clicks", toInt(next));
     return next;
-  }
-
-  getBlob(name: string): Promise<Uint8Array | null> {
-    return this.client.getPropertyBlob(this.id, name);
-  }
-
-  setProperty(name: string, value: unknown): Promise<void> {
-    return this.client.scene.setProperty(this.id, name, value);
-  }
-
-  remove(): Promise<void> {
-    return this.client.scene.remove(this.id);
   }
 }

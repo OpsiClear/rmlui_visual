@@ -1,5 +1,20 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { evaluateWhenClause, parseWhenClause } from "./whenClause.ts";
+import { evaluateWhenClause, parseWhenClause, whenClausesOverlap } from "./whenClause.ts";
+
+Deno.test("shortcut overlap uses possible contexts, not only the currently focused view", () => {
+  for (const [left, right] of [
+    ["view == 'jobs'", "view in 'scene,log'"],
+    ["active && (pinned || dirty)", "!active || (!pinned && !dirty)"],
+    ["count >= 2", "count < 2"],
+    ["name == 'abc'", "name =~ /^x/"],
+    ["name =~ /^a/", "!(name =~ /^a/)"],
+    ["false", ""],
+  ]) assertEquals(whenClausesOverlap(left, right), false, left);
+  assertEquals(whenClausesOverlap("active && !locked", "ready || locked"), true);
+  assertEquals(whenClausesOverlap("count > 2", "count < 2.1"), true);
+  assertEquals(whenClausesOverlap("!pinned", "view == 'tree'", "pinned"), false);
+  assertEquals(whenClausesOverlap("name =~ /^x/", "name != 'xyz'"), true);
+});
 
 Deno.test("when clauses honor native precedence, grouping and short-circuit evaluation", () => {
   const context = { ready: true, count: 2, name: "scene" };

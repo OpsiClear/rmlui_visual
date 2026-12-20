@@ -16,6 +16,8 @@ enum class WorkbenchRegion {
 // in the same logical coordinates as Workbench placement and input.
 struct WorkbenchInsets {
     float command_height = 0, activity_width = 0, status_height = 0;
+    // A separate horizontal strip. Without one Top uses the primary header.
+    float activity_height = 0;
 };
 
 struct EditorDropTarget {
@@ -53,6 +55,9 @@ struct WorkbenchLayout {
     // Interactive sashes for the composed primary sidebar, secondary sidebar, and panel.
     std::vector<SashDescriptor> sashes(const ViewLayout& views, float scale) const;
     bool apply_sash_delta(ViewLayout& views, std::string_view sash_id, float delta, float scale) const;
+
+private:
+    float minimum_editor_ = 180.f;
 };
 
 // The editor minimum is in unscaled units and includes its native toolbar.

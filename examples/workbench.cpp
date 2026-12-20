@@ -894,8 +894,37 @@ void verify_activity_badges(GLFWwindow* window, const std::vector<unsigned char>
     Workbench workbench(window, std::move(options));
     const Frame frame{900, 600};
     workbench.update(frame, {});
-    workbench.set_activity({{"act-1", "Explorer", "E", true, "3", false}, {"act-2", "Search", "S", false, "!", true}});
+    std::vector<ActivityItem> items{{"act-1", "Explorer", "E", true, "3", false}, {"act-2", "Search", "S", true, "!", true}};
+    workbench.set_activity(items);
     workbench.place_rail(0, 0, 600);
+    const auto expect_activity = [&](bool selected, std::optional<bool> expanded) {
+        AccessibilityFrame tree;
+        workbench.describe_accessibility(tree);
+        const auto find = [&](const char* id) {
+            return std::find_if(tree.controls.begin(), tree.controls.end(), [id](const auto& node) { return node.id == id; });
+        };
+        const auto explorer = find("control/act-1"), search = find("control/act-2");
+        check(explorer != tree.controls.end() && search != tree.controls.end() && explorer->selected == selected &&
+            !explorer->expanded && search->invokable && search->expanded == expanded &&
+            (expanded ? !search->selected && !search->can_collapse && search->role == AccessibleRole::Button :
+                search->selected == false && search->role == AccessibleRole::Tab),
+            "The rail exposed competing selections or lost the auxiliary destination's visibility");
+    };
+    expect_activity(true, {});
+    check(workbench.focus_control("act-2"), "Could not focus the second activity");
+    items[1].expanded = true;
+    workbench.set_activity(items);
+    expect_activity(true, true);
+    items[0].selected = false;
+    items[1].expanded = false;
+    workbench.set_activity(items);
+    expect_activity(false, false);
+    items[0].badge = "5";
+    workbench.set_activity(items);
+    check(workbench.focused_control() == "act-2" && workbench.reload() && workbench.focused_control() == "act-2",
+        "Refreshing an activity badge or reloading the document lost the focused destination");
+    expect_activity(false, false);
+    workbench.clear_focus();
     const auto alert_badge_pixel = [&] {
         render_frame(workbench, frame);
         Rml::ElementList badges;
@@ -923,19 +952,17 @@ void verify_activity_badges(GLFWwindow* window, const std::vector<unsigned char>
     std::puts("Alert badges drew the warning badge colors");
 }
 
-// Each part reads the color ID of its VS Code counterpart. The built-in themes give several of these IDs one value, so
-// the check customizes each to its own opaque color: a part that read a neighbor's ID would draw the wrong one.
+// Give roles distinct colors so a part reading a neighbor's ID can't pass just because a theme happens to match.
 void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& font) {
     auto options = check_options(font);
     const std::vector<ControlState> states(options.controls.size());
     Workbench workbench(window, std::move(options));
     const char* const parts[] = {"activityBar.background", "activityBar.border", "sideBar.background",
         "sideBarSectionHeader.border", "editor.background", "editorGroupHeader.tabsBackground",
-        "editorGroupHeader.tabsBorder", "tab.activeBackground", "tab.activeBorder", "tab.inactiveBackground",
-        "tab.hoverBackground", "statusBar.background", "statusBar.border", "statusBarItem.hoverBackground",
+        "panelTitle.activeBorder", "toolbar.hoverBackground", "statusBar.background", "statusBar.border", "statusBarItem.hoverBackground",
         "statusBarItem.activeBackground", "list.inactiveSelectionBackground", "list.hoverBackground",
         "quickInput.background", "quickInputList.focusBackground", "menu.background", "menu.selectionBorder",
-        "editorWidget.border"};
+        "menu.selectionBackground", "editorWidget.border"};
     ColorCustomizations distinct;
     double step = 0;
     for (const char* id : parts) {
@@ -944,14 +971,11 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
     }
     // Text colors lie outside the range above, so the pixels near one of them are glyphs drawn in it. The section
     // header background is translucent, as its registry default is.
-    distinct["tab.inactiveForeground"] = ThemeColor{250, 250, 0, 1};
-    distinct["tab.activeForeground"] = ThemeColor{0, 0, 255, 1};
+    distinct["descriptionForeground"] = ThemeColor{250, 250, 0, 1};
+    distinct["foreground"] = ThemeColor{0, 0, 255, 1};
     distinct["statusBar.foreground"] = ThemeColor{0, 255, 255, 1};
     distinct["statusBarItem.hoverForeground"] = ThemeColor{255, 128, 0, 1};
     distinct["sideBarSectionHeader.background"] = ThemeColor{128, 128, 128, .2};
-    // Undefined, as in many themes: VS Code then keeps the inactive tab color on hover and shows editorWidget.border
-    // around menus.
-    distinct["tab.hoverForeground"] = std::nullopt;
     distinct["menu.border"] = std::nullopt;
     workbench.set_color_customizations(distinct);
     const Frame frame{900, 600};
@@ -1004,19 +1028,22 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
     const auto inactive = tab_bounds(ViewHeaderAction::View, "doc-2");
     const auto last_close = tab_bounds(ViewHeaderAction::EditorClose, "doc-2");
     check(active.width > 0 && inactive.width > 0 && last_close.width > 0, "The probe editor tabs have no bounds");
-    expect(active.x + 4, active.y + active.height * .5f, "tab.activeBackground",
-        "The active editor tab does not draw tab.activeBackground");
-    expect(active.x + 4, active.y + active.height - .5f, "tab.activeBorder",
-        "The active editor tab does not draw tab.activeBorder along its bottom");
-    expect(inactive.x + 4, inactive.y + inactive.height * .5f, "tab.inactiveBackground",
-        "An inactive editor tab does not draw tab.inactiveBackground");
-    expect(inactive.x + 4, inactive.y + inactive.height - .5f, "editorGroupHeader.tabsBorder",
-        "An inactive editor tab does not draw editorGroupHeader.tabsBorder along its bottom");
+    const auto active_close = tab_bounds(ViewHeaderAction::EditorClose, "doc-1");
+    for (const auto& box : {active, active_close, inactive, last_close}) {
+        expect(box.x + 4, box.y + box.height * .5f, "editorGroupHeader.tabsBackground",
+            "A tab or close button draws a fill over its strip");
+        expect(box.x + box.width * .5f, box.y + .5f, "editorGroupHeader.tabsBackground",
+            "A tab or close button draws a top border");
+        expect(box.x + box.width * .5f, box.y + box.height - 1.5f,
+            box.x == active.x ? "panelTitle.activeBorder" : "editorGroupHeader.tabsBackground",
+            "The selection underline is missing or extends beyond the active label");
+    }
+    check(pixels_near(frame, active, color("foreground")) > 0 &&
+        pixels_near(frame, inactive, color("descriptionForeground")) > 0,
+        "Active and inactive tabs do not use the foreground and muted text colors");
     const float strip = last_close.x + last_close.width + 20;
     expect(strip, inactive.y + inactive.height * .5f, "editorGroupHeader.tabsBackground",
         "The editor tab strip does not draw editorGroupHeader.tabsBackground");
-    expect(strip, inactive.y + inactive.height - .5f, "editorGroupHeader.tabsBorder",
-        "The editor tab strip does not draw editorGroupHeader.tabsBorder past its tabs");
     const auto row = workbench.bounds(collection_control_id("parts", "a", "parts"));
     expect(row.x + row.width - 12, row.y + row.height * .5f, "list.inactiveSelectionBackground",
         "A selected row of a list without focus does not draw list.inactiveSelectionBackground");
@@ -1024,21 +1051,24 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
     expect(600, 578.5f, "statusBar.border", "The status bar does not draw statusBar.border along its top");
     expect(600, 590, "statusBar.background", "The status bar does not draw statusBar.background");
 
-    // A hovered inactive tab takes tab.hoverBackground and keeps its text color, since tab.hoverForeground is
-    // undefined. VS Code never hovers the active tab, so its close slot keeps tab.activeBackground.
     const auto point = [&](const Rect& box) { workbench.input({box.x + box.width * .5f, box.y + box.height * .5f}); };
     point(inactive);
     render_frame(workbench, frame);
-    expect(inactive.x + 4, inactive.y + inactive.height * .5f, "tab.hoverBackground",
-        "A hovered inactive tab does not draw tab.hoverBackground");
-    check(pixels_near(frame, inactive, color("tab.inactiveForeground")) > 0 &&
-        pixels_near(frame, inactive, color("tab.activeForeground")) == 0,
-        "A hovered inactive tab changed its text color without tab.hoverForeground");
-    const auto active_close = tab_bounds(ViewHeaderAction::EditorClose, "doc-1");
+    expect(inactive.x + 4, inactive.y + inactive.height * .5f, "toolbar.hoverBackground",
+        "A hovered inactive tab does not draw the shared hover color");
+    check(pixels_near(frame, inactive, color("foreground")) > 0 &&
+        pixels_near(frame, inactive, color("descriptionForeground")) == 0,
+        "Hover did not brighten the inactive tab");
+    point(active);
+    render_frame(workbench, frame);
+    expect(active.x + 4, active.y + active.height * .5f, "editorGroupHeader.tabsBackground",
+        "Hover gave the selected tab a second highlight");
     point(active_close);
     render_frame(workbench, frame);
-    expect(active_close.x + 3, active_close.y + active_close.height * .5f, "tab.activeBackground",
-        "Hovering the active tab's close slot changed its background");
+    expect(active_close.x + 3, active_close.y + active_close.height * .5f, "toolbar.hoverBackground",
+        "Hovering the close action did not highlight its target");
+    expect(active.x + 4, active.y + active.height * .5f, "editorGroupHeader.tabsBackground",
+        "Hovering the close action highlighted the label too");
     // A hovered status item draws statusBarItem.hoverForeground on statusBarItem.hoverBackground, and a pressed one
     // statusBarItem.activeBackground.
     const auto status_item = workbench.bounds(status_control_id("ready"));
@@ -1068,8 +1098,7 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
     expect(pick.x + pick.width - 8, pick.y + pick.height * .5f, "quickInputList.focusBackground",
         "The selected Quick Pick row does not draw quickInputList.focusBackground");
     workbench.close_quick_pick();
-    // A menu selects with list.hoverBackground, as VS Code's do, and outlines the keyboard-selected item in
-    // menu.selectionBorder. Without menu.border its border is editorWidget.border.
+    // Pointer and keyboard share the menu fill. Only keyboard selection gets an outline.
     workbench.open_quick_pick({"Menu", "No commands.", QuickPickPresentation::Menu});
     const auto menu = workbench.place_view_menu({{"a", "Go", "", ""}, {"b", "Stop", "", ""}}, {800, 10, 20, 20},
         {0, 0, 900, 600});
@@ -1078,10 +1107,9 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
     expect(menu.x + menu.width * .5f, menu.y + .5f, "editorWidget.border",
         "Without menu.border a view menu does not draw editorWidget.border");
     const auto item = workbench.quick_pick_bounds("a");
-    expect(item.x + item.width - 8, item.y + item.height * .5f, "list.hoverBackground",
-        "A selected menu item does not draw list.hoverBackground");
-    // VS Code outlines a menu item only under keyboard focus: not when the pointer opened the menu, from the first
-    // navigation key on, and no longer once the pointer moves.
+    expect(item.x + item.width - 8, item.y + item.height * .5f, "menu.selectionBackground",
+        "A selected menu item does not draw menu.selectionBackground");
+    // Moving within the keyboard selection is not a new selection. Entering a different row is.
     const auto outlined = [&](const Rect& row) {
         return close_to(read_pixel(frame, row.x + row.width * .5f, row.y + .5f), rgb(color("menu.selectionBorder")));
     };
@@ -1090,22 +1118,13 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
     render_frame(workbench, frame);
     const auto next_item = workbench.quick_pick_bounds("b");
     check(outlined(next_item), "A keyboard-selected menu item does not draw menu.selectionBorder");
+    workbench.input_quick_pick({{next_item.x + next_item.width * .5f, next_item.y + next_item.height * .5f}});
+    render_frame(workbench, frame);
+    check(outlined(next_item), "Pointer movement within a row erased its keyboard focus");
     workbench.input_quick_pick({{item.x + item.width * .5f, item.y + item.height * .5f}});
     render_frame(workbench, frame);
-    check(!outlined(next_item), "A menu item kept its keyboard outline after the pointer moved");
+    check(!outlined(next_item) && !outlined(item), "A hover selection kept a keyboard outline");
     workbench.close_quick_pick();
-    // editorGroupHeader.tabsBorder runs under the active tab unless tab.activeBorder covers it. Without either, the
-    // active tab joins its editor.
-    distinct["tab.activeBorder"] = std::nullopt;
-    workbench.set_color_customizations(distinct);
-    render_frame(workbench, frame);
-    expect(active.x + 4, active.y + active.height - .5f, "editorGroupHeader.tabsBorder",
-        "Without tab.activeBorder the active editor tab does not draw editorGroupHeader.tabsBorder");
-    distinct["editorGroupHeader.tabsBorder"] = std::nullopt;
-    workbench.set_color_customizations(distinct);
-    render_frame(workbench, frame);
-    expect(active.x + 4, active.y + active.height - .5f, "tab.activeBackground",
-        "Without tab.activeBorder and tabsBorder the active editor tab does not join its editor");
     // VS Code draws a part border that the theme leaves undefined in contrastBorder, in any theme type.
     for (const char* id : {"activityBar.border", "sideBar.border", "statusBar.border"}) distinct[id] = std::nullopt;
     distinct["contrastBorder"] = ThemeColor{250, 0, 250, 1};
@@ -1254,9 +1273,7 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
     ColorCustomizations distinct;
     double step = 0;
     for (const char* id : {"sideBar.background", "panel.background", "panelTitle.activeBorder",
-             "activityBarTop.activeBorder", "sideBarSectionHeader.border", "editorGroupHeader.tabsBorder",
-             "editorGroupHeader.tabsBackground", "tab.activeBackground", "tab.inactiveBackground",
-             "tab.activeBorderTop"}) {
+             "sideBarSectionHeader.border", "editorGroupHeader.tabsBackground"}) {
         distinct[id] = ThemeColor{40 + 12 * step, 200 - 10 * step, 70 + 8 * step, 1};
         ++step;
     }
@@ -1281,62 +1298,76 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
         return workbench.place_view_header(primary.present(), 60, 40, 300, 400, "primary", true,
             ViewArea::PrimarySideBar);
     };
-    check(place_primary() == 35, "A primary side bar's title row is not 35 px high");
+    auto* document = Rml::GetContext("rmlui-visual-workbench")->GetDocument(0);
+    const auto metric = [&](const char* name) { return design_metric(*document, name) * frame.scale; };
+    const float header_height = metric("--size-view-header"), control_size = metric("--size-control");
+    const float inset = metric("--space-3"), gap = metric("--space-2");
+    const auto icon_target = [&](Rect box) { return box.width == control_size && box.height == control_size; };
+    check(place_primary() == header_height, "The primary side bar does not occupy one view header row");
+    const auto primary_row = workbench.view_header_bounds("primary");
     const auto title = workbench.bounds(control("primary", ViewHeaderAction::Title, "explorer"));
     const auto more = workbench.bounds(control("primary", ViewHeaderAction::Menu, "files"));
-    auto* document = Rml::GetContext("rmlui-visual-workbench")->GetDocument(0);
     auto* label = document->GetElementById(control("primary", ViewHeaderAction::Title, "explorer"));
-    check(label && title.width > 0 && std::abs(title.x + label->GetBox().GetEdge(Rml::BoxArea::Padding,
-        Rml::BoxEdge::Left) - 80) < 1 && more.width == 22 && more.height == 22 && std::abs(more.x + more.width - 352) < 1,
-        "The side bar title does not start 20 px in or its menu is not 22 px");
+    check(label && title.width > 0 && title.height == header_height &&
+        std::abs(label->GetAbsoluteOffset(Rml::BoxArea::Content).x - primary_row.x - inset - gap) < 1 &&
+        icon_target(more) && std::abs(primary_row.x + primary_row.width - more.x - more.width - inset) < 1 &&
+        std::abs(more.y + more.height * .5f - primary_row.y - header_height * .5f) < 1,
+        "The side bar title inset or its trailing menu target is misaligned");
 
-    // On top, each container shows as a 16 px icon tab, and the active one carries a 1 px underline.
+    // A container marks selection only when it stands in for the selected view.
+    const float border = metric("--border-width"), indicator = metric("--border-indicator");
+    const float tab_inset = metric("--space-tab-inset");
+    const auto check_indicator = [&](Rect box, const char* surface, bool marked = true) {
+        check(box.width > 2 * tab_inset && box.height == header_height, "The tab is missing or does not fill its row");
+        const float center = box.x + box.width * .5f, bottom = box.y + box.height - border;
+        for (float offset = .5f; offset < indicator; ++offset) {
+            expect(frame, center, bottom - offset, marked ? "panelTitle.activeBorder" : surface,
+                marked ? "The selected tab has no full underline" : "A second tab draws a selection underline");
+            expect(frame, box.x + tab_inset * .5f, bottom - offset, surface, "The underline starts at the left edge");
+            expect(frame, box.x + box.width - tab_inset * .5f, bottom - offset, surface, "The underline reaches the right edge");
+        }
+        expect(frame, center, bottom - indicator - .5f, surface, "The selection mark is too thick");
+        expect(frame, center, box.y + .5f, surface, "The tab draws a top border");
+    };
     layout.set_activity_bar_position(ActivityBarPosition::Top);
     primary.use_container_glyphs([](std::string_view id) {
         return std::string(id == "explorer" ? "$(folder)" : "$(search)");
     });
-    check(place_primary() == 35, "An icon title row is not 35 px high");
+    layout.reveal("find");
+    check(place_primary() == header_height, "Container icons changed the title row height");
     for (const char* id : {"explorer", "finder"}) {
         auto* tab = document->GetElementById(control("primary", ViewHeaderAction::Container, id));
         Rml::ElementList icons;
         if (tab) tab->GetElementsByClassName(icons, "icon");
-        check(tab && icons.size() == 1 && icons.front()->GetBox().GetSize().x == 16 &&
-            tab->GetAttribute<Rml::String>("aria-label", "") != "", "A container's icon tab has no 16 px icon or name");
+        check(tab && icons.size() == 1 && icons.front()->GetBox().GetSize().x == metric("--size-icon-s") &&
+            tab->GetAttribute<Rml::String>("aria-label", "") != "", "A container tab lacks a small icon or name");
     }
     render_frame(workbench, frame);
-    const auto icon_tab = workbench.bounds(control("primary", ViewHeaderAction::Container, "explorer"));
-    const auto other_tab = workbench.bounds(control("primary", ViewHeaderAction::Container, "finder"));
-    expect(frame, icon_tab.x + icon_tab.width * .5f, icon_tab.y + icon_tab.height - 2.5f, "activityBarTop.activeBorder",
-        "The active icon tab has no activityBarTop.activeBorder underline");
-    expect(frame, other_tab.x + other_tab.width * .5f, other_tab.y + other_tab.height - 2.5f, "sideBar.background",
-        "An inactive icon tab draws an underline");
+    check_indicator(workbench.bounds(control("primary", ViewHeaderAction::Container, "finder")), "sideBar.background");
+    check_indicator(workbench.bounds(control("primary", ViewHeaderAction::Container, "explorer")), "sideBar.background", false);
+    layout.reveal("files");
     layout.set_activity_bar_position(ActivityBarPosition::Side);
+    place_primary();
 
     // Panel tabs are text with an inset underline and no fill, on panel.background.
     ViewHeader panel(layout, ViewArea::Panel);
-    check(workbench.place_view_header(panel.present(), 400, 300, 480, 200, "panel", true, ViewArea::Panel) == 35,
-        "A panel's title row is not 35 px high");
+    const auto place_panel = [&] {
+        return workbench.place_view_header(panel.present(), 400, 300, 480, 200, "panel", true, ViewArea::Panel);
+    };
+    check(place_panel() == header_height, "The panel does not occupy one view header row");
     render_frame(workbench, frame);
-    const auto selected = workbench.bounds(control("panel", ViewHeaderAction::Container, "output"));
+    const auto selected = workbench.bounds(control("panel", ViewHeaderAction::View, "log"));
     const auto row = workbench.view_header_bounds("panel");
-    check(selected.width > 0 && selected.height == 35, "The panel's selected tab is missing");
-    expect(frame, selected.x + selected.width * .5f, selected.y + selected.height - 2.5f, "panelTitle.activeBorder",
-        "The selected panel tab has no panelTitle.activeBorder underline 2 px above the bottom");
-    expect(frame, selected.x + 4, selected.y + selected.height - 2.5f, "panel.background",
-        "The panel tab's underline is not inset");
+    check_indicator(selected, "panel.background");
+    check_indicator(workbench.bounds(control("panel", ViewHeaderAction::Container, "output")), "panel.background", false);
     expect(frame, selected.x + 4, selected.y + selected.height * .5f, "panel.background",
         "The selected panel tab draws a fill");
-    expect(frame, selected.x + selected.width * .5f, selected.y + .5f, "panel.background",
-        "The selected panel tab draws an editor tab's top border");
     expect(frame, row.x + row.width * .6f, row.y + 3, "panel.background", "A panel title row does not draw panel.background");
 
     // The view menu opens as a popup under its button; its entries never join the row.
     const auto menu = view_header_id(ViewHeaderAction::Menu, "log");
     const auto collapse = view_header_id(ViewHeaderAction::Collapse, "log");
-    const auto place_panel = [&] {
-        return workbench.place_view_header(panel.present(), 400, 300, 480, 200, "panel", true, ViewArea::Panel);
-    };
-    check(panel.invoke(menu) && place_panel() == 35 && workbench.quick_pick_open(),
+    check(panel.invoke(menu) && place_panel() == header_height && workbench.quick_pick_open(),
         "Opening the view menu did not open a popup");
     const auto entry = workbench.quick_pick_bounds(collapse);
     const auto button = workbench.bounds(view_mount_control_id("panel", menu));
@@ -1382,7 +1413,7 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
     place_panel();
     check(!workbench.quick_pick_open(), "A closed view menu reopened");
 
-    // A stack's sections have 22 px headers with a chevron twisty. The first draws no line above it; the others draw
+    // A stack's headers use one list row with a chevron twisty. The first draws no line above it; the others draw
     // sideBarSectionHeader.border across their whole header, order buttons included.
     ViewStack stack(layout, "chat");
     const auto sections = stack.present(workbench, {60, 440, 300, 150}, 1);
@@ -1392,8 +1423,9 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
             view_header_id(ViewHeaderAction::StackSection, section.view)));
         Rml::ElementList icons;
         if (twisty) twisty->GetElementsByClassName(icons, "icon");
-        check(workbench.view_header_bounds(section.mount).height == 22 && section.header.height == 22 &&
-            icons.size() == 1, "A section header is not 22 px high with a chevron icon");
+        check(workbench.view_header_bounds(section.mount).height == section.header.height &&
+            section.header.height == metric("--size-row") && icons.size() == 1,
+            "A section header does not occupy one row with a chevron icon");
     }
     render_frame(workbench, frame);
     const auto first = sections[0].header, second = sections[1].header;
@@ -1403,16 +1435,15 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
     expect(frame, second.x + second.width - 2, second.y + .5f, "sideBarSectionHeader.border",
         "A section's line does not span its order buttons");
 
-    // The editor strip's line runs under its More button.
+    // Only the selected label draws an underline, not the overflow, spacer or actions.
     workbench.place_view_header(probe_editor_tabs(), 400, 100, 130, 60, "strip", true);
     render_frame(workbench, frame);
     const auto overflow = workbench.bounds(view_mount_control_id("strip", view_header_id(ViewHeaderAction::Overflow, {})));
     check(overflow.width > 0, "The narrow editor strip shows no More button");
-    expect(frame, overflow.x + overflow.width * .5f, overflow.y + overflow.height - .5f, "editorGroupHeader.tabsBorder",
-        "The editor strip's line stops before its More button");
+    expect(frame, overflow.x + overflow.width * .5f, overflow.y + overflow.height - .5f,
+        "editorGroupHeader.tabsBackground", "The overflow adds a second line to the strip");
 
-    // Its actions are 22 px icon buttons named by their titles, 4 px apart and 8 px from the strip's end, with the
-    // strip's line under them, and they hover in toolbar.hoverBackground. Narrowing drops tabs before them.
+    // Actions keep their hit targets and stay at the strip's end while tabs move to the overflow.
     const auto place_actions = [&](float width) {
         std::vector<ViewHeaderItem> actions;
         actions.emplace_back(ViewHeaderAction::Command, "split", "Split Editor", 0).glyph = "$(add)";
@@ -1430,16 +1461,17 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
     const auto actions_last = workbench.bounds(control("strip", ViewHeaderAction::Command, "close"));
     auto* split_button = document->GetElementById(control("strip", ViewHeaderAction::Command, "split"));
     check(split_button && split_button->IsClassSet("has-icon") &&
-        split_button->GetAttribute<Rml::String>("aria-label", "") == "Split Editor" && split.width == 22 &&
-        split.height == 22 && actions_more.width == 22 && actions_more.x - split.x - split.width == 4 &&
-        actions_last.x - actions_more.x - actions_more.width == 4 &&
-        std::abs(strip.x + strip.width - actions_last.x - actions_last.width - 8) < 1 &&
+        split_button->GetAttribute<Rml::String>("aria-label", "") == "Split Editor" &&
+        icon_target(split) && icon_target(actions_more) && icon_target(actions_last) &&
+        actions_more.x - split.x - split.width == gap && actions_last.x - actions_more.x - actions_more.width == gap &&
+        std::abs(strip.x + strip.width - actions_last.x - actions_last.width - inset) < 1 &&
         split.y > strip.y && split.y + split.height < strip.y + strip.height,
-        "An editor strip's actions are not 22 px icon buttons 4 px apart at its end");
-    expect(frame, split.x + split.width * .5f, strip.y + strip.height - .5f, "editorGroupHeader.tabsBorder",
-        "The editor strip's line stops before its actions");
-    expect(frame, strip.x + strip.width - 4, strip.y + strip.height - .5f, "editorGroupHeader.tabsBorder",
-        "The editor strip's line stops before its end");
+        "An editor strip's icon actions lost their square targets, spacing or trailing inset");
+    check_indicator(workbench.bounds(control("strip", ViewHeaderAction::View, "doc-1")), "editorGroupHeader.tabsBackground");
+    expect(frame, split.x + split.width * .5f, strip.y + strip.height - .5f, "editorGroupHeader.tabsBackground",
+        "An underline extends under editor actions");
+    expect(frame, strip.x + strip.width - 4, strip.y + strip.height - .5f, "editorGroupHeader.tabsBackground",
+        "An underline extends to the strip's end");
     workbench.input({split.x + split.width * .5f, split.y + split.height * .5f});
     render_frame(workbench, frame);
     check(close_to(read_pixel(frame, split.x + split.width * .5f, split.y + 2),
@@ -1447,22 +1479,21 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
         "A hovered editor action does not draw toolbar.hoverBackground");
     workbench.input({10, 590});
     place_actions(200);
-    check(workbench.bounds(control("strip", ViewHeaderAction::Command, "split")).width == 22 &&
-        workbench.bounds(control("strip", ViewHeaderAction::Command, "close")).width == 22 &&
+    check(icon_target(workbench.bounds(control("strip", ViewHeaderAction::Command, "split"))) &&
+        icon_target(workbench.bounds(control("strip", ViewHeaderAction::Command, "close"))) &&
         workbench.bounds(control("strip", ViewHeaderAction::View, "doc-2")).width == 0 &&
         workbench.bounds(control("strip", ViewHeaderAction::Overflow, {})).width > 0,
         "A narrow editor strip hid its actions before its tabs");
 
-    // Below 30 px plus 26 px per action, the actions that do not fit join the overflow's menu after the tabs, with the
-    // selected tab checked, and a choice by keyboard or pointer reports the action's own ID.
-    place_actions(75);
+    // Leave room for the overflow and just one action. The others follow the tabs in the menu.
+    place_actions(inset + overflow.width + 1.5f * (control_size + gap));
     const auto overflow_id = control("strip", ViewHeaderAction::Overflow, {});
     const auto action_hidden = [&](const char* id) {
         return workbench.bounds(control("strip", ViewHeaderAction::Command, id)).width == 0;
     };
     check(!action_hidden("split") && action_hidden("more") && action_hidden("close") &&
         workbench.bounds(control("strip", ViewHeaderAction::View, "doc-1")).width == 0 &&
-        workbench.bounds(overflow_id).width > 0, "A 75 px strip did not keep its overflow and first action");
+        workbench.bounds(overflow_id).width > 0, "The strip did not keep its overflow and first action");
     const auto open_overflow = [&] {
         check(workbench.take_view_commands("strip") == std::vector<std::string>{
             view_header_id(ViewHeaderAction::Overflow, {})} && workbench.open_view_header_overflow("strip") &&
@@ -1530,11 +1561,12 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
     workbench.take_view_commands("panel");
     workbench.input({10, 590});
 
-    // Under high contrast a selected text tab draws a contrastActiveBorder border, which is transparent otherwise.
+    // The moved view now shares the container, so its selected child owns the accent and keyboard focus.
+    const auto selected_id = control("panel", ViewHeaderAction::View, "problem-list");
     const auto tab_edge = [&] {
         place_lone();
         render_frame(workbench, frame);
-        const auto tab = workbench.bounds(control("panel", ViewHeaderAction::Container, "problems"));
+        const auto tab = workbench.bounds(selected_id);
         check(tab.width > 0, "The selected panel tab is missing");
         return std::pair{tab, read_pixel(frame, tab.x + .5f, tab.y + tab.height * .5f)};
     };
@@ -1545,14 +1577,21 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
     check(close_to(plain_edge, rgb(color("panel.background"))), "A selected panel tab draws a visible border");
     workbench.set_color_customizations({});
     workbench.set_color_theme(std::make_shared<const ColorTheme>(builtin_color_theme(BuiltinTheme::HighContrastDark)));
-    const auto [outlined, outlined_edge] = tab_edge();
-    check(outlined.width == plain.width && outlined.height == plain.height &&
-        close_to(outlined_edge, rgb(color("contrastActiveBorder"))),
-        "A selected panel tab under High Contrast Dark has no contrastActiveBorder border, or its size changed");
+    const auto [contrast, contrast_edge] = tab_edge();
+    check(contrast.width == plain.width && contrast.height == plain.height &&
+        close_to(contrast_edge, rgb(color("panel.background"))),
+        "A selected panel tab under high contrast gained a box or changed size");
+    check_indicator(contrast, "panel.background");
+    check(workbench.focus_control(selected_id), "The selected panel tab could not take focus");
+    workbench.update(frame, states);
+    render_frame(workbench, frame);
+    expect(frame, contrast.x + indicator - .5f, contrast.y + contrast.height * .5f, "focusBorder",
+        "High contrast keyboard focus did not outline the selected panel tab");
+    workbench.clear_focus();
     workbench.set_color_theme(nullptr);
     workbench.hide_view_header("panel");
     check_no_messages();
-    std::puts("Title rows, icon and panel tabs, section headers, the view menu popup and strip lines drew as VS Code's");
+    std::puts("Title rows, flat tabs, section headers and view menu popup passed");
 }
 
 // A title row too narrow for its tabs keeps every container and view reachable: the view menu lists the omitted tabs
@@ -1659,7 +1698,9 @@ void verify_narrow_title_rows(GLFWwindow* window, const std::vector<unsigned cha
     const auto loose = workbench.view_header_bounds("loose");
     const auto loose_menu = workbench.bounds(view_mount_control_id("loose",
         view_header_id(ViewHeaderAction::Menu, "one")));
-    check(loose.height == 35 && loose_menu.width > 0 && loose_menu.x + loose_menu.width <= loose.x + loose.width + .5f,
+    const auto fitted = workbench.view_header_bounds("panel");
+    check(fitted.height > 0 && loose.height == fitted.height && loose_menu.width > 0 &&
+        loose_menu.x + loose_menu.width <= loose.x + loose.width + .5f,
         "A non-compact title row pushed its view menu out of the row");
     check_no_messages();
     std::puts("Narrow title rows kept every container and view reachable by keyboard and pointer through the view menu");
@@ -1695,14 +1736,14 @@ void verify_contrast_outlines(GLFWwindow* window, const std::vector<unsigned cha
         "A high-contrast selection drew a fill where the theme defines none");
     const auto tab = workbench.bounds(view_mount_control_id("outline-editor",
         view_header_id(ViewHeaderAction::View, "doc-1")));
-    check(close_to(read_pixel(frame, tab.x + tab.width * .5f, tab.y + tab.height - .5f), outline),
-        "The active editor tab under a high-contrast theme has no contrastActiveBorder outline");
-    // High contrast leaves editorGroupHeader.tabsBorder undefined, and VS Code draws the strip's line in tab.border.
-    const auto other = workbench.bounds(view_mount_control_id("outline-editor",
-        view_header_id(ViewHeaderAction::View, "doc-2")));
-    check(!workbench.theme_color("editorGroupHeader.tabsBorder") &&
-        close_to(read_pixel(frame, other.x + 4, other.y + other.height - .5f), rgb(color("tab.border"))),
-        "The editor tab strip under a high-contrast theme has no tab.border line");
+    check(close_to(read_pixel(frame, tab.x + tab.width * .5f, tab.y + tab.height - 1.5f), rgb(color("panelTitle.activeBorder"))),
+        "The selected high-contrast editor tab lost its accent underline");
+    const auto close = workbench.bounds(view_mount_control_id("outline-editor",
+        view_header_id(ViewHeaderAction::EditorClose, "doc-1")));
+    const auto strip = rgb(color("editor.background"));
+    check(close_to(read_pixel(frame, tab.x + 4, tab.y + .5f), strip) &&
+        close_to(read_pixel(frame, close.x + close.width - .5f, close.y + close.height * .5f), strip),
+        "High contrast drew a selected box across the editor label and close action");
     // Keyboard focus draws twice as wide as the selection outline, since high contrast gives both the same color.
     check(workbench.focus_collection("outline"), "The outline collection did not take focus");
     Input next;
@@ -1751,9 +1792,7 @@ void verify_contrast_outlines(GLFWwindow* window, const std::vector<unsigned cha
     std::puts("High contrast outlined selections and kept undefined foregrounds visible");
 }
 
-// States draw as VS Code's do: fills that cover the whole item and thin outlines. The only edge indicator is the
-// activity bar's 2 px line along the full height of its item. Each color the check reads gets its own opaque value,
-// except focusBorder, which keeps the theme's value so a translucent one must blend.
+// Exercise alpha blending independently for keyboard focus and the selection underline.
 void verify_states(GLFWwindow* window, const std::vector<unsigned char>& font) {
     auto options = check_options(font);
     std::vector<ControlState> states(options.controls.size());
@@ -1764,14 +1803,15 @@ void verify_states(GLFWwindow* window, const std::vector<unsigned char>& font) {
     for (const char* id : {"activityBar.background", "activityBar.activeBorder", "sideBar.background",
             "editor.background", "list.activeSelectionBackground", "list.inactiveSelectionBackground",
             "list.focusOutline", "list.hoverBackground", "quickInput.background", "quickInputList.focusBackground",
-            "menu.background", "tab.activeBackground", "tab.activeBorderTop", "statusBar.background",
+            "menu.background", "editorGroupHeader.tabsBackground", "statusBar.background",
             "statusBarItem.hoverBackground", "notificationsWarningIcon.foreground", "list.focusBackground",
-            "list.focusAndSelectionOutline", "activityBar.activeFocusBorder"}) {
+            "list.focusAndSelectionOutline", "menu.selectionBackground"}) {
         distinct[id] = ThemeColor{30 + 12 * step, 220 - 11 * step, 60 + 9 * step, 1};
         ++step;
     }
     // A text color outside the range above, so the pixels near it are glyphs drawn in it.
     distinct["list.inactiveSelectionForeground"] = ThemeColor{255, 255, 0, 1};
+    distinct["panelTitle.activeBorder"] = ThemeColor{15, 190, 230, .7};
     workbench.set_color_customizations(distinct);
     const auto color = [&](const char* id) {
         const auto found = workbench.theme_color(id);
@@ -1894,12 +1934,12 @@ void verify_states(GLFWwindow* window, const std::vector<unsigned char>& font) {
     // A pointer resting over an item when the menu opens does not take the selection; only a moved pointer does.
     workbench.input_quick_pick({{middle(second).first, middle(second).second}});
     draw();
-    check(is(pixel(first.x + first.width - 8, middle(first).second), "list.hoverBackground") &&
+    check(is(pixel(first.x + first.width - 8, middle(first).second), "menu.selectionBackground") &&
         is(pixel(second.x + second.width - 8, middle(second).second), "menu.background"),
         "A resting pointer took the menu selection");
     workbench.input_quick_pick({{middle(second).first + 1, middle(second).second}});
     draw();
-    check(is(pixel(second.x + second.width - 8, middle(second).second), "list.hoverBackground") &&
+    check(is(pixel(second.x + second.width - 8, middle(second).second), "menu.selectionBackground") &&
         is(pixel(first.x + first.width - 8, middle(first).second), "menu.background"),
         "Hovering a menu item did not move the selection to it");
     check(rail_free(second), "A selected menu item draws a left rail");
@@ -1920,21 +1960,51 @@ void verify_states(GLFWwindow* window, const std::vector<unsigned char>& font) {
     draw();
     check(is(pixel(other.x + 4, other.y + 4), "activityBar.background"), "A hovered activity item draws a fill");
     workbench.input({380, 250});
-    // A keyboard-focused selected item draws its indicator in activityBar.activeFocusBorder.
+    // Inline activity controls share the same single selection and independent roving focus as supplied destinations.
+    states[1].selected = true;
     check(workbench.focus_section(Section::Activity), "The selected activity item did not take keyboard focus");
     draw();
-    check(is(pixel(item.x + .5f, middle(item).second), "activityBar.activeFocusBorder"),
-        "A focused selected activity item does not draw its indicator in activityBar.activeFocusBorder");
+    const auto ring = [&](const Rect& box, const char* token, float thickness) {
+        const auto [x, y] = middle(box);
+        const auto ink = over(color(token), color("activityBar.background"));
+        return close_to(pixel(box.x + 3.5f, y), ink) && close_to(pixel(box.x + box.width - 3.5f, y), ink) &&
+            close_to(pixel(x, box.y + 3.5f), ink) && close_to(pixel(x, box.y + box.height - 3.5f), ink) &&
+            close_to(pixel(x, box.y + 2.5f + thickness), ink) && is(pixel(x, box.y + 3.5f + thickness), "activityBar.background");
+    };
+    check(is(pixel(item.x + .5f, middle(item).second), "activityBar.activeBorder") && ring(item, "focusBorder", 1) &&
+        is(pixel(other.x + .5f, middle(other).second), "activityBar.background"),
+        "Focus replaced the primary stripe or a second selected flag painted another stripe");
+    Input next_destination{380, 250};
+    next_destination.collection_navigation = CollectionNavigation::Next;
+    workbench.input(next_destination);
+    draw();
+    check(workbench.focused_control() == "find" && ring(other, "focusBorder", 1) &&
+        is(pixel(item.x + .5f, middle(item).second), "activityBar.activeBorder") &&
+        is(pixel(item.x + 3.5f, middle(item).second), "activityBar.background") &&
+        is(pixel(other.x + .5f, middle(other).second), "activityBar.background"),
+        "Keyboard navigation painted a second active stripe instead of moving only the inset ring");
+    states[0].visible = false;
+    states[1].expanded = true;
+    draw();
+    const auto auxiliary = workbench.bounds("find");
+    AccessibilityFrame activity;
+    workbench.describe_accessibility(activity);
+    check(is(pixel(auxiliary.x + .5f, middle(auxiliary).second), "activityBar.background") &&
+        std::any_of(activity.controls.begin(), activity.controls.end(), [](const auto& node) {
+            return node.id == "control/find" && !node.selected && node.expanded == true && node.invokable;
+        }), "Hiding the primary control promoted an expanded auxiliary activity to selected");
+    states[0].visible = true;
     workbench.clear_focus();
 
-    // The active editor tab carries a 1 px tab.activeBorderTop.
+    // The accent blends with the strip, not with a selected-tab fill.
     workbench.place_view_header(probe_editor_tabs(), 400, 100, 480, 60, "states-editor", true);
     draw();
     const auto tab = workbench.bounds(view_mount_control_id("states-editor",
         view_header_id(ViewHeaderAction::View, "doc-1")));
-    check(is(pixel(tab.x + tab.width * .5f, tab.y + .5f), "tab.activeBorderTop") &&
-        is(pixel(tab.x + tab.width * .5f, tab.y + 1.5f), "tab.activeBackground"),
-        "The active editor tab's top border is not 1 px of tab.activeBorderTop");
+    check(is(pixel(middle(tab).first, tab.y + .5f), "editorGroupHeader.tabsBackground") &&
+        close_to(pixel(middle(tab).first, tab.y + tab.height - 1.5f),
+            over(color("panelTitle.activeBorder"), color("editorGroupHeader.tabsBackground"))),
+        "The selected tab did not blend its accent over the flat strip");
 
     // A hovered status item fills its whole rectangle.
     workbench.place_status_bar({0, 578, 900, 22}, {"states/status", "Status Bar", {{"ready", "Ready"}}});
@@ -1987,27 +2057,23 @@ void verify_states(GLFWwindow* window, const std::vector<unsigned char>& font) {
         "focus_outline: a keyboard-focused toolbar button has no 1 px focusBorder outline");
     workbench.clear_focus();
 
-    // High contrast outlines the selected activity item in contrastActiveBorder. Dark high contrast keeps its
-    // indicator; light high contrast shows the indicator only while the item has focus, as VS Code's do.
+    // Both contrast themes keep the primary stripe while widening only the keyboard ring.
     workbench.set_color_customizations({});
     for (const auto theme : {BuiltinTheme::HighContrastDark, BuiltinTheme::HighContrastLight}) {
         workbench.set_color_theme(std::make_shared<const ColorTheme>(builtin_color_theme(theme)));
         draw();
         const auto selected = workbench.bounds("explore");
-        const auto indicator = pixel(selected.x + 1.5f, middle(selected).second);
-        const bool dark = theme == BuiltinTheme::HighContrastDark;
-        check(is(pixel(middle(selected).first, selected.y + .5f), "contrastActiveBorder") &&
-            is(indicator, "activityBar.activeBorder") == dark,
-            "A selected activity item under high contrast lacks its outline or shows the wrong indicator");
-        // Keyboard focus draws the selected item's indicator in activityBar.activeFocusBorder, which light high
-        // contrast defines and dark high contrast leaves to contrastActiveBorder.
-        check(workbench.focus_section(Section::Activity), "The selected activity item did not take keyboard focus");
+        check(is(pixel(selected.x + .5f, middle(selected).second), "activityBar.activeBorder") &&
+            is(pixel(selected.x + 1.5f, middle(selected).second), "activityBar.activeBorder") &&
+            is(pixel(selected.x + 2.5f, middle(selected).second), "activityBar.background"),
+            "A contrast theme lost the primary activity stripe or shifted it off the edge");
+        check(workbench.focus_control("find"), "The auxiliary activity did not take contrast keyboard focus");
         draw();
-        // Keyboard focus widens the item's border to 2 px under high contrast, and the indicator sits inside it.
-        const auto focus_indicator = pixel(selected.x + 3.5f, middle(selected).second);
-        check(dark ? !workbench.theme_color("activityBar.activeFocusBorder") && is(focus_indicator, "contrastActiveBorder")
-                   : is(focus_indicator, "activityBar.activeFocusBorder"),
-            "A focused selected activity item under high contrast does not draw activityBar.activeFocusBorder");
+        const auto focused = workbench.bounds("find");
+        check(ring(focused, "contrastActiveBorder", 2) &&
+            is(pixel(focused.x + .5f, middle(focused).second), "activityBar.background") &&
+            is(pixel(selected.x + .5f, middle(selected).second), "activityBar.activeBorder"),
+            "High contrast keyboard focus obscured or duplicated the activity selection");
         workbench.clear_focus();
     }
     workbench.set_color_theme(nullptr);
@@ -2117,9 +2183,12 @@ void verify_lists_and_breadcrumbs(GLFWwindow* window, const std::vector<unsigned
     };
     const auto shows_icon = [&](Rml::Element* element, std::string_view name) {
         const auto icons = by_class(element, "icon");
-        if (icons.size() != 1 || icons.front()->GetNumChildren() != 1) return false;
+        if (icons.size() != 1 || !about(width(icons.front()), 16)) return false;
+        if (icons.front()->GetTagName() == "rv-symbol")
+            return icons.front()->GetAttribute<Rml::String>("name", "") == name;
+        if (icons.front()->GetNumChildren() != 1) return false;
         auto* text = rmlui_dynamic_cast<Rml::ElementText*>(icons.front()->GetChild(0));
-        return text && text->GetText() == icon_text(name) && about(width(icons.front()), 16);
+        return text && text->GetText() == icon_text(name);
     };
 
     // A breadcrumb bar is one 22 px line of 13 px text. A long item shrinks, and its label ends in an ellipsis.
@@ -2232,52 +2301,78 @@ void verify_lists_and_breadcrumbs(GLFWwindow* window, const std::vector<unsigned
     for (auto* row : tree_rows)
         check(about(row->GetBox().GetSize(Rml::BoxArea::Border).y, 22), "A tree row is not one 22 px line");
 
-    // No built-in text glyph remains: the close, overflow, separator and twisty glyphs are icons.
-    workbench.place_view_header(editor_tab_header({{"doc-1", "Main", true, true, true},
-        {"doc-2", "Notes", false, false, true, true}, {"doc-3", "Plain", false, false, true}}, "More", "Close", false),
-        240, 40, 600, 60, "glyph-tabs", true);
-    auto* pinned = document->GetElementById(view_mount_control_id("glyph-tabs",
-        view_header_id(ViewHeaderAction::View, "doc-1")));
-    auto* pinned_close = document->GetElementById(view_mount_control_id("glyph-tabs",
-        view_header_id(ViewHeaderAction::EditorClose, "doc-1")));
-    auto* close = document->GetElementById(view_mount_control_id("glyph-tabs",
-        view_header_id(ViewHeaderAction::EditorClose, "doc-3")));
-    // The one icon of a control that shows, by name.
-    const auto visible_icon = [&](Rml::Element* element, std::string_view name) {
-        int shown = 0;
-        bool named = false;
-        for (auto* icon : by_class(element, "icon")) {
-            if (!icon->IsVisible(true)) continue;
-            ++shown;
-            auto* text = rmlui_dynamic_cast<Rml::ElementText*>(icon->GetChild(0));
-            named = text && text->GetText() == icon_text(name) && about(width(icon), 16);
-        }
-        return shown == 1 && named;
+    // A pin and a modified marker belong to the title; neither can displace the close icon.
+    std::vector<EditorTab> tabs{{"doc-1", "Main", true, true, true},
+        {"doc-2", "Notes", false, false, true, true}, {"doc-3", "Plain", false, false, true}};
+    const auto place_tabs = [&](float space) {
+        workbench.place_view_header(editor_tab_header(tabs, "More", "Close", false), 240, 40, space, 60, "glyph-tabs", true);
+        workbench.update(frame, states);
     };
-    workbench.update(frame, states);
-    check(pinned && by_class(pinned, "icon").empty() && pinned->GetInnerRML().find("Main") != std::string::npos,
-        "A pinned editor tab shows an icon in its label");
-    check(pinned_close && visible_icon(pinned_close, "push_pin"),
-        "A pinned editor tab's close slot does not show a $(push_pin) icon");
-    check(close && visible_icon(close, "close"), "An editor tab's close button is not a $(close) icon");
-    // Over the slot, the pin gives way to the close icon, because the slot closes the tab.
-    const auto pinned_box = workbench.bounds(view_mount_control_id("glyph-tabs",
-        view_header_id(ViewHeaderAction::EditorClose, "doc-1")));
+    const auto tab_control = [&](const char* id, ViewHeaderAction action = ViewHeaderAction::View) {
+        return document->GetElementById(view_mount_control_id("glyph-tabs", view_header_id(action, id)));
+    };
+    const auto visible_icon = [&](Rml::Element* element, std::string_view name) {
+        if (!shows_icon(element, name)) return false;
+        auto* icon = first(element, "icon", "Missing tab icon");
+        return icon->IsVisible(true) && icon->GetComputedValues().color().alpha > 0;
+    };
+    const auto check_modified = [&](Rml::Element* tab) {
+        auto* marker = first(tab, "tab-modified", "Missing modified marker");
+        auto* title = first(tab, "tab-title", "Missing editor title");
+        check(marker->IsVisible(true) && marker->GetInnerRML() == "*" && width(marker) > 0 &&
+            left(marker) >= right(title) && left(marker) - right(title) < 4 && right(marker) <= right(tab),
+            "The modified marker is clipped, overlaps the title or is detached from it");
+    };
+    place_tabs(600);
+    auto* pinned = tab_control("doc-1");
+    auto* pinned_close = tab_control("doc-1", ViewHeaderAction::EditorClose);
+    check(visible_icon(pinned, "push_pin") && pinned->GetInnerRML().find("Main") != std::string::npos,
+        "A pinned tab did not show its pin alongside its title");
+    check_modified(tab_control("doc-2"));
+    for (const auto* id : {"doc-1", "doc-2", "doc-3"})
+        check(visible_icon(tab_control(id, ViewHeaderAction::EditorClose), "close"),
+            "A clean, pinned or modified tab lacks a visible close icon");
+    const auto pinned_box = workbench.bounds(pinned_close->GetId());
     workbench.input({pinned_box.x + pinned_box.width * .5f, pinned_box.y + pinned_box.height * .5f});
     workbench.update(frame, states);
-    check(visible_icon(pinned_close, "close"), "A hovered pinned tab's close slot does not show its $(close) icon");
+    check(visible_icon(pinned_close, "close") && visible_icon(pinned, "push_pin"),
+        "Hovering the close action changed the pin or close icon");
     workbench.input({-1, -1});
-    workbench.update(frame, states);
-    // Keyboard focus shows the close icon too, since Enter closes the tab.
-    check(visible_icon(pinned_close, "push_pin"),
-        "A pinned tab's close slot kept its $(close) icon after the pointer left");
-    check(workbench.focus_control(view_mount_control_id("glyph-tabs", view_header_id(ViewHeaderAction::EditorClose,
-        "doc-1"))), "The pinned tab's close slot did not take keyboard focus");
-    workbench.update(frame, states);
-    check(visible_icon(pinned_close, "close"),
-        "A keyboard-focused pinned tab's close slot does not show its $(close) icon");
+    check(workbench.focus_control(pinned_close->GetId()), "The pinned tab's close action did not take keyboard focus");
+    tabs[0].dirty = true;
+    tabs[1].dirty = false;
+    place_tabs(600);
+    check(workbench.focused_control() == pinned_close->GetId() && visible_icon(pinned_close, "close") &&
+        !first(tab_control("doc-2"), "tab-modified", "Missing marker")->IsVisible(true),
+        "Saving or modifying a tab left a stale marker or displaced the focused close action");
+    check_modified(tab_control("doc-1"));
     workbench.clear_focus();
-    workbench.update(frame, states);
+    tabs.resize(1);
+    tabs[0].title = long_label;
+    place_tabs(120);
+    check_modified(tab_control("doc-1"));
+    check(visible_icon(tab_control("doc-1", ViewHeaderAction::EditorClose), "close"),
+        "A clipped modified and pinned title hid its close action");
+    tabs[0].pinned_sizing = PinnedTabSizing::Shrink;
+    place_tabs(120);
+    check_modified(tab_control("doc-1"));
+    check(visible_icon(tab_control("doc-1"), "push_pin") &&
+        visible_icon(tab_control("doc-1", ViewHeaderAction::EditorClose), "close"),
+        "A shortened pinned tab lost its pin or close action");
+    tabs[0].pinned_sizing = PinnedTabSizing::Compact;
+    place_tabs(120);
+    auto* compact = tab_control("doc-1");
+    auto* compact_close = tab_control("doc-1", ViewHeaderAction::EditorClose);
+    auto* compact_marker = first(compact, "tab-modified", "Missing marker");
+    check(visible_icon(compact, "push_pin") && compact_marker->IsVisible(true) && compact_marker->GetInnerRML() == "*" &&
+        left(compact_marker) >= right(first(compact, "icon", "Missing pin")) && right(compact_marker) <= left(compact_close) &&
+        visible_icon(compact_close, "close") && workbench.focus_control(compact_close->GetId()),
+        "Compact mode did not keep the pin, modified marker and focusable close action separate");
+    workbench.clear_focus();
+    place_tabs(50);
+    check(!tab_control("doc-1")->IsVisible(true) && !tab_control("doc-1", ViewHeaderAction::EditorClose)->IsVisible(true) &&
+        tab_control("", ViewHeaderAction::Overflow)->IsVisible(true),
+        "An undersized editor strip separated the tab from its close action instead of offering More");
     OverlayWidgetSpec notice;
     notice.id = "glyph-notice";
     notice.title = "Notice";
@@ -2576,7 +2671,8 @@ void verify_icons(GLFWwindow* window, const std::vector<unsigned char>& font) {
         Workbench workbench(window, std::move(literal));
         workbench.update(Frame{900, 600}, std::vector<ControlState>(1));
         auto* button = document()->GetElementById("escaped-glyph");
-        check(button && icons_in(button).empty() && button->GetInnerRML() == "$(search)",
+        auto* caption = button ? rmlui_dynamic_cast<Rml::ElementText*>(button->GetChild(0)) : nullptr;
+        check(caption && icons_in(button).empty() && caption->GetText() == "$(search)",
             "An escaped glyph did not show the literal $(search)");
     }
     std::puts("Glyphs and labels rendered $(name) icons");
@@ -2713,7 +2809,8 @@ void verify_custom_title_bar(GLFWwindow* window, const std::vector<unsigned char
             "The search label and the palette button do not share the pill");
         check(about(pill.height, 22 * frame.scale) && about(palette.width, 22 * frame.scale),
             "The pill is not 22 px tall with a 22 px palette button");
-        check(about(pill.width, std::min(.38f * frame.width, 600 * frame.scale)) &&
+        const float pill_inset = std::round((frame.width - .38f * frame.width) / 2);
+        check(about(pill.width, std::min(frame.width - 2 * pill_inset, 600 * frame.scale)) &&
             about(pill.x + pill.width / 2, frame.width / 2.f), "The pill is not centered at min(38 %, 600 px) wide");
         Rml::ElementList icons;
         document->GetElementById(search_id)->GetElementsByClassName(icons, "icon");
@@ -3506,6 +3603,68 @@ void verify_menu_collapse_focus(GLFWwindow* window, const std::vector<unsigned c
     check_no_messages();
 }
 
+void verify_toolbar_roles(GLFWwindow* window, const std::vector<unsigned char>& font) {
+    auto options = check_options(font);
+    options.controls = {
+        {"select", Section::Toolbar, 0, "S", 1, 1, {ToolbarRole::Choice, "drawing"}},
+        {"rectangle", Section::Toolbar, 1, "R", 1, 0, {ToolbarRole::Choice, "drawing"}},
+        {"metric", Section::Toolbar, 0, "M", 1, 0, {ToolbarRole::Choice, "units"}},
+        {"roads", Section::Toolbar, 1, "$(visibility)", 1, 0, {ToolbarRole::Toggle, {}, "visibility_off"}},
+        {"grid", Section::Toolbar, 1, "G", 1, 0, {ToolbarRole::Toggle}},
+        {"fit", Section::Toolbar, 1, "F", 1, 0, {ToolbarRole::Command}},
+        {"legacy", Section::Toolbar, 1, "L"},
+    };
+    Workbench wb(window, std::move(options));
+    std::vector<ControlState> states{{"Select", true, true}, {"Rectangle", true, true}, {"Metric", true, true},
+        {"Roads", true, true}, {"Grid", true, true}, {"Fit", true, true}, {"Legacy", true, true}};
+    const Frame frame{900, 600};
+    const ThemeColor selection{40, 120, 180, 1}, surface{20, 30, 40, 1};
+    wb.set_color_customizations({{"button.background", selection}, {"sideBar.background", surface}});
+    wb.update(frame, states);
+    wb.place_toolbar(100, 100, 700, {}, "More");
+    render_frame(wb, frame);
+    const auto button = [](const char* id) {
+        return Rml::GetContext("rmlui-visual-workbench")->GetDocument("workspace")->GetElementById(id);
+    };
+    // The selection is painted behind the glyph, not on the button's background.
+    const auto draws = [&](const char* id, const ThemeColor& color) {
+        const auto box = wb.bounds(id);
+        const float border = design_metric(*button(id), "--border-width");
+        return box.width > 0 && close_to(read_pixel(frame, box.x + border + .5f, box.y + box.height * .5f), rgb(color));
+    };
+    check(draws("select", selection) && draws("rectangle", surface) && draws("metric", selection) &&
+        draws("legacy", selection), "Toolbar selection ignored its logical group or legacy buttons");
+    for (const auto* id : {"roads", "grid", "fit"})
+        check(draws(id, surface), "A toggle or command drew a mode selection");
+    const auto pressed = [&](const char* id, std::optional<bool> value) {
+        AccessibilityFrame access;
+        wb.describe_accessibility(access);
+        const auto found = std::find_if(access.controls.begin(), access.controls.end(),
+            [&](const AccessibleControl& item) { return item.id == std::string("control/") + id; });
+        check(found != access.controls.end() && found->role == AccessibleRole::Button && found->checked == value,
+            "Toolbar checked state disagrees with its accessible button");
+    };
+    pressed("select", true);
+    pressed("rectangle", false);
+    pressed("roads", true);
+    pressed("grid", true);
+    pressed("fit", {});
+    check(button("grid")->QuerySelector(".toolbar-toggle-check")->IsVisible(true) &&
+        !button("roads")->QuerySelector(".toolbar-unchecked-icon")->IsVisible(true), "Pressed toggle indicators");
+    states[0].visible = false;
+    states[3].selected = false;
+    wb.update(frame, states);
+    check(wb.reload(), "Reload toolbar roles");
+    pressed("rectangle", true);
+    pressed("roads", false);
+    pressed("grid", true);
+    render_frame(wb, frame);
+    check(button("roads")->QuerySelector(".toolbar-unchecked-icon")->IsVisible(true) &&
+        draws("rectangle", selection) && draws("metric", selection),
+        "Hiding a mode or changing a toggle lost independent state");
+    check_no_messages();
+}
+
 void verify_clipped_activity(GLFWwindow* window, const std::vector<unsigned char>& font) {
     auto options = check_options(font);
     options.controls = {{"first", Section::Activity, 0, "A"}, {"second", Section::Activity, 0, "B"},
@@ -4063,8 +4222,6 @@ void verify_editor_context(GLFWwindow* window, const std::vector<unsigned char>&
             {"doc-1", "Main.qpx", true, false, true, true},
             {"doc-2", "Notes.qpx", false, true, true, false},
         }, "More", "Close", false);
-        check(tabs.size() >= 4 && tabs[0].dirty && tabs[1].dirty && !tabs[2].dirty,
-            "editor_tab_header did not propagate dirty flag");
         badge_wb.place_view_header(tabs, 60, 0, 500, 40, "ed-group", true);
         const auto tab2_id = view_mount_control_id("ed-group", view_header_id(ViewHeaderAction::View, "doc-2"));
         const auto tab2_box = badge_wb.bounds(tab2_id);
@@ -5042,9 +5199,14 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
         WebBridgeOptions options;
         options.port = *web_config.port;
         options.static_dir = web_config.static_dir;
-        const auto* active_theme = custom_theme ? custom_theme.get() : builtin_theme();
-        bridge.emplace(std::move(options), WebBridgeHost{&*document, &*undo, &*operators, &actions, &views,
-            active_theme});
+        WebBridgeHost host;
+        host.document = &*document;
+        host.undo = &*undo;
+        host.operators = &*operators;
+        host.actions = &actions;
+        host.layout = &views;
+        host.theme = custom_theme ? custom_theme.get() : builtin_theme();
+        bridge.emplace(std::move(options), std::move(host));
         std::string error;
         if (!bridge->start(&error)) throw std::runtime_error(error);
         std::printf("WebBridge listening on http://127.0.0.1:%u\n", static_cast<unsigned>(bridge->port()));
@@ -5258,6 +5420,7 @@ int main(int argc, char** argv) {
             verify_header_membership(window.get(), font);
             verify_menu_identity(window.get(), font);
             verify_menu_collapse_focus(window.get(), font);
+            verify_toolbar_roles(window.get(), font);
             verify_clipped_activity(window.get(), font);
             verify_empty_rail(window.get(), font);
             verify_popup_shadows(window.get(), font);

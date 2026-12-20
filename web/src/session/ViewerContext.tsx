@@ -6,7 +6,10 @@ import {
   type Accessor,
   createComponent,
   createContext,
+  createEffect,
+  createMemo,
   createSignal,
+  onCleanup,
   type ParentProps,
   type Setter,
   useContext,
@@ -21,6 +24,8 @@ import {
 import type { TimelineController } from "./timelineTypes.ts";
 import { createTimelineControllerBridge } from "./timelineControllerBridge.ts";
 import {
+  type BlobCache,
+  createBlobCache,
   createDocumentStore,
   createLayer1BridgeState,
   createLayer1Sender,
@@ -39,6 +44,8 @@ import {
   type ViewerViewportMutable,
 } from "./viewerMutable.ts";
 
+export type Layer1GizmoMode = "select" | "translate" | "rotate" | "scale";
+
 export interface ViewerContextValue {
   messageSource: "websocket" | "standalone";
   devSettingsStore: DevSettingsStore;
@@ -48,8 +55,10 @@ export interface ViewerContextValue {
   layer1State: Layer1BridgeState;
   layer1SessionActive: Accessor<boolean>;
   layer1Sender: Layer1Sender;
-  layer1GizmoMode: Accessor<"translate" | "rotate" | "scale">;
-  setLayer1GizmoMode: Setter<"translate" | "rotate" | "scale">;
+  layer1GizmoMode: Accessor<Layer1GizmoMode>;
+  setLayer1GizmoMode: Setter<Layer1GizmoMode>;
+  boxSelectArmed: Accessor<boolean>;
+  setBoxSelectArmed: Setter<boolean>;
   setLayer1Transport: (send: ((message: unknown) => boolean) | null) => void;
   mutable: ViewerMutable;
   canvasCursor: Accessor<"auto" | "pointer">;
@@ -58,6 +67,7 @@ export interface ViewerContextValue {
   setWebsocketConnected: Setter<boolean>;
   serverUrl: Accessor<string>;
   setServerUrl: Setter<string>;
+  blobCache: Accessor<BlobCache | null>;
   showOrbitOriginTool: Accessor<boolean>;
   setShowOrbitOriginTool: Setter<boolean>;
   showGrid: Accessor<boolean>;
@@ -119,9 +129,30 @@ export function ViewerProvider(props: ViewerProviderProps) {
   );
   const [websocketConnected, setWebsocketConnected] = createSignal(false);
   const [serverUrl, setServerUrl] = createSignal(server);
+  const blobCache = createMemo<BlobCache | null>((prev) => {
+    prev?.clear();
+    const raw = serverUrl();
+    if (!raw) return null;
+    try {
+      const url = new URL(
+        raw,
+        globalThis.location?.href ?? "http://localhost",
+      );
+      if (url.protocol === "ws:") url.protocol = "http:";
+      else if (url.protocol === "wss:") url.protocol = "https:";
+      const token = url.searchParams.get("token") ?? undefined;
+      return createBlobCache({ baseUrl: url.origin, token });
+    } catch {
+      return null;
+    }
+  });
+  onCleanup(() => {
+    blobCache()?.clear();
+  });
   const [showOrbitOriginTool, setShowOrbitOriginTool] = createSignal(false);
-  const [showGrid, setShowGrid] = createSignal(true);
-  const [showAxes, setShowAxes] = createSignal(true);
+  const [showGrid, setShowGrid] = createSignal(false);
+  const [showAxes, setShowAxes] = createSignal(false);
+  const [boxSelectArmed, setBoxSelectArmed] = createSignal(false);
   const [
     timelineOverlayControllerSource,
     setTimelineOverlayControllerSourceRaw,
@@ -138,12 +169,15 @@ export function ViewerProvider(props: ViewerProviderProps) {
     setTimelineOverlayControllerSourceRaw(() => source);
   };
   const [timelinePanelOpen, setTimelinePanelOpen] = createSignal(true);
-  const [layer1GizmoMode, setLayer1GizmoMode] = createSignal<
-    "translate" | "rotate" | "scale"
-  >("translate");
-  const workbenchStore = createWorkbenchStore();
+  const [layer1GizmoMode, setLayer1GizmoMode] = createSignal<Layer1GizmoMode>("select");
+  const workbenchStore = createWorkbenchStore({ initialPrimaryViewport: false });
   const documentStore = createDocumentStore();
   const layer1State = createLayer1BridgeState();
+  createEffect(() => {
+    if (layer1State.hasLayer1Session()) return;
+    setLayer1GizmoMode("select");
+    setBoxSelectArmed(false);
+  });
   let sendLayer1Message: ((message: unknown) => boolean) | null = null;
   const layer1Sender = createLayer1Sender((message) =>
     sendLayer1Message?.(message)
@@ -161,6 +195,8 @@ export function ViewerProvider(props: ViewerProviderProps) {
     layer1Sender,
     layer1GizmoMode,
     setLayer1GizmoMode,
+    boxSelectArmed,
+    setBoxSelectArmed,
     setLayer1Transport: (send) => {
       sendLayer1Message = send;
     },
@@ -171,6 +207,7 @@ export function ViewerProvider(props: ViewerProviderProps) {
     setWebsocketConnected,
     serverUrl,
     setServerUrl,
+    blobCache,
     showOrbitOriginTool,
     setShowOrbitOriginTool,
     showGrid,

@@ -23,12 +23,43 @@ class ContractGeneratorTests(unittest.TestCase):
         for key, items in ui.items():
             if isinstance(items, list):
                 self.assertEqual(len(items), len(set(items)), f"Duplicate entries in ui_config.json:{key}")
-        self.assertEqual(len(proto["inboundMessages"]), 18)
-        self.assertEqual(len(proto["outboundMessages"]), 13)
+        # The live workbench needs both command availability and its context after reconnect.
+        self.assertLessEqual(
+            {"WorkbenchConfigMessage", "ActionStateSnapshotMessage", "ContextKeysSnapshotMessage"},
+            set(proto["inboundMessages"]),
+        )
+        self.assertIn("WorkbenchAgentCommandMessage", proto["outboundMessages"])
+        self.assertIn("AgentSnapshotMessage", proto["inboundMessages"])
         self.assertEqual(len(proto["operators"]), 29)
         self.assertEqual(ui["viewKinds"], [
             "collection", "propertyPanel", "log", "viewport3d", "custom", "table", "jobs", "viewport2d",
         ])
+
+    def test_appearance_ids_cannot_collide_or_shadow_each_other(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            json.loads('{"appearance.scale": {}, "appearance.scale": {}}', object_pairs_hook=MODULE.unique_fields)
+        spec = json.loads((MODULE.SPECS_DIR / "appearance.json").read_text(encoding="utf-8"))
+        spec["settings"]["host.scale"] = spec["settings"].pop("appearance.scale")
+        with self.assertRaisesRegex(ValueError, "IDs"):
+            MODULE.appearance_settings(spec)
+
+    def test_rejects_unrepresentable_appearance_options(self) -> None:
+        source = (MODULE.SPECS_DIR / "appearance.json").read_text(encoding="utf-8")
+        for key, changes in [
+            ("appearance.theme", {"highContrast": ["system"]}),
+            ("appearance.density", {"id": "appearance.scale"}),
+            ("appearance.density", {"default": "narrow"}),
+            ("appearance.scale", {"range": {"minimum": 1, "maximum": 3, "step": 0.25}}),
+            ("appearance.scale", {"choices": [0.8, 1, 0.9]}),
+            ("appearance.textSize", {"choices": [1, 1.001]}),
+            ("appearance.textSize", {"choices": [1, 1]}),
+            ("accessibility.signals", {"default": 0}),
+            ("accessibility.reducedMotion", {"choices": [False]}),
+        ]:
+            with self.subTest(key=key, changes=changes), self.assertRaises(ValueError):
+                spec = json.loads(source)
+                spec["settings"][key].update(changes)
+                MODULE.appearance_settings(spec)
 
     def test_dimensional_message_constant_names(self) -> None:
         self.assertEqual(MODULE.msg_const_name("Viewport2DStateMessage"), "msg_viewport2d_state")

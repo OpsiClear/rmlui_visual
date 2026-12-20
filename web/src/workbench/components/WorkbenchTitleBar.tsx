@@ -1,40 +1,59 @@
 import {
-  createMemo,
-  createSignal,
-  For,
-  type JSX,
-  onCleanup,
-  onMount,
-  Show,
+    createEffect,
+    createMemo,
+    createSignal,
+    For, type JSX,
+    on,
+    onCleanup,
+    onMount,
+    Show
 } from "solid-js";
+import { Portal } from "solid-js/web";
 import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
-import type { MenuBarMenu } from "../types.ts";
+import type { ActionPresentation, MenuBarMenu } from "../types.ts";
+import HoverTooltip from "../ui/HoverTooltip.tsx";
+import { actionMenuItem, ContextMenu, MenuItems } from "../views/ContextMenu.tsx";
+import { type ChromeMenu, commandCenterId, type LayoutButton, layoutButtons } from "./chromeVisibility.ts";
+import "./titleBar.css";
+import { accessibleIconName } from "../../icons/iconNames.ts";
 
-const controls = [
-  {
-    icon: "dock_to_left",
-    label: "Toggle Primary Side Bar",
-    action: "toggleSidebarVisibility",
-  },
-  { icon: "dock_to_bottom", label: "Toggle Panel", action: "togglePanel" },
-  {
-    icon: "dock_to_right",
-    label: "Toggle Secondary Side Bar",
-    action: "toggleAuxiliaryBar",
-  },
-];
+const enabledItem = "button:not(:disabled)";
+
+// Material names the wide pane; the dock is the narrow strip opposite it.
+const dockIcons = {
+  Left: "dock_to_right",
+  Right: "dock_to_left",
+  Bottom: "dock_to_bottom",
+  Top: "dock_to_bottom", // Rotated by workbench-panel-icon-top.
+} as const;
+
+function layoutHelp(label: string, action?: ActionPresentation) {
+  const shortcut = action?.definition.shortcut;
+  const hint = shortcut ? `${label} (${shortcut})` : label;
+  const reason = action?.status.disabledReason;
+  return reason ? `${hint}: ${reason}` : hint;
+}
 
 function MenuEntry(props: {
   store: WorkbenchStore;
   menu: MenuBarMenu;
+  menuActions?: (surface: string) => readonly ActionPresentation[];
   open: boolean;
-  onToggle: (trigger: HTMLButtonElement) => void;
+  anchor?: HTMLButtonElement;
+  menuRef: (el: HTMLDivElement) => void;
+  onToggle: (trigger: HTMLButtonElement, keyboard: boolean) => void;
   onHover: (trigger: HTMLButtonElement) => void;
   onClose: () => void;
 }) {
   let trigger!: HTMLButtonElement;
-  const actions = createMemo(() => props.store.actionsAt(props.menu.surface));
+  const items = createMemo(() => {
+    if (!props.open) return [];
+    const actions = props.menuActions?.(props.menu.surface) ?? props.store.actionsAt(props.menu.surface);
+    return actions.map((action, index) =>
+      actionMenuItem(action, index > 0 && actions[index - 1].group !== action.group)
+    );
+  });
   return (
     <div
       class="workbench-menubar-entry"
@@ -46,52 +65,53 @@ function MenuEntry(props: {
         class="workbench-menubar-trigger"
         classList={{ open: props.open }}
         aria-expanded={props.open}
-        onClick={() => props.onToggle(trigger)}
+        aria-haspopup="menu"
+        onClick={(event) => props.onToggle(trigger, event.detail === 0)}
+        onKeyDown={(event) => {
+          if (props.open || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
+          event.preventDefault();
+          props.onToggle(trigger, true);
+        }}
       >
-        {props.menu.title}
+        <IconLabel text={props.menu.title} />
       </button>
       <Show when={props.open}>
-        <div
-          class="workbench-menu workbench-menubar-dropdown"
-          role="group"
-          aria-label={props.menu.title}
-        >
-          <For each={actions()}>
-            {(action, index) => (
-              <>
-                <Show
-                  when={index() > 0 &&
-                    actions()[index() - 1].group !== action.group}
-                >
-                  <div class="workbench-menu-separator" role="separator" />
-                </Show>
-                <button
-                  type="button"
-                  class="workbench-menu-item"
-                  classList={{ selected: action.status.checked }}
-                  disabled={!action.status.enabled}
-                  title={action.status.disabledReason}
-                  onClick={() => {
-                    props.onClose();
-                    props.store.invokeAction(action.definition.id);
-                  }}
-                >
-                  <span class="workbench-menu-check">
-                    <Show when={action.status.checked}>
-                      <WorkbenchIcon name="check" />
-                    </Show>
-                  </span>
-                  {action.definition.title}
-                  <Show when={action.definition.shortcut}>
-                    <kbd class="workbench-keybinding-chip">
-                      {action.definition.shortcut}
-                    </kbd>
-                  </Show>
-                </button>
-              </>
-            )}
-          </For>
-        </div>
+        <Portal>
+          <div
+            ref={(el) => {
+              props.menuRef(el);
+              const anchor = props.anchor ?? trigger;
+              const view = anchor.ownerDocument.defaultView!;
+              const place = () => {
+                if (!el.isConnected) return;
+                const rect = anchor.getBoundingClientRect();
+                const left = Math.max(0, Math.min(rect.left, view.innerWidth - el.offsetWidth));
+                const top = Math.max(0, Math.min(rect.bottom, view.innerHeight - el.offsetHeight));
+                el.style.left = `${left}px`;
+                el.style.top = `${top}px`;
+              };
+              const observer = new ResizeObserver(place);
+              observer.observe(anchor);
+              observer.observe(el);
+              view.addEventListener("resize", place);
+              queueMicrotask(place);
+              onCleanup(() => {
+                observer.disconnect();
+                view.removeEventListener("resize", place);
+              });
+            }}
+            class="workbench-menu workbench-menubar-dropdown"
+            role="menu"
+            aria-label={props.menu.title}
+          >
+            <MenuItems
+              menubar
+              items={items()}
+              close={props.onClose}
+              invokeAction={(id) => props.store.invokeAction(id)}
+            />
+          </div>
+        </Portal>
       </Show>
     </div>
   );
@@ -99,115 +119,394 @@ function MenuEntry(props: {
 
 export function WorkbenchTitleBar(props: {
   store: WorkbenchStore;
+  compact?: boolean;
+  menuControls?: boolean;
+  toolbarMenu?: ChromeMenu;
+  quickOpenAction?: ActionPresentation;
+  quickOpenCaption?: string;
+  layoutControls?: readonly LayoutButton[];
+  menuActions?: (surface: string) => readonly ActionPresentation[];
   leftSlot?: JSX.Element;
   rightSlot?: JSX.Element;
 }) {
-  const config = () => props.store.titleBar();
+  const config = createMemo(() => {
+    const bar = props.store.titleBar();
+    if (!props.store.agentAvailable() || bar.menus.some((menu) => menu.surface === "menubar.view")) return bar;
+    return { ...bar, menus: [...bar.menus, { id: "workbench.view", title: "View", surface: "menubar.view" }] };
+  });
+  // Host captions are file names, not icon markup.
+  const caption = createMemo(() => props.store.documentTitle()?.replaceAll("$(", "\\$(") ?? config().title);
+  const hidden = () => props.store.preferences.values().hiddenTools;
+  const controls = createMemo(() => (props.layoutControls ?? layoutButtons).filter(({ id }) =>
+    !hidden().includes(id) && props.store.describeAction(id)?.status.visible !== false
+  ));
+  // A host can nominate a view's reveal command in place of the stock layout
+  // controls. Its button belongs here only while the view lives in the other dock.
+  const layoutActions = createMemo(() => config().visible && !config().layoutControls
+    ? props.store.actionsAt("titlebar.layout") : undefined);
+  const dockAction = createMemo(() => layoutActions()?.find(({ definition }) =>
+    props.store.viewArea(definition.id) === "SecondarySideBar"
+  ));
+  function dockPosition(area: (typeof layoutButtons)[number]["area"]) {
+    if (area === "Panel") return props.store.panelPosition();
+    const primary = props.store.sideBarPosition();
+    return area === "PrimarySideBar" ? primary : primary === "Left" ? "Right" : "Left";
+  }
   const [openMenu, setOpenMenu] = createSignal<string>();
+  const [collapsed, setCollapsed] = createSignal(false);
+  const [choosing, setChoosing] = createSignal(false);
+  const [compactSearch, setCompactSearch] = createSignal(false);
+  const quickOpenName = () => props.quickOpenAction?.definition.title || "Quick Open";
+  const quickOpenHelp = createMemo(() => {
+    const action = props.quickOpenAction;
+    if (action?.status.disabledReason) return action.status.disabledReason;
+    const shortcut = action
+      ? action.definition.shortcut
+      : props.store.preferences.shortcut("local.quickOpen", "Ctrl+P");
+    const help = shortcut ? `${quickOpenName()} (${shortcut})` : quickOpenName();
+    const document = props.store.documentTitle();
+    return document ? `${help} · ${document}${props.store.documentModified() ? " · Modified" : ""}` : help;
+  });
+  const paletteHelp = createMemo(() => {
+    const shortcut = props.store.preferences.shortcut("workbench.action.showCommands", "Ctrl+Shift+P");
+    return shortcut ? `Command Palette (${shortcut})` : "Command Palette";
+  });
+  let appIcon!: HTMLSpanElement;
+  let center!: HTMLDivElement;
+  let right!: HTMLDivElement;
   let menubar: HTMLDivElement | undefined;
+  let applicationMenu!: HTMLButtonElement;
+  let openMenuEl: HTMLDivElement | undefined;
   let openTrigger: HTMLButtonElement | undefined;
 
   function closeMenu(restoreFocus = false) {
     if (restoreFocus) openTrigger?.focus();
     openTrigger = undefined;
+    openMenuEl = undefined;
     setOpenMenu(undefined);
   }
-  function open(id: string, trigger: HTMLButtonElement) {
+  // A replacement menu can reuse the ID without owning the old trigger or focus.
+  createEffect(on(() => config().menus, () => {
+    setChoosing(false);
+    closeMenu();
+  }, { defer: true }));
+
+  function open(id: string, trigger: HTMLButtonElement, keyboard = false) {
     openTrigger = trigger;
     setOpenMenu(id);
+    if (keyboard) {
+      queueMicrotask(() => openMenuEl?.querySelector<HTMLButtonElement>(enabledItem)?.focus());
+    }
+  }
+  function fitCommandCenter(pill: HTMLDivElement) {
+    onMount(() => {
+      const observer = new ResizeObserver(() => {
+        const threshold = getComputedStyle(pill).getPropertyValue("--size-command-center-compact");
+        setCompactSearch(pill.getBoundingClientRect().width < Number.parseFloat(threshold));
+      });
+      observer.observe(pill);
+      onCleanup(() => observer.disconnect());
+    });
+  }
+  function fitMenus(titles: HTMLDivElement) {
+    onMount(() => {
+      const bar = menubar!;
+      const header = center.parentElement!;
+      // The hidden row keeps its intrinsic width, even as fonts and menu titles change.
+      const observer = new ResizeObserver(() => {
+        const rect = bar.getBoundingClientRect();
+        let available = rect.width;
+        if (!props.compact) {
+          // On desktop, first shift and shrink the pill; only then fold the menu titles.
+          available = header.getBoundingClientRect().right - right.getBoundingClientRect().width -
+            rect.left - Number.parseFloat(getComputedStyle(center).minWidth);
+          const tools = bar.nextElementSibling;
+          if (tools) {
+            const style = getComputedStyle(tools);
+            const minimum = style.minWidth === "auto" ? tools.getBoundingClientRect().width :
+              Number.parseFloat(style.minWidth);
+            available -= Number.parseFloat(style.marginInlineStart) + minimum;
+          }
+        }
+        const collapse = titles.getBoundingClientRect().width > available;
+        if (collapse === collapsed()) return;
+        const focused = choosing() || bar.contains(document.activeElement) ||
+          openMenuEl?.contains(document.activeElement);
+        setChoosing(false);
+        closeMenu();
+        setCollapsed(collapse);
+        if (focused) (collapse ? applicationMenu : titles.querySelector("button"))?.focus();
+      });
+      observer.observe(bar);
+      observer.observe(titles);
+      observer.observe(header);
+      observer.observe(appIcon);
+      observer.observe(center);
+      observer.observe(right);
+      onCleanup(() => {
+        observer.disconnect();
+        setChoosing(false);
+        closeMenu();
+      });
+    });
   }
   onMount(() => {
-    const dismiss = (event: PointerEvent) => {
-      if (!menubar?.contains(event.target as Node)) closeMenu();
-    };
-    const keydown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && openMenu()) {
-        event.preventDefault();
-        closeMenu(true);
+    const dismiss = (event: Event) => {
+      if (!openMenu()) return;
+      const target = event.target as Node;
+      // Accessibility Help temporarily borrows focus from a live menu item.
+      if (target instanceof Element && target.closest(".rvis-dialog-overlay")) return;
+      if (!menubar?.contains(target) && !openMenuEl?.contains(target)) {
+        closeMenu();
       }
     };
-    document.addEventListener("pointerdown", dismiss);
+    const keydown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !menubar) return;
+      const inBar = menubar.contains(event.target as Node);
+      if (!inBar && !openMenuEl?.contains(event.target as Node)) return;
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        const step = event.key === "ArrowRight" ? 1 : -1;
+        event.preventDefault();
+        if (collapsed()) {
+          if (!openMenu()) return;
+          const menus = config().menus;
+          const index = menus.findIndex((menu) => menu.id === openMenu());
+          open(menus[(index + step + menus.length) % menus.length].id, applicationMenu, true);
+          return;
+        }
+        const triggers = Array.from(menubar.querySelectorAll("button"));
+        const current = inBar ? document.activeElement : openTrigger;
+        const index = triggers.findIndex((trigger) => trigger === current);
+        const next = triggers[(index + step + triggers.length) % triggers.length];
+        next.focus();
+        if (openMenu()) next.click();
+        return;
+      }
+      if (!openMenu()) return;
+      if (event.key === "Escape" || event.key === "Tab") {
+        if (event.key === "Escape") event.preventDefault();
+        closeMenu(true);
+        return;
+      }
+      const items = openMenuEl?.querySelectorAll<HTMLButtonElement>(enabledItem);
+      if (!items?.length) return;
+      const index = Array.from(items).findIndex((item) => item === document.activeElement);
+      let next: number;
+      if (event.key === "ArrowDown") next = (index + 1) % items.length;
+      else if (event.key === "ArrowUp") next = index <= 0 ? items.length - 1 : index - 1;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = items.length - 1;
+      else return;
+      event.preventDefault();
+      items[next].focus();
+    };
+    const onWindowBlur = () => closeMenu(false);
+    document.addEventListener("pointerdown", dismiss, true);
+    document.addEventListener("focusin", dismiss);
     document.addEventListener("keydown", keydown);
+    globalThis.addEventListener("blur", onWindowBlur);
+    globalThis.addEventListener("pagehide", onWindowBlur);
     onCleanup(() => {
-      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("pointerdown", dismiss, true);
+      document.removeEventListener("focusin", dismiss);
       document.removeEventListener("keydown", keydown);
+      globalThis.removeEventListener("blur", onWindowBlur);
+      globalThis.removeEventListener("pagehide", onWindowBlur);
     });
   });
 
   return (
-    <header class="workbench-titlebar">
+    <header
+      ref={(el) => props.toolbarMenu?.region(el)}
+      tabIndex={-1}
+      onContextMenu={(event) => props.toolbarMenu?.contextMenu(event)}
+      onKeyDown={(event) => props.toolbarMenu?.keyDown(event)}
+      class="workbench-titlebar"
+      classList={{
+        "workbench-titlebar--compact": props.compact,
+        "workbench-titlebar--menu-controls": props.menuControls,
+        "workbench-titlebar--editor-toolbar": props.store.editorToolbar(),
+      }}
+    >
       <div class="workbench-titlebar-left">
-        {props.leftSlot}
         <Show when={config().visible}>
-          <Show when={config().appIcon}>
-            <span class="workbench-titlebar-app-icon" title={config().title}>
+          <span ref={appIcon} class="workbench-titlebar-app-icon" title={config().title}>
+            <Show when={!props.compact && config().appIcon}>
               <IconLabel text={config().appIcon} />
-            </span>
-          </Show>
+            </Show>
+          </span>
           <div class="workbench-menubar" ref={menubar}>
-            <For each={config().menus}>
-              {(menu) => (
-                <MenuEntry
-                  store={props.store}
-                  menu={menu}
-                  open={openMenu() === menu.id}
-                  onToggle={(trigger) => {
-                    if (openMenu() === menu.id) closeMenu();
-                    else open(menu.id, trigger);
+            <Show when={config().menus.length > 0}>
+              <div class="workbench-menubar-titles" ref={fitMenus} classList={{ collapsed: collapsed() }}>
+                <For each={config().menus}>
+                  {(menu) => (
+                    <MenuEntry
+                      store={props.store}
+                      menu={menu}
+                      menuActions={props.menuActions}
+                      anchor={collapsed() ? applicationMenu : undefined}
+                      open={openMenu() === menu.id}
+                      menuRef={(el) => {
+                        openMenuEl = el;
+                      }}
+                      onToggle={(trigger, keyboard) => {
+                        if (openMenu() === menu.id) closeMenu();
+                        else open(menu.id, trigger, keyboard);
+                      }}
+                      onHover={(trigger) => {
+                        if (openMenu()) open(menu.id, trigger);
+                      }}
+                      onClose={() => closeMenu(true)}
+                    />
+                  )}
+                </For>
+              </div>
+              <Show when={collapsed()}>
+                <button
+                  type="button"
+                  ref={applicationMenu}
+                  class="workbench-menubar-trigger"
+                  classList={{ open: choosing() || !!openMenu() }}
+                  aria-label="Application Menu"
+                  aria-haspopup="menu"
+                  aria-expanded={choosing() || !!openMenu()}
+                  onClick={() => openMenu() ? closeMenu() : setChoosing(true)}
+                  onKeyDown={(event) => {
+                    if (openMenu() || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
+                    event.preventDefault();
+                    setChoosing(true);
                   }}
-                  onHover={(trigger) => {
-                    if (openMenu()) open(menu.id, trigger);
-                  }}
-                  onClose={() => closeMenu(true)}
-                />
-              )}
-            </For>
+                >
+                  <WorkbenchIcon name="menu" />
+                </button>
+                <Show when={choosing()}>
+                  <ContextMenu
+                    anchor={applicationMenu}
+                    label="Application Menu"
+                    items={config().menus.map(({ id, title }) => ({ id, label: title }))}
+                    close={() => setChoosing(false)}
+                    invokeAction={(id) => open(id, applicationMenu, true)}
+                  />
+                </Show>
+              </Show>
+            </Show>
           </div>
         </Show>
+        {props.leftSlot}
       </div>
-      <div>
-        <Show when={config().visible && config().commandCenter}>
-          <button
-            type="button"
-            class="workbench-command-center"
-            aria-label="Command Palette"
-            title="Command Palette (Ctrl+Shift+P)"
-            onClick={() =>
-              props.store.invokeAction("workbench.action.showCommands")}
+      <div class="workbench-titlebar-center" ref={center}>
+        <Show
+          when={config().visible && config().commandCenter && !hidden().includes(commandCenterId)}
+          fallback={
+            <Show when={config().visible && caption()}>
+              <IconLabel text={caption()} />
+            </Show>
+          }
+        >
+          <div
+            class="workbench-command-center-group"
+            role="group"
+            aria-label="Command Center"
+            ref={fitCommandCenter}
           >
-            <WorkbenchIcon name="search" size="search" />
-            <span class="workbench-command-center-label">
-              {config().title || "Search"}
-            </span>
-          </button>
-        </Show>
-      </div>
-      <div class="workbench-titlebar-right">
-        <Show when={config().visible && config().layoutControls}>
-          <div class="workbench-header-actions">
-            <For each={controls}>
-              {(control) => {
-                const action = () => "workbench.action." + control.action;
-                const selected = () =>
-                  props.store.describeAction(action())?.status.checked ?? false;
-                return (
-                  <button
-                    type="button"
-                    class="workbench-icon-button"
-                    classList={{ selected: selected() }}
-                    aria-pressed={selected()}
-                    aria-label={control.label}
-                    title={control.label}
-                    onClick={() => props.store.invokeAction(action())}
-                  >
-                    <WorkbenchIcon name={control.icon} />
-                  </button>
-                );
-              }}
-            </For>
+            <HoverTooltip popup text={quickOpenHelp()}>
+              <button
+                type="button"
+                class="workbench-command-center workbench-quick-open"
+                data-chrome-tool={commandCenterId}
+                aria-label={quickOpenName()}
+                aria-description={quickOpenHelp()}
+                aria-haspopup="dialog"
+                disabled={props.quickOpenAction?.status.enabled === false}
+                onClick={() => props.store.invokeAction(props.quickOpenAction?.definition.id ?? "local.quickOpen")}
+              >
+                <WorkbenchIcon name="search" size="search" />
+                <span class="workbench-command-center-label">
+                  <IconLabel text={!props.store.documentTitle() && (props.quickOpenAction || !caption())
+                    ? (compactSearch() ? "Search" : props.quickOpenCaption || quickOpenName())
+                    : caption()} />
+                </span>
+              </button>
+            </HoverTooltip>
+            <HoverTooltip popup text={paletteHelp()}>
+              <button
+                type="button"
+                class="workbench-command-center workbench-command-palette"
+                data-chrome-tool={commandCenterId}
+                aria-label="Command Palette"
+                aria-description={paletteHelp()}
+                aria-haspopup="dialog"
+                onClick={() => props.store.invokeAction("workbench.action.showCommands")}
+              >
+                <WorkbenchIcon name="chevron_right" />
+              </button>
+            </HoverTooltip>
           </div>
         </Show>
-        {props.rightSlot}
+      </div>
+      <div class="workbench-titlebar-end">
+        <div class="workbench-titlebar-right" ref={right}>
+          <Show when={!props.compact && config().visible && config().layoutControls && controls().length}>
+            <div class="workbench-header-actions" role="group" aria-label="Layout">
+              <For each={controls()}>
+                {(control) => {
+                  const action = createMemo(() => props.store.describeAction(control.id));
+                  const label = "Toggle " + control.label;
+                  const help = createMemo(() => layoutHelp(label, action()));
+                  const position = createMemo(() => dockPosition(control.area));
+                  return (
+                    <button
+                      type="button"
+                      class="workbench-icon-button workbench-dock-toggle"
+                      aria-pressed={action()?.status.checked ?? false}
+                      aria-keyshortcuts={action()?.definition.shortcut?.replace("Ctrl+", "Control+")}
+                      aria-description={action()?.status.disabledReason}
+                      disabled={!action()?.status.enabled}
+                      data-chrome-tool={control.id}
+                      aria-label={label}
+                      title={help()}
+                      onClick={() => props.store.invokeAction(control.id)}
+                    >
+                      <WorkbenchIcon
+                        name={dockIcons[position()]}
+                        size="md"
+                        class={position() === "Top" ? "workbench-panel-icon-top" : undefined}
+                      />
+                    </button>
+                  );
+                }}
+              </For>
+            </div>
+          </Show>
+          {props.rightSlot}
+          <Show when={dockAction()}>
+            {(action) => {
+              const id = () => action().definition.id;
+              const label = createMemo(() => accessibleIconName(action().definition.title, id()));
+              const pressed = createMemo(() => props.store.viewShowing(id()));
+              return (
+                <button
+                  type="button"
+                  class="workbench-icon-button workbench-view-toggle"
+                  classList={{ selected: pressed() }}
+                  aria-label={label()}
+                  aria-pressed={pressed()}
+                  aria-keyshortcuts={action().definition.shortcut?.replace("Ctrl+", "Control+")}
+                  aria-description={action().status.disabledReason}
+                  title={layoutHelp(label(), action())}
+                  disabled={!action().status.enabled || !props.store.areaToggleStatus("SecondarySideBar").enabled}
+                  onClick={(event) => {
+                    event.currentTarget.focus({ preventScroll: true });
+                    if (pressed()) props.store.toggleArea("SecondarySideBar");
+                    else props.store.revealView(id());
+                  }}
+                >
+                  <WorkbenchIcon name={dockIcons[dockPosition("SecondarySideBar")]} size="md" />
+                </button>
+              );
+            }}
+          </Show>
+        </div>
       </div>
     </header>
   );

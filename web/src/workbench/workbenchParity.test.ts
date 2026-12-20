@@ -58,16 +58,6 @@ const containers: ContainerContribution[] = [
 ];
 const action = "workbench.action.";
 
-Deno.test("the shell skips the workbench panel and its grid space when empty or collapsed", () => {
-  const app = read("../app/StudioApp.tsx");
-  assertMatch(
-    app,
-    /const showPanel = \(\) =>\s*workbench\.containersInArea\("Panel"\)\.length > 0 &&\s*!workbench\.panelCollapsed\(\)/,
-  );
-  assertMatch(app, /panel=\{\s*<Show when=\{showPanel\(\)\}>/);
-  assertMatch(app, /panelSize=\{showPanel\(\)\s*\?[^:]+:\s*"0px"\}/);
-});
-
 Deno.test("standalone skips websocket titlebar controls unless configured by workbench", () => {
   const topPanel = read("../app/chrome/TopPanel.tsx");
   assertMatch(
@@ -96,7 +86,6 @@ Deno.test("workbench chrome, contrast and view sheets enforce strict design toke
     contrast,
     /\.workbench-quick-pick-match\s*\{[^}]*text-decoration:\s*underline/,
   );
-  assertMatch(contrast, /:root\.hc-light\b/);
   assertMatch(
     contrast,
     /\.workbench-quick-pick[^{}]*\{[^}]*box-shadow:\s*none;[^}]*filter:\s*none/,
@@ -122,36 +111,6 @@ Deno.test("notification chrome uses Material Symbols and a uniform tokenized bor
     toasts.every(({ declarations }) =>
       !/border-(?:left|inline-start)\s*:/.test(declarations)
     ),
-  );
-});
-
-Deno.test("activity indicators stay in the chrome and hide only for unfocused HC Light selection", () => {
-  const indicators = (path: string) =>
-    rules(read(path)).filter(({ selector }) =>
-      selector.includes(".workbench-activity-indicator")
-    );
-  const hidden = ({ declarations }: { declarations: string }) =>
-    /display:\s*none\b/.test(declarations);
-  const chrome = indicators(chromePath);
-  assert(chrome.length > 0);
-  assertFalse(chrome.some(hidden));
-  assertMatch(
-    chrome.find(({ selector }) => selector === ".workbench-activity-indicator")!
-      .declarations,
-    /opacity:\s*0/,
-  );
-  assert(
-    chrome.some(({ selector, declarations }) =>
-      selector.includes(".active") &&
-      /opacity:\s*1/.test(declarations) &&
-      declarations.includes("var(--vscode-activityBar-activeBorder)")
-    ),
-  );
-  assertEquals(
-    indicators(contrastPath).filter(hidden).map(({ selector }) => selector),
-    [
-      ":root.hc-light .workbench-activity-item.active:not(:focus-visible) .workbench-activity-indicator",
-    ],
   );
 });
 

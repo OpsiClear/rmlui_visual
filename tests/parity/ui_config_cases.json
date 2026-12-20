@@ -59,6 +59,17 @@
       "expectRowColor": "#aabbcc"
     },
     {
+      "name": "top panel with bottom activity bar",
+      "input": {
+        "schemaVersion": 1,
+        "title": "Layout",
+        "mode": "hybrid",
+        "workbench": { "activityBarPosition": "Bottom", "panelPosition": "Top", "panelAlignment": "Right" }
+      },
+      "expectTitle": "Layout",
+      "expectMode": "hybrid"
+    },
+    {
       "name": "table jobs and viewport bindings",
       "input": {
         "schemaVersion": 1,
@@ -73,6 +84,46 @@
       "expectTitle": "Workspace",
       "expectMode": "web",
       "expectViewKinds": { "metrics": "table", "tasks": "jobs", "map": "viewport2d" }
+    },
+    {
+      "name": "atlas gallery with independent chrome and map toolbars",
+      "input": {
+        "schemaVersion": 1,
+        "title": "Atlas",
+        "mode": "web",
+        "workbench": { "menuControls": false, "insetSidebars": true, "quickOpenCollection": "sheets", "editorToolbar": true },
+        "contributions": {
+          "actions": [
+            { "id": "boundary", "title": "Boundary", "placements": [{ "surface": "editor.title" }], "toolbar": { "role": "choice", "group": "drawing" } },
+            { "id": "roads", "title": "$(visibility) Roads", "placements": [{ "surface": "editor.title" }], "toolbar": { "role": "toggle", "uncheckedIcon": "visibility_off" } },
+            { "id": "fit", "title": "Fit map", "placements": [{ "surface": "editor.title" }], "toolbar": { "role": "command" } },
+            { "id": "legacy", "title": "Legacy", "placements": [{ "surface": "editor.title" }] }
+          ]
+        },
+        "views": {
+          "sheets": {
+            "kind": "collection",
+            "collection": { "id": "sheets", "label": "Sheets", "gallery": { "title": "Map sheets" } }
+          },
+          "detail": { "kind": "viewport2d", "viewport2dBinding": "survey", "toolbarTools": ["measure", "select", "polygon"] },
+          "overview": { "kind": "viewport2d", "toolbarTools": [] }
+        }
+      },
+      "expectTitle": "Atlas",
+      "expectMode": "web",
+      "expectPolicy": {
+        "menuControls": false,
+        "insetSidebars": true,
+        "quickOpenCollection": "sheets",
+        "editorToolbar": true,
+        "toolbarTools": { "detail": ["measure", "select", "polygon"], "overview": [] },
+        "toolbar": {
+          "boundary": { "role": "choice", "group": "drawing" },
+          "roads": { "role": "toggle", "uncheckedIcon": "visibility_off" },
+          "fit": { "role": "command" },
+          "legacy": null
+        }
+      }
     }
   ],
   "diagnosticCases": [
@@ -94,6 +145,114 @@
     }
   ],
   "invalidCases": [
+    {
+      "name": "non-boolean managed policy",
+      "input": { "schemaVersion": 1, "contributions": { "containers": [
+        { "id": "forms", "defaultArea": "Panel", "policy": { "hostManaged": 1 } }
+      ] } }
+    },
+    {
+      "name": "non-boolean sidebar policy",
+      "input": { "schemaVersion": 1, "contributions": { "containers": [
+        { "id": "tools", "defaultArea": "PrimarySideBar", "policy": { "sidebarsOnly": "true" } }
+      ] } }
+    },
+    {
+      "name": "sidebar policy with a panel home",
+      "input": { "schemaVersion": 1, "contributions": { "containers": [
+        { "id": "tools", "defaultArea": "Panel", "policy": { "sidebarsOnly": true } }
+      ] } }
+    },
+    {
+      "name": "non-boolean editor toolbar",
+      "input": { "schemaVersion": 1, "workbench": { "editorToolbar": "true" } }
+    },
+    {
+      "name": "toolbar choice without a group",
+      "input": { "schemaVersion": 1, "contributions": { "actions": [
+        { "id": "boundary", "title": "Boundary", "toolbar": { "role": "choice" } }
+      ] } }
+    },
+    {
+      "name": "toolbar toggle cannot also be a choice",
+      "input": { "schemaVersion": 1, "contributions": { "actions": [
+        { "id": "roads", "title": "Roads", "toolbar": { "role": "toggle", "group": "drawing" } }
+      ] } }
+    },
+    {
+      "name": "unknown unchecked toolbar icon",
+      "input": { "schemaVersion": 1, "contributions": { "actions": [
+        { "id": "roads", "title": "Roads", "toolbar": { "role": "toggle", "uncheckedIcon": "missing_marker" } }
+      ] } }
+    },
+    {
+      "name": "duplicate local tool in a viewport toolbar",
+      "input": {
+        "schemaVersion": 1,
+        "views": { "detail": { "kind": "viewport2d", "toolbarTools": ["measure", "select", "measure"] } }
+      }
+    },
+    {
+      "name": "property image pixels cannot be external URLs",
+      "input": { "schemaVersion": 1, "views": { "panel": { "kind": "propertyPanel", "fields": [
+        { "id": "sample", "kind": "ImagePreview", "label": "Sample", "draft": "", "enabled": false,
+          "image": { "width": 1, "height": 1, "alt": "Red", "rgb": "https://example.org/sample.png" } }
+      ] } } }
+    },
+    {
+      "name": "property image bytes cannot wrap",
+      "input": { "schemaVersion": 1, "views": { "panel": { "kind": "propertyPanel", "fields": [
+        { "id": "sample", "kind": "ImagePreview", "label": "Sample", "draft": "", "enabled": false,
+          "image": { "width": 1, "height": 1, "alt": "Red", "rgb": [256, 0, 0] } }
+      ] } } }
+    },
+    {
+      "name": "property image needs alternative text",
+      "input": { "schemaVersion": 1, "views": { "panel": { "kind": "propertyPanel", "fields": [
+        { "id": "sample", "kind": "ImagePreview", "label": "Sample", "draft": "", "enabled": false,
+          "image": { "width": 1, "height": 1, "alt": " ", "rgb": [255, 0, 0] } }
+      ] } } }
+    },
+    {
+      "name": "gallery pixels cannot be external URLs",
+      "input": {
+        "schemaVersion": 1,
+        "views": { "images": { "kind": "collection", "collection": {
+          "id": "images", "label": "Images", "gallery": {
+            "thumbnails": [{ "row": "a", "width": 1, "height": 1, "rgba": "https://example.org/preview.png" }]
+          }
+        } } }
+      }
+    },
+    {
+      "name": "gallery byte values cannot wrap",
+      "input": {
+        "schemaVersion": 1,
+        "views": { "images": { "kind": "collection", "collection": {
+          "id": "images", "label": "Images", "gallery": {
+            "thumbnails": [{ "row": "a", "width": 1, "height": 1, "rgba": [0, 256, 0, 255] }]
+          }
+        } } }
+      }
+    },
+    {
+      "name": "gallery details are pairs",
+      "input": {
+        "schemaVersion": 1,
+        "views": { "images": { "kind": "collection", "collection": {
+          "id": "images", "label": "Images", "gallery": { "details": [["key", "value", "unexpected"]] }
+        } } }
+      }
+    },
+    {
+      "name": "gallery search needs a row ID",
+      "input": {
+        "schemaVersion": 1,
+        "views": { "images": { "kind": "collection", "collection": {
+          "id": "images", "label": "Images", "gallery": { "search": [["", "terms"]] }
+        } } }
+      }
+    },
     {
       "name": "wrong schemaVersion",
       "input": { "schemaVersion": 2 }

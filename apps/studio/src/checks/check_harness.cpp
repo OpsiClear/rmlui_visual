@@ -443,10 +443,14 @@ void context_click(Studio& studio, const Rect& bounds) {
     draw(studio);
 }
 
+std::string missing_quick_pick_row(std::string_view id) {
+    return "The open Quick Pick does not show row: " + std::string(id);
+}
+
 // Chooses a row of the open Quick Pick with the pointer.
 void choose(Studio& studio, const char* id) {
     const auto row = studio.workbench.quick_pick_bounds(id);
-    check(row.height > 0, "The open Quick Pick does not show a row it should");
+    if (!(row.height > 0)) throw std::runtime_error(missing_quick_pick_row(id));
     const auto at = centre_of(row);
     const float x = static_cast<float>(at[0]), y = static_cast<float>(at[1]);
     studio.workbench.input_quick_pick({{x, y, 0, true}});

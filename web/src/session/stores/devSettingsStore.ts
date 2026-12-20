@@ -1,6 +1,6 @@
 import { createStore, produce } from "solid-js/store";
 
-const SHOW_UI_DEBUG_LABELS_STORAGE_KEY = "viser_dev_showUiDebugLabels";
+const SHOW_UI_DEBUG_LABELS_STORAGE_KEY = "rmlui_visual.dev.showUiDebugLabels";
 
 export interface DevSettingsState {
   showStats: boolean;
@@ -54,12 +54,19 @@ function saveShowUiDebugLabels(value: boolean): void {
   }
 }
 
+function normalizeFixedDpr(value: number | null): number | null {
+  return value !== null && Number.isFinite(value) && value > 0
+    ? Math.min(value, 8)
+    : null;
+}
+
 export function createDevSettingsStore(): DevSettingsStore {
   const searchParams = new URLSearchParams(globalThis.location.search);
 
   const showStats = searchParams.get("showStats") !== null;
   const fixedDprParam = searchParams.get("fixedDpr");
-  const fixedDpr = fixedDprParam ? parseFloat(fixedDprParam) : null;
+  const parsedDpr = fixedDprParam ? Number.parseFloat(fixedDprParam) : null;
+  const fixedDpr = normalizeFixedDpr(parsedDpr);
   // Only enable camera logging if explicitly set to "true" (not just present)
   const logCamera = searchParams.get("logCamera") === "true";
   // URL override wins over the persisted setting so debug sessions can be
@@ -89,7 +96,7 @@ export function createDevSettingsStore(): DevSettingsStore {
     setFixedDpr: (value) =>
       setState(
         produce((s) => {
-          s.fixedDpr = value;
+          s.fixedDpr = normalizeFixedDpr(value);
         }),
       ),
 

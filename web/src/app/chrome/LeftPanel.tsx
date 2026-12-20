@@ -1,6 +1,7 @@
-import { type JSX } from "solid-js";
+import type { JSX } from "solid-js";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { Panel, WorkbenchViewContainer } from "../../workbench/components/index.ts";
+import { createAreaTabs, SideBarTabs } from "../../workbench/components/WorkbenchViewContainer.tsx";
 import { useUiDebugLabel } from "../../session/uiDebugLabel.ts";
 import { useViewer } from "../../session/ViewerContext.tsx";
 
@@ -10,6 +11,10 @@ export interface LeftPanelProps {
   onToggle?: () => void;
   showToggle?: boolean;
   onResize?: (widthPx: number) => void;
+  onReset?: () => void;
+  width?: number;
+  minWidth?: number;
+  maxWidth?: number;
   renderView?: (id: string) => JSX.Element;
 }
 
@@ -18,34 +23,29 @@ export default function LeftPanel(props: LeftPanelProps) {
   const store = viewer.workbenchStore;
   const debug = useUiDebugLabel();
 
-  const container = () => store.selectedContainer("PrimarySideBar");
+  const tabs = createAreaTabs(store, "PrimarySideBar");
+  const toggleLabel = () => props.expanded ? "Close Primary Side Bar" : "Expand Primary Side Bar";
   const edge = () => store.sideBarPosition() === "Left" ? "right" : "left";
-  const panelTitle = () =>
-    store.viewLayout().containerTitle(container()) || props.title;
 
   return (
     <Panel
       expanded={props.expanded}
-      title={panelTitle()}
+      title={store.containerTitle(tabs.views.container()) || props.title}
+      headerContent={<SideBarTabs tabs={tabs} onReset={props.onReset} />}
       onToggle={props.showToggle !== false ? props.onToggle : undefined}
-      toggleTooltip={debug.appendClientSuffix(
-        props.expanded ? "Collapse" : "Expand",
-      )}
-      collapseIcon={<WorkbenchIcon name="dock_to_left" />}
-      expandIcon={<WorkbenchIcon name="dock_to_left" />}
-      hoverInfo={debug.appendClientSuffix("Left Panel")}
+      toggleLabel={toggleLabel()}
+      toggleTooltip={debug.appendClientSuffix(toggleLabel())}
+      collapseIcon={<WorkbenchIcon name="close" />}
+      expandIcon={<WorkbenchIcon name={edge() === "right" ? "dock_to_left" : "dock_to_right"} />}
+      hoverInfo={debug.appendClientSuffix("Primary Side Bar")}
       resizeEdge={edge()}
+      width={props.width}
+      minWidth={props.minWidth}
+      maxWidth={props.maxWidth}
+      onReset={props.onReset}
       onResize={props.onResize}
-      style={{
-        ["border-" + edge()]:
-          "var(--border-width) solid var(--vscode-sideBar-border)",
-      }}
     >
-      <WorkbenchViewContainer
-        store={store}
-        containerId={container()}
-        renderView={props.renderView}
-      />
+      <WorkbenchViewContainer tabs={tabs} renderView={props.renderView} />
     </Panel>
   );
 }

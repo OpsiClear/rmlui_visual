@@ -1,6 +1,7 @@
 import {
   checkCameraGuards,
   checkGizmoArbitration,
+  checkHeadlessWorkbench,
   checkLegacyImports,
   checkManifestParity,
   checkSdkPurity,
@@ -91,7 +92,7 @@ function camera(guards: string, afterDrag = ""): string {
     const handlePointerDown = (event: PointerEvent) => {
       const info = interaction.scenePointerInfo;
       ${guards}
-      dragStart = { x: event.clientX, y: event.clientY };
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
       ${afterDrag}
     };
     canvas.addEventListener("pointerdown", handlePointerDown);
@@ -100,9 +101,9 @@ function camera(guards: string, afterDrag = ""): string {
 
 Deno.test("camera checks aliased or direct early-return guards before drag", () => {
   expectErrors(checkCameraGuards(camera(`${sceneGuard}\n${hoverGuard}`)));
-  expectErrors(checkCameraGuards(`canvas.addEventListener("pointerdown", () => {
+  expectErrors(checkCameraGuards(`canvas.addEventListener("pointerdown", (event) => {
     if (interaction.scenePointerInfo?.enabled || interaction.transformControlsHovered) return;
-    dragStart = {};
+    drag = { id: event.pointerId };
   });`));
 });
 
@@ -206,19 +207,46 @@ Deno.test("TypeDoc entry points must all exist", () => {
   );
 });
 
-Deno.test("strict token sheet list requires each of the three workbench sheets", () => {
-  const sheets = [
-    "src/workbench/workbenchChrome.css",
-    "src/workbench/workbenchContrast.css",
-    "src/icons/workbenchIcon.css",
-  ];
-  expectErrors(checkStrictSheets([...sheets, "src/other.css"]));
-  for (const sheet of sheets) {
+const requiredSheets = [
+  "src/workbench/workbenchChrome.css",
+  "src/workbench/workbenchContrast.css",
+  "src/workbench/views/workbenchViews.css",
+  "src/icons/workbenchIcon.css",
+  "src/modules/viewport2d/viewport2d.css",
+];
+
+Deno.test("strict sheets remain mandatory even when removed from disk", () => {
+  for (const sheet of requiredSheets) {
+    const remaining = requiredSheets.filter((path) => path !== sheet);
     expectErrors(
-      checkStrictSheets(sheets.filter((path) => path !== sheet)),
-      `STRICT_WORKBENCH_SHEETS is missing ${sheet}`,
+      checkStrictSheets(remaining, remaining),
+      `missing strict sheet ${sheet}`,
     );
   }
+});
+
+Deno.test("strict coverage includes new nested chrome sheets but not sibling trees", () => {
+  const added = [
+    "src/workbench/components/new/tabs.css",
+    "src/visual/host.css",
+    "src/modules/node_graph/minimap.css",
+    "src/app/chrome/new/panel.css",
+    "src/modules/viewport2d/tools/overlay.css",
+    "src/icons/new/glyph.css",
+  ];
+  const stylesheets = [
+    ...requiredSheets,
+    ...added,
+    "src/workbench-preview/theme.css",
+    "src/app/chromeTools/menu.css",
+    "src/modules/viewport/overlay.css",
+    "src/theme/generated/designTokens.generated.css",
+  ];
+  expectErrors(
+    checkStrictSheets(requiredSheets, stylesheets),
+    ...added.map((path) => `missing strict sheet ${path}`),
+  );
+  expectErrors(checkStrictSheets([...requiredSheets, ...added], stylesheets));
 });
 
 Deno.test("studio_workbench.json parity detects drift and ignores CRLF differences", () => {
@@ -239,6 +267,18 @@ Deno.test("web layer boundary check allows downward DAG imports and rejects upwa
   if (!Object.hasOwn(WEB_LAYER_ALLOWED, "session")) {
     throw new Error("Expected session layer in WEB_LAYER_ALLOWED");
   }
+  expectErrors(
+    checkWebLayerBoundaries("src/visual/application.tsx", 'import "../app/StudioApp.tsx";'),
+    "visual must not import app",
+  );
+  expectErrors(
+    checkWebLayerBoundaries("src/sdk/client.ts", 'import "../visual/visual.ts";'),
+    "sdk must not import visual",
+  );
+  expectErrors(
+    checkWebLayerBoundaries("src/modules/node_graph/viewport.ts", 'import "../../visual/controller.ts";'),
+    "modules/node_graph must not import visual",
+  );
 
   expectErrors(
     checkWebLayerBoundaries(
@@ -367,5 +407,61 @@ Deno.test("web layer boundary check allows downward DAG imports and rejects upwa
   expectErrors(
     checkSdkPurity("src/sdk/index.ts", (p) => sdkFiles[p]),
     "sdk graph must not transitively import solid-js",
+  );
+});
+
+Deno.test("SDK and layer checks still follow type-only imports", () => {
+  const files: Record<string, string> = {
+    "src/sdk/index.ts": 'export type { Options } from "../protocol";',
+    "src/protocol/index.ts": 'type Options = import("npm:solid-js@1").JSX;',
+  };
+  expectErrors(
+    checkSdkPurity("src/sdk/index.ts", (path) => files[path]),
+    "src/protocol/index.ts:1: sdk graph must not transitively import npm:solid-js@1",
+  );
+  expectErrors(
+    checkWebLayerBoundaries(
+      "src/workbench/model.ts",
+      'import type { Session } from "../session";',
+    ),
+    "workbench must not import session",
+  );
+});
+
+Deno.test("headless workbench allows signals and erased UI type dependencies", () => {
+  const files: Record<string, string> = {
+    "src/workbench/index.ts": `
+      import { createSignal } from "solid-js";
+      import type { Row } from "./Row.tsx";
+      export type * from "./views.ts";
+      type Icon = import("../icons/Icon.tsx").Icon;
+    `,
+    "src/workbench/views.ts": 'import "./chrome.css";',
+    "src/workbench/ui/helpDialog.ts": `
+      import { type Render } from "solid-js/web";
+      export { type Props } from "./Help.jsx";
+    `,
+  };
+  expectErrors(checkHeadlessWorkbench((path) => files[path]));
+});
+
+Deno.test("headless workbench rejects UI pulled through model and help re-exports", () => {
+  const files: Record<string, string> = {
+    "src/workbench/index.ts": 'export * from "./store.ts";',
+    "src/workbench/store.ts": 'void import("npm:solid-js@1/web");',
+    "src/workbench/ui/helpDialog.ts": 'export { type Row, rows } from "./help";',
+    "src/workbench/ui/help/index.ts": [
+      'export { Icon } from "../../../icons/Icon";',
+      'import "./help.css?inline";',
+      'new URL("./Help.jsx", import.meta.url);',
+    ].join("\n"),
+    "src/icons/Icon/index.tsx": "export const Icon = () => <svg />;",
+  };
+  expectErrors(
+    checkHeadlessWorkbench((path) => files[path]),
+    "src/workbench/store.ts:1: headless workbench graph must not transitively import npm:solid-js@1/web",
+    "src/workbench/ui/help/index.ts:1: headless workbench graph must not transitively import ../../../icons/Icon",
+    "src/workbench/ui/help/index.ts:2: headless workbench graph must not transitively import ./help.css?inline",
+    "src/workbench/ui/help/index.ts:3: headless workbench graph must not transitively import ./Help.jsx",
   );
 });

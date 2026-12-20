@@ -1,5 +1,13 @@
 {
   "schemaVersion": 1,
+  "collectionThumbnailLimit": 64,
+  "collectionThumbnailMaxExtent": 64,
+  "propertyImageLimit": 16,
+  "propertyImageMaxWidth": 320,
+  "propertyImageMaxHeight": 240,
+  "titleBarMinHeightDp": 24,
+  "statusBarMinHeightDp": 20,
+  "workbenchBarMaxHeightDp": 128,
   "deploymentModes": [
     "native",
     "web",
@@ -21,7 +29,8 @@
   "activityBarPositions": [
     "Side",
     "Top",
-    "Hidden"
+    "Hidden",
+    "Bottom"
   ],
   "sideBarPositions": [
     "Left",
@@ -30,7 +39,8 @@
   "panelPositions": [
     "Bottom",
     "Left",
-    "Right"
+    "Right",
+    "Top"
   ],
   "panelAlignments": [
     "FullWidth",
@@ -69,7 +79,8 @@
     "Choice",
     "Vector",
     "Color",
-    "Time"
+    "Time",
+    "ImagePreview"
   ],
   "propertyKeyStates": [
     "None",
@@ -80,6 +91,11 @@
   "statusBarAlignments": [
     "left",
     "right"
+  ],
+  "toolbarRoles": [
+    "command",
+    "choice",
+    "toggle"
   ],
   "contextKeys": [
     "sideBarVisible",
@@ -108,6 +124,7 @@
     "workbench.action.positionPanelBottom",
     "workbench.action.positionPanelLeft",
     "workbench.action.positionPanelRight",
+    "workbench.action.positionPanelTop",
     "workbench.action.splitEditorRight",
     "workbench.action.splitEditorDown",
     "workbench.action.resetLayout",

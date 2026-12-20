@@ -1,0 +1,127 @@
+{
+  "manifest": {
+    "ui": {
+      "schemaVersion": 1,
+      "workbench": {
+        "titleBarHeightDp": 37,
+        "titleBar": { "menus": [{ "id": "sheet", "title": "Sheet", "surface": "sheet.tools" }] }
+      },
+      "contributions": {
+        "containers": [
+          { "id": "z.pins", "title": "Pins", "activityIcon": "folder", "defaultArea": "PrimarySideBar", "views": ["pin"] },
+          { "id": "a.rack", "title": "Rack", "activityIcon": "list", "defaultArea": "PrimarySideBar", "views": ["z.wide", "a.detail"], "stacked": true, "policy": { "explicitMembers": true } },
+          { "id": "m.meter", "title": "Meter", "activityIcon": "tune", "defaultArea": "SecondarySideBar", "views": ["reading"], "policy": { "sidebarsOnly": true } }
+        ],
+        "views": [
+          { "id": "a.detail", "title": "Detail", "container": "a.rack", "defaultArea": "PrimarySideBar", "fixedContainer": true },
+          { "id": "reading", "title": "Reading", "container": "m.meter", "defaultArea": "SecondarySideBar" },
+          { "id": "paper", "title": "Paper", "defaultArea": "Editor", "openByDefault": true, "fixedContainer": true },
+          { "id": "pin", "title": "Pin", "container": "z.pins", "defaultArea": "PrimarySideBar" },
+          { "id": "z.wide", "title": "Overview", "container": "a.rack", "defaultArea": "PrimarySideBar", "fixedContainer": true }
+        ],
+        "actions": [
+          { "id": "rack.withdraw", "title": "Withdraw rack", "placements": [{ "surface": "sheet.tools", "group": 2, "order": 0 }] },
+          { "id": "rack.inspect", "title": "Read detail", "placements": [{ "surface": "sheet.tools", "group": 1, "order": 4 }] },
+          { "id": "rack.home", "title": "Return rack", "placements": [{ "surface": "sheet.tools", "group": 2, "order": 2 }] },
+          { "id": "rack.below", "title": "Lower rack", "placements": [{ "surface": "sheet.tools", "group": 1, "order": 1 }] },
+          { "id": "meter.join", "title": "Bring meter alongside" },
+          { "id": "trim.above", "title": "Buttons above" },
+          { "id": "trim.below", "title": "Buttons below" },
+          { "id": "shelf.fold", "title": "Fold shelf", "toolbar": { "role": "toggle" } },
+          { "id": "drawer.fold", "title": "Fold drawer", "toolbar": { "role": "toggle" } },
+          { "id": "paper.only", "title": "Paper only" },
+          { "id": "paper.all", "title": "Show surroundings" }
+        ]
+      },
+      "views": { "paper": { "kind": "custom" } }
+    },
+    "layout": {
+      "primaryFraction": 0.25,
+      "secondaryFraction": 0.1875,
+      "panelFraction": 0.375,
+      "primaryContainer": "a.rack",
+      "panelCollapsed": true,
+      "stackFractions": { "a.detail": 0.375, "z.wide": 0.625 },
+      "horizontalActivityBar": "InlineHeader",
+      "layoutControls": ["drawer.fold"]
+    },
+    "policy": [
+      { "id": "rack.below", "operation": "dock", "container": "a.rack", "area": "Panel" },
+      { "id": "rack.home", "operation": "dock", "container": "a.rack", "area": "PrimarySideBar" },
+      { "id": "rack.withdraw", "operation": "close", "container": "a.rack" },
+      { "id": "meter.join", "operation": "dock", "container": "m.meter", "area": "PrimarySideBar" },
+      { "id": "shelf.fold", "operation": "toggle", "area": "PrimarySideBar" },
+      { "id": "drawer.fold", "operation": "toggle", "area": "Panel" },
+      { "id": "trim.above", "operation": "activity", "position": "Top" },
+      { "id": "trim.below", "operation": "activity", "position": "Bottom" },
+      { "id": "paper.only", "operation": "enterZen" },
+      { "id": "paper.all", "operation": "exitZen" }
+    ]
+  },
+  "host": { "action": "rack.inspect", "reveal": "a.detail", "stack": "a.rack" },
+  "invalidTarget": { "id": "rack.below", "container": "retired.rack" },
+  "registration": {
+    "titleHeight": 37,
+    "menu": ["rack.below", "rack.inspect", "rack.withdraw", "rack.home"],
+    "editor": "paper",
+    "extents": [0.25, 0.1875, 0.375],
+    "stacked": true,
+    "weights": [1.25, 0.75]
+  },
+  "initial": {
+    "primary": "a.rack", "secondary": "m.meter", "panel": "",
+    "buttons": ["z.pins", "a.rack"], "panelContainers": [],
+    "available": true, "members": ["z.wide", "a.detail"], "preferred": "z.wide",
+    "position": "side", "rail": true, "inline": false, "strip": false,
+    "panelCollapsed": true, "panelVisible": false, "panelEnabled": false, "panelChecked": false,
+    "zen": false, "calls": 0
+  },
+  "steps": [
+    { "id": "rack.inspect", "changes": { "preferred": "a.detail", "calls": 1 } },
+    { "id": "drawer.fold", "accepted": false },
+    { "id": "trim.above", "changes": { "position": "top", "rail": false, "inline": true } },
+    { "id": "trim.above", "accepted": false },
+    { "id": "shelf.fold", "changes": { "primary": "", "inline": false } },
+    { "id": "shelf.fold", "changes": { "primary": "a.rack", "inline": true } },
+    { "id": "rack.withdraw", "changes": {
+      "available": false, "members": [], "preferred": "", "primary": "z.pins", "buttons": ["z.pins"]
+    } },
+    { "id": "rack.withdraw", "accepted": false },
+    { "id": "rack.home", "changes": {
+      "available": true, "members": ["z.wide", "a.detail"], "preferred": "a.detail",
+      "primary": "a.rack", "buttons": ["z.pins", "a.rack"]
+    } },
+    { "id": "meter.join", "changes": {
+      "primary": "m.meter", "secondary": "", "buttons": ["z.pins", "a.rack", "m.meter"]
+    } },
+    { "id": "rack.below", "changes": {
+      "buttons": ["z.pins", "m.meter"], "panelContainers": ["a.rack"], "panel": "a.rack",
+      "panelCollapsed": false, "panelVisible": true, "panelEnabled": true, "panelChecked": true
+    } },
+    { "id": "rack.below", "accepted": false },
+    { "id": "drawer.fold", "changes": {
+      "panel": "", "panelCollapsed": true, "panelVisible": false, "panelChecked": false
+    } },
+    { "id": "drawer.fold", "changes": {
+      "panel": "a.rack", "panelCollapsed": false, "panelVisible": true, "panelChecked": true
+    } },
+    { "id": "trim.below", "changes": { "position": "bottom" } },
+    { "id": "paper.only", "changes": {
+      "zen": true, "position": "hidden", "inline": false,
+      "panelVisible": false, "panelEnabled": false, "panelChecked": false
+    } },
+    { "id": "trim.above", "accepted": false },
+    { "id": "drawer.fold", "accepted": false },
+    { "id": "rack.withdraw", "accepted": false },
+    { "id": "rack.home", "accepted": false },
+    { "id": "paper.all", "changes": {
+      "zen": false, "position": "bottom", "inline": true,
+      "panelVisible": true, "panelEnabled": true, "panelChecked": true
+    } },
+    { "id": "rack.home", "changes": {
+      "primary": "a.rack", "buttons": ["z.pins", "m.meter", "a.rack"], "panel": "", "panelContainers": [],
+      "panelVisible": false, "panelEnabled": false, "panelChecked": false
+    } },
+    { "id": "drawer.fold", "accepted": false }
+  ]
+}

@@ -1,4 +1,4 @@
-import { Window } from "npm:happy-dom@20.8.9";
+import { BrowserErrorCaptureEnum, Window } from "npm:happy-dom@20.8.9";
 import { build } from "vite";
 import solid from "vite-plugin-solid";
 import { pathToFileURL } from "node:url";
@@ -14,7 +14,7 @@ const result = await build({
     target: "esnext",
     rollupOptions: { external: ["node:assert"] },
     lib: {
-      entry: "src/workbench/views/workbenchViews.test.tsx",
+      entry: "scripts/workbenchViewChecks.ts",
       formats: ["es"],
     },
   },
@@ -30,9 +30,15 @@ if (!chunk || chunk.type !== "chunk") {
   throw new Error("Missing view test entry");
 }
 
-const browser = new Window();
+// Let event-handler exceptions fail the test instead of disappearing into a window error event.
+const browser = new Window({
+  url: "https://workbench.test/",
+  settings: { errorCapture: BrowserErrorCaptureEnum.disabled },
+});
 const globals = {
   window: browser,
+  location: browser.location,
+  localStorage: browser.localStorage,
   document: browser.document,
   navigator: browser.navigator,
   getComputedStyle: browser.getComputedStyle.bind(browser),

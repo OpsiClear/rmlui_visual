@@ -1,0 +1,163 @@
+.wb-layout-choice,
+.wb-layout-toggles {
+  display: grid;
+  align-items: center;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--size-menu-min)), 1fr));
+  gap: var(--space-2) var(--space-4);
+}
+
+.wb-layout-choice select {
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--size-input);
+  padding-inline: var(--space-icon);
+  font: inherit;
+  background-color: var(--vscode-dropdown-background);
+  color: var(--vscode-dropdown-foreground);
+  border: var(--border-width) solid var(--vscode-dropdown-border);
+  border-radius: var(--radius-s);
+}
+
+.wb-layout-choice select:focus-visible {
+  outline: var(--border-width) solid var(--vscode-focusBorder);
+  outline-offset: var(--border-width);
+}
+
+.wb-layout-choice select:disabled {
+  color: var(--vscode-disabledForeground);
+}
+
+.workbench-panel-area.workbench-panel-area--top {
+  border-top: 0;
+  border-bottom: var(--border-width) solid var(--vscode-panel-border);
+}
+
+.workbench-panel-area--top .workbench-panel-sash {
+  inset: auto 0 0;
+  height: var(--space-2);
+}
+
+.workbench-panel-area--top .workbench-panel-maximize .workbench-icon {
+  transform: rotate(180deg);
+}
+
+.workbench-panel-area--left .workbench-panel-maximize .workbench-icon {
+  transform: rotate(90deg);
+}
+
+.workbench-panel-area--right .workbench-panel-maximize .workbench-icon {
+  transform: rotate(-90deg);
+}
+
+.app-workspace-area--inset-sidebars .workbench-panel-area {
+  --panel-edge: calc(var(--space-2) + var(--space-icon) - var(--workbench-border-width, var(--border-width)));
+  padding: var(--space-2);
+  /* The full tab hit area rounds up. Absorb the extra pixel in the gap
+     instead of clipping the tab or shifting the first content row. */
+  gap: calc(var(--space-2) + var(--workbench-view-header-height, var(--size-view-header)) - var(--size-view-header));
+}
+
+.app-workspace-area--inset-sidebars .workbench-panel-area--bottom {
+  border-top-width: var(--workbench-border-width, var(--border-width));
+  padding-top: var(--panel-edge);
+}
+
+.app-workspace-area--inset-sidebars .workbench-panel-area--top {
+  border-bottom-width: var(--workbench-border-width, var(--border-width));
+  padding-bottom: var(--panel-edge);
+}
+
+.app-workspace-area--inset-sidebars .workbench-panel-area--left {
+  border-right-width: var(--workbench-border-width, var(--border-width));
+  padding-right: var(--panel-edge);
+}
+
+.app-workspace-area--inset-sidebars .workbench-panel-area--right {
+  border-left-width: var(--workbench-border-width, var(--border-width));
+  padding-left: var(--panel-edge);
+}
+
+.app-workspace-area--inset-sidebars .workbench-panel-area:not(:has(> .workbench-panel-sash)) {
+  padding: var(--space-2);
+  border: 0;
+}
+
+.app-workspace-area--inset-sidebars .workbench-panel-maximize .workbench-icon {
+  transform: none;
+}
+
+.workbench-panel-tab-group.workbench-sidebar-tabs {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.workbench-panel-header .workbench-panel-tab-group > .workbench-panel-tab {
+  --tab-inset: var(--space-3);
+  border-width: var(--workbench-border-width, var(--border-width));
+}
+
+.workbench-sidebar-tabs > .workbench-panel-tab:not([aria-selected="true"]) {
+  max-width: none;
+}
+
+/* The parent keeps selected ink. Only the leaf gets an underline. */
+.workbench-panel-tab-group:has(+ .workbench-panel-tab-group) > [aria-selected="true"]::after {
+  content: none;
+}
+
+.workbench-panel-tab-group[aria-hidden="true"] {
+  position: absolute;
+  visibility: hidden;
+}
+
+.workbench-panel-tab-group:not([aria-hidden="true"]):has(+ .workbench-panel-tab-group),
+.workbench-panel-tab-group:not([aria-hidden="true"]) + .workbench-panel-tab-group {
+  min-width: min(50%, var(--size-tab-min));
+}
+
+.workbench-panel-tab-group:not([aria-hidden="true"]) + .workbench-panel-tab-group {
+  position: relative;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 0;
+    inset-block-start: 50%;
+    transform: translateY(-50%);
+    width: var(--workbench-border-width, var(--border-width));
+    height: var(--size-toolbar-separator);
+    background-color: var(--vscode-tab-border);
+    pointer-events: none;
+  }
+}
+
+.app-workspace-area--inset-sidebars .workbench-panel-content .workbench-view-empty--guide {
+  flex-flow: column nowrap;
+  align-items: flex-start;
+  gap: 0;
+  padding: 0;
+  color: var(--vscode-foreground);
+
+  & > :is([role="status"], [role="alert"]) {
+    align-self: stretch;
+    padding: var(--space-3);
+    border: var(--workbench-border-width, var(--border-width)) solid transparent;
+  }
+
+  & > .workbench-view-action {
+    margin: 0 var(--space-3) var(--space-3);
+    border-width: var(--workbench-border-width, var(--border-width));
+    max-width: calc(100% - 2 * var(--space-3));
+  }
+}
+
+.workbench-quick-pick-backdrop.workbench-quick-pick-backdrop--center {
+  align-items: center;
+}
+
+.workbench-quick-pick-backdrop .workbench-quick-pick:not(.workbench-menu) {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}

@@ -1,0 +1,93 @@
+{
+  "width": 704,
+  "height": 252,
+  "tableWidth": 364,
+  "menus": [
+    { "id": "file", "title": "File", "surface": "menubar.file" },
+    { "id": "view", "title": "View", "surface": "menubar.view" }
+  ],
+  "activity": [
+    { "id": "files", "title": "Files", "icon": "folder_open", "badge": "" },
+    { "id": "search", "title": "Search", "icon": "search", "badge": "" },
+    { "id": "history", "title": "History", "icon": "history", "badge": "2" }
+  ],
+  "columns": [
+    { "id": "name", "label": "Name", "numeric": false, "sortable": true, "widthDp": 166 },
+    { "id": "kind", "label": "Type", "numeric": false, "sortable": true, "widthDp": 102 },
+    { "id": "count", "label": "Count", "numeric": true, "sortable": true, "widthDp": 82 }
+  ],
+  "rows": [
+    { "id": "atlas", "cells": ["Atlas", "Folder", "4"] },
+    { "id": "cortex", "cells": ["Cortex", "Image", "27"] },
+    { "id": "detail", "cells": ["Detail at original resolution", "Image", "183"] },
+    { "id": "labels", "cells": ["Labels", "Table", "42"] },
+    { "id": "reference", "cells": ["Reference", "Image", "11"] },
+    { "id": "regions", "cells": ["Regions", "Table", "76"] }
+  ],
+  "selected": "cortex",
+  "jobs": [
+    { "id": "index", "label": "Index images", "phase": "Reading tiles", "fraction": 0.6, "running": true, "cancellable": true, "finished": false, "cancelled": false, "error": "" },
+    { "id": "export", "label": "Export table", "phase": "Failed", "fraction": 0.25, "running": false, "cancellable": false, "finished": true, "cancelled": false, "error": "Destination is read-only" }
+  ],
+  "tolerance": { "channel": 2, "edge": 32, "pixels": 12 },
+  "regions": [
+    {
+      "name": "title", "edges": [0, 0, 704, 35], "maxDifferentPixels": 0, "maxMae": 0,
+      "native": ".workbench-title-bar", "web": ".workbench-titlebar",
+      "controls": [
+        { "native": ".command-center", "web": ".workbench-titlebar-center [aria-label='Command Center']", "edges": [[218, 7, 486, 29]] },
+        { "native": ".command-center-search", "web": "button[aria-label='Quick Open']", "edges": [[219, 8, 463, 28]] },
+        { "native": ".command-center .view-command.has-icon", "web": "button[aria-label='Command Palette']", "edges": [[463, 8, 485, 28]] }
+      ],
+      "probes": [
+        [0, 33, 704, 35], [226, 6, 478, 9], [226, 27, 478, 30],
+        [217, 14, 220, 22], [484, 14, 487, 22]
+      ]
+    },
+    {
+      "name": "rail", "edges": [0, 35, 48, 252], "maxDifferentPixels": 0, "maxMae": 0,
+      "native": ".activity", "web": ".workbench-activity-bar",
+      "controls": [
+        { "native": ".activity button", "web": ".workbench-activity-item", "edges": [[0, 35, 47, 83], [0, 83, 47, 131], [0, 131, 47, 179]] },
+        { "native": ".activity .selected .active-indicator", "web": ".workbench-activity-item.active .workbench-activity-indicator", "edges": [[0, 35, 2, 83]] },
+        { "native": ".activity-badge", "web": ".workbench-activity-badge", "edges": [[23, 155, 39, 171]] }
+      ],
+      "probes": [[0, 35, 3, 252], [46, 35, 48, 252], [3, 179, 46, 252]]
+    },
+    {
+      "name": "table", "edges": [48, 35, 412, 252], "maxDifferentPixels": 0, "maxMae": 0,
+      "native": ".rv-table", "web": ".wb-table",
+      "controls": [
+        { "native": ".rv-table-toolbar", "web": ".wb-table-toolbar", "edges": [[48, 35, 412, 70]] },
+        { "native": ".rv-table-filter", "web": ".wb-table-filter", "edges": [[56, 42, null, 64]] },
+        { "native": ".rv-table-header .rv-table-cell", "web": ".wb-table-sort", "edges": [[49, 70, 215, 92], [215, 70, 317, 92], [317, 70, 399, 92]] },
+        { "native": ".rv-table-row", "web": ".wb-table-row", "edges": [
+          [49, 94, 411, 116], [49, 116, 411, 138], [49, 138, 411, 160],
+          [49, 160, 411, 182], [49, 182, 411, 204], [49, 204, 411, 226]
+        ] },
+        { "native": ".rv-table-row.selected.cursor", "web": ".wb-table-selected.wb-table-current", "edges": [[49, 116, 411, 138]] }
+      ],
+      "probes": [
+        [55, 47, 58, 59], [64, 41, 335, 44], [64, 62, 335, 65],
+        [49, 69, 411, 71], [49, 92, 411, 93], [49, 116, 411, 117], [49, 137, 411, 138],
+        [115, 117, 210, 137], [270, 117, 357, 137]
+      ]
+    },
+    {
+      "name": "jobs", "edges": [412, 35, 704, 252], "maxDifferentPixels": 0, "maxMae": 0,
+      "native": ".rv-jobs", "web": ".wb-jobs",
+      "controls": [
+        { "native": ".rv-job", "web": ".wb-job", "edges": [[420, 43, 696, 111], [420, 119, 696, 209]] },
+        { "native": ".rv-job button", "web": ".wb-job-action", "edges": [[null, 52, 687, 74], [null, 128, 687, 150]] },
+        { "native": ".rv-job-progress", "web": ".wb-job-progress", "edges": [[429, 98, 687, 102], [429, 174, 687, 178]] },
+        { "native": ".rv-job-fill", "web": ".wb-job-progress > div", "edges": [[429, 98, 584, 102], [429, 174, 494, 178]] }
+      ],
+      "probes": [
+        [426, 42, 690, 45], [426, 109, 690, 112], [426, 118, 690, 121], [426, 207, 690, 210],
+        [419, 50, 422, 104], [694, 50, 697, 104], [419, 126, 422, 202], [694, 126, 697, 202],
+        [432, 97, 580, 103], [588, 97, 684, 103], [432, 173, 490, 179], [498, 173, 684, 179],
+        [636, 51, 680, 54], [636, 72, 680, 75], [636, 127, 680, 130], [636, 148, 680, 151]
+      ]
+    }
+  ]
+}

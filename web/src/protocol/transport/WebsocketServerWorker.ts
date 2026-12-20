@@ -1,8 +1,10 @@
 import { decode } from "@msgpack/msgpack";
-import { VISER_VERSION } from "../version.ts";
+import { COLLECTION_THUMBNAIL_LIMIT } from "../generated/contracts.ts";
+import { record as isRecord } from "../record.ts";
+import { WEBSOCKET_PROTOCOL } from "../version.ts";
 import type {
-  WsWorkerIncoming,
-  WsWorkerOutgoing,
+    WsWorkerIncoming,
+    WsWorkerOutgoing,
 } from "./websocketWorkerTypes.ts";
 
 type WorkerScope = {
@@ -13,6 +15,7 @@ type WorkerScope = {
 };
 
 type WebSocketLike = {
+  binaryType?: BinaryType;
   close: () => void;
   onclose: ((event: CloseEvent) => void) | null;
   onmessage: ((event: MessageEvent) => void | Promise<void>) | null;
@@ -36,53 +39,90 @@ type WorkerRuntimeDeps = {
 
 class AsyncOrderLock {
   #acquired = false;
-  #waitingResolvers = new Set<() => void>();
+  #disposed = false;
+  #setTimeoutFn: typeof setTimeout;
+  #clearTimeoutFn: typeof clearTimeout;
+  #waiters = new Set<{
+    resolve: (acquired: boolean) => void;
+    clearTimer: () => void;
+  }>();
 
-  acquireAsync({ timeout }: { timeout?: number } = {}): Promise<void> {
+  constructor(
+    setTimeoutFn: typeof setTimeout = setTimeout,
+    clearTimeoutFn: typeof clearTimeout = clearTimeout,
+  ) {
+    this.#setTimeoutFn = setTimeoutFn;
+    this.#clearTimeoutFn = clearTimeoutFn;
+  }
+
+  acquireAsync({ timeout }: { timeout?: number } = {}): Promise<boolean> {
+    if (this.#disposed) {
+      return Promise.resolve(false);
+    }
     if (!this.#acquired) {
       this.#acquired = true;
-      return Promise.resolve();
+      return Promise.resolve(true);
     }
 
     if (timeout === undefined) {
       return new Promise((resolve) => {
-        this.#waitingResolvers.add(resolve);
+        this.#waiters.add({ resolve, clearTimer: () => {} });
       });
     }
 
-    let resolver: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        this.#clearTimeoutFn(timer);
+        timer = undefined;
+      }
+    };
 
-    return Promise.race([
-      new Promise<void>((resolve) => {
-        resolver = () => {
-          if (timer !== undefined) {
-            clearTimeout(timer);
-          }
-          resolve();
-        };
-        this.#waitingResolvers.add(resolver);
-      }),
-      new Promise<void>((_resolve, reject) => {
-        timer = setTimeout(() => {
-          if (resolver !== undefined) {
-            this.#waitingResolvers.delete(resolver);
-          }
+    return new Promise<boolean>((resolve, reject) => {
+      const entry = {
+        resolve: (acquired: boolean) => {
+          clearTimer();
+          resolve(acquired);
+        },
+        clearTimer,
+      };
+      this.#waiters.add(entry);
+      timer = this.#setTimeoutFn(() => {
+        timer = undefined;
+        if (this.#waiters.delete(entry)) {
           reject(new Error("Timed out waiting for lock"));
-        }, timeout);
-      }),
-    ]);
+        }
+      }, timeout);
+    });
   }
 
   release(): void {
-    const next = this.#waitingResolvers.values().next();
+    if (this.#disposed) {
+      return;
+    }
+    const next = this.#waiters.values().next();
     if (next.done) {
       this.#acquired = false;
       return;
     }
 
-    this.#waitingResolvers.delete(next.value);
-    next.value();
+    this.#waiters.delete(next.value);
+    next.value.clearTimer();
+    next.value.resolve(true);
+  }
+
+  dispose(): void {
+    this.#disposed = true;
+    this.#acquired = false;
+    for (const waiter of this.#waiters) {
+      waiter.clearTimer();
+      waiter.resolve(false);
+    }
+    this.#waiters.clear();
+  }
+
+  hasWaiters(): boolean {
+    return this.#waiters.size > 0;
   }
 }
 
@@ -145,17 +185,56 @@ function collectFromValue(value: unknown, buffers: Set<ArrayBufferLike>): void {
   }
 }
 
+// Do not recurse through every row of a large collection to find the previews.
+function collectThumbnails(snapshot: unknown, buffers: Set<ArrayBufferLike>) {
+  if (!isRecord(snapshot) || !isRecord(snapshot.gallery)) return;
+  const images = snapshot.gallery.thumbnails;
+  if (!Array.isArray(images) || images.length > COLLECTION_THUMBNAIL_LIMIT) {
+    return;
+  }
+  for (const image of images) {
+    if (isRecord(image) && image.rgba instanceof Uint8Array) {
+      buffers.add(image.rgba.buffer);
+    }
+  }
+}
+
+function collectPropertyImages(fields: unknown, buffers: Set<ArrayBufferLike>) {
+  if (!Array.isArray(fields)) return;
+  for (const field of fields) {
+    if (isRecord(field) && field.kind === "ImagePreview" && isRecord(field.image) &&
+        field.image.rgb instanceof Uint8Array) {
+      buffers.add(field.image.rgb.buffer);
+    }
+  }
+}
+
 export function collectArrayBuffers(
   messages: ReadonlyArray<unknown>,
   buffers: Set<ArrayBufferLike>,
 ): Set<ArrayBufferLike> {
-  for (const message of messages) {
-    if (message === null || typeof message !== "object") continue;
+  for (const obj of messages) {
+    if (!isRecord(obj)) continue;
     // Walk only the small fixed set of top-level slots that the message
     // schema ever uses for binary fields. This avoids the quadratic
     // pre-pass through type strings, names, scene_ids, etc. that the
     // previous deep-walk paid for every frame.
-    const obj = message as Record<string, unknown>;
+    if (obj.type === "CollectionSnapshotMessage") {
+      collectThumbnails(obj.snapshot, buffers);
+    } else if (obj.type === "PropertyPanelMessage") {
+      collectPropertyImages(obj.fields, buffers);
+    } else if (obj.type === "WorkbenchConfigMessage" && isRecord(obj.config)) {
+      const views = obj.config.views;
+      if (isRecord(views)) {
+        for (const key in views) {
+          const view = views[key];
+          if (isRecord(view)) {
+            collectThumbnails(view.collection, buffers);
+            collectPropertyImages(view.fields, buffers);
+          }
+        }
+      }
+    }
     for (const key of TRANSFERABLE_TOP_LEVEL_KEYS) {
       if (key in obj) {
         collectFromValue(obj[key], buffers);
@@ -179,8 +258,18 @@ export function registerWebsocketServerWorker(
   let server: string | null = null;
   let ws: WebSocketLike | null = null;
   let lastAppliedBroadcastGeneration: number | null = null;
+  let lastSessionId: string | null = null;
+  let reconnectAttempt = 0;
   let socketGeneration = 0;
-  const orderLock = new AsyncOrderLock();
+  let currentOrderLock: AsyncOrderLock | null = null;
+  const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
+
+  const clearPendingTimers = () => {
+    for (const timer of pendingTimers) {
+      runtimeDeps.clearTimeoutFn(timer);
+    }
+    pendingTimers.clear();
+  };
 
   const postOutgoing = (
     data: WsWorkerOutgoing,
@@ -191,24 +280,46 @@ export function registerWebsocketServerWorker(
 
   const tryConnect = () => {
     const currentSocketGeneration = ++socketGeneration;
+    currentOrderLock?.dispose();
+    clearPendingTimers();
+    const orderLock = new AsyncOrderLock(
+      runtimeDeps.setTimeoutFn,
+      runtimeDeps.clearTimeoutFn,
+    );
+    currentOrderLock = orderLock;
     const previousWs = ws;
     if (previousWs !== null) previousWs.close();
 
-    // Use a single protocol that includes both client identification and version.
-    const protocol = `viser-v${VISER_VERSION}`;
-    const targetUrl = new URL(server!, workerSelf.location?.href);
-    if (lastAppliedBroadcastGeneration !== null) {
-      targetUrl.searchParams.set(
-        "resume_broadcast_generation",
-        String(lastAppliedBroadcastGeneration),
+    let targetUrl: URL;
+    let currentWs: WebSocketLike;
+    try {
+      targetUrl = new URL(server!, workerSelf.location?.href);
+      if (lastAppliedBroadcastGeneration !== null) {
+        targetUrl.searchParams.set(
+          "resume_broadcast_generation",
+          String(lastAppliedBroadcastGeneration),
+        );
+      }
+      if (lastSessionId !== null) {
+        targetUrl.searchParams.set("resume_session_id", lastSessionId);
+      }
+      console.log(
+        `Connecting to: ${targetUrl.origin} with protocol: ${WEBSOCKET_PROTOCOL}`,
       );
+      currentWs = new runtimeDeps.WebSocketImpl(targetUrl.href, [
+        WEBSOCKET_PROTOCOL,
+      ]);
+      currentWs.binaryType = "arraybuffer";
+    } catch (err) {
+      console.error("[WebsocketWorker] Invalid server URL or WebSocket constructor failed:", err);
+      ws = null;
+      postOutgoing({
+        type: "closed",
+        closeCode: 1006,
+        closeReason: "Invalid server URL",
+      });
+      return;
     }
-    console.log(
-      `Connecting to: ${targetUrl.toString()} with protocol: ${protocol}`,
-    );
-    const currentWs = new runtimeDeps.WebSocketImpl(targetUrl.toString(), [
-      protocol,
-    ]);
     ws = currentWs;
 
     const isCurrentSocket = () =>
@@ -216,58 +327,74 @@ export function registerWebsocketServerWorker(
 
     // Timeout is necessary when we're connecting to an SSH/tunneled port.
     const retryTimeout = runtimeDeps.setTimeoutFn(() => {
+      pendingTimers.delete(retryTimeout);
       if (isCurrentSocket()) {
         currentWs.close();
       }
     }, 5000);
+    pendingTimers.add(retryTimeout);
 
     currentWs.onopen = () => {
       if (!isCurrentSocket()) {
         return;
       }
+      reconnectAttempt = 0;
+      pendingTimers.delete(retryTimeout);
       runtimeDeps.clearTimeoutFn(retryTimeout);
-      console.log(`Connected! ${server}`);
+      console.log(`Connected! ${targetUrl.origin}`);
     };
 
+    let privateDialog: Record<string, unknown> | undefined;
     currentWs.onclose = (event) => {
       if (!isCurrentSocket()) {
+        pendingTimers.delete(retryTimeout);
         runtimeDeps.clearTimeoutFn(retryTimeout);
         return;
       }
 
       ws = null;
-
-      // Check for explicit close (code 1002 = protocol error, which we use for version mismatch).
-      const versionMismatch = event.code === 1002;
-
-      // Send close notification.
+      if (privateDialog) {
+        postOutgoing({
+          type: "message_batch",
+          messages: [{ ...privateDialog, open: false }],
+        });
+        privateDialog = undefined;
+      }
       postOutgoing({
         type: "closed",
-        versionMismatch: versionMismatch,
-        clientVersion: VISER_VERSION,
-        closeReason: event.reason || "Connection closed",
+        closeCode: event.code,
+        closeReason: event.reason,
       });
 
       console.log(
-        `Disconnected! ${server} code=${event.code}, reason: ${event.reason}`,
+        `Disconnected! ${targetUrl.origin} code=${event.code}, reason: ${event.reason}`,
       );
 
-      if (versionMismatch) {
-        console.warn(
-          `Connection rejected due to version mismatch. Client version: ${VISER_VERSION}`,
-        );
-      }
-
+      pendingTimers.delete(retryTimeout);
       runtimeDeps.clearTimeoutFn(retryTimeout);
-
-      // Try to reconnect on next repaint.
-      // requestAnimationFrame() helps us avoid reconnecting from tabs that are
-      // hidden or minimized.
-      if (server !== null) {
-        runtimeDeps.requestAnimationFrameFn(() => {
-          runtimeDeps.setTimeoutFn(tryConnect, 1000);
-        });
+      clearPendingTimers();
+      // Reconnecting with the same client cannot fix a WebSocket protocol error.
+      if (event.code === 1002) {
+        lastAppliedBroadcastGeneration = null;
+        lastSessionId = null;
       }
+      if (server === null || event.code === 1002) return;
+
+      // Wait for a repaint so hidden tabs defer reconnecting.
+      const delayMs = Math.min(1000 * (2 ** reconnectAttempt), 15000);
+      reconnectAttempt = Math.min(reconnectAttempt + 1, 5);
+      runtimeDeps.requestAnimationFrameFn(() => {
+        if (server === null || socketGeneration !== currentSocketGeneration) {
+          return;
+        }
+        const timer = runtimeDeps.setTimeoutFn(() => {
+          pendingTimers.delete(timer);
+          if (server !== null && socketGeneration === currentSocketGeneration) {
+            tryConnect();
+          }
+        }, delayMs);
+        pendingTimers.add(timer);
+      });
     };
 
     // State for tracking message timing.
@@ -284,24 +411,40 @@ export function registerWebsocketServerWorker(
       timestampSec: number;
       broadcastGeneration?: number;
       replayBroadcast?: boolean;
+      sessionId?: string;
     };
 
     currentWs.onmessage = async (event) => {
-      const dataPromise = new Promise<SerializedStruct>((resolve) => {
-        (event.data.arrayBuffer() as Promise<ArrayBuffer>).then((buffer) => {
-          resolve(decode(new Uint8Array(buffer)) as SerializedStruct);
-        });
-      });
+      const dataPromise = (async (): Promise<SerializedStruct> => {
+        if (event.data instanceof ArrayBuffer) {
+          return decode(new Uint8Array(event.data)) as SerializedStruct;
+        }
+        if (ArrayBuffer.isView(event.data)) {
+          return decode(
+            new Uint8Array(
+              event.data.buffer,
+              event.data.byteOffset,
+              event.data.byteLength,
+            ),
+          ) as SerializedStruct;
+        }
+        const buffer = await (event.data.arrayBuffer() as Promise<ArrayBuffer>);
+        return decode(new Uint8Array(buffer)) as SerializedStruct;
+      })();
+      dataPromise.catch(() => {});
 
       // Try our best to handle messages in order. If this takes more than 10 seconds, we give up. :)
       const jsReceivedMs = runtimeDeps.now();
       let lockAcquired = false;
       try {
-        await orderLock.acquireAsync({ timeout: 10000 });
-        lockAcquired = true;
+        lockAcquired = await orderLock.acquireAsync({ timeout: 10000 });
+        if (!lockAcquired) {
+          return;
+        }
       } catch {
-        console.log("Order lock timed out.");
-        // Don't release - we never acquired the lock
+        console.warn("[WebsocketWorker] Order lock timed out; closing socket to resync.");
+        if (isCurrentSocket()) currentWs.close();
+        return;
       }
       let delayedSendScheduled = false;
       const releaseLock = () => {
@@ -312,12 +455,27 @@ export function registerWebsocketServerWorker(
       };
 
       try {
-        const data = await dataPromise;
+        let data: SerializedStruct;
+        try {
+          data = await dataPromise;
+        } catch (err) {
+          console.error("[WebsocketWorker] Failed to decode frame:", err);
+          return;
+        }
         if (!isCurrentSocket()) {
           return;
         }
+        if (!isRecord(data) || !Array.isArray(data.messages)) {
+          console.error("[WebsocketWorker] Ignoring malformed message envelope");
+          return;
+        }
+        if (typeof data.sessionId === "string" && data.sessionId.length > 0) {
+          lastSessionId = data.sessionId;
+        }
         const replayBroadcast = data.replayBroadcast;
-        const broadcastGeneration = data.broadcastGeneration ?? null;
+        const broadcastGeneration = typeof data.broadcastGeneration === "number"
+          ? data.broadcastGeneration
+          : null;
 
         if (typeof replayBroadcast === "boolean") {
           postOutgoing({
@@ -331,10 +489,12 @@ export function registerWebsocketServerWorker(
         }
 
         // Compute offset between JavaScript and Python time.
-        state.jsTimeMinusPythonTime = Math.min(
-          jsReceivedMs - data.timestampSec * 1000,
-          state.jsTimeMinusPythonTime,
-        );
+        if (typeof data.timestampSec === "number" && Number.isFinite(data.timestampSec)) {
+          state.jsTimeMinusPythonTime = Math.min(
+            jsReceivedMs - data.timestampSec * 1000,
+            state.jsTimeMinusPythonTime,
+          );
+        }
 
         // Function to send the message and release the order lock.
         const messages = data.messages;
@@ -347,6 +507,16 @@ export function registerWebsocketServerWorker(
               return;
             }
             if (messages.length > 0) {
+              // Direct replies reuse the current generation and never enter resume history.
+              const direct = replayBroadcast === undefined && broadcastGeneration !== null &&
+                broadcastGeneration === lastAppliedBroadcastGeneration;
+              if (direct || privateDialog) {
+                for (const msg of messages) {
+                  if (isRecord(msg) && msg.type === "DialogStateMessage") {
+                    privateDialog = direct && msg.open === true ? msg : undefined;
+                  }
+                }
+              }
               postOutgoing(
                 { type: "message_batch", messages: messages },
                 Array.from(arrayBuffers),
@@ -362,10 +532,12 @@ export function registerWebsocketServerWorker(
 
         // Calculate timing deltas between Python and JavaScript.
         const jsNowMs = runtimeDeps.now();
-        const currentPythonTimestampMs = data.timestampSec * 1000;
-        const pythonTimeDeltaMs = currentPythonTimestampMs -
-          (state.prevPythonTimestampMs ?? currentPythonTimestampMs);
-        state.prevPythonTimestampMs = currentPythonTimestampMs;
+        const hasTimestamp = typeof data.timestampSec === "number" && Number.isFinite(data.timestampSec);
+        const currentPythonTimestampMs = hasTimestamp ? data.timestampSec * 1000 : 0;
+        const pythonTimeDeltaMs = hasTimestamp
+          ? currentPythonTimestampMs - (state.prevPythonTimestampMs ?? currentPythonTimestampMs)
+          : Infinity;
+        if (hasTimestamp) state.prevPythonTimestampMs = currentPythonTimestampMs;
 
         if (
           // Flush immediately for first message.
@@ -384,7 +556,7 @@ export function registerWebsocketServerWorker(
           const idealNextSendTimeMs = state.lastIdealJsMs + pythonTimeDeltaMs;
           const timeUntilIdealJsMs = idealNextSendTimeMs - jsNowMs;
 
-          if (timeUntilIdealJsMs > 3) {
+          if (timeUntilIdealJsMs > 3 && !orderLock.hasWaiters()) {
             // We're early! This means the previous message was processed late...
             const dampingFactor = 0.95;
             // Order-lock handoff: when we defer the post via
@@ -398,10 +570,14 @@ export function registerWebsocketServerWorker(
             // The net invariant is: every `acquireAsync` is paired with
             // exactly one `release`, executed by whichever code path
             // takes ownership of the message (sync send vs deferred send).
-            runtimeDeps.setTimeoutFn(
-              sendFn,
+            const sendTimer: ReturnType<typeof setTimeout> = runtimeDeps.setTimeoutFn(
+              () => {
+                pendingTimers.delete(sendTimer);
+                sendFn();
+              },
               timeUntilIdealJsMs * dampingFactor,
             );
+            pendingTimers.add(sendTimer);
             delayedSendScheduled = true;
             state.lastIdealJsMs = state.lastIdealJsMs +
               pythonTimeDeltaMs * dampingFactor;
@@ -430,6 +606,7 @@ export function registerWebsocketServerWorker(
         console.warn(
           "[WebsocketWorker] Dropping pre-serialized message (ws not open)",
         );
+        postOutgoing({ type: "send_failed" });
         return;
       }
       try {
@@ -439,12 +616,21 @@ export function registerWebsocketServerWorker(
           "[WebsocketWorker] ws.send failed; dropping pre-serialized message:",
           err,
         );
+        postOutgoing({ type: "send_failed" });
       }
     } else if (data.type === "set_server") {
+      if (data.server !== server) {
+        reconnectAttempt = 0;
+      }
       server = data.server;
       tryConnect();
     } else if (data.type == "close") {
       server = null;
+      lastAppliedBroadcastGeneration = null;
+      lastSessionId = null;
+      currentOrderLock?.dispose();
+      currentOrderLock = null;
+      clearPendingTimers();
       ws !== null && ws.close();
       workerSelf.close();
     } else {

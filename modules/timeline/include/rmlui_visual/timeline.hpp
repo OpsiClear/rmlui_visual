@@ -25,6 +25,9 @@ inline constexpr auto timeline_ruler_id = "timeline-ruler";
 struct TimelineOptions {
     // Seconds on a monotonic clock, read only while playing. Empty: std::chrono::steady_clock.
     std::function<double()> clock;
+    // A host that rebinds keys can disable a transport action's default canvas shortcuts by its action ID.
+    // Empty: use the built-in shortcuts. Toolbar buttons and programmatic actions are unaffected.
+    std::function<bool(std::string_view)> use_default_shortcut = {};
 };
 
 // A right click on the rows canvas, or the Menu key or Shift+F10 while it has focus, asks the host for the menu of
@@ -54,6 +57,8 @@ public:
     void attach(ModuleContext& context) override;
     void detach(ModuleContext& context) override;
     bool tick(ModuleContext& context) override;
+    // For hosts sharing the pane's controller. The module owns its attachment and lifetime.
+    TimelineController& controller();
     // The current sequence; empty without one, and while the module is detached.
     const std::string& sequence() const;
     // Keys, clips and tracks chosen in the timeline: view state, pruned from each change and cleared on a replace and

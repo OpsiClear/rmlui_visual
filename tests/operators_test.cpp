@@ -194,10 +194,19 @@ void group_is_one_step() {
 
 void empty_group_adds_nothing() {
     Document document;
+    add_cube(document);
     UndoStack undo(document);
     undo.begin_group("Nothing");
     undo.end_group();
     check(!undo.can_undo(), "no step");
+
+    undo.commit("Move", move_to(2), "drag:cube");
+    undo.begin_group("Read summary");
+    undo.end_group();
+    undo.commit("Move", move_to(3), "drag:cube");
+    check(undo.undo() && *transform_of(document) == moved(1) && !undo.can_undo(),
+        "an empty group split the drag into two steps");
+    check(undo.redo() && *transform_of(document) == moved(3), "redo restored only part of the drag");
 }
 
 // A gesture whose every move is a group with the gesture's key, and whose moves edit through different operators,

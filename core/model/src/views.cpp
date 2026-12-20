@@ -15,9 +15,36 @@ namespace rmlui_visual {
 namespace {
 std::size_t index_of(ViewArea area) { return static_cast<std::size_t>(area); }
 
-bool collapsible(ViewArea area) {
-    return area == ViewArea::PrimarySideBar || area == ViewArea::SecondarySideBar || area == ViewArea::Panel;
+bool sidebar(ViewArea area) {
+    return area == ViewArea::PrimarySideBar || area == ViewArea::SecondarySideBar;
 }
+
+bool collapsible(ViewArea area) {
+    return sidebar(area) || area == ViewArea::Panel;
+}
+
+// Resolve in saved order, but crossing only dormant siblings is not a visible drop.
+template<class Visible>
+std::optional<std::size_t> insertion_index(const std::vector<std::size_t>& order, std::size_t moving,
+        std::optional<std::size_t> anchor, bool after, Visible visible) {
+    auto position = order.size();
+    if (anchor) {
+        if (*anchor == moving) return {};
+        const auto at = std::find(order.begin(), order.end(), *anchor);
+        if (at == order.end()) return {};
+        position = static_cast<std::size_t>(at - order.begin()) + after;
+    }
+    const auto current = std::find(order.begin(), order.end(), moving);
+    if (current != order.end()) {
+        const auto from = static_cast<std::size_t>(current - order.begin());
+        if (from < position) --position;
+        const auto first = from < position ? from + 1 : position;
+        const auto end = from < position ? position + 1 : from;
+        if (std::none_of(order.begin() + first, order.begin() + end, visible)) return {};
+    }
+    return position;
+}
+
 constexpr auto unassigned = std::numeric_limits<std::size_t>::max();
 constexpr float minimum_stack_weight = 1.f / 16.f;
 constexpr float maximum_stack_weight = 1024.f;
@@ -70,6 +97,8 @@ ViewLayout::ViewLayout(std::vector<ViewContribution> views, const std::vector<Co
     for (const auto& definition : containers) {
         if (definition.id.empty() || find_container(definition.id))
             throw std::invalid_argument("Empty or duplicate view container ID: " + definition.id);
+        if (definition.policy.sidebars_only && !sidebar(definition.default_area))
+            throw std::invalid_argument("Sidebar container needs a sidebar home: " + definition.id);
         const auto container = containers_.size();
         containers_.push_back({definition.id, definition.default_area, definition.default_area,
             {}, {}, false, definition.title, definition.policy});
@@ -98,13 +127,14 @@ ViewLayout::ViewLayout(std::vector<ViewContribution> views, const std::vector<Co
 }
 
 void ViewLayout::add_container(std::string id, ViewArea area, std::string title, ContainerPolicy policy, bool stacked) {
-    if (id.empty() || find_container(id) || index_of(area) >= regions_.size())
+    if (id.empty() || find_container(id) || index_of(area) >= regions_.size() || (policy.sidebars_only && !sidebar(area)))
         throw std::invalid_argument("Invalid or duplicate view container: " + id);
     auto& order = regions_[index_of(area)].containers;
     order.reserve(order.size() + 1);
     const auto index = containers_.size();
     containers_.push_back({std::move(id), area, area, {}, {}, false, std::move(title), policy, true, stacked, stacked});
     order.push_back(index);
+    ++contribution_revision_;
 }
 
 void ViewLayout::add_view(ViewContribution view, std::string_view container) {
@@ -120,6 +150,7 @@ void ViewLayout::add_view(ViewContribution view, std::string_view container) {
         if (sibling.default_container == *parent) position = std::max(position, sibling.default_position + 1);
     views_.push_back({std::move(view), *parent, *parent, position, open});
     members.push_back(index);
+    ++contribution_revision_;
 }
 
 bool ViewLayout::remove_container(std::string_view id) {
@@ -138,13 +169,43 @@ bool ViewLayout::remove_container(std::string_view id) {
     }
     if (!proposed.restore(snapshot)) return false;
     *this = std::move(proposed);
+    ++contribution_revision_;
     return true;
 }
 
 bool ViewLayout::set_container_available(std::string_view id, bool available) {
     const auto index = find_container(id);
     if (!index) return false;
-    containers_[*index].available = available;
+    if (containers_[*index].available != available) {
+        containers_[*index].available = available;
+        ++contribution_revision_;
+    }
+    return true;
+}
+
+bool ViewLayout::Container::allows_area(ViewArea destination) const {
+    if (allow_floating && destination == ViewArea::Floating) return true;
+    return ((!policy.fixed_area && !policy.host_managed) || destination == default_area) &&
+        (!policy.sidebars_only || sidebar(destination));
+}
+
+bool ViewLayout::Container::allows_dock(ViewArea destination) const {
+    return collapsible(destination) && !policy.host_managed && allows_area(destination);
+}
+
+bool ViewLayout::set_container_policy(std::string_view id, ContainerPolicy policy, bool allow_floating) {
+    const auto index = find_container(id);
+    if (!index) return false;
+    auto& group = containers_[*index];
+    if (policy.sidebars_only && !sidebar(group.default_area)) return false;
+    const auto& old = group.policy;
+    if (old.fixed_area == policy.fixed_area && old.private_views == policy.private_views &&
+        old.explicit_members == policy.explicit_members && old.sidebars_only == policy.sidebars_only &&
+        old.host_managed == policy.host_managed && group.allow_floating == allow_floating) return true;
+    group.policy = policy;
+    group.allow_floating = allow_floating;
+    if (!group.allows_area(group.area)) move_container(id, group.default_area);
+    ++contribution_revision_;
     return true;
 }
 
@@ -169,6 +230,11 @@ bool ViewLayout::has_view(std::string_view id) const {
 bool ViewLayout::view_available(std::string_view id) const {
     const auto index = find(id);
     return index && available(views_[*index]);
+}
+
+bool ViewLayout::host_managed(std::string_view view) const {
+    const auto index = find(view);
+    return index && containers_[views_[*index].default_container].policy.host_managed;
 }
 
 std::string_view ViewLayout::view_title(std::string_view id) const {
@@ -254,7 +320,7 @@ bool ViewLayout::move_container(std::string_view id, ViewArea area, std::optiona
     const auto index = find_container(id);
     if (!index || index_of(area) >= regions_.size()) return false;
     auto& container = containers_[*index];
-    if (container.policy.fixed_area && area != container.default_area) return false;
+    if (!container.allows_area(area)) return false;
     if (container.area == area && !position) return true;
     auto& source = regions_[index_of(container.area)];
     auto& target = regions_[index_of(area)];
@@ -269,55 +335,75 @@ bool ViewLayout::move_container(std::string_view id, ViewArea area, std::optiona
     return true;
 }
 
-bool ViewLayout::can_place_container(const ContainerPlacement& placement) const {
+bool ViewLayout::can_dock_container(std::string_view id, ViewArea area) const {
+    const auto index = find_container(id);
+    if (!index) return false;
+    const auto& group = containers_[*index];
+    if ((group.available && group.area == area) || !group.allows_dock(area)) return false;
+    // Test availability after reopening this group, without enabling it even temporarily.
+    // A member moved here from another provider still depends on that provider.
+    return std::any_of(group.views.begin(), group.views.end(), [&](std::size_t member) {
+        const auto home = views_[member].default_container;
+        return home == *index || containers_[home].available;
+    });
+}
+
+bool ViewLayout::can_close_container(std::string_view id) const {
+    const auto index = find_container(id);
+    return index && containers_[*index].available && !containers_[*index].policy.host_managed;
+}
+
+std::optional<std::size_t> ViewLayout::placement_index(const ContainerPlacement& placement, bool capability) const {
     const auto index = find_container(placement.container);
-    if (!index || !containers_[*index].available) return false;
-    if (placement.area != ViewArea::PrimarySideBar && placement.area != ViewArea::SecondarySideBar &&
-            placement.area != ViewArea::Panel)
-        return false;
-    const auto& container = containers_[*index];
-    if (container.policy.fixed_area && placement.area != container.default_area) return false;
+    if (!index) return {};
+    const auto& group = containers_[*index];
+    if (!group.available || !group.allows_dock(placement.area)) return {};
+    const auto& order = regions_[index_of(placement.area)].containers;
+    std::optional<std::size_t> anchor;
     if (!placement.anchor_container.empty()) {
-        if (placement.anchor_container == placement.container) return false;
-        const auto anchor = find_container(placement.anchor_container);
-        if (!anchor || containers_[*anchor].area != placement.area || !containers_[*anchor].available) return false;
-    }
-    return true;
+        anchor = find_container(placement.anchor_container);
+        if (!anchor || !containers_[*anchor].available || containers_[*anchor].policy.host_managed) return {};
+    } else if (capability) return order.size();
+    return insertion_index(order, *index, anchor, placement.after, [&](std::size_t sibling) {
+        const auto& other = containers_[sibling];
+        if (!other.available) return false;
+        if (other.policy.host_managed) return !preferred(other).empty();
+        return std::any_of(other.views.begin(), other.views.end(), [&](auto member) { return available(views_[member]); });
+    });
+}
+
+bool ViewLayout::can_place_container(const ContainerPlacement& placement) const {
+    return placement_index(placement, true).has_value();
+}
+
+bool ViewLayout::can_drop_container(const ContainerPlacement& placement) const {
+    return placement_index(placement).has_value();
 }
 
 bool ViewLayout::place_container(const ContainerPlacement& placement) {
-    if (!can_place_container(placement)) return false;
-    const auto& order = regions_[index_of(placement.area)].containers;
-    std::size_t target_pos = order.size();
-    const auto moving_index = *find_container(placement.container);
-    if (!placement.anchor_container.empty()) {
-        const auto anchor_index = *find_container(placement.anchor_container);
-        const auto it = std::find(order.begin(), order.end(), anchor_index);
-        if (it == order.end()) return false;
-        target_pos = static_cast<std::size_t>(it - order.begin()) + (placement.after ? 1 : 0);
-        if (containers_[moving_index].area == placement.area) {
-            const auto from = static_cast<std::size_t>(std::find(order.begin(), order.end(), moving_index) - order.begin());
-            if (from < target_pos) --target_pos;
-            if (from == target_pos) return false;
-        }
-    }
-    if (!move_container(placement.container, placement.area, target_pos)) return false;
+    const auto position = placement_index(placement);
+    if (!position || !move_container(placement.container, placement.area, *position)) return false;
     select_container(placement.area, placement.container);
     return true;
 }
 
+bool ViewLayout::accepts_view(const View& view, std::size_t destination, bool interactive) const {
+    const auto& target = containers_[destination];
+    const auto& home = containers_[view.default_container];
+    if (target.policy.host_managed || home.policy.host_managed) return false;
+    const auto& targets = view.definition.move_targets;
+    if (interactive && (!target.available || !collapsible(target.area) ||
+        (targets.empty() && containers_[view.container].area != target.area))) return false;
+    if (view.container == destination || view.default_container == destination) return true;
+    if (view.definition.fixed_container || target.policy.private_views) return false;
+    if (targets.empty())
+        return !target.policy.explicit_members && !home.policy.private_views;
+    return std::find(targets.begin(), targets.end(), target.id) != targets.end();
+}
+
 bool ViewLayout::can_move_view(std::string_view id, std::string_view container) const {
     const auto index = find(id), destination = find_container(container);
-    if (!index || !destination) return false;
-    const auto& view = views_[*index];
-    if (view.container == *destination || view.default_container == *destination) return true;
-    if (view.definition.fixed_container) return false;
-    const auto& policy = containers_[*destination].policy;
-    if (policy.private_views) return false;
-    const auto& targets = view.definition.move_targets;
-    if (targets.empty())
-        return !policy.explicit_members && !containers_[view.default_container].policy.private_views;
-    return std::find(targets.begin(), targets.end(), container) != targets.end();
+    return index && destination && accepts_view(views_[*index], *destination, false);
 }
 
 std::vector<std::string_view> ViewLayout::view_destinations(std::string_view id) const {
@@ -325,32 +411,32 @@ std::vector<std::string_view> ViewLayout::view_destinations(std::string_view id)
     const auto index = find(id);
     if (!index || !available(views_[*index])) return destinations;
     const auto& view = views_[*index];
-    const auto& source = containers_[view.container];
-    const auto add = [&](const Container& container) {
-        if (container.id != source.id && container.available && can_move_view(id, container.id) &&
-            std::find(destinations.begin(), destinations.end(), container.id) == destinations.end())
-            destinations.push_back(container.id);
+    const auto add = [&](std::size_t target) {
+        if (target != view.container && accepts_view(view, target, true))
+            destinations.push_back(containers_[target].id);
     };
     if (view.definition.move_targets.empty()) {
-        for (const auto container : regions_[index_of(source.area)].containers) add(containers_[container]);
+        for (const auto target : regions_[index_of(containers_[view.container].area)].containers) add(target);
     } else {
-        add(containers_[view.default_container]);
-        for (const auto& target : view.definition.move_targets)
-            if (const auto container = find_container(target)) add(containers_[*container]);
+        add(view.default_container);
+        for (const auto& target : view.definition.move_targets) {
+            if (std::find(destinations.begin(), destinations.end(), target) != destinations.end()) continue;
+            if (const auto container = find_container(target)) add(*container);
+        }
     }
     return destinations;
 }
 
 std::string_view ViewLayout::home_in(std::string_view id, ViewArea area) const {
     const auto index = find(id);
-    if (!index) return {};
+    if (!index || !available(views_[*index]) || !collapsible(area)) return {};
     const auto& home = containers_[views_[*index].default_container];
-    return home.area == area ? std::string_view(home.id) : std::string_view{};
+    return !home.policy.host_managed && home.area == area ? std::string_view(home.id) : std::string_view{};
 }
 
 bool ViewLayout::move_view(std::string_view id, std::string_view container, std::size_t position) {
-    if (!can_move_view(id, container)) return false;
     const auto index = find(id), destination = find_container(container);
+    if (!index || !destination || !accepts_view(views_[*index], *destination, false)) return false;
     auto& view = views_[*index];
     auto& source = containers_[view.container];
     auto& target = containers_[*destination];
@@ -370,27 +456,15 @@ bool ViewLayout::move_view(std::string_view id, std::string_view container, std:
 
 std::optional<std::size_t> ViewLayout::placement_index(const ViewPlacement& placement) const {
     const auto index = find(placement.view), target = find_container(placement.container);
-    if (!index || !target || !available(views_[*index]) || placement.view == placement.anchor) return {};
-    const auto source = views_[*index].container;
-    if (source != *target) {
-        const auto destinations = view_destinations(placement.view);
-        if (std::find(destinations.begin(), destinations.end(), placement.container) == destinations.end()) return {};
-    }
-    const auto& order = containers_[*target].views;
-    auto offset = order.size();
+    if (!index || !target || !available(views_[*index]) || !accepts_view(views_[*index], *target, true)) return {};
+    std::optional<std::size_t> anchor;
     if (!placement.anchor.empty()) {
-        const auto member = find(placement.anchor);
-        if (!member || !views_[*member].open || !available(views_[*member])) return {};
-        const auto anchor = std::find(order.begin(), order.end(), *member);
-        if (anchor == order.end()) return {};
-        offset = static_cast<std::size_t>(anchor - order.begin()) + placement.after;
+        anchor = find(placement.anchor);
+        if (!anchor || !views_[*anchor].open || !available(views_[*anchor])) return {};
     }
-    if (source == *target) {
-        const auto from = static_cast<std::size_t>(std::find(order.begin(), order.end(), *index) - order.begin());
-        if (from < offset) --offset;
-        if (from == offset) return {};
-    }
-    return offset;
+    return insertion_index(containers_[*target].views, *index, anchor, placement.after, [&](std::size_t sibling) {
+        return views_[sibling].open && available(views_[sibling]);
+    });
 }
 
 bool ViewLayout::can_place_view(const ViewPlacement& placement) const {
@@ -399,29 +473,52 @@ bool ViewLayout::can_place_view(const ViewPlacement& placement) const {
 
 bool ViewLayout::place_view(const ViewPlacement& placement) {
     const auto index = placement_index(placement);
+    if (!index) return false;
     const bool reorder_stack = container(placement.view) == placement.container && stacked(placement.container);
-    if (!index || !move_view(placement.view, placement.container, *index)) return false;
+    if (!move_view(placement.view, placement.container, *index)) return false;
     if (reorder_stack) prefer(placement.view);
     else reveal(placement.view);
     return true;
 }
 
+std::size_t ViewLayout::view_home_position(const View& view) const {
+    const auto& members = containers_[view.default_container].views;
+    return static_cast<std::size_t>(std::count_if(members.begin(), members.end(), [&](std::size_t other) {
+        const auto& sibling = views_[other];
+        return sibling.default_container == view.default_container && sibling.default_position < view.default_position;
+    }));
+}
+
+std::size_t ViewLayout::container_home_position(std::size_t container) const {
+    const auto area = containers_[container].default_area;
+    const auto& order = regions_[index_of(area)].containers;
+    return static_cast<std::size_t>(std::count_if(order.begin(), order.end(), [&](std::size_t sibling) {
+        return sibling < container && containers_[sibling].default_area == area;
+    }));
+}
+
+bool ViewLayout::can_reset_view_location(std::string_view id) const {
+    const auto index = find(id);
+    if (!index || !available(views_[*index])) return false;
+    const auto& view = views_[*index];
+    const auto& home = containers_[view.default_container];
+    if (home.policy.host_managed) return false;
+    const bool moved = view.container != view.default_container;
+    if (home.loose && home.views.size() == (moved ? 0u : 1u)) {
+        const auto& order = regions_[index_of(home.default_area)].containers;
+        return collapsible(home.default_area) && (moved || home.area != home.default_area ||
+            order[container_home_position(view.default_container)] != view.default_container);
+    }
+    return collapsible(home.area) && (moved || home.views[view_home_position(view)] != *index);
+}
+
 void ViewLayout::reset_view_location(std::string_view id) {
     if (const auto index = find(id)) {
         const auto& view = views_[*index];
-        auto& parent = containers_[view.default_container];
-        const auto before = std::count_if(parent.views.begin(), parent.views.end(), [&](std::size_t other) {
-            const auto& sibling = views_[other];
-            return sibling.default_container == view.default_container && sibling.default_position < view.default_position;
-        });
-        move_view(id, parent.id, static_cast<std::size_t>(before));
-        if (parent.loose && parent.views.size() == 1) {
-            const auto& order = regions_[index_of(parent.default_area)].containers;
-            const auto position = std::count_if(order.begin(), order.end(), [&](std::size_t sibling) {
-                return sibling < view.default_container && containers_[sibling].default_area == parent.default_area;
-            });
-            move_container(parent.id, parent.default_area, static_cast<std::size_t>(position));
-        }
+        const auto& home = containers_[view.default_container];
+        if (!move_view(id, home.id, view_home_position(view))) return;
+        if (home.loose && home.views.size() == 1)
+            move_container(home.id, home.default_area, container_home_position(view.default_container));
     }
 }
 
@@ -434,8 +531,10 @@ std::vector<std::string_view> ViewLayout::containers(ViewArea area) const {
     const auto& order = regions_.at(index_of(area)).containers;
     std::vector<std::string_view> result;
     result.reserve(order.size());
-    for (const auto index : order)
-        if (containers_[index].available) result.push_back(containers_[index].id);
+    for (const auto index : order) {
+        const auto& group = containers_[index];
+        if (group.available && (!group.policy.host_managed || !preferred(group).empty())) result.push_back(group.id);
+    }
     return result;
 }
 
@@ -453,7 +552,8 @@ std::vector<std::string_view> ViewLayout::available_views() const {
     std::vector<std::string_view> result;
     result.reserve(views_.size());
     for (const auto& view : views_)
-        if (available(view)) result.push_back(view.definition.id);
+        if (available(view) && !containers_[view.default_container].policy.host_managed)
+            result.push_back(view.definition.id);
     return result;
 }
 
@@ -490,6 +590,7 @@ std::string_view ViewLayout::reveal_container(std::string_view id) {
     const auto& group = containers_[*index];
     auto view = preferred(group);
     if (view.empty()) {
+        if (group.policy.host_managed) return {};
         auto member = group.preferred;
         if (!member || !available(views_[*member])) {
             const auto next = std::find_if(group.views.begin(), group.views.end(),
@@ -543,6 +644,46 @@ bool ViewLayout::stacked(std::string_view id) const {
 float ViewLayout::stack_weight(std::string_view id) const {
     const auto index = find(id);
     return index ? views_[*index].weight : 1.f;
+}
+
+void ViewLayout::set_stack_fractions(const std::map<std::string, double, std::less<>>& fractions) {
+    if (fractions.empty()) return;
+    struct Stack {
+        const Container& group;
+        double scale, fallback;
+    };
+    std::vector<Stack> pending;
+    for (const auto& group : containers_) {
+        const auto count = group.views.size();
+        if (!group.stacked || count < 2) continue;
+        auto remaining = count;
+        double sum = 0;
+        for (const auto index : group.views) {
+            const auto& id = views_[index].definition.id;
+            const auto it = fractions.find(id);
+            if (it == fractions.end()) continue;
+            const double value = it->second;
+            if (!std::isfinite(value) || value <= 0 || value > 1)
+                throw std::invalid_argument("Invalid stack fraction for " + id);
+            sum += value;
+            --remaining;
+        }
+        if (remaining == count) continue;
+        if (remaining && sum >= 1) throw std::invalid_argument("No space for remaining stack members");
+        const auto size = static_cast<double>(count);
+        pending.push_back({group, remaining ? size : size / sum,
+            remaining ? (1 - sum) / static_cast<double>(remaining) : 0});
+    }
+
+    for (const auto& stack : pending) {
+        for (const auto index : stack.group.views) {
+            auto& view = views_[index];
+            const auto it = fractions.find(view.definition.id);
+            const double share = it == fractions.end() ? stack.fallback : it->second;
+            view.weight = static_cast<float>(std::clamp<double>(share * stack.scale,
+                minimum_stack_weight, maximum_stack_weight));
+        }
+    }
 }
 
 bool ViewLayout::resize_stack_pair(std::string_view first, std::string_view second, float fraction) {
@@ -609,6 +750,40 @@ std::string_view ViewLayout::selected(ViewArea area) const {
 PanelSize& ViewLayout::extent(ViewArea area) { return regions_.at(index_of(area)).extent; }
 const PanelSize& ViewLayout::extent(ViewArea area) const { return regions_.at(index_of(area)).extent; }
 
+std::string_view panel_position_name(PanelPosition position) {
+    switch (position) {
+    case PanelPosition::Bottom: return "bottom";
+    case PanelPosition::Left: return "left";
+    case PanelPosition::Right: return "right";
+    case PanelPosition::Top: return "top";
+    }
+    return "bottom";
+}
+
+std::string_view panel_alignment_name(PanelAlignment alignment) {
+    switch (alignment) {
+    case PanelAlignment::FullWidth: return "full";
+    case PanelAlignment::EditorWidth: return "editor";
+    case PanelAlignment::Left: return "left";
+    case PanelAlignment::Right: return "right";
+    }
+    return "full";
+}
+
+std::string_view activity_bar_position_name(ActivityBarPosition position) {
+    switch (position) {
+    case ActivityBarPosition::Side: return "side";
+    case ActivityBarPosition::Top: return "top";
+    case ActivityBarPosition::Hidden: return "hidden";
+    case ActivityBarPosition::Bottom: return "bottom";
+    }
+    return "side";
+}
+
+std::string_view sidebar_position_name(SideBarPosition position) {
+    return position == SideBarPosition::Right ? "right" : "left";
+}
+
 std::string ViewLayout::serialize() const {
     std::ostringstream out;
     out.imbue(std::locale::classic());
@@ -623,38 +798,11 @@ std::string ViewLayout::serialize() const {
         (panel_alignment_ == PanelAlignment::FullWidth || panel_alignment_ == PanelAlignment::EditorWidth) &&
         activity_bar_position_ == ActivityBarPosition::Side && sidebar_position_ == SideBarPosition::Left;
     const bool v4 = !legacy_chrome;
-    const auto alignment_name = [&] {
-        switch (panel_alignment_) {
-        case PanelAlignment::FullWidth: return "full";
-        case PanelAlignment::EditorWidth: return "editor";
-        case PanelAlignment::Left: return "left";
-        case PanelAlignment::Right: return "right";
-        }
-        return "full";
-    };
-    const auto panel_pos_name = [&] {
-        switch (panel_position_) {
-        case PanelPosition::Bottom: return "bottom";
-        case PanelPosition::Left: return "left";
-        case PanelPosition::Right: return "right";
-        }
-        return "bottom";
-    };
-    const auto activity_pos_name = [&] {
-        switch (activity_bar_position_) {
-        case ActivityBarPosition::Side: return "side";
-        case ActivityBarPosition::Top: return "top";
-        case ActivityBarPosition::Hidden: return "hidden";
-        }
-        return "side";
-    };
-    const auto sidebar_pos_name = [&] {
-        return sidebar_position_ == SideBarPosition::Right ? "right" : "left";
-    };
     const bool use_stacks = v4 || stacks;
     if (v4) {
-        out << "rmlui-visual-layout/4 " << panel_pos_name() << ' ' << alignment_name() << ' '
-            << activity_pos_name() << ' ' << sidebar_pos_name();
+        out << "rmlui-visual-layout/4 " << panel_position_name(panel_position_) << ' '
+            << panel_alignment_name(panel_alignment_) << ' ' << activity_bar_position_name(activity_bar_position_)
+            << ' ' << sidebar_position_name(sidebar_position_);
     } else {
         const bool editor = panel_alignment_ == PanelAlignment::EditorWidth;
         out << (stacks ? (editor ? "rmlui-visual-layout/3 editor" : "rmlui-visual-layout/3 full") :
@@ -727,6 +875,14 @@ std::string ViewLayout::serialize() const {
 }
 
 bool ViewLayout::restore(std::string_view serialized) {
+    return restore_snapshot(serialized, false);
+}
+
+bool ViewLayout::restore_user_layout(std::string_view serialized) {
+    return restore_snapshot(serialized, true);
+}
+
+bool ViewLayout::restore_snapshot(std::string_view serialized, bool preserve_managed) {
     std::istringstream in{std::string(serialized)};
     in.imbue(std::locale::classic());
     std::string version;
@@ -741,6 +897,7 @@ bool ViewLayout::restore(std::string_view serialized) {
         std::string ppos, align, apos, spos;
         if (!(in >> ppos >> align >> apos >> spos)) return false;
         if (ppos == "bottom") layout.set_panel_position(PanelPosition::Bottom);
+        else if (ppos == "top") layout.set_panel_position(PanelPosition::Top);
         else if (ppos == "left") layout.set_panel_position(PanelPosition::Left);
         else if (ppos == "right") layout.set_panel_position(PanelPosition::Right);
         else return false;
@@ -753,6 +910,7 @@ bool ViewLayout::restore(std::string_view serialized) {
 
         if (apos == "side") layout.set_activity_bar_position(ActivityBarPosition::Side);
         else if (apos == "top") layout.set_activity_bar_position(ActivityBarPosition::Top);
+        else if (apos == "bottom") layout.set_activity_bar_position(ActivityBarPosition::Bottom);
         else if (apos == "hidden") layout.set_activity_bar_position(ActivityBarPosition::Hidden);
         else return false;
 
@@ -793,11 +951,12 @@ bool ViewLayout::restore(std::string_view serialized) {
             std::string member;
             if (!read_id(in, member) || member.empty() || !assigned_views.insert(member).second) return false;
             if (container && layout.move_view(member, id, position)) ++position;
-            else if (!container || !layout.find(member)) missing.members.emplace_back(j, std::move(member));
+            else if ((!container && !layout.host_managed(member)) || !layout.find(member))
+                missing.members.emplace_back(j, std::move(member));
         }
         if (!container || !missing.members.empty()) layout.missing_containers_.push_back(std::move(missing));
         if (container) {
-            layout.containers_[*container].stacked = stacked;
+            if (stacks) layout.containers_[*container].stacked = stacked;
             const auto view = layout.find(preferred_id);
             if (view && layout.views_[*view].container == *container)
                 layout.containers_[*container].preferred = view;
@@ -819,6 +978,22 @@ bool ViewLayout::restore(std::string_view serialized) {
         } else layout.missing_views_.push_back({std::move(id), open, collapsed, weight});
     }
     if (in >> version) return false;
+    if (preserve_managed) {
+        for (std::size_t i = 0; i < containers_.size(); ++i) {
+            const auto& current = containers_[i];
+            if (!current.policy.host_managed) continue;
+            auto& group = layout.containers_[i];
+            group.stacked = current.stacked;
+            for (const auto member : group.views) {
+                auto& view = layout.views_[member];
+                const auto& source = views_[member];
+                view.open = source.open;
+                view.collapsed = source.collapsed;
+                view.weight = source.weight;
+            }
+            if (!group.preferred || !layout.views_[*group.preferred].open) group.preferred = current.preferred;
+        }
+    }
     for (std::size_t i = 0; i < selected.size(); ++i) {
         if (const auto index = layout.find_container(selected[i])) {
             if (index_of(layout.containers_[*index].area) == i) layout.regions_[i].selected = index;

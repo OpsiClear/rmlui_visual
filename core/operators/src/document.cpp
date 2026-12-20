@@ -128,14 +128,10 @@ std::size_t blob_dtype_size(BlobDType dtype) {
     return 1;
 }
 
-Blob Blob::from_bytes(std::vector<std::uint8_t> bytes, BlobDType dtype, std::vector<std::uint64_t> shape,
-        std::string mime) {
-    return from_shared(std::make_shared<std::vector<std::uint8_t>>(std::move(bytes)), dtype, std::move(shape),
-        std::move(mime));
-}
+namespace {
 
-Blob Blob::from_shared(std::shared_ptr<const std::vector<std::uint8_t>> bytes, BlobDType dtype,
-        std::vector<std::uint64_t> shape, std::string mime) {
+Blob make_blob_shared(std::shared_ptr<const std::vector<std::uint8_t>> bytes, std::optional<std::string> verified_hash,
+        BlobDType dtype, std::vector<std::uint64_t> shape, std::string mime) {
     if (!bytes) bytes = std::make_shared<std::vector<std::uint8_t>>();
     const std::size_t element_size = blob_dtype_size(dtype);
     const std::size_t total_bytes = bytes->size();
@@ -153,13 +149,40 @@ Blob Blob::from_shared(std::shared_ptr<const std::vector<std::uint8_t>> bytes, B
                 elements * element_size != static_cast<std::uint64_t>(total_bytes))
             throw std::invalid_argument("Blob shape does not match byte size");
     }
+    const auto is_valid_hex_hash = [](std::string_view text) {
+        if (text.size() != 64) return false;
+        for (const char c : text) {
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+        }
+        return true;
+    };
     Blob blob;
     blob.data = std::move(bytes);
-    blob.hash = sha256_hex(blob.data->data(), blob.data->size());
+    blob.hash = (verified_hash && is_valid_hex_hash(*verified_hash))
+        ? std::move(*verified_hash)
+        : sha256_hex(blob.data->data(), blob.data->size());
     blob.dtype = dtype;
     blob.shape = std::move(shape);
     blob.mime = std::move(mime);
     return blob;
+}
+
+} // namespace
+
+Blob Blob::from_bytes(std::vector<std::uint8_t> bytes, BlobDType dtype, std::vector<std::uint64_t> shape,
+        std::string mime) {
+    return from_shared(std::make_shared<std::vector<std::uint8_t>>(std::move(bytes)), dtype, std::move(shape),
+        std::move(mime));
+}
+
+Blob Blob::from_shared(std::shared_ptr<const std::vector<std::uint8_t>> bytes, BlobDType dtype,
+        std::vector<std::uint64_t> shape, std::string mime) {
+    return make_blob_shared(std::move(bytes), std::nullopt, dtype, std::move(shape), std::move(mime));
+}
+
+Blob Blob::from_shared_verified(std::shared_ptr<const std::vector<std::uint8_t>> bytes, std::string hash,
+        BlobDType dtype, std::vector<std::uint64_t> shape, std::string mime) {
+    return make_blob_shared(std::move(bytes), std::move(hash), dtype, std::move(shape), std::move(mime));
 }
 
 bool Blob::operator==(const Blob& other) const {

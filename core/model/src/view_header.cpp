@@ -82,11 +82,13 @@ const std::vector<ViewHeaderItem>& ViewHeader::present(const Translate& translat
         return items_.emplace_back(op, target, std::move(caption), row, checked, enabled && !blocked);
     };
     const bool primary = area_ == ViewArea::PrimarySideBar;
-    const bool icons = primary && layout_.activity_bar_position() != ActivityBarPosition::Side;
+    const bool icons = primary && !activity_strip_ && horizontal_activity_bar(layout_.activity_bar_position());
     const bool named = primary && !icons;
+    const bool managed = layout_.host_managed(selected);
     bool tabbed = false;
     if (named) {
-        items_.emplace_back(ViewHeaderAction::Title, container, title(layout_.container_title(container)), 0);
+        auto& heading = add(ViewHeaderAction::Title, container, title(layout_.container_title(container)), 0);
+        if (!managed) heading.drag_container = container;
     } else if (icons || containers.size() > 1 || layout_.stacked(container)) {
         for (const auto group : containers) {
             const auto children = layout_.views(group);
@@ -103,15 +105,31 @@ const std::vector<ViewHeaderItem>& ViewHeader::present(const Translate& translat
     // A container's title or tab stands for its only view, so that view gets no tab of its own, as in VS Code.
     if (!layout_.stacked(container)) {
         auto tabs = mounted_view_tabs(layout_, layout_.views(container), selected, translate, blocked);
+        if (!managed && !tabbed && tabs.size() == 1) {
+            auto& merged = named ? items_.front() : tabs.front();
+            if (!named) merged.drag_container = container;
+            merged.single_view_ = selected;
+        }
         if (tabs.size() > 1 || (!tabbed && !named))
             for (auto& tab : tabs) {
                 tab.row = 0;
                 items_.push_back(std::move(tab));
             }
     }
-    if (actions_) for (const auto& row : actions_->actions_at(surface_))
-        add(ViewHeaderAction::Command, row.definition.id, title(row.definition.title), 0, row.status.checked,
-            row.status.enabled);
+    if (actions_) for (const auto& row : actions_->actions_at(surface_)) {
+        const auto icon = std::find_if(command_icons_.begin(), command_icons_.end(),
+            [&](const auto& button) { return button.id == row.definition.id; });
+        const bool button = icon != command_icons_.end();
+        auto& item = add(ViewHeaderAction::Command, row.definition.id,
+            title(button && !icon->title.empty() ? icon->title : row.definition.title), 0,
+            !button && row.status.checked, row.status.enabled);
+        if (button) {
+            item.glyph = icon->glyph;
+            item.command_role = ToolbarRole::Command;
+        }
+        if (!row.status.disabled_reason.empty()) item.disabled_reason = title(row.status.disabled_reason);
+    }
+    if (managed && (!actions_ || !context_)) return items_;
     add(ViewHeaderAction::Menu, selected, title("View actions"), 0, !options_for_.empty()).glyph = "$(more_horiz)";
 
     if (!options_for_.empty()) {
@@ -126,6 +144,7 @@ const std::vector<ViewHeaderItem>& ViewHeader::present(const Translate& translat
                 row.status.checked, row.status.enabled);
             if (!row.status.disabled_reason.empty()) item.disabled_reason = title(row.status.disabled_reason);
         }
+        if (managed) return items_;
         entry(ViewHeaderAction::Collapse, selected, title(layout_.view_collapsed(selected) ? "Expand view" : "Collapse view"));
         entry(ViewHeaderAction::Earlier, selected, title("Move view earlier"), false, !adjacent_view(layout_, selected, true).empty());
         entry(ViewHeaderAction::Later, selected, title("Move view later"), false, !adjacent_view(layout_, selected, false).empty());
@@ -137,7 +156,7 @@ const std::vector<ViewHeaderItem>& ViewHeader::present(const Translate& translat
             else label += " " + name;
             entry(ViewHeaderAction::Move, group, std::move(label));
         }
-        entry(ViewHeaderAction::Reset, selected, title("Reset View Location"));
+        entry(ViewHeaderAction::Reset, selected, title("Reset View Location"), false, layout_.can_reset_view_location(selected));
     }
     return items_;
 }
@@ -170,6 +189,7 @@ bool ViewHeader::invoke(std::string_view id) {
         return actions_ && actions_->invoke(target);
     default:
         if (!item->menu_entry || options_for_ != selected) return false;
+        if (item->action != ViewHeaderAction::ContextCommand && layout_.host_managed(selected)) return false;
         break;
     }
     // Choosing an entry closes the menu, as in VS Code, whether or not the entry still applies.
@@ -193,6 +213,7 @@ bool ViewHeader::invoke(std::string_view id) {
     case ViewHeaderAction::Move:
         return layout_.place_view({std::string(selected), target, {}});
     case ViewHeaderAction::Reset:
+        if (!layout_.can_reset_view_location(selected)) return false;
         layout_.reset_view_location(selected);
         layout_.reveal(selected);
         return true;

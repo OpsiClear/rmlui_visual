@@ -14,17 +14,20 @@
  */
 
 import { type Accessor, createEffect, onCleanup } from "solid-js";
+import type { WorkbenchStore } from "../../workbench/workbenchStore.ts";
 
 import {
+  isPlainKeyboardShortcut,
   shouldHandlePlaybackTransportKey,
   shouldHandleTimelineDeleteKey,
 } from "../../utils/keyboardEventUtils.ts";
 import type {
   TimelineController,
   TimelineLaneSegment,
-} from "./TimelineBar.tsx";
+} from "../../session/timelineTypes.ts";
 
 export interface TimelineKeyboardContext {
+  readonly workbenchStore?: WorkbenchStore;
   readonly props: Pick<
     TimelineController,
     "visible" | "duration" | "deleteLaneSegment"
@@ -42,60 +45,82 @@ export interface TimelineKeyboardContext {
   readonly stepByFrames: (direction: -1 | 1, frameCount: number) => void;
 }
 
-export function useTimelineKeyboard(ctx: TimelineKeyboardContext): void {
+export function useTimelineKeyboard(
+  ctx: TimelineKeyboardContext,
+  ownerDocument: Accessor<Document>,
+): void {
   createEffect(() => {
-    if (!ctx.props.visible() || ctx.props.duration() <= 0) {
+    const unbind = bindTimelineKeyboard(ctx, ownerDocument());
+    if (unbind) onCleanup(unbind);
+  });
+}
+
+export function bindTimelineKeyboard(ctx: TimelineKeyboardContext, doc: Document) {
+  if (!ctx.props.visible() || ctx.props.duration() <= 0) return;
+
+  const handleKeyDown = (event: KeyboardEvent) => {
+    const arrow = event.code === "ArrowLeft" || event.code === "ArrowRight";
+    const deleting = event.key === "Delete" || event.key === "Backspace";
+    if (!arrow && !deleting && event.code !== "Space") return;
+    if (!isPlainKeyboardShortcut(event, arrow)) return;
+
+    // Parked tabs keep their live sequence and listeners, but not the transport keys.
+    const timelineRoot = ctx.timelineRootElement();
+    if (timelineRoot?.closest("[hidden], [inert]")) return;
+    const target = event.target as HTMLElement | null;
+    const activeElement = doc.activeElement;
+    if (deleting) {
+      if (
+        !ctx.props.deleteLaneSegment ||
+        !shouldHandleTimelineDeleteKey({
+          activeElement,
+          key: event.key,
+          target,
+          timelineRoot,
+        })
+      ) return;
+      const selected = ctx.selectedLaneSegment();
+      if (!selected) return;
+      event.preventDefault();
+      event.stopPropagation();
+      ctx.props.deleteLaneSegment(selected.segment);
       return;
     }
 
-    const handleKeyDown = (event: KeyboardEvent) => {
-      const targetElement = event.target as HTMLElement | null;
+    if (
+      !shouldHandlePlaybackTransportKey({
+        activeElement,
+        code: event.code,
+        target,
+      })
+    ) return;
+    const store = ctx.workbenchStore;
+    if (store) {
+      if (store.quickPick() || store.dialog()?.open) return;
+      const id = event.code === "Space"
+        ? "timeline.play_pause"
+        : event.code === "ArrowLeft" ? "timeline.previous_frame" : "timeline.next_frame";
+      const action = store.describeAction(id);
+      // Shift steps ten frames only while the underlying transport key is assigned.
       if (
-        (event.key === "Delete" || event.key === "Backspace") &&
-        ctx.props.deleteLaneSegment !== undefined &&
-        ctx.selectedLaneSegment() !== null &&
-        shouldHandleTimelineDeleteKey({
-          activeElement: document.activeElement as HTMLElement | null,
-          key: event.key,
-          target: targetElement,
-          timelineRoot: ctx.timelineRootElement(),
-        })
-      ) {
-        event.preventDefault();
-        ctx.props.deleteLaneSegment(ctx.selectedLaneSegment()!.segment);
-        return;
-      }
+        action?.status.enabled === false ||
+        !store.preferences.matches(id, {
+          key: event.code, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+        }, action?.definition.shortcut || event.code)
+      ) return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.code === "Space") {
+      if (!event.repeat) ctx.requestPlayback(!ctx.displayPlaying());
+    } else {
+      ctx.stepByFrames(
+        event.code === "ArrowLeft" ? -1 : 1,
+        event.shiftKey ? 10 : 1,
+      );
+    }
+  };
 
-      if (
-        !shouldHandlePlaybackTransportKey({
-          activeElement: document.activeElement as HTMLElement | null,
-          code: event.code,
-          target: targetElement,
-        })
-      ) {
-        return;
-      }
-
-      if (event.code === "Space") {
-        event.preventDefault();
-        if (ctx.displayPlaying()) {
-          ctx.requestPlayback(false);
-        } else {
-          ctx.requestPlayback(true);
-        }
-        return;
-      }
-
-      const frameCount = event.shiftKey ? 10 : 1;
-      event.preventDefault();
-      if (event.code === "ArrowLeft") {
-        ctx.stepByFrames(-1, frameCount);
-      } else if (event.code === "ArrowRight") {
-        ctx.stepByFrames(1, frameCount);
-      }
-    };
-
-    globalThis.addEventListener("keydown", handleKeyDown);
-    onCleanup(() => globalThis.removeEventListener("keydown", handleKeyDown));
-  });
+  doc.addEventListener("keydown", handleKeyDown);
+  return () => doc.removeEventListener("keydown", handleKeyDown);
 }

@@ -8,7 +8,7 @@
 import { type Component, For, Show } from "solid-js";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 
-import { COLORS, SIZES } from "../../workbench/ui/StyleConstants.ts";
+import { COLORS } from "../../workbench/ui/StyleConstants.ts";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { useTimelineBarContext } from "./TimelineBarContext.ts";
 
@@ -22,43 +22,17 @@ export const BindingTreeDropdown: Component = () => {
     >
       <DropdownMenu.Trigger
         as="button"
-        class="viser-toolbar-button"
+        class="rvis-toolbar-button rvis-timeline-picker rvis-timeline-target"
         data-active={ctx.bindingMenuOpen() || undefined}
         aria-label="Select animation target"
-        style={{
-          width: "auto",
-          "max-width": "18rem",
-          gap: "0.35rem",
-          padding: "0 0.55rem",
-          border: `1px solid ${COLORS.border}`,
-          "background-color":
-            "color-mix(in srgb, var(--vscode-editorWidget-border) 10%, transparent)",
-          color: COLORS.textDimmed,
-          "font-size": SIZES.fontXs,
-          "font-family": "var(--viser-typography-fontFamily-mono)",
-        }}
         title={props.activeBindingLabel?.() ?? undefined}
       >
-        <span
-          style={{
-            "min-width": "0",
-            overflow: "hidden",
-            "text-overflow": "ellipsis",
-            "white-space": "nowrap",
-          }}
-        >
-          {props.activeBindingLabel?.()}
-        </span>
+        <span>{props.activeBindingLabel?.() ?? "Select target"}</span>
         <WorkbenchIcon name="expand_more" size="sm" />
       </DropdownMenu.Trigger>
 
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content
-          class="vscode-menu-content"
-          style={{
-            "min-width": "220px",
-          }}
-        >
+      <DropdownMenu.Portal mount={ctx.ownerDocument().body}>
+        <DropdownMenu.Content class="vscode-menu-content rvis-timeline-menu">
           <Show
             when={(props.bindingSections?.().length ?? 0) > 0}
             fallback={
@@ -74,7 +48,7 @@ export const BindingTreeDropdown: Component = () => {
                     <span
                       class="vscode-menu-item-icon"
                       style={{
-                        width: "var(--viser-component-toolbar-iconSize)",
+                        width: "var(--rvis-component-toolbar-iconSize)",
                         display: "flex",
                         "justify-content": "center",
                       }}
@@ -101,12 +75,11 @@ export const BindingTreeDropdown: Component = () => {
                   </Show>
                   <div
                     style={{
-                      padding: "0.3rem 0.55rem 0.15rem",
+                      padding: "var(--space-2) var(--space-3)",
                       color: COLORS.textDimmed,
-                      "font-size": "0.66rem",
+                      "font-size": "var(--font-small)",
                       "font-weight": "600",
-                      "letter-spacing": "0.04em",
-                      "text-transform": "uppercase",
+                      "overflow-wrap": "anywhere",
                     }}
                   >
                     {section.label}
@@ -127,7 +100,7 @@ export const BindingTreeDropdown: Component = () => {
                         <span
                           class="vscode-menu-item-icon"
                           style={{
-                            width: "var(--viser-component-toolbar-iconSize)",
+                            width: "var(--rvis-component-toolbar-iconSize)",
                             display: "flex",
                             "justify-content": "center",
                           }}

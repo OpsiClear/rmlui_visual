@@ -17,11 +17,10 @@ function createInput(
 ) {
   return {
     viewportWidthPx,
-    rootFontSizePx,
+    railWidthPx: resolveActivityBarWidthPx(rootFontSizePx),
     leftPanelVisible: true,
     leftPanelExpanded: true,
     leftPanelBaseWidthPx: resolveThemePanelWidthPx("medium", rootFontSizePx),
-    hasActivityBar: true,
     rightPanelVisible: true,
     rightPanelExpanded,
     rightPanelBaseWidthPx: resolveThemePanelWidthPx("small", rootFontSizePx),
@@ -92,13 +91,13 @@ Deno.test("desktop narrow: left stays docked when canvas still meets minimum", (
   );
 });
 
-Deno.test("mobile: right panel docked, left collapses to activity bar", () => {
+Deno.test("mobile: the right dock leaves the primary track empty beside the rail", () => {
   const result = resolveResponsiveShellLayout(
     createInput(600, mobileFontSizePx, true),
   );
   assertEquals(result.viewportMode, "mobile");
-  assertEquals(result.leftPanelMode, "activity-bar");
-  assertEquals(result.leftPanelWidthPx, 48);
+  assertEquals(result.leftPanelMode, "hidden");
+  assertEquals(result.leftPanelWidthPx, 0);
   assertEquals(result.rightPanelMode, "docked");
   assertEquals(result.rightPanelWidthPx, 212.48);
 });
@@ -107,8 +106,9 @@ Deno.test("activity bar uses a fixed rail width across root font sizes", () => {
   assertEquals(resolveActivityBarWidthPx(13.28), 48);
   assertEquals(resolveActivityBarWidthPx(20), 48);
   const result = resolveResponsiveShellLayout(createInput(500, 13.28, true));
-  assertEquals(result.leftPanelWidthPx, 48);
-  assertEquals(result.rightPanelWidthPx, 132);
+  assertEquals(result.leftPanelWidthPx, 0);
+  assertEquals(result.rightPanelMode, "hidden");
+  assertEquals(result.rightPanelWidthPx, 0);
 });
 
 Deno.test("mobile: panels mutually exclusive — expanded left hides right", () => {
@@ -118,10 +118,67 @@ Deno.test("mobile: panels mutually exclusive — expanded left hides right", () 
   });
   assertEquals(result.viewportMode, "mobile");
   assertEquals(result.rightPanelMode, "hidden");
-  // Left panel tries to dock but may fall back to activity bar if too narrow
-  assertEquals(
-    result.leftPanelMode === "docked" ||
-      result.leftPanelMode === "activity-bar",
-    true,
-  );
+  assertEquals(result.leftPanelMode, "docked");
+});
+
+Deno.test("a phone without a rail can open either sidebar without shrinking the editor", () => {
+  const input = { ...createInput(390, mobileFontSizePx, true), railWidthPx: 0 };
+  const initial = resolveResponsiveShellLayout(input);
+  assertEquals(initial.leftPanelMode, "hidden");
+  assertEquals(initial.rightPanelMode, "hidden");
+  for (const preferredSideBar of ["PrimarySideBar", "SecondarySideBar"] as const) {
+    const layout = resolveResponsiveShellLayout({
+      ...input,
+      preferredSideBar,
+      drawerRequested: true,
+    });
+    const primary = preferredSideBar === "PrimarySideBar";
+    assertEquals(layout.leftPanelMode, primary ? "drawer" : "hidden");
+    assertEquals(layout.rightPanelMode, primary ? "hidden" : "drawer");
+    assertEquals(layout.leftPanelWidthPx + layout.rightPanelWidthPx, 0);
+  }
+});
+
+Deno.test("compact desktops switch the single available dock without hiding the rail", () => {
+  const input = createInput(768, desktopFontSizePx, true);
+  const switched = resolveResponsiveShellLayout({
+    ...input,
+    preferredSideBar: "SecondarySideBar",
+  });
+  assertEquals(switched.leftPanelMode, "hidden");
+  assertEquals(switched.rightPanelMode, "docked");
+  const closed = resolveResponsiveShellLayout({ ...input, preferredSideBar: "none" });
+  assertEquals(closed.leftPanelMode, "hidden");
+  assertEquals(closed.rightPanelMode, "hidden");
+});
+
+Deno.test("fractional zoom keeps the last dock at the exact canvas and sash boundary", () => {
+  const input = {
+    ...createInput(924, desktopFontSizePx, true),
+    zoom: 1.1, railWidthPx: 0, sideBarPosition: "Right" as const,
+  };
+  const both = resolveResponsiveShellLayout(input);
+  assertEquals(both.leftPanelMode, "docked");
+  assertEquals(both.rightPanelMode, "docked");
+  assertEquals(both.leftPanelWidthPx + both.rightPanelWidthPx, 484);
+  assertEquals(resolveResponsiveShellLayout({ ...input, viewportWidthPx: 923 }).rightPanelMode, "hidden");
+
+  const single = { ...input, viewportWidthPx: 596, sideBarSashPx: 2, drawerRequested: true,
+    preferredSideBar: "PrimarySideBar" as const };
+  assertEquals(resolveResponsiveShellLayout(single).leftPanelMode, "docked");
+  assertEquals(resolveResponsiveShellLayout({ ...single, viewportWidthPx: 595 }).leftPanelMode, "drawer");
+});
+
+Deno.test("a dock follows an available view when its previous area becomes empty", () => {
+  const input = { ...createInput(768, desktopFontSizePx, true), leftPanelVisible: false };
+  const moved = resolveResponsiveShellLayout({ ...input, preferredSideBar: "PrimarySideBar" });
+  assertEquals(moved.rightPanelMode, "docked");
+  assertEquals(moved.leftPanelWidthPx, 0);
+  const narrow = resolveResponsiveShellLayout({
+    ...input,
+    viewportWidthPx: 360,
+    drawerRequested: true,
+    preferredSideBar: "PrimarySideBar",
+  });
+  assertEquals(narrow.rightPanelMode, "hidden");
 });

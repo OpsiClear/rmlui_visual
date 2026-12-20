@@ -1,4 +1,4 @@
-#include <rmlui_visual/polygon2d.hpp>
+#include "polygon2d_validation.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -29,6 +29,9 @@ bool on_segment(Point2D p, Point2D a, Point2D b) {
 }
 
 bool intersects(Point2D a, Point2D b, Point2D c, Point2D d) {
+    if (std::max(a.x, b.x) < std::min(c.x, d.x) || std::min(a.x, b.x) > std::max(c.x, d.x) ||
+        std::max(a.y, b.y) < std::min(c.y, d.y) || std::min(a.y, b.y) > std::max(c.y, d.y))
+        return false;
     const auto abc = cross(a, b, c), abd = cross(a, b, d);
     const auto cda = cross(c, d, a), cdb = cross(c, d, b);
     if (abc == 0 && on_segment(c, a, b)) return true;
@@ -50,13 +53,17 @@ bool clean(Ring& ring, bool ccw) {
     if (!std::all_of(ring.begin(), ring.end(), finite)) return false;
     ring.erase(std::unique(ring.begin(), ring.end(), same), ring.end());
     if (ring.size() > 1 && same(ring.front(), ring.back())) ring.pop_back();
-    for (std::size_t i = 0; ring.size() >= 3 && i < ring.size();) {
-        const auto n = ring.size();
-        if (on_segment(ring[i], ring[(i + n - 1) % n], ring[(i + 1) % n])) {
-            ring.erase(ring.begin() + i);
-            i = 0;
-        } else {
-            ++i;
+    for (bool changed = true; changed && ring.size() >= 3;) {
+        changed = false;
+        for (std::size_t i = 0; ring.size() >= 3 && i < ring.size();) {
+            const auto n = ring.size();
+            if (on_segment(ring[i], ring[(i + n - 1) % n], ring[(i + 1) % n])) {
+                ring.erase(ring.begin() + i);
+                if (i == 0 || i >= ring.size()) changed = true;
+                else --i;
+            } else {
+                ++i;
+            }
         }
     }
     if (ring.size() < 3) return false;
@@ -99,10 +106,14 @@ bool bridge_hole(Ring& perimeter, const Ring& hole, const Polygon2D& polygon) {
     // Search all visible vertex pairs. Favor short bridges, keeping ring order for ties.
     std::size_t outer_index = 0, hole_index = 0;
     double best = std::numeric_limits<double>::infinity();
+    double best_sq = std::numeric_limits<double>::infinity();
     for (std::size_t i = 0; i < perimeter.size(); ++i) {
         for (std::size_t j = 0; j < hole.size(); ++j) {
             const auto a = perimeter[i], b = hole[j];
-            const auto distance = std::hypot(a.x - b.x, a.y - b.y);
+            const double dx = a.x - b.x, dy = a.y - b.y;
+            const double dist_sq = dx * dx + dy * dy;
+            if (dist_sq > best_sq) continue;
+            const auto distance = std::hypot(dx, dy);
             if (distance >= best) continue;
             const auto blocked = [&](Point2D c, Point2D d) { return blocks_bridge(a, b, c, d); };
             if (any_edge(perimeter, blocked) ||
@@ -117,6 +128,7 @@ bool bridge_hole(Ring& perimeter, const Ring& hole, const Polygon2D& polygon) {
             const bool left_out = cross(a, next, b) >= 0;
             if (cross(prev, a, next) > 0 ? !(left_in && left_out) : !(left_in || left_out)) continue;
             best = distance;
+            best_sq = dist_sq;
             outer_index = i;
             hole_index = j;
         }
@@ -161,19 +173,24 @@ bool point_in_polygon2d(Point2D point, const Polygon2D& polygon) {
         [&](const Ring& hole) { return point_in_ring_2d(point, hole); });
 }
 
-std::vector<std::array<Point2D, 3>> triangulate_polygon2d(const Polygon2D& polygon) {
-    auto domain = polygon;
-    if (!clean(domain.outer, true)) return {};
+bool detail::prepare_polygon2d(Polygon2D& domain) {
+    if (!clean(domain.outer, true)) return false;
     for (std::size_t i = 0; i < domain.holes.size(); ++i) {
         auto& hole = domain.holes[i];
         if (!clean(hole, false) || !point_in_ring_2d(hole.front(), domain.outer) ||
-            rings_intersect(hole, domain.outer)) return {};
+            rings_intersect(hole, domain.outer)) return false;
         for (std::size_t j = 0; j < i; ++j) {
             const auto& other = domain.holes[j];
             if (rings_intersect(hole, other) || point_in_ring_2d(hole.front(), other) ||
-                point_in_ring_2d(other.front(), hole)) return {};
+                point_in_ring_2d(other.front(), hole)) return false;
         }
     }
+    return true;
+}
+
+std::vector<std::array<Point2D, 3>> triangulate_polygon2d(const Polygon2D& polygon) {
+    auto domain = polygon;
+    if (!detail::prepare_polygon2d(domain)) return {};
     // Start with the rightmost holes so an unconnected hole cannot obstruct
     // the route from the current hole's rightmost vertex to the perimeter.
     const auto rightmost = [](const Ring& ring) {
@@ -199,7 +216,10 @@ std::vector<std::array<Point2D, 3>> triangulate_polygon2d(const Polygon2D& polyg
                 break;
             }
             if (cross(a, b, c) <= 0) continue;
+            const double min_x = std::min({a.x, b.x, c.x}), max_x = std::max({a.x, b.x, c.x});
+            const double min_y = std::min({a.y, b.y, c.y}), max_y = std::max({a.y, b.y, c.y});
             const auto contains = [&](Point2D p) {
+                if (p.x < min_x || p.x > max_x || p.y < min_y || p.y > max_y) return false;
                 return !same(p, a) && !same(p, b) && !same(p, c) &&
                     cross(a, b, p) >= 0 && cross(b, c, p) >= 0 && cross(c, a, p) >= 0;
             };

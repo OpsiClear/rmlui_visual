@@ -26,20 +26,21 @@ class DirectoryLock {
 #endif
 public:
     explicit DirectoryLock(const fs::path& path) {
-        if (fs::is_symlink(fs::symlink_status(path))) throw std::runtime_error("Extension lock is a symbolic link");
+        const auto status = fs::symlink_status(path);
+        if (fs::exists(status) && !fs::is_regular_file(status)) throw std::runtime_error("Expected a regular lock file");
 #ifdef _WIN32
         handle_ = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
             FILE_ATTRIBUTE_NORMAL, nullptr);
         if (handle_ == INVALID_HANDLE_VALUE)
             throw std::system_error(static_cast<int>(GetLastError()), std::system_category(),
-                "Cannot lock the UI extension directory");
+                "Cannot acquire the write lock");
 #else
         fd_ = open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
-        if (fd_ == -1) throw std::system_error(errno, std::generic_category(), "Cannot open the UI extension lock");
+        if (fd_ == -1) throw std::system_error(errno, std::generic_category(), "Cannot open the write lock");
         if (flock(fd_, LOCK_EX | LOCK_NB) != 0) {
             const auto error = errno;
             close(fd_);
-            throw std::system_error(error, std::generic_category(), "Cannot lock the UI extension directory");
+            throw std::system_error(error, std::generic_category(), "Cannot acquire the write lock");
         }
 #endif
     }
@@ -54,6 +55,53 @@ public:
     }
 };
 
+}
+
+std::string read_preferences(const fs::path& path, std::size_t max_bytes) {
+    if (!fs::is_regular_file(fs::symlink_status(path))) throw std::runtime_error("Choose a regular preferences file");
+    const auto size = fs::file_size(path);
+    if (size > max_bytes) throw std::length_error("Preferences exceed 1 MiB");
+    std::ifstream stream(path, std::ios::binary);
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    if (!stream.read(bytes.data(), static_cast<std::streamsize>(size)) || stream.peek() != std::char_traits<char>::eof() ||
+        stream.bad()) throw std::runtime_error("Cannot read the preferences file");
+    return bytes;
+}
+
+void replace_preferences(const fs::path& path, std::string_view expected, std::string_view bytes, std::size_t max_bytes) {
+    if (expected.empty() && fs::exists(fs::symlink_status(path)))
+        throw std::runtime_error("File already exists. Choose a new file for export.");
+    const DirectoryLock lock(fs::path(path) += ".rvis-lock");
+    // Never truncate a pre-existing sibling. The staging directory belongs
+    // exclusively to this write, even in a folder managed by another app.
+    const auto staging = fs::path(path) += ".rvis-pending";
+    if (!fs::create_directory(staging)) throw std::runtime_error("Cannot reserve a temporary preferences file");
+    const auto pending = staging / "preferences";
+    std::error_code cleanup;
+    try {
+        std::ofstream output(pending, std::ios::binary);
+        output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        output.close();
+        if (!output) throw std::runtime_error("Cannot write the preferences file");
+        if (expected.empty()) {
+#ifdef _WIN32
+            if (!MoveFileExW(pending.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH))
+                throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "Cannot create preferences");
+#else
+            fs::create_hard_link(pending, path);
+            fs::remove(pending, cleanup);
+#endif
+        } else {
+            if (read_preferences(path, max_bytes) != expected)
+                throw std::runtime_error("The sync file changed. Use Sync Now before saving again.");
+            fs::rename(pending, path);
+        }
+    } catch (...) {
+        fs::remove(pending, cleanup);
+        fs::remove(staging, cleanup);
+        throw;
+    }
+    fs::remove(staging, cleanup);
 }
 
 std::string read_extension_file(const fs::path& path, std::size_t limit) {

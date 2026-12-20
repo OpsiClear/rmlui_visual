@@ -24,6 +24,7 @@
 #include <atomic>
 #include <charconv>
 #include <chrono>
+#include <condition_variable>
 #include <deque>
 #include <fstream>
 #include <map>
@@ -37,13 +38,74 @@ namespace {
 
 #ifdef _WIN32
 using Socket = SOCKET;
+using WakeHandle = SOCKET;
 using AddressSize = int;
 using PollFd = WSAPOLLFD;
 constexpr Socket invalid_socket = INVALID_SOCKET;
+constexpr WakeHandle invalid_wake = INVALID_SOCKET;
 void close_socket(Socket socket) { closesocket(socket); }
 bool nonblocking(Socket socket) {
     u_long enabled = 1;
     return ioctlsocket(socket, FIONBIO, &enabled) == 0;
+}
+bool create_wake_channel(WakeHandle& read_end, WakeHandle& write_end) {
+    read_end = invalid_wake;
+    write_end = invalid_wake;
+    const Socket tmp = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (tmp == invalid_socket) return false;
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    if (bind(tmp, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0 || listen(tmp, 1) != 0) {
+        close_socket(tmp);
+        return false;
+    }
+    int len = sizeof(addr);
+    if (getsockname(tmp, reinterpret_cast<sockaddr*>(&addr), &len) != 0) {
+        close_socket(tmp);
+        return false;
+    }
+    const Socket writer = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (writer == invalid_socket) {
+        close_socket(tmp);
+        return false;
+    }
+    if (connect(writer, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0) {
+        close_socket(writer);
+        close_socket(tmp);
+        return false;
+    }
+    const Socket reader = accept(tmp, nullptr, nullptr);
+    close_socket(tmp);
+    if (reader == invalid_socket || !nonblocking(reader) || !nonblocking(writer)) {
+        if (reader != invalid_socket) close_socket(reader);
+        close_socket(writer);
+        return false;
+    }
+    read_end = reader;
+    write_end = writer;
+    return true;
+}
+void close_wake_channel(WakeHandle& read_end, WakeHandle& write_end) {
+    if (read_end != invalid_wake) {
+        close_socket(read_end);
+        read_end = invalid_wake;
+    }
+    if (write_end != invalid_wake) {
+        close_socket(write_end);
+        write_end = invalid_wake;
+    }
+}
+void signal_wake(WakeHandle write_end) {
+    if (write_end == invalid_wake) return;
+    const char byte = 1;
+    (void)send(write_end, &byte, 1, 0);
+}
+void drain_wake(WakeHandle read_end) {
+    if (read_end == invalid_wake) return;
+    char buf[64];
+    while (recv(read_end, buf, sizeof(buf), 0) > 0) {}
 }
 bool try_again() {
     const int error = WSAGetLastError();
@@ -55,19 +117,56 @@ int wait_sockets(std::vector<PollFd>& sockets) {
 constexpr int send_flags = 0;
 #else
 using Socket = int;
+using WakeHandle = int;
 using AddressSize = socklen_t;
 using PollFd = pollfd;
 constexpr Socket invalid_socket = -1;
+constexpr WakeHandle invalid_wake = -1;
 void close_socket(Socket socket) { close(socket); }
+bool set_nonblocking_fd(int fd) {
+    const int flags = fcntl(fd, F_GETFL);
+    return flags != -1 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) != -1;
+}
 bool nonblocking(Socket socket) {
-    const int flags = fcntl(socket, F_GETFL);
-    if (flags == -1 || fcntl(socket, F_SETFL, flags | O_NONBLOCK) == -1) return false;
+    if (!set_nonblocking_fd(socket)) return false;
 #ifdef SO_NOSIGPIPE
     int enabled = 1;
     return setsockopt(socket, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) == 0;
 #else
     return true;
 #endif
+}
+bool create_wake_channel(WakeHandle& read_end, WakeHandle& write_end) {
+    int fds[2]{-1, -1};
+    if (pipe(fds) != 0) return false;
+    if (!set_nonblocking_fd(fds[0]) || !set_nonblocking_fd(fds[1])) {
+        close(fds[0]);
+        close(fds[1]);
+        return false;
+    }
+    read_end = fds[0];
+    write_end = fds[1];
+    return true;
+}
+void close_wake_channel(WakeHandle& read_end, WakeHandle& write_end) {
+    if (read_end != invalid_wake) {
+        close(read_end);
+        read_end = invalid_wake;
+    }
+    if (write_end != invalid_wake) {
+        close(write_end);
+        write_end = invalid_wake;
+    }
+}
+void signal_wake(WakeHandle write_end) {
+    if (write_end == invalid_wake) return;
+    const char byte = 1;
+    (void)write(write_end, &byte, 1);
+}
+void drain_wake(WakeHandle read_end) {
+    if (read_end == invalid_wake) return;
+    char buf[64];
+    while (read(read_end, buf, sizeof(buf)) > 0) {}
 }
 bool try_again() { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
 int wait_sockets(std::vector<PollFd>& sockets) { return poll(sockets.data(), sockets.size(), 10); }
@@ -84,6 +183,7 @@ using Clock = std::chrono::steady_clock;
 constexpr std::size_t max_message = 16 * 1024 * 1024;
 constexpr std::size_t max_headers = 16 * 1024;
 constexpr std::size_t max_http_body = 64 * 1024 * 1024;
+constexpr std::size_t max_total_http_input_bytes = 128 * 1024 * 1024;
 constexpr std::size_t max_pending_bytes = 64 * 1024 * 1024;
 constexpr std::size_t max_read_per_turn = 256 * 1024;
 constexpr std::size_t max_connections = 128;
@@ -213,29 +313,88 @@ bool has_crlf(std::string_view value) {
     return value.find('\r') != std::string_view::npos || value.find('\n') != std::string_view::npos;
 }
 
+bool is_loopback_host(std::string_view host) {
+    auto clean = trim(host);
+    if (clean.size() >= 2 && clean.front() == '[' && clean.back() == ']') {
+        clean = clean.substr(1, clean.size() - 2);
+    }
+    const auto low = lower(clean);
+    return low == "localhost" || low == "127.0.0.1" || low == "::1" ||
+        (low.size() > 4 && low.compare(0, 4, "127.") == 0);
+}
+
+bool parse_authority(std::string_view authority, std::string& host, std::string& port, std::string_view default_port) {
+    authority = trim(authority);
+    if (authority.empty() || authority.find('@') != std::string_view::npos) return false;
+    if (authority.front() == '[') {
+        const auto close = authority.find(']');
+        if (close == std::string_view::npos || close == 1) return false;
+        host = lower(authority.substr(1, close - 1));
+        const auto rest = authority.substr(close + 1);
+        if (rest.empty()) {
+            port = std::string(default_port);
+            return true;
+        }
+        if (rest.front() != ':' || rest.size() == 1) return false;
+        port = std::string(rest.substr(1));
+        return true;
+    }
+    const auto colon = authority.rfind(':');
+    if (colon != std::string_view::npos) {
+        if (colon == 0 || colon + 1 >= authority.size()) return false;
+        host = lower(authority.substr(0, colon));
+        port = std::string(authority.substr(colon + 1));
+        return true;
+    }
+    host = lower(authority);
+    port = std::string(default_port);
+    return !host.empty();
+}
+
+bool is_same_origin(std::string_view origin, std::string_view host_header, bool loopback_listener) {
+    if (origin.empty() || host_header.empty() || has_crlf(origin)) return false;
+    std::string_view default_port;
+    std::string_view rest;
+    if (origin.size() > 7 && lower(origin.substr(0, 7)) == "http://") {
+        default_port = "80";
+        rest = origin.substr(7);
+    } else if (origin.size() > 8 && lower(origin.substr(0, 8)) == "https://") {
+        default_port = "443";
+        rest = origin.substr(8);
+    } else {
+        return false;
+    }
+    if (rest.find_first_of("/?#\\") != std::string_view::npos) return false;
+    std::string o_host, o_port, h_host, h_port;
+    if (!parse_authority(rest, o_host, o_port, default_port) ||
+        !parse_authority(host_header, h_host, h_port, default_port)) {
+        return false;
+    }
+    if (o_port != h_port) return false;
+    if (o_host == h_host) return true;
+    return loopback_listener && is_loopback_host(o_host) && is_loopback_host(h_host);
+}
+
+std::string cors_origin_header(const HttpWsServer::Config& config,
+        const std::map<std::string, std::string, std::less<>>& headers) {
+    if (config.auth_token.empty()) return "Access-Control-Allow-Origin: *\r\n";
+    const auto origin_it = headers.find("origin");
+    if (origin_it == headers.end()) return {};
+    const auto host_it = headers.find("host");
+    const std::string_view host = host_it == headers.end() ? std::string_view() : std::string_view(host_it->second);
+    if (!is_same_origin(origin_it->second, host, is_loopback_host(config.host))) return {};
+    return "Access-Control-Allow-Origin: " + origin_it->second + "\r\nVary: Origin\r\n";
+}
+
 const char* mime_type(const std::filesystem::path& path) {
     static const std::map<std::string_view, const char*> types{
         {".html", "text/html; charset=utf-8"}, {".js", "text/javascript"}, {".mjs", "text/javascript"},
         {".css", "text/css"}, {".json", "application/json"}, {".woff2", "font/woff2"}, {".ttf", "font/ttf"},
+        {".otf", "font/otf"}, {".txt", "text/plain; charset=utf-8"},
         {".svg", "image/svg+xml"}, {".png", "image/png"}, {".wasm", "application/wasm"}, {".ico", "image/x-icon"},
     };
     const auto found = types.find(lower(path.extension().u8string()));
     return found == types.end() ? "application/octet-stream" : found->second;
-}
-
-bool valid_utf8(const Bytes& bytes, std::size_t begin = 0) {
-    for (std::size_t i = begin; i < bytes.size();) {
-        const auto first = bytes[i++];
-        if (first < 0x80) continue;
-        if (first < 0xc2 || first > 0xf4) return false;
-        const unsigned count = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
-        if (bytes.size() - i < count) return false;
-        if ((first == 0xe0 && bytes[i] < 0xa0) || (first == 0xed && bytes[i] > 0x9f) ||
-            (first == 0xf0 && bytes[i] < 0x90) || (first == 0xf4 && bytes[i] > 0x8f)) return false;
-        for (unsigned n = 0; n < count; ++n)
-            if ((bytes[i++] & 0xc0) != 0x80) return false;
-    }
-    return true;
 }
 
 Packet frame(std::uint8_t opcode, const Bytes& payload) {
@@ -265,8 +424,14 @@ struct Client {
     std::ifstream file;
     std::uintmax_t file_remaining = 0;
     std::function<std::vector<std::uint8_t>()> stream_next;
-    bool upgraded = false, closing = false, dead = false, read_closed = false;
+    bool upgraded = false, closing = false, dead = false, read_closed = false, keep_alive = false, pending_http = false;
+    std::optional<std::size_t> expected_http_bytes;
+    std::size_t header_scanned = 0;
+    std::size_t http_input_counted = 0;
+    std::optional<Clock::time_point> request_deadline;
     Clock::time_point deadline = Clock::now() + std::chrono::seconds(15);
+    Clock::time_point last_rx = Clock::now();
+    Clock::time_point last_ping = Clock::now();
 
     Client(Socket socket, std::uint64_t id) : socket(socket), id(id) {}
     ~Client() { close_socket(socket); }
@@ -274,6 +439,19 @@ struct Client {
     bool has_output() const { return !output.empty() || file_remaining != 0 || static_cast<bool>(stream_next); }
     void enqueue(Packet packet) {
         if (packet->size() > max_pending_bytes - queued) {
+            if (upgraded && !closing && !dead) {
+                while (output.size() > (offset > 0 ? 1u : 0u)) {
+                    queued -= output.back()->size();
+                    output.pop_back();
+                }
+                auto close_pkt = frame(8, {0x03, 0xf0});
+                if (close_pkt->size() <= max_pending_bytes - queued) {
+                    queued += close_pkt->size();
+                    output.push_back(std::move(close_pkt));
+                    finish();
+                    return;
+                }
+            }
             dead = true;
             return;
         }
@@ -284,28 +462,48 @@ struct Client {
         closing = true;
         deadline = Clock::now() + std::chrono::seconds(15);
     }
+    void consume_input(std::size_t count) {
+        input.erase(input.begin(), input.begin() + static_cast<std::ptrdiff_t>(count));
+        expected_http_bytes.reset();
+        header_scanned = 0;
+        if (input.empty()) {
+            request_deadline.reset();
+            if (input.capacity() > 64 * 1024) Bytes{}.swap(input);
+        } else {
+            request_deadline = Clock::now() + std::chrono::seconds(30);
+        }
+    }
     void respond(std::string_view status, const char* content_type = "text/plain", std::string_view body = {},
-            std::string_view extra_headers = {}, std::optional<std::uintmax_t> explicit_length = std::nullopt) {
+            std::string_view extra_headers = {}, std::optional<std::uintmax_t> explicit_length = std::nullopt,
+            bool persist = false) {
         const auto length = explicit_length ? *explicit_length : (file_remaining ? file_remaining : body.size());
-        std::string response = "HTTP/1.1 " + std::string(status) + "\r\nConnection: close\r\nContent-Type: " +
+        keep_alive = persist;
+        std::string response = "HTTP/1.1 " + std::string(status) + "\r\nConnection: " +
+            (persist ? "keep-alive" : "close") + "\r\nContent-Type: " +
             content_type + "\r\nContent-Length: " + std::to_string(length) + "\r\n";
         response += extra_headers;
         response += "\r\n";
         response += body;
         enqueue(std::make_shared<Bytes>(response.begin(), response.end()));
-        finish();
+        if (persist) deadline = Clock::now() + std::chrono::seconds(15);
+        else finish();
     }
-    void respond_no_body(std::string_view status, std::string_view extra_headers = {}) {
-        std::string response = "HTTP/1.1 " + std::string(status) + "\r\nConnection: close\r\n";
+    void respond_no_body(std::string_view status, std::string_view extra_headers = {}, bool persist = false) {
+        keep_alive = persist;
+        std::string response = "HTTP/1.1 " + std::string(status) + "\r\nConnection: " +
+            (persist ? "keep-alive" : "close") + "\r\n";
         response += extra_headers;
         response += "\r\n";
         enqueue(std::make_shared<Bytes>(response.begin(), response.end()));
-        finish();
+        if (persist) deadline = Clock::now() + std::chrono::seconds(15);
+        else finish();
     }
-    void respond_custom(const WebHttpResponse& res, bool head_only) {
+    void respond_custom(const WebHttpResponse& res, bool head_only, std::string_view default_cors, bool persist = false) {
         const std::string status_line = std::to_string(res.status) + " " +
             (res.status_text.empty() ? std::string("OK") : res.status_text);
-        std::string head = "HTTP/1.1 " + status_line + "\r\nConnection: close\r\n";
+        keep_alive = persist;
+        std::string head = "HTTP/1.1 " + status_line + "\r\nConnection: " +
+            (persist ? "keep-alive" : "close") + "\r\n";
         if (!res.content_type.empty() && !has_crlf(res.content_type))
             head += "Content-Type: " + res.content_type + "\r\n";
         bool has_cors = false;
@@ -319,7 +517,7 @@ struct Client {
             if (key == "content-length") has_content_length = true;
             head += name + ": " + val + "\r\n";
         }
-        if (!has_cors) head += "Access-Control-Allow-Origin: *\r\n";
+        if (!has_cors) head += default_cors;
         if (!has_exposed_headers) {
             head += "Access-Control-Expose-Headers: ETag, X-Tile-Width, X-Tile-Height, X-Tile-Format, "
                 "X-Tile-Revision, X-Tile-Stride-Bytes\r\n";
@@ -332,13 +530,14 @@ struct Client {
             deadline = Clock::now() + std::chrono::seconds(15);
             return;
         }
-        if (!res.stream_next && !has_content_length && res.status != 304)
+        if (!res.stream_next && !has_content_length && res.status != 204 && res.status != 304)
             head += "Content-Length: " + std::to_string(res.body.size()) + "\r\n";
         head += "\r\n";
         auto packet = std::make_shared<Bytes>(head.begin(), head.end());
         if (!head_only && !res.body.empty()) packet->insert(packet->end(), res.body.begin(), res.body.end());
         enqueue(std::move(packet));
-        finish();
+        if (persist) deadline = Clock::now() + std::chrono::seconds(15);
+        else finish();
     }
     void close_frame(std::uint16_t code) {
         enqueue(frame(8, {static_cast<std::uint8_t>(code >> 8), static_cast<std::uint8_t>(code)}));
@@ -389,26 +588,71 @@ std::optional<std::filesystem::path> resolve_static_file(const std::filesystem::
     return file;
 }
 
-void serve_static(Client& client, const std::filesystem::path& root, std::string_view path, bool head_only) {
+void serve_static(Client& client, const std::filesystem::path& root, std::string_view path, bool head_only,
+        bool keep_alive, const std::atomic<bool>& light_color_scheme) {
     bool forbidden = false;
     const auto file = resolve_static_file(root, path, forbidden);
-    if (forbidden) return client.respond("403 Forbidden");
-    if (!file) return client.respond("404 Not Found");
+    if (forbidden) return client.respond("403 Forbidden", "text/plain", {}, {}, std::nullopt, keep_alive);
+    if (!file) return client.respond("404 Not Found", "text/plain", {}, {}, std::nullopt, keep_alive);
 
     std::error_code error;
     const auto size = std::filesystem::file_size(*file, error);
-    if (error) return client.respond("404 Not Found");
+    if (error) return client.respond("404 Not Found", "text/plain", {}, {}, std::nullopt, keep_alive);
+    const auto ext = lower(file->extension().u8string());
+    const bool immutable_asset = path.compare(0, 8, "/assets/") == 0 && ext != ".html" && ext != ".htm";
+    std::string extra = "X-Content-Type-Options: nosniff\r\n";
+    extra += immutable_asset
+        ? "Cache-Control: public, max-age=31536000, immutable\r\n"
+        : "Cache-Control: no-cache\r\n";
+    constexpr std::string_view marker = R"(id="rmlui-color-scheme" name="color-scheme" content="light dark")";
+    const bool inspect_index = (path == "/" || path == "/index.html") && ext == ".html" && size >= marker.size();
+    if (head_only && !inspect_index) {
+        return client.respond("200 OK", mime_type(*file), {}, extra, size, keep_alive);
+    }
     client.file.open(*file, std::ios::binary);
-    if (!client.file) return client.respond("404 Not Found");
-    if (head_only) {
-        client.file.close();
-        return client.respond("200 OK", mime_type(*file), {}, {}, size);
+    if (!client.file) return client.respond("404 Not Found", "text/plain", {}, {}, std::nullopt, keep_alive);
+    if (inspect_index) {
+        // Reuse the bounded preamble as the first GET chunk; HEAD needs the same adjusted length.
+        const auto count = static_cast<std::size_t>(std::min<std::uintmax_t>(size, 4096));
+        auto prefix = std::make_shared<Bytes>(count);
+        auto* data = reinterpret_cast<char*>(prefix->data());
+        if (!client.file.read(data, static_cast<std::streamsize>(count))) {
+            client.file.close();
+            return client.respond("404 Not Found", "text/plain", {}, {}, std::nullopt, keep_alive);
+        }
+        const auto pos = std::string_view(data, count).find(marker);
+        if (pos != std::string_view::npos) {
+            const std::string_view omit = light_color_scheme ? " dark" : "light ";
+            const auto first = prefix->begin() + static_cast<std::ptrdiff_t>(pos + marker.find(omit));
+            prefix->erase(first, first + static_cast<std::ptrdiff_t>(omit.size()));
+        }
+        client.file_remaining = head_only ? 0 : size - count;
+        if (!client.file_remaining) client.file.close();
+        client.respond("200 OK", mime_type(*file), {}, extra, size - count + prefix->size(), keep_alive);
+        if (!head_only) client.enqueue(std::move(prefix));
+        return;
     }
     client.file_remaining = size;
-    client.respond("200 OK", mime_type(*file));
+    if (!size) client.file.close();
+    client.respond("200 OK", mime_type(*file), {}, extra, std::nullopt, keep_alive);
 }
 
 } // namespace
+
+bool valid_utf8(const std::uint8_t* bytes, std::size_t size) {
+    for (std::size_t i = 0; i < size;) {
+        const auto first = bytes[i++];
+        if (first < 0x80) continue;
+        if (first < 0xc2 || first > 0xf4) return false;
+        const unsigned count = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
+        if (size - i < count) return false;
+        if ((first == 0xe0 && bytes[i] < 0xa0) || (first == 0xed && bytes[i] > 0x9f) ||
+            (first == 0xf0 && bytes[i] < 0x90) || (first == 0xf4 && bytes[i] > 0x8f)) return false;
+        for (unsigned n = 0; n < count; ++n)
+            if ((bytes[i++] & 0xc0) != 0x80) return false;
+    }
+    return true;
+}
 
 class HttpWsServer::Impl {
 public:
@@ -422,15 +666,47 @@ public:
         std::vector<std::uint64_t> clients;
         Packet packet;
     };
+    struct PendingHttpJob {
+        std::uint64_t client_id = 0;
+        WebHttpRequest req;
+        bool head_only = false;
+        bool keep_alive = false;
+        bool authorized = false;
+        std::string cors_header;
+        std::string request_path;
+    };
+    struct CompletedHttpJob {
+        std::uint64_t client_id = 0;
+        std::string method;
+        bool head_only = false;
+        bool keep_alive = false;
+        bool authorized = false;
+        std::string cors_header;
+        std::string request_path;
+        std::optional<WebHttpResponse> custom;
+        bool threw = false;
+    };
     std::vector<Outgoing> outgoing;
+    std::mutex http_mutex;
+    std::condition_variable http_cv;
+    std::deque<PendingHttpJob> http_requests;
+    std::deque<CompletedHttpJob> http_responses;
+    static constexpr std::size_t max_http_queue_items = 256;
+    static constexpr std::size_t max_http_queue_bytes = 2 * max_http_body;
+    std::size_t http_queued_bytes = 0;
+    std::size_t total_http_input_bytes = 0;
     std::size_t event_bytes = 0;
     std::atomic<bool> active{false};
+    std::atomic<bool> light_color_scheme{false};
     std::atomic<std::uint16_t> port{0};
     std::atomic<std::size_t> count{0};
 
     // Lifecycle owns the listener. Only the I/O thread uses the client sockets.
     Socket listener = invalid_socket;
+    WakeHandle wake_read = invalid_wake;
+    WakeHandle wake_write = invalid_wake;
     std::thread worker;
+    std::thread http_worker;
     std::uint64_t next_client = 1;
     std::map<Socket, Client> clients;
 #ifdef _WIN32
@@ -440,12 +716,16 @@ public:
     bool start(std::string* error);
     void stop();
     void run();
+    void run_http_worker();
     void accept_clients();
     void read(Client& client);
     void write(Client& client);
     void handle_http(Client& client);
+    void finish_http_request(Client& client, const std::string& method, const std::string& request_path,
+        bool head_only, bool keep_alive, const std::string& cors_header);
     void handle_frames(Client& client);
     bool emit(WsEvent::Kind kind, std::uint64_t id, Bytes payload = {}, std::string query = {});
+    void sync_http_input(Client& client, bool force_zero = false);
     void deliver_outgoing();
     void enqueue(std::vector<std::uint64_t> targets, const Bytes& payload);
 };
@@ -503,8 +783,10 @@ bool HttpWsServer::Impl::start(std::string* error) {
         return fail("Could not read the bound port");
     port = ntohs(actual.ss_family == AF_INET6 ? reinterpret_cast<const sockaddr_in6*>(&actual)->sin6_port :
         reinterpret_cast<const sockaddr_in*>(&actual)->sin_port);
+    (void)create_wake_channel(wake_read, wake_write);
     active = true;
     try {
+        if (config.on_http_request) http_worker = std::thread([this] { run_http_worker(); });
         worker = std::thread([this] { run(); });
     } catch (const std::system_error& exception) {
         return fail(exception.what());
@@ -514,7 +796,25 @@ bool HttpWsServer::Impl::start(std::string* error) {
 
 void HttpWsServer::Impl::stop() {
     active = false;
+    {
+        std::lock_guard<std::mutex> lock(http_mutex);
+        http_requests.clear();
+        http_queued_bytes = 0;
+        http_cv.notify_all();
+    }
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        signal_wake(wake_write);
+    }
     if (worker.joinable()) worker.join();
+    if (http_worker.joinable()) http_worker.join();
+    {
+        std::lock_guard<std::mutex> lock(http_mutex);
+        http_requests.clear();
+        http_responses.clear();
+        http_queued_bytes = 0;
+    }
+    close_wake_channel(wake_read, wake_write);
     if (listener != invalid_socket) {
         close_socket(listener);
         listener = invalid_socket;
@@ -526,6 +826,7 @@ void HttpWsServer::Impl::stop() {
     }
 #endif
     port = 0;
+    total_http_input_bytes = 0;
     std::lock_guard<std::mutex> lock(mutex);
     events.clear();
     outgoing.clear();
@@ -558,13 +859,26 @@ void HttpWsServer::Impl::accept_clients() {
 }
 
 void HttpWsServer::Impl::handle_http(Client& client) {
+    if (!client.request_deadline) client.request_deadline = Clock::now() + std::chrono::seconds(30);
+    if (client.expected_http_bytes && client.input.size() < *client.expected_http_bytes) return;
     const std::string_view data(reinterpret_cast<const char*>(client.input.data()), client.input.size());
-    const auto end = data.find("\r\n\r\n");
+    const std::size_t scanned = std::min(client.header_scanned, data.size());
+    const std::size_t search_from = scanned >= 3 ? scanned - 3 : 0;
+    const auto end = data.find("\r\n\r\n", search_from);
     if (end == std::string_view::npos) {
-        if (data.size() >= max_headers) client.respond("431 Request Header Fields Too Large");
+        if (data.size() >= max_headers) {
+            client.expected_http_bytes.reset();
+            client.header_scanned = 0;
+            client.respond("431 Request Header Fields Too Large");
+            return;
+        }
+        client.header_scanned = data.size();
         return;
     }
-    if (end >= max_headers) return client.respond("431 Request Header Fields Too Large");
+    if (end >= max_headers) {
+        client.expected_http_bytes.reset();
+        return client.respond("431 Request Header Fields Too Large");
+    }
 
     const auto line_end = data.find("\r\n");
     const auto request = data.substr(0, line_end);
@@ -605,18 +919,33 @@ void HttpWsServer::Impl::handle_http(Client& client) {
         if (!parsed) return client.respond("400 Bad Request");
         if (*parsed > max_http_body) return client.respond("413 Payload Too Large");
         content_length = *parsed;
-        if (client.input.size() < end + 4 + content_length) return;
+        const std::size_t needed = end + 4 + content_length;
+        if (client.input.size() < needed) {
+            client.expected_http_bytes = needed;
+            return;
+        }
     }
 
+    const bool keep_alive = !has_token(headers["connection"], "close");
+    const std::string cors_header = cors_origin_header(config, headers);
+
     if (method == "OPTIONS") {
+        client.consume_input(end + 4 + content_length);
         return client.respond_no_body("204 No Content",
-            "Access-Control-Allow-Origin: *\r\n"
+            cors_header +
             "Access-Control-Allow-Methods: GET, HEAD, POST, OPTIONS\r\n"
             "Access-Control-Allow-Headers: Content-Type, Authorization, If-None-Match\r\n"
-            "Access-Control-Max-Age: 86400\r\n");
+            "Access-Control-Max-Age: 86400\r\n", keep_alive);
     }
 
     if (method == "GET" && (*path == "/" || *path == "/ws") && has_token(headers["upgrade"], "websocket")) {
+        if (const auto origin = headers.find("origin"); origin != headers.end() && !origin->second.empty()) {
+            const auto host_it = headers.find("host");
+            const std::string_view host_hdr = host_it == headers.end() ? std::string_view() : std::string_view(host_it->second);
+            if (!is_same_origin(origin->second, host_hdr, is_loopback_host(config.host))) {
+                return client.respond("403 Forbidden");
+            }
+        }
         if (!authorize(config, headers, query)) {
             return client.respond("401 Unauthorized", "text/plain", {}, "WWW-Authenticate: Bearer\r\n");
         }
@@ -639,55 +968,118 @@ void HttpWsServer::Impl::handle_http(Client& client) {
         client.enqueue(std::make_shared<Bytes>(response.begin(), response.end()));
         client.upgraded = true;
         ++count;
-        client.input.erase(client.input.begin(), client.input.begin() + end + 4 + content_length);
+        client.consume_input(end + 4 + content_length);
         return;
     }
 
+    const bool is_authorized = authorize(config, headers, query);
     const bool head_only = method == "HEAD";
-    if (config.on_http_request) {
-        bool forbidden = false;
-        const bool is_builtin_read = (method == "GET" || head_only) &&
-            (*path == "/ui-config.json" || resolve_static_file(static_root, *path, forbidden).has_value());
-        if (!is_builtin_read && !authorize(config, headers, query)) {
-            return client.respond("401 Unauthorized", "text/plain", {}, "WWW-Authenticate: Bearer\r\n");
-        }
-        WebHttpRequest req;
-        req.method = std::string(method);
-        req.path = *path;
-        req.raw_path = raw_path;
-        req.query = std::string(query);
-        req.headers = std::move(headers);
-        req.auth_required = !config.auth_token.empty();
-        if (content_length > 0) {
-            const auto begin_it = client.input.begin() + static_cast<std::ptrdiff_t>(end + 4);
-            req.body.assign(begin_it, begin_it + static_cast<std::ptrdiff_t>(content_length));
-        }
-        if (const auto custom = config.on_http_request(req)) {
-            if (!authorize(config, req.headers, query)) {
-                return client.respond("401 Unauthorized", "text/plain", {}, "WWW-Authenticate: Bearer\r\n");
+    bool forbidden = false;
+    const bool is_builtin_read = (method == "GET" || head_only) &&
+        (*path == "/ui-config.json" || resolve_static_file(static_root, *path, forbidden).has_value());
+    if (!is_builtin_read && !is_authorized) {
+        client.consume_input(end + 4 + content_length);
+        return client.respond("401 Unauthorized", "text/plain", {}, "WWW-Authenticate: Bearer\r\n",
+            std::nullopt, keep_alive);
+    }
+
+    Bytes request_body;
+    if (content_length > 0) {
+        const auto begin_it = client.input.begin() + static_cast<std::ptrdiff_t>(end + 4);
+        request_body.assign(begin_it, begin_it + static_cast<std::ptrdiff_t>(content_length));
+    }
+    const std::string request_method(method);
+    const std::string request_path = *path;
+    const std::string request_raw_path(raw_path);
+    const std::string request_query(query);
+    client.consume_input(end + 4 + content_length);
+
+    if (config.on_http_request && is_authorized) {
+        PendingHttpJob job;
+        job.client_id = client.id;
+        job.req.method = request_method;
+        job.req.path = request_path;
+        job.req.raw_path = request_raw_path;
+        job.req.query = request_query;
+        job.req.headers = std::move(headers);
+        job.req.auth_required = !config.auth_token.empty();
+        job.req.body = std::move(request_body);
+        job.head_only = head_only;
+        job.keep_alive = keep_alive;
+        job.authorized = true;
+        job.cors_header = cors_header;
+        job.request_path = request_path;
+        const std::size_t body_bytes = job.req.body.size();
+        {
+            std::lock_guard<std::mutex> lock(http_mutex);
+            if (http_requests.size() >= max_http_queue_items ||
+                    body_bytes > max_http_queue_bytes - http_queued_bytes) {
+                return client.respond("503 Service Unavailable", "text/plain", {},
+                    "Retry-After: 1\r\n" + cors_header, 0, false);
             }
-            client.respond_custom(*custom, head_only);
-            return;
+            http_queued_bytes += body_bytes;
+            http_requests.push_back(std::move(job));
         }
+        client.pending_http = true;
+        client.deadline = Clock::now() + std::chrono::seconds(30);
+        http_cv.notify_one();
+        return;
     }
 
+    finish_http_request(client, request_method, request_path, head_only, keep_alive, cors_header);
+}
+
+void HttpWsServer::Impl::finish_http_request(Client& client, const std::string& method,
+        const std::string& request_path, bool head_only, bool keep_alive, const std::string& cors_header) {
     if (method == "POST") {
-        if (!authorize(config, headers, query))
-            return client.respond("401 Unauthorized", "text/plain", {}, "WWW-Authenticate: Bearer\r\n");
-        return client.respond("405 Method Not Allowed", "text/plain", {}, "Allow: GET, HEAD, POST, OPTIONS\r\n");
+        return client.respond("405 Method Not Allowed", "text/plain", {}, "Allow: GET, HEAD, POST, OPTIONS\r\n",
+            std::nullopt, keep_alive);
     }
 
-    if (*path == "/ui-config.json") {
-        constexpr auto config_headers = "Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\n";
+    if (request_path == "/ui-config.json") {
+        const std::string config_headers = cors_header + "Cache-Control: no-store\r\n";
         constexpr auto content_type = "application/json; charset=utf-8";
         const auto& json = config.ui_config_json;
         if (json) {
             return client.respond("200 OK", content_type, head_only ? std::string_view() : std::string_view(*json),
-                config_headers, json->size());
+                config_headers, json->size(), keep_alive);
         }
-        return client.respond("404 Not Found", content_type, {}, config_headers, 0);
+        return client.respond("404 Not Found", content_type, {}, config_headers, 0, keep_alive);
     }
-    serve_static(client, static_root, *path, head_only);
+    serve_static(client, static_root, request_path, head_only, keep_alive, light_color_scheme);
+}
+
+void HttpWsServer::Impl::run_http_worker() {
+    for (;;) {
+        PendingHttpJob job;
+        {
+            std::unique_lock<std::mutex> lock(http_mutex);
+            http_cv.wait(lock, [&] { return !active || !http_requests.empty(); });
+            if (!active) return;
+            job = std::move(http_requests.front());
+            http_requests.pop_front();
+            http_queued_bytes -= std::min(http_queued_bytes, job.req.body.size());
+        }
+        CompletedHttpJob done;
+        done.client_id = job.client_id;
+        done.head_only = job.head_only;
+        done.keep_alive = job.keep_alive;
+        done.authorized = job.authorized;
+        done.cors_header = std::move(job.cors_header);
+        done.request_path = std::move(job.request_path);
+        try {
+            done.custom = config.on_http_request(job.req);
+        } catch (...) {
+            done.threw = true;
+        }
+        done.method = std::move(job.req.method);
+        {
+            std::lock_guard<std::mutex> lock(http_mutex);
+            http_responses.push_back(std::move(done));
+        }
+        std::lock_guard<std::mutex> lock(mutex);
+        signal_wake(wake_write);
+    }
 }
 
 void HttpWsServer::Impl::handle_frames(Client& client) {
@@ -728,7 +1120,7 @@ void HttpWsServer::Impl::handle_frames(Client& client) {
                 const int code = (payload[0] << 8) | payload[1];
                 const bool registered = code >= 1000 && code <= 1014 && code != 1004 && code != 1005 && code != 1006;
                 if (!registered && (code < 3000 || code > 4999)) return client.close_frame(1002);
-                if (!valid_utf8(payload, 2)) return client.close_frame(1007);
+                if (!valid_utf8(payload.data() + 2, payload.size() - 2)) return client.close_frame(1007);
             }
             client.enqueue(frame(8, payload));
             client.finish();
@@ -740,11 +1132,12 @@ void HttpWsServer::Impl::handle_frames(Client& client) {
                 if (!fin) continue;
                 payload = std::move(client.fragments);
                 client.fragments.clear();
+                if (client.fragments.capacity() > 64 * 1024) Bytes{}.swap(client.fragments);
             }
             if (fin) {
                 const int message_opcode = opcode ? opcode : client.fragmented_opcode;
                 client.fragmented_opcode = 0;
-                if (message_opcode == 1 && !valid_utf8(payload)) return client.close_frame(1007);
+                if (message_opcode == 1 && !valid_utf8(payload.data(), payload.size())) return client.close_frame(1007);
                 if (!emit(WsEvent::BinaryMessage, client.id, std::move(payload))) return client.close_frame(1013);
             } else {
                 client.fragmented_opcode = opcode;
@@ -752,18 +1145,31 @@ void HttpWsServer::Impl::handle_frames(Client& client) {
             }
         }
     }
-    input.erase(input.begin(), input.begin() + consumed);
+    client.consume_input(consumed);
+}
+
+void HttpWsServer::Impl::sync_http_input(Client& client, bool force_zero) {
+    const std::size_t next = (force_zero || client.upgraded) ? 0 : client.input.size();
+    total_http_input_bytes -= std::min(total_http_input_bytes, client.http_input_counted);
+    client.http_input_counted = next;
+    total_http_input_bytes += next;
 }
 
 void HttpWsServer::Impl::read(Client& client) {
     std::array<std::uint8_t, 16384> buffer;
     std::size_t total_read = 0;
-    while (total_read < max_read_per_turn && !client.dead && !client.closing) {
+    while (total_read < max_read_per_turn && !client.dead && !client.closing &&
+            !(!client.upgraded && (client.pending_http || total_http_input_bytes >= max_total_http_input_bytes))) {
         const auto size = recv(client.socket, reinterpret_cast<char*>(buffer.data()),
             static_cast<int>(buffer.size()), 0);
         if (size == 0) {
             client.read_closed = true;
-            if (!client.closing) client.dead = true;
+            if (!client.upgraded && (client.has_output() || client.pending_http)) {
+                client.keep_alive = false;
+                if (!client.pending_http) client.finish();
+            } else if (!client.closing) {
+                client.dead = true;
+            }
             break;
         }
         if (size < 0) {
@@ -771,15 +1177,25 @@ void HttpWsServer::Impl::read(Client& client) {
             break;
         }
         total_read += static_cast<std::size_t>(size);
+        const bool was_empty = client.input.empty();
         client.input.insert(client.input.end(), buffer.begin(), buffer.begin() + size);
-        client.deadline = Clock::now() + std::chrono::seconds(15);
+        client.last_rx = Clock::now();
+        if (!client.pending_http) client.deadline = client.last_rx + std::chrono::seconds(15);
+        if (!client.upgraded && !client.pending_http && was_empty && !client.request_deadline)
+            client.request_deadline = client.last_rx + std::chrono::seconds(30);
         try {
-            if (!client.upgraded) handle_http(client);
+            while (!client.upgraded && !client.closing && !client.dead && !client.pending_http &&
+                    !client.has_output() && !client.input.empty()) {
+                const auto before = client.input.size();
+                handle_http(client);
+                if (client.input.size() == before) break;
+            }
             if (client.upgraded && !client.closing) handle_frames(client);
         } catch (const std::exception&) {
             if (client.upgraded) client.close_frame(1011);
             else client.respond("500 Internal Server Error");
         }
+        sync_http_input(client);
     }
 }
 
@@ -793,14 +1209,22 @@ void HttpWsServer::Impl::write(Client& client) {
             return;
         }
         client.file_remaining -= count;
+        if (!client.file_remaining) client.file.close();
         client.enqueue(std::move(bytes));
     } else if (client.output.empty() && client.stream_next) {
-        auto bytes = client.stream_next();
+        Bytes bytes;
+        try {
+            bytes = client.stream_next();
+        } catch (...) {
+            client.stream_next = {};
+            client.dead = true;
+            return;
+        }
         if (bytes.empty()) {
             client.stream_next = {};
             constexpr std::string_view done = "0\r\n\r\n";
             client.enqueue(std::make_shared<Bytes>(done.begin(), done.end()));
-            client.finish();
+            if (!client.keep_alive) client.finish();
         } else {
             char size_buf[32];
             const auto conv = std::to_chars(size_buf, size_buf + sizeof(size_buf), bytes.size(), 16);
@@ -831,17 +1255,58 @@ void HttpWsServer::Impl::write(Client& client) {
         client.output.pop_front();
         client.offset = 0;
     }
-    if (client.closing) client.finish();
+    if (client.closing) {
+        client.finish();
+    } else if (!client.upgraded && !client.pending_http && !client.has_output() && !client.input.empty()) {
+        try {
+            while (!client.upgraded && !client.closing && !client.dead && !client.pending_http &&
+                    !client.has_output() && !client.input.empty()) {
+                const auto before = client.input.size();
+                handle_http(client);
+                if (client.input.size() == before) break;
+            }
+            if (client.upgraded && !client.closing) handle_frames(client);
+        } catch (const std::exception&) {
+            if (client.upgraded) client.close_frame(1011);
+            else client.respond("500 Internal Server Error");
+        }
+    }
 }
 
 void HttpWsServer::Impl::enqueue(std::vector<std::uint64_t> targets, const Bytes& payload) {
     if (targets.empty()) return;
     auto packet = frame(2, payload);
     std::lock_guard<std::mutex> lock(mutex);
-    if (active) outgoing.push_back({std::move(targets), std::move(packet)});
+    if (active) {
+        outgoing.push_back({std::move(targets), std::move(packet)});
+        signal_wake(wake_write);
+    }
 }
 
 void HttpWsServer::Impl::deliver_outgoing() {
+    std::deque<CompletedHttpJob> completed_http;
+    {
+        std::lock_guard<std::mutex> lock(http_mutex);
+        completed_http.swap(http_responses);
+    }
+    for (const auto& done : completed_http) {
+        for (auto& [socket, client] : clients) {
+            if (client.id != done.client_id) continue;
+            client.pending_http = false;
+            if (client.dead || client.closing) break;
+            const bool persist = done.keep_alive && !client.read_closed;
+            if (done.threw) {
+                client.respond("500 Internal Server Error");
+            } else if (done.custom) {
+                client.respond_custom(*done.custom, done.head_only, done.cors_header, persist);
+            } else {
+                finish_http_request(client, done.method, done.request_path, done.head_only, persist,
+                    done.cors_header);
+            }
+            break;
+        }
+    }
+
     std::vector<Outgoing> batch;
     {
         std::lock_guard<std::mutex> lock(mutex);
@@ -862,9 +1327,15 @@ void HttpWsServer::Impl::run() {
         deliver_outgoing();
         sockets.clear();
         sockets.push_back({listener, POLLIN, 0});
+        const bool has_wake = wake_read != invalid_wake;
+        if (has_wake) sockets.push_back({wake_read, POLLIN, 0});
         for (const auto& [socket, client] : clients) {
             short interest = 0;
-            if (!client.closing && !client.read_closed) interest |= POLLIN;
+            if (!client.closing && !client.read_closed &&
+                    (client.upgraded || (!client.pending_http && !client.has_output() &&
+                        client.input.size() < max_headers + max_http_body &&
+                        total_http_input_bytes < max_total_http_input_bytes)))
+                interest |= POLLIN;
             if (client.has_output()) interest |= POLLOUT;
             sockets.push_back({socket, interest, 0});
         }
@@ -874,16 +1345,41 @@ void HttpWsServer::Impl::run() {
         }
         if (sockets.front().revents & (POLLERR | POLLHUP | POLLNVAL)) break;
         if (sockets.front().revents & POLLIN) accept_clients();
+        const std::size_t client_start = has_wake ? 2u : 1u;
+        if (has_wake && (sockets[1].revents & POLLIN)) drain_wake(wake_read);
         const auto now = Clock::now();
-        for (std::size_t i = 1; i < sockets.size(); ++i) {
+        for (std::size_t i = client_start; i < sockets.size(); ++i) {
             const auto& ready = sockets[i];
             auto found = clients.find(ready.fd);
             auto& client = found->second;
             if (ready.revents & (POLLERR | POLLNVAL)) client.dead = true;
-            if (!client.dead && !client.closing && (ready.revents & (POLLIN | POLLHUP))) read(client);
+            if (!client.dead && !client.closing && !client.read_closed && (ready.revents & (POLLIN | POLLHUP))) read(client);
             if (!client.dead && (ready.revents & POLLOUT)) write(client);
+            if (client.upgraded && !client.closing && !client.dead) {
+                if (now - client.last_rx >= std::chrono::seconds(90)) {
+                    client.dead = true;
+                } else if (now - client.last_rx >= std::chrono::seconds(30) &&
+                        now - client.last_ping >= std::chrono::seconds(30)) {
+                    client.enqueue(frame(9, {}));
+                    client.last_ping = now;
+                }
+            }
+            const bool http_request_timed_out =
+                !client.upgraded && !client.pending_http && client.request_deadline && now >= *client.request_deadline;
             if (client.dead || (client.closing && !client.has_output()) ||
-                ((!client.upgraded || client.closing) && now >= client.deadline)) {
+                ((!client.upgraded || client.closing) && now >= client.deadline) || http_request_timed_out) {
+                sync_http_input(client, true);
+                if (client.pending_http) {
+                    std::lock_guard<std::mutex> lock(http_mutex);
+                    for (auto it = http_requests.begin(); it != http_requests.end();) {
+                        if (it->client_id == client.id) {
+                            http_queued_bytes -= std::min(http_queued_bytes, it->req.body.size());
+                            it = http_requests.erase(it);
+                        } else {
+                            ++it;
+                        }
+                    }
+                }
                 if (client.upgraded) {
                     --count;
                     emit(WsEvent::Disconnected, client.id);
@@ -893,6 +1389,7 @@ void HttpWsServer::Impl::run() {
         }
     }
     clients.clear();
+    total_http_input_bytes = 0;
     count = 0;
     port = 0;
     active = false;
@@ -905,6 +1402,7 @@ void HttpWsServer::stop() { impl_->stop(); }
 bool HttpWsServer::running() const { return impl_->active; }
 std::uint16_t HttpWsServer::bound_port() const { return impl_->port; }
 std::size_t HttpWsServer::client_count() const { return impl_->count; }
+void HttpWsServer::set_light_color_scheme(bool light) { impl_->light_color_scheme = light; }
 
 std::vector<WsEvent> HttpWsServer::drain_events() {
     std::lock_guard<std::mutex> lock(impl_->mutex);

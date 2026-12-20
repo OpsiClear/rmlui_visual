@@ -22,6 +22,10 @@ add_executable(table_test table_test.cpp)
 target_link_libraries(table_test PRIVATE rmlui_visual::model)
 add_test(NAME table COMMAND table_test)
 
+add_executable(quick_pick_test quick_pick_test.cpp)
+target_link_libraries(quick_pick_test PRIVATE rmlui_visual::model)
+add_test(NAME quick_pick COMMAND quick_pick_test)
+
 add_executable(viewport2d_model_test viewport2d_model_test.cpp)
 target_link_libraries(viewport2d_model_test PRIVATE rmlui_visual::model)
 add_test(NAME viewport2d_model COMMAND viewport2d_model_test)
@@ -34,6 +38,15 @@ if(WIN32 AND TARGET rmlui_visual_studio)
   set_tests_properties(studio_cli_unicode PROPERTIES RUN_SERIAL TRUE)
 endif()
 
+add_executable(settings_test settings_test.cpp)
+target_link_libraries(settings_test PRIVATE rmlui_visual::model)
+if(TARGET rmlui_visual::extensions)
+  target_link_libraries(settings_test PRIVATE rmlui_visual::extensions)
+  target_compile_definitions(settings_test PRIVATE
+    PORTABLE_PREFERENCES_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/parity/portable_preferences.json")
+endif()
+add_test(NAME settings COMMAND settings_test)
+
 add_executable(title_bar_test title_bar_test.cpp)
 target_link_libraries(title_bar_test PRIVATE rmlui_visual::model)
 add_test(NAME title_bar COMMAND title_bar_test)
@@ -43,6 +56,10 @@ target_link_libraries(time_axis_test PRIVATE rmlui_visual::model)
 add_test(NAME time_axis COMMAND time_axis_test)
 set_tests_properties(time_axis PROPERTIES RUN_SERIAL TRUE)
 
+add_executable(node_graph_model_test node_graph_model_test.cpp)
+target_link_libraries(node_graph_model_test PRIVATE rmlui_visual::node_graph_model)
+add_test(NAME node_graph_model COMMAND node_graph_model_test)
+
 if(RMLUI_VISUAL_BUILD_DAWN)
   add_executable(gpu_dawn_test gpu_dawn_test.cpp)
   target_link_libraries(gpu_dawn_test PRIVATE rmlui_visual::gpu_dawn RmlUi::Core glfw)
@@ -51,15 +68,66 @@ if(RMLUI_VISUAL_BUILD_DAWN)
 endif()
 
 if(TARGET rmlui_visual::workbench)
+  add_executable(text_engine_test text_engine_test.cpp)
+  target_link_libraries(text_engine_test PRIVATE rmlui_visual::workbench nlohmann_json::nlohmann_json)
+  if(MSVC)
+    target_compile_options(text_engine_test PRIVATE /utf-8)
+  endif()
+  find_program(RMLUI_VISUAL_DENO_EXECUTABLE deno)
+  if(RMLUI_VISUAL_DENO_EXECUTABLE)
+    # The parity runner executes the native assertions and replays their exact inputs in the shipped WASM.
+    add_test(NAME text_engine_parity
+      COMMAND "${RMLUI_VISUAL_DENO_EXECUTABLE}" run --no-config --cached-only --allow-read
+        "--allow-run=$<TARGET_FILE:text_engine_test>" "${PROJECT_SOURCE_DIR}/web/scripts/checkTextEngine.ts"
+        "$<TARGET_FILE:text_engine_test>")
+  else()
+    add_test(NAME text_engine COMMAND text_engine_test)
+    set_tests_properties(text_engine PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+  endif()
+
+  add_executable(viewport_image_test viewport_image_test.cpp)
+  target_link_libraries(viewport_image_test PRIVATE rmlui_visual::workbench rmlui_visual_test_lodepng)
+  add_test(NAME viewport_image COMMAND viewport_image_test)
+
   add_executable(workbench_views_test workbench_views_test.cpp)
-  target_link_libraries(workbench_views_test PRIVATE rmlui_visual::workbench glfw OpenGL::GL RmlUi::Core)
+  if(MSVC)
+    target_compile_options(workbench_views_test PRIVATE /bigobj /utf-8)
+  endif()
+  target_link_libraries(workbench_views_test PRIVATE rmlui_visual::workbench rmlui_visual_test_lodepng
+    glfw OpenGL::GL RmlUi::Core nlohmann_json::nlohmann_json)
   target_compile_definitions(workbench_views_test PRIVATE
+    "RMLUI_VISUAL_PARITY_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/parity\""
     "RMLUI_VISUAL_TEST_FONT=\"${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf\"")
-  add_test(NAME workbench_views COMMAND workbench_views_test)
+  add_test(NAME workbench_views COMMAND workbench_views_test "${CMAKE_CURRENT_SOURCE_DIR}/parity/workbench_ui.json")
 
   add_executable(icons_test icons_test.cpp)
   target_link_libraries(icons_test PRIVATE rmlui_visual::workbench)
   add_test(NAME icons COMMAND icons_test)
+  if(RMLUI_VISUAL_DENO_EXECUTABLE)
+    add_test(NAME symbol_parity
+      COMMAND "${RMLUI_VISUAL_DENO_EXECUTABLE}" run "--allow-run=$<TARGET_FILE:icons_test>"
+        scripts/checkSymbolParity.ts "$<TARGET_FILE:icons_test>")
+    set_tests_properties(symbol_parity PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/web")
+    # A combined Studio + web checkout can compare both real renderers without making native SDK builds fetch Deno packages.
+    if(PROJECT_IS_TOP_LEVEL AND TARGET rmlui_visual_studio AND TARGET rmlui_visual::web_bridge
+        AND EXISTS "${PROJECT_SOURCE_DIR}/web/build/index.html")
+      foreach(size IN ITEMS 1280x800 1264x832 920x700)
+        add_test(NAME studio_live_${size}
+          COMMAND "${RMLUI_VISUAL_DENO_EXECUTABLE}" task check:studio-live "$<TARGET_FILE:rmlui_visual_studio>"
+            --size "${size}" --output "${CMAKE_CURRENT_BINARY_DIR}/studio-live/${size}")
+        set_tests_properties(studio_live_${size} PROPERTIES
+          WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/web" RUN_SERIAL TRUE TIMEOUT 120)
+      endforeach()
+    endif()
+  endif()
+
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET PkgConfig::RMLUI_VISUAL_ATK)
+    add_executable(window_accessibility_linux_test window_accessibility_linux_test.cpp)
+    target_include_directories(window_accessibility_linux_test PRIVATE "${PROJECT_SOURCE_DIR}/core/workbench/src")
+    target_link_libraries(window_accessibility_linux_test PRIVATE rmlui_visual::workbench glfw PkgConfig::RMLUI_VISUAL_ATK)
+    add_test(NAME window_accessibility_linux COMMAND window_accessibility_linux_test)
+    set_tests_properties(window_accessibility_linux PROPERTIES TIMEOUT 15)
+  endif()
 endif()
 add_executable(color_theme_test color_theme_test.cpp)
 target_link_libraries(color_theme_test PRIVATE rmlui_visual::model)
@@ -78,8 +146,16 @@ endif()
 
 if(TARGET rmlui_visual::session)
   add_executable(session_test session_test.cpp)
-  target_link_libraries(session_test PRIVATE rmlui_visual::session)
+  target_link_libraries(session_test PRIVATE rmlui_visual::session nlohmann_json::nlohmann_json)
   add_test(NAME session COMMAND session_test)
+
+  add_executable(agent_history_test agent_history_test.cpp)
+  target_link_libraries(agent_history_test PRIVATE rmlui_visual::session)
+  add_test(NAME agent_history COMMAND agent_history_test)
+
+  add_executable(agent_viewport_test agent_viewport_test.cpp)
+  target_link_libraries(agent_viewport_test PRIVATE rmlui_visual::session)
+  add_test(NAME agent_viewport COMMAND agent_viewport_test)
 endif()
 
 if(RMLUI_VISUAL_BUILD_MODULES)
@@ -140,6 +216,11 @@ if(TARGET rmlui_visual::workbench)
   target_link_libraries(extensions_manifest_test PRIVATE rmlui_visual::workbench)
   add_test(NAME extensions_manifest COMMAND extensions_manifest_test)
 
+  add_executable(workbench_registration_test workbench_registration_test.cpp)
+  target_link_libraries(workbench_registration_test PRIVATE rmlui_visual::workbench nlohmann_json::nlohmann_json)
+  add_test(NAME workbench_registration
+    COMMAND workbench_registration_test "${CMAKE_CURRENT_SOURCE_DIR}/parity/workbench_registration.json")
+
   add_executable(property_panel_test property_panel_test.cpp)
   target_link_libraries(property_panel_test PRIVATE rmlui_visual::workbench)
   add_test(NAME property_panel COMMAND property_panel_test)
@@ -156,6 +237,12 @@ if(TARGET rmlui_visual::workbench)
     "RMLUI_VISUAL_TEST_FONT=\"${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf\"")
   add_test(NAME canvas COMMAND canvas_test)
 
+  add_executable(node_graph_test node_graph_test.cpp)
+  target_link_libraries(node_graph_test PRIVATE rmlui_visual::node_graph rmlui_visual::workbench glfw OpenGL::GL RmlUi::Core)
+  target_compile_definitions(node_graph_test PRIVATE
+    "RMLUI_VISUAL_TEST_FONT=\"${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf\"")
+  add_test(NAME node_graph COMMAND node_graph_test)
+
   # The diagnostics scene drawn on OpenGL and on Dawn in one process, compared. It exits 77 without a Vulkan adapter.
   if(RMLUI_VISUAL_BUILD_DAWN)
     add_executable(canvas_backends_test canvas_backends_test.cpp)
@@ -171,12 +258,26 @@ endif()
 if(RMLUI_VISUAL_BUILD_MODULES AND RMLUI_VISUAL_BUILD_DAWN)
   add_executable(viewport_test viewport_test.cpp)
   target_link_libraries(viewport_test PRIVATE rmlui_visual::viewport rmlui_visual::animation RmlUi::Core)
+  target_compile_definitions(viewport_test PRIVATE
+    "RMLUI_VISUAL_TEST_FONT=\"${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf\"")
   add_test(NAME viewport COMMAND viewport_test)
   set_tests_properties(viewport PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
   add_executable(viewport2d_test viewport2d_test.cpp)
-  target_link_libraries(viewport2d_test PRIVATE rmlui_visual::viewport2d)
+  target_link_libraries(viewport2d_test PRIVATE rmlui_visual::viewport2d RmlUi::Core)
+  target_compile_definitions(viewport2d_test PRIVATE
+    "RMLUI_VISUAL_TEST_FONT=\"${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf\"")
   add_test(NAME viewport2d COMMAND viewport2d_test)
   set_tests_properties(viewport2d PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+endif()
+
+if(TARGET rmlui_visual::session)
+  find_program(rmlui_visual_node NAMES node)
+  if(rmlui_visual_node)
+    add_executable(agent_test agent_test.cpp)
+    target_link_libraries(agent_test PRIVATE rmlui_visual::session nlohmann_json::nlohmann_json)
+    add_test(NAME agent COMMAND agent_test "${CMAKE_CURRENT_SOURCE_DIR}/agent/driver.mjs")
+    set_tests_properties(agent PROPERTIES TIMEOUT 40 ENVIRONMENT "RMLUI_VISUAL_NODE=${rmlui_visual_node}")
+  endif()
 endif()
 
 if(TARGET rmlui_visual::web_bridge)
@@ -188,7 +289,34 @@ if(TARGET rmlui_visual::web_bridge)
   endif()
   add_test(NAME web_bridge COMMAND web_bridge_test "${PROJECT_SOURCE_DIR}/examples/ui_config/studio_workbench.json")
   set_tests_properties(web_bridge PROPERTIES TIMEOUT 30)
+  function(add_agent_cli_tests target)
+    add_test(NAME ${target}_tools_without_agent COMMAND ${target} ${ARGN} --agent-tools --web-token test)
+    add_test(NAME ${target}_tools_without_token COMMAND ${target} ${ARGN} --agent --agent-tools)
+    set_tests_properties(${target}_tools_without_agent ${target}_tools_without_token PROPERTIES
+      TIMEOUT 10 PASS_REGULAR_EXPRESSION "--agent-tools requires --agent and --web-token")
+    add_test(NAME ${target}_conflicting_agent_access COMMAND ${target} ${ARGN}
+      --dangerously-skip-permissions --allow-dangerous-agent-access)
+    set_tests_properties(${target}_conflicting_agent_access PROPERTIES TIMEOUT 10
+      PASS_REGULAR_EXPRESSION "Cannot combine --allow-dangerous-agent-access and --dangerously-skip-permissions")
+    add_test(NAME ${target}_dangerous_without_token COMMAND ${target} ${ARGN} --agent --dangerously-skip-permissions)
+    set_tests_properties(${target}_dangerous_without_token PROPERTIES TIMEOUT 10
+      PASS_REGULAR_EXPRESSION "--agent requires --web-token")
+  endfunction()
+  if(TARGET rmlui_visual_studio)
+    add_agent_cli_tests(rmlui_visual_studio "${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf")
+  endif()
   if(TARGET rmlui_visual_web_bridge_headless)
+    add_agent_cli_tests(rmlui_visual_web_bridge_headless)
+    foreach(flag IN ITEMS allow-dangerous-agent-access dangerously-skip-permissions)
+      add_test(NAME web_bridge_headless_${flag}_without_agent COMMAND rmlui_visual_web_bridge_headless
+        --web-token test --${flag})
+      set_tests_properties(web_bridge_headless_${flag}_without_agent PROPERTIES TIMEOUT 10
+        PASS_REGULAR_EXPRESSION "Dangerous Assistant access requires --agent")
+      add_test(NAME web_bridge_headless_${flag} COMMAND rmlui_visual_web_bridge_headless
+        --port 0 --print-port --max-seconds 0 --agent --web-token test --${flag})
+      set_tests_properties(web_bridge_headless_${flag} PROPERTIES TIMEOUT 10
+        PASS_REGULAR_EXPRESSION "WEB_BRIDGE_PORT=[1-9][0-9]*")
+    endforeach()
     add_test(NAME web_bridge_headless_start COMMAND rmlui_visual_web_bridge_headless
       --port 0 --print-port --max-seconds 0 --config "${PROJECT_SOURCE_DIR}/examples/ui_config/studio_workbench.json")
     set_tests_properties(web_bridge_headless_start PROPERTIES TIMEOUT 10 PASS_REGULAR_EXPRESSION "WEB_BRIDGE_PORT=[1-9][0-9]*")

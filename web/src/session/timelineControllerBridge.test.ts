@@ -53,10 +53,17 @@ Deno.test("timeline controller bridge keeps stable identity while forwarding to 
       assertEquals(bridgedFirst.time(), 1.5);
       assertEquals(bridgedFirst.timeReceiptTimestamp?.(), 101.5);
       assertEquals(bridgedFirst.activeBindingLabel?.(), "first");
+      assertEquals(bridgedFirst.displayRate?.() ?? bridgedFirst.fps(), 24);
+      assertEquals(bridgedFirst.toggleRecordArmed, undefined);
+      assertEquals(bridgedFirst.bindingOptions, undefined);
       bridgedFirst.seek(2);
       assertEquals(calls, ["first:seek:2"]);
 
       const second = makeController("second", 3.25, calls);
+      delete second.setFps;
+      delete second.setSpeed;
+      second.displayRate = () => 30;
+      second.toggleLoop = () => calls.push("second:toggleLoop");
       setSource(second);
 
       const bridgedSecond = bridge();
@@ -69,8 +76,16 @@ Deno.test("timeline controller bridge keeps stable identity while forwarding to 
       assertEquals(bridgedSecond.timeReceiptTimestamp?.(), 103.25);
       assertEquals(bridgedSecond.activeBindingLabel?.(), "second");
       assertEquals(bridgedSecond.editorMode?.(), "camera");
+      assertEquals(bridgedFirst.displayRate?.(), 30);
+      assertEquals(bridgedFirst.setFps, undefined);
+      assertEquals(bridgedFirst.setSpeed, undefined);
+      bridgedFirst.toggleLoop?.();
       bridgedSecond.stepForward();
-      assertEquals(calls, ["first:seek:2", "second:stepForward"]);
+      assertEquals(calls, [
+        "first:seek:2",
+        "second:toggleLoop",
+        "second:stepForward",
+      ]);
 
       setSource(null);
       assertEquals(bridge(), null);

@@ -72,10 +72,18 @@ std::optional<LRESULT> hit_code(TitleBarRegion region) {
 }
 
 void apply_frame(HWND window, int top_margin) {
+    // A custom caption changes the non-client area. Keep the host's requested
+    // client dimensions, but leave maximized and minimized placement to Windows.
+    RECT before{}, after{}, outer{};
+    const bool preserve = !IsZoomed(window) && !IsIconic(window) && GetClientRect(window, &before);
     const MARGINS margins{0, 0, top_margin, 0};
     DwmExtendFrameIntoClientArea(window, &margins);
-    SetWindowPos(window, nullptr, 0, 0, 0, 0,
-        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    constexpr UINT flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+    SetWindowPos(window, nullptr, 0, 0, 0, 0, flags | SWP_NOSIZE | SWP_FRAMECHANGED);
+    if (preserve && GetClientRect(window, &after) && !EqualRect(&before, &after) && GetWindowRect(window, &outer)) {
+        SetWindowPos(window, nullptr, 0, 0, outer.right - outer.left + before.right - after.right,
+            outer.bottom - outer.top + before.bottom - after.bottom, flags);
+    }
 }
 
 }

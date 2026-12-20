@@ -89,6 +89,18 @@ int main() {
             const auto z = markup.find("id=\"inspector-location-z\"");
             check(x < y && y < z, "components are out of order");
         }},
+        {"explicit_labels_target_the_component_even_with_mixed_key_states", [] {
+            PropertyField field{"pos", "A & B", "", PropertyKind::Vector};
+            field.components = {{"x", "X", "1", ""}, {"y", "<Y>", "2", "", PropertyKeyState::Keyed}};
+            const auto markup = property_panel_markup({field}, PropertyPanelLabels::Explicit);
+            check(markup.find("role=\"group\" aria-label=\"A &amp; B\"") != std::string::npos, "unnamed vector");
+            check(markup.find("for=\"pos-x\">X</label><input id=\"pos-x\"") != std::string::npos &&
+                markup.find("for=\"pos-y\">&lt;Y&gt;</label><input id=\"pos-y\"") != std::string::npos,
+                "a component label is missing or targets a different input");
+            check(markup.find("aria-label=\"A &amp; B &lt;Y&gt;\"") != std::string::npos &&
+                markup.find("aria-label=\"Key A &amp; B &lt;Y&gt;\" aria-pressed=\"true\"") != std::string::npos &&
+                markup.find("pos-x-key") == std::string::npos, "incorrect component or key name and state");
+        }},
         {"vector_components_validate_as_reals_in_range", [] {
             PropertyField field;
             field.id = "inspector-scale";
@@ -272,10 +284,12 @@ int main() {
             color.key = PropertyKeyState::Keyed;
             const auto markup = property_field_markup(color);
             const auto button = markup.find("<button id=\"inspector-color-key\" "
-                "class=\"property-key property-keyed has-icon\" title=\"Key Color\" aria-label=\"Key Color\">");
+                "class=\"property-key property-keyed has-icon\" title=\"Key Color\" aria-label=\"Key Color\" "
+                "aria-pressed=\"true\">");
             check(button != std::string::npos, "the keyed button's markup");
             check(markup.find("id=\"inspector-color\"") < button, "the button comes before its input");
-            check(markup.find("&#xEAD5;", button) != std::string::npos, "the button does not show the key glyph");
+            check(markup.find("name=\"diamond\"", button) < markup.find("</button>", button),
+                "the button does not show the key glyph");
 
             PropertyField location{"inspector-location", "Location", "", PropertyKind::Vector};
             location.components = {{"x", "X", "0", ""}, {"y", "Y", "0", ""}, {"z", "Z", "0", ""}};
@@ -285,9 +299,10 @@ int main() {
             const auto x = vector.find("id=\"inspector-location-x\""), y = vector.find("id=\"inspector-location-y\"");
             const auto z = vector.find("id=\"inspector-location-z\"");
             const auto x_key = vector.find("<button id=\"inspector-location-x-key\" class=\"property-key "
-                "property-animated has-icon\" title=\"Key Location X\" aria-label=\"Key Location X\">");
+                "property-animated has-icon\" title=\"Key Location X\" aria-label=\"Key Location X\" "
+                "aria-pressed=\"false\">");
             const auto z_key = vector.find("<button id=\"inspector-location-z-key\" class=\"property-key has-icon\" "
-                "title=\"Key Location Z\" aria-label=\"Key Location Z\">");
+                "title=\"Key Location Z\" aria-label=\"Key Location Z\" aria-pressed=\"false\">");
             check(x < x_key && x_key < y && z < z_key, "component buttons follow their inputs");
             check(vector.find("inspector-location-y-key") == std::string::npos, "a component without a key state");
 
@@ -299,7 +314,7 @@ int main() {
                 "<div class=\"property-controls\"><input id=\"key-time\" type=\"text\" value=\"12.5\"") !=
                 std::string::npos, "a keyed time field's input");
             check(timed.find("<button id=\"key-time-key\" class=\"property-key has-icon\" title=\"Key Time &lt;s&gt;\" "
-                "aria-label=\"Key Time &lt;s&gt;\" disabled=\"disabled\" aria-disabled=\"true\">") !=
+                "aria-label=\"Key Time &lt;s&gt;\" aria-pressed=\"false\" disabled=\"disabled\" aria-disabled=\"true\">") !=
                 std::string::npos, "a disabled field's button");
 
             PropertyField mode{"mode", "Mode", "a", PropertyKind::Choice, {}, {{"a", "A"}}};

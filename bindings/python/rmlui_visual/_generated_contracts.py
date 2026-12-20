@@ -21,6 +21,10 @@ INBOUND_MESSAGES: tuple[str, ...] = (
     "DialogStateMessage",
     "Viewport2DStateMessage",
     "Viewport2DInvalidateMessage",
+    "ActionStateSnapshotMessage",
+    "ContextKeysSnapshotMessage",
+    "AgentSnapshotMessage",
+    "AgentToolMessage",
 )
 
 OUTBOUND_MESSAGES: tuple[str, ...] = (
@@ -33,6 +37,8 @@ OUTBOUND_MESSAGES: tuple[str, ...] = (
     "WorkbenchSelectionUpdateMessage",
     "WorkbenchTimelineCommandMessage",
     "WorkbenchStreamOverrideMessage",
+    "WorkbenchAgentCommandMessage",
+    "WorkbenchAgentToolMessage",
     "WorkbenchTableInteractionMessage",
     "WorkbenchJobCommandMessage",
     "WorkbenchDialogResponseMessage",
@@ -52,6 +58,8 @@ TIMELINE_COMMANDS: tuple[str, ...] = (
     "previousKey",
     "keyTransform",
     "keyColor",
+    "chooseSequence",
+    "selectItems",
 )
 
 BLOB_DTYPES: tuple[str, ...] = (
@@ -128,6 +136,10 @@ MSG_JOBS_SNAPSHOT = "JobsSnapshotMessage"
 MSG_DIALOG_STATE = "DialogStateMessage"
 MSG_VIEWPORT2D_STATE = "Viewport2DStateMessage"
 MSG_VIEWPORT2D_INVALIDATE = "Viewport2DInvalidateMessage"
+MSG_ACTION_STATE_SNAPSHOT = "ActionStateSnapshotMessage"
+MSG_CONTEXT_KEYS_SNAPSHOT = "ContextKeysSnapshotMessage"
+MSG_AGENT_SNAPSHOT = "AgentSnapshotMessage"
+MSG_AGENT_TOOL = "AgentToolMessage"
 MSG_WORKBENCH_ACTION_INVOKE = "WorkbenchActionInvokeMessage"
 MSG_WORKBENCH_OPERATOR_INVOKE = "WorkbenchOperatorInvokeMessage"
 MSG_WORKBENCH_LAYOUT_UPDATE = "WorkbenchLayoutUpdateMessage"
@@ -137,6 +149,8 @@ MSG_WORKBENCH_COLLECTION_INTERACTION = "WorkbenchCollectionInteractionMessage"
 MSG_WORKBENCH_SELECTION_UPDATE = "WorkbenchSelectionUpdateMessage"
 MSG_WORKBENCH_TIMELINE_COMMAND = "WorkbenchTimelineCommandMessage"
 MSG_WORKBENCH_STREAM_OVERRIDE = "WorkbenchStreamOverrideMessage"
+MSG_WORKBENCH_AGENT_COMMAND = "WorkbenchAgentCommandMessage"
+MSG_WORKBENCH_AGENT_TOOL = "WorkbenchAgentToolMessage"
 MSG_WORKBENCH_TABLE_INTERACTION = "WorkbenchTableInteractionMessage"
 MSG_WORKBENCH_JOB_COMMAND = "WorkbenchJobCommandMessage"
 MSG_WORKBENCH_DIALOG_RESPONSE = "WorkbenchDialogResponseMessage"

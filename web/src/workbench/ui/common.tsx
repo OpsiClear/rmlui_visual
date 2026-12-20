@@ -1,5 +1,16 @@
-import { type JSX } from "solid-js";
-import type { Component } from "solid-js";
+import { type Component, For, type JSX } from "solid-js";
+
+// Keep the binding intact for dispatch and ARIA. Break after modifiers, never inside Ctrl++.
+export function keybindingChip(shortcut: string) {
+  const label = shortcut.replace(/(^|[+\s])Arrow(Left|Right|Up|Down)(?=\s|$)/g, "$1$2");
+  return (
+    <kbd class="workbench-keybinding-chip">
+      <For each={label.split(/(?<=\+)(?=[^+\s])/)}>
+        {(part, index) => <>{index() > 0 && <wbr />}{part}</>}
+      </For>
+    </kbd>
+  );
+}
 
 export const LabeledInput: Component<{
   label: string;
@@ -19,7 +30,7 @@ export const LabeledInput: Component<{
     >
       <div
         style={{
-          "padding-right": "var(--viser-spacing-sm)",
+          "padding-right": "var(--rvis-spacing-sm)",
           width: `${6.5 - depth() * 0.5}em`,
           "flex-shrink": "0",
         }}
@@ -27,11 +38,11 @@ export const LabeledInput: Component<{
         <label
           style={{
             color: "var(--vscode-foreground)",
-            "font-size": "var(--viser-typography-fontSize-sm)",
-            "font-weight": "var(--viser-typography-fontWeight-normal)",
-            "line-height": "var(--viser-typography-lineHeight-relaxed)",
+            "font-size": "var(--rvis-typography-fontSize-sm)",
+            "font-weight": "var(--rvis-typography-fontWeight-normal)",
+            "line-height": "var(--rvis-typography-lineHeight-relaxed)",
             "letter-spacing":
-              "var(--viser-component-typography-letterSpacingTight)",
+              "var(--rvis-component-typography-letterSpacingTight)",
             "user-select": "text",
           }}
         >

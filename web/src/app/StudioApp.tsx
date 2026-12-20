@@ -4,8 +4,6 @@
  */
 
 import "../component-styles.css";
-import HoverTooltip from "../workbench/ui/HoverTooltip.tsx";
-import { useUiDebugLabel } from "../session/uiDebugLabel.ts";
 
 import {
   type Component,
@@ -14,6 +12,7 @@ import {
   createSignal,
   ErrorBoundary,
   type JSX,
+  lazy,
   onCleanup,
   onMount,
   Show,
@@ -25,6 +24,7 @@ import {
   reportUiConfigDiagnostics,
 } from "./viewerBootState.ts";
 import { ViewerRuntimeFallback } from "./ViewerRuntimeFallback.tsx";
+import { StudioAccessibility } from "./StudioAccessibility.tsx";
 
 import {
   applyUiConfigToRuntime,
@@ -33,6 +33,7 @@ import {
   type UiConfig,
 } from "../protocol/config/index.ts";
 import { createWorkbenchViewRenderer } from "./renderWorkbenchView.tsx";
+import { ContextMenu, type ContextMenuItem } from "../workbench/views/ContextMenu.tsx";
 import { DialogModal } from "../workbench/views/DialogModal.tsx";
 import {
   bindLayer1Shortcuts,
@@ -51,29 +52,49 @@ import { WebsocketMessageProducer } from "./WebsocketBridge.tsx";
 
 import LeftPanel from "./chrome/LeftPanel.tsx";
 import RightPanel from "./chrome/RightPanel.tsx";
-import { TopPanel } from "./chrome/TopPanel.tsx";
+import { createTitleChrome, TopPanel } from "./chrome/TopPanel.tsx";
 import { StatusPanel } from "./chrome/StatusPanel.tsx";
 import { NotificationContainer } from "./chrome/NotificationContainer.tsx";
 
 import { AppShell, useShellLayoutState } from "../workbench/layout/index.ts";
+import { CustomizeLayout } from "../workbench/layout/CustomizeLayout.tsx";
+import { useLayoutCommands } from "../workbench/layout/layoutCommands.ts";
+import { onEditorDocument } from "../workbench/editorDocuments.ts";
+import { useWorkbenchAppearance } from "../workbench/workbenchAppearance.ts";
+import { agentViewId } from "../workbench/workbenchStore.ts";
+import { WorkbenchSettings } from "../workbench/WorkbenchSettings.tsx";
 import { DocumentGuiPanel } from "../modules/inspector/DocumentGuiPanel.tsx";
-import { Viewer3DViewport } from "../modules/viewport/Viewer3DViewport.tsx";
 import { LogCategory, logger } from "../utils/logger.ts";
-import { WorkbenchIcon } from "../icons/WorkbenchIcon.tsx";
 import {
   WorkbenchActivityBar,
   WorkbenchEditorArea,
   WorkbenchPanelArea,
   WorkbenchQuickPick,
 } from "../workbench/components/index.ts";
-import { ACTIVITY_BAR_WIDTH_PX } from "../workbench/layout/responsiveLayout.ts";
+import { activityContainerIds } from "../workbench/components/WorkbenchActivityBar.tsx";
+import { listEditorGroups } from "../workbench/editorGroups.ts";
 
 import "../App.css";
 import "../index.css";
+import { installWorkbenchText } from "../workbench/typography/dom.ts";
+
+// A static import would fetch Three.js even for sessions with only 2D editors.
+const LazyViewport3D = lazy(async () => {
+  const viewport = await import("../modules/viewport/Viewer3DViewport.tsx");
+  return { default: viewport.Viewer3DViewport };
+});
+
+function viewportFallback(error: unknown) {
+  logger.error(
+    LogCategory.HANDLER,
+    "[Viewer] Unrecoverable viewport subtree error",
+    error,
+  );
+  return <ViewerRuntimeFallback error={error} />;
+}
 
 export const Root: Component = () => {
   const initialViewerUrlState = getInitialViewerUrlState();
-  const initialThemeMode = "dark";
   const boot = initialViewerUrlState.bootConfig;
   const immediateConfig = boot.inlineConfig?.theme?.path
     ? undefined
@@ -103,9 +124,11 @@ export const Root: Component = () => {
   return (
     <Show when={!boot.standalone || standaloneConfig()}>
       <ThemeProvider
-        defaultMode={initialThemeMode}
-        appearanceStorageScope={initialViewerUrlState.appearanceStorageScope}
-        persistAppearance={!boot.standalone}
+        appearanceStorageScope={initialViewerUrlState.appearanceStorageScope ?? JSON.stringify({
+          path: globalThis.location.pathname,
+          config: boot.configUrl?.split(/[?#]/, 1)[0] ?? null,
+        })}
+        defaultMode={initialViewerUrlState.fallbackMode}
         initialVSCodeTheme={standaloneTheme()?.themeJson}
         colorCustomizations={standaloneTheme()?.colorCustomizations}
       >
@@ -156,10 +179,24 @@ const ViewerContents: Component<{
 }> = (props) => {
   const viewer = useViewer();
   const theme = useTheme();
-  const debug = useUiDebugLabel();
 
   const workbench = viewer.workbenchStore;
+  useWorkbenchAppearance(workbench);
+  onCleanup(onEditorDocument(workbench, installWorkbenchText));
+  const layoutCommands = useLayoutCommands(workbench);
+  const preferences = workbench.preferences.values;
   const standalone = viewer.messageSource === "standalone";
+  const initialTitle = document.title;
+  const windowTitle = createMemo(() =>
+    standalone || viewer.layer1SessionActive() ? workbench.windowTitle(initialTitle, !standalone) : initialTitle
+  );
+  createEffect(() => {
+    document.title = windowTitle();
+  });
+  onCleanup(() => {
+    document.title = initialTitle;
+  });
+
   const liveInteractions = createLayer1ViewInteractions(
     workbench,
     viewer.documentStore,
@@ -167,6 +204,10 @@ const ViewerContents: Component<{
     viewer.layer1Sender,
     viewer.websocketConnected,
   );
+  const activeDialog = createMemo(() => {
+    const entry = workbench.dialog();
+    return liveInteractions.enabled() && entry?.open ? entry : null;
+  });
   workbench.setViewInteractions(liveInteractions);
   onCleanup(() => workbench.setViewInteractions(undefined));
   const renderView = createWorkbenchViewRenderer(
@@ -175,7 +216,50 @@ const ViewerContents: Component<{
     liveInteractions,
     viewer.serverUrl,
   );
-  const answeredDialogs = new Map<string, Set<number>>();
+  const [contextMenu, setContextMenu] = createSignal<{
+    x: number;
+    y: number;
+    ownerDocument: Document;
+    items: ContextMenuItem[];
+    primary: string | null;
+    selection: readonly string[];
+  } | null>(null);
+  createEffect(() => {
+    const menu = contextMenu();
+    if (!menu) return;
+    const current = viewer.documentStore.selectedObjectIds();
+    if (
+      menu.primary !== viewer.documentStore.selectedObjectId() ||
+      menu.selection.length !== current.length ||
+      menu.selection.some((id, index) => current[index] !== id) ||
+      Boolean(activeDialog()) || workbench.quickPick()
+    ) setContextMenu(null);
+  });
+  const openViewportContextMenu = (event: MouseEvent) => {
+    const seen = new Set<string>();
+    const items: ContextMenuItem[] = [];
+    for (const surface of ["viewport.context", "editor.context"] as const) {
+      for (const action of workbench.actionsAt(surface)) {
+        if (seen.has(action.definition.id)) continue;
+        seen.add(action.definition.id);
+        items.push({
+          id: action.definition.id,
+          label: action.definition.title,
+          enabled: action.status.enabled,
+        });
+      }
+    }
+    if (!items.length) return;
+    event.preventDefault();
+    setContextMenu({
+      x: event.clientX,
+      y: event.clientY,
+      ownerDocument: (event.target as Node).ownerDocument ?? document,
+      items,
+      primary: viewer.documentStore.selectedObjectId(),
+      selection: viewer.documentStore.selectedObjectIds(),
+    });
+  };
   onCleanup(bindLayer1Workbench(
     workbench,
     viewer.layer1State,
@@ -183,14 +267,16 @@ const ViewerContents: Component<{
     viewer.websocketConnected,
     viewer.documentStore,
   ));
-  onCleanup(bindLayer1Shortcuts({
-    workbenchStore: workbench,
-    documentStore: viewer.documentStore,
-    layer1State: viewer.layer1State,
-    layer1Sender: viewer.layer1Sender,
-    connected: viewer.websocketConnected,
-    setGizmoMode: viewer.setLayer1GizmoMode,
-  }));
+  onCleanup(onEditorDocument(workbench, (doc) =>
+    bindLayer1Shortcuts({
+      workbenchStore: workbench,
+      documentStore: viewer.documentStore,
+      layer1State: viewer.layer1State,
+      layer1Sender: viewer.layer1Sender,
+      connected: viewer.websocketConnected,
+      setGizmoMode: viewer.setLayer1GizmoMode,
+    }, doc)
+  ));
   if (standalone && props.config) {
     const { diagnostics } = applyUiConfigToRuntime({
       config: props.config,
@@ -201,90 +287,73 @@ const ViewerContents: Component<{
     reportUiConfigDiagnostics(diagnostics);
   }
 
-  const showPanel = () =>
-    workbench.containersInArea("Panel").length > 0 &&
-    !workbench.panelCollapsed();
-  const primaryViews = createMemo(() =>
-    workbench.containersInArea("PrimarySideBar").length > 0
+  const showPanel = createMemo(() => !!workbench.selectedContainer("Panel"));
+  const primaryViews = createMemo(() => workbench.containersInArea("PrimarySideBar", true).length > 0);
+  const hasFallbackControls = createMemo(() =>
+    viewer.layer1SessionActive() && viewer.documentStore.roots().length > 0 &&
+    !workbench.hasView("inspector.controls") &&
+    !Object.keys(workbench.viewKinds()).some((id) => id.startsWith("inspector.controls:"))
   );
   const secondaryViews = createMemo(() =>
-    workbench.containersInArea("SecondarySideBar").length > 0 ||
-    viewer.layer1SessionActive()
+    workbench.containersInArea("SecondarySideBar", true).length > 0 || hasFallbackControls()
   );
-  const hasWorkbenchActivity = () =>
-    workbench.activityDestinations().length > 0 || primaryViews() ||
-    secondaryViews();
-  const hasSideRail = () =>
-    workbench.activityBarPosition() === "Side" && hasWorkbenchActivity();
+  const hasSideRail = () => workbench.activityBarPosition() === "Side";
+  // The side rail also hosts utilities. A horizontal strip without any
+  // destinations should not take a row away from the editor.
+  const hasWorkbenchActivity = createMemo(() => hasSideRail() ||
+    (workbench.activityBarPosition() !== "Hidden" && activityContainerIds(workbench).length > 0)
+  );
 
-  let prevSecondaryCollapsed = workbench.secondarySideBarCollapsed();
-  let prevSecondaryContainer = workbench.selectedContainer("SecondarySideBar");
+  const shellLayout = useShellLayoutState({
+    store: workbench,
+    messageSource: viewer.messageSource,
+    primaryAvailable: primaryViews,
+    secondaryAvailable: secondaryViews,
+    hasFallbackControls,
+    hasSideRail,
+    showPanel,
+  });
+
   createEffect(() => {
-    const collapsed = workbench.secondarySideBarCollapsed();
-    const selected = workbench.selectedContainer("SecondarySideBar");
-    if (collapsed) {
-      shellLayout.closeRightPanel();
-    } else if (
-      prevSecondaryCollapsed ||
-      (selected && selected !== prevSecondaryContainer)
-    ) {
-      shellLayout.openRightPanel();
-    }
-    prevSecondaryCollapsed = collapsed;
-    prevSecondaryContainer = selected;
+    const groupCount = listEditorGroups(workbench.editorGroups()).length;
+    const zenMode = layoutCommands.zenMode();
+    workbench.setContextKeys({
+      inZenMode: zenMode,
+      centeredLayout: preferences().centeredLayout,
+      sideBarVisible: !zenMode && shellLayout.primaryVisible(),
+      auxiliaryBarVisible: !zenMode && shellLayout.secondaryVisible(),
+      panelVisible: !zenMode && showPanel(),
+      panelMaximized: workbench.panelExtent().maximized,
+      panelPosition: workbench.panelPosition(),
+      panelAlignment: workbench.panelAlignment(),
+      activityBarPosition: workbench.activityBarPosition(),
+      sideBarPosition: workbench.sideBarPosition(),
+      activeViewlet: !zenMode && shellLayout.primaryVisible() ? workbench.selectedContainer("PrimarySideBar") : "",
+      activeAuxiliary: !zenMode && shellLayout.secondaryVisible() ? workbench.selectedContainer("SecondarySideBar") : "",
+      activePanel: zenMode ? "" : workbench.selectedContainer("Panel"),
+      editorGroupCount: groupCount,
+      multipleEditorGroups: groupCount > 1,
+      editorHasDocument: viewer.documentStore.roots().length > 0,
+      inQuickOpen: workbench.quickPick() !== null,
+      modalOpen: Boolean(activeDialog()) || layoutCommands.customizing(),
+    });
   });
 
   onCleanup(workbench.onActionInvoke((id) => {
     if (id === "studio.controls") {
-      if (workbench.secondarySideBarCollapsed()) {
+      if (!workbench.revealView("inspector.controls")) {
         workbench.setAreaCollapsed("SecondarySideBar", false);
       }
-      shellLayout.openRightPanel();
+    } else if (id === "studio.timeline") {
+      workbench.revealView("timeline");
+    } else if (id === `${agentViewId}.toggle`) {
+      layoutCommands.exitZen();
+      queueMicrotask(() => document.querySelector<HTMLTextAreaElement>(".wb-agent textarea")?.focus());
     }
   }));
 
-  const leftPanelExpanded = () =>
-    !workbench.primarySideBarCollapsed() &&
-    !!workbench.selectedContainer("PrimarySideBar");
-  const setLeftPanelExpanded = (visible: boolean) => {
-    if (primaryViews() || (visible && workbench.primarySideBarCollapsed())) {
-      workbench.setAreaCollapsed("PrimarySideBar", !visible);
-    }
-  };
-
-  const shellLayout = useShellLayoutState({
-    messageSource: () => viewer.messageSource,
-    leftPanelVisibleFromTheme: () =>
-      hasSideRail() ||
-      (!workbench.primarySideBarCollapsed() && primaryViews()),
-    leftPanelExpanded,
-    setLeftPanelExpanded,
-    leftPanelWidth: () => "large",
-    hasActivityBar: hasSideRail,
-    rightPanelVisibleFromTheme: secondaryViews,
-    rightPanelLayout: () => "collapsible",
-    rightPanelWidth: () => "large",
-  });
-
-  const showActivityBar = () => {
-    const position = workbench.activityBarPosition();
-    return position !== "Hidden" &&
-      hasWorkbenchActivity() &&
-      (position === "Top" || shellLayout.showLeftPanel());
-  };
-  const showLeftPanel = () =>
-    shellLayout.showLeftPanel() &&
-    shellLayout.state().presentation.leftPanelMode !== "activity-bar";
-  const leftPanelWidth = () => {
-    if (!showLeftPanel()) return "0px";
-    return hasSideRail()
-      ? `max(0px, calc(${shellLayout.leftPanelWidth()} - var(--size-rail)))`
-      : shellLayout.leftPanelWidth();
-  };
-  const resizeLeftPanel = (width: number) =>
-    shellLayout.resizeLeftPanel(
-      width + (hasSideRail() ? ACTIVITY_BAR_WIDTH_PX : 0),
-    );
+  const title = createTitleChrome();
+  const compact = createMemo(() => shellLayout.state().presentation.viewportMode === "mobile");
   const showStatus = () =>
     standalone || workbench.statusBarItems().length > 0 ||
     viewer.messageSource === "websocket";
@@ -301,23 +370,6 @@ const ViewerContents: Component<{
       }),
     );
   });
-
-  const canvasContent = (
-    <ErrorBoundary
-      fallback={(error) => {
-        logger.error(
-          LogCategory.HANDLER,
-          "[Viewer] Unrecoverable viewport subtree error",
-          error,
-        );
-        return <ViewerRuntimeFallback error={error} />;
-      }}
-    >
-      <Show when={workbench.primaryViewportEnabled()}>
-        <Viewer3DViewport />
-      </Show>
-    </ErrorBoundary>
-  );
 
   const layer1TimelineController = createLayer1TimelineController({
     documentStore: viewer.documentStore,
@@ -336,76 +388,81 @@ const ViewerContents: Component<{
       {props.children}
 
       <AppShell
-        leftPanelWidth={leftPanelWidth()}
+        class={workbench.editorToolbar() ? "app-shell--editor-toolbar" : undefined}
+        zoom={preferences().zoom}
+        centeredLayout={preferences().centeredLayout}
+        zenMode={layoutCommands.zenMode()}
+        onExitZen={layoutCommands.exitZen}
+        leftPanelWidth={shellLayout.leftPanelWidth()}
         rightPanelWidth={shellLayout.rightPanelWidth()}
+        sideBarSashPx={shellLayout.sideBarSashPx()}
+        drawer={shellLayout.drawer()}
+        onCloseDrawer={shellLayout.closeDrawer}
         toolbarPanelHeight="0px"
-        statusBarHeight={showStatus() ? "var(--size-row)" : "0px"}
-        topBar={<TopPanel />}
+        statusBarHeight={showStatus() && preferences().statusBarVisible
+          ? "var(--workbench-statusbar-height, var(--size-row))"
+          : "0px"}
+        topBar={<TopPanel chrome={title} compact={compact()} />}
+        showActivityBar={hasWorkbenchActivity()}
         activityBarPosition={workbench.activityBarPosition()}
         sideBarPosition={workbench.sideBarPosition()}
-        activityBar={
-          <Show when={showActivityBar()}>
-            <WorkbenchActivityBar
+        activityBar={<WorkbenchActivityBar store={workbench} settingsAction="local.settings" />}
+        panel={
+          <Show when={showPanel()}>
+            <WorkbenchPanelArea
               store={workbench}
-              onReveal={(area) => {
-                if (area === "SecondarySideBar") shellLayout.openRightPanel();
-                else if (
-                  area === "PrimarySideBar" &&
-                  shellLayout.state().presentation.viewportMode === "mobile"
-                ) {
-                  shellLayout.closeRightPanel();
-                }
-              }}
+              renderView={renderView}
+              workAreaWidth={shellLayout.state().workAreaWidthPx}
             />
           </Show>
         }
-        panel={
-          <Show when={showPanel()}>
-            <WorkbenchPanelArea store={workbench} renderView={renderView} />
-          </Show>
-        }
-        panelSize={showPanel()
-          ? `${workbench.panelExtent().fraction * 100}%`
-          : "0px"}
+        panelSize={showPanel() ? shellLayout.panelSize() : "0px"}
         panelPosition={workbench.panelPosition()}
         panelAlignment={workbench.panelAlignment()}
         panelMaximized={workbench.panelExtent().maximized}
         toolbarPanel={null}
         leftPanel={
-          <Show when={showLeftPanel()}>
+          <Show when={shellLayout.primaryVisible()}>
             <LeftPanel
-              expanded={shellLayout.leftPanelDocked()}
-              onToggle={shellLayout.toggleLeftPanel}
+              expanded
+              onToggle={() => workbench.toggleArea("PrimarySideBar")}
               title="Explorer"
-              onResize={resizeLeftPanel}
+              minWidth={shellLayout.state().minLeftWidthPx}
+              maxWidth={shellLayout.state().maxLeftWidthPx}
+              width={shellLayout.state().presentation.leftPanelWidthPx}
+              onReset={() => shellLayout.resizeLeftPanel(shellLayout.state().workAreaWidthPx * 0.25)}
+              onResize={shellLayout.drawer() ? undefined : shellLayout.resizeLeftPanel}
               renderView={renderView}
             />
           </Show>
         }
         canvas={
-          <WorkbenchEditorArea
-            store={workbench}
-            viewport={canvasContent}
-            renderTab={(tab) => renderView(tab.viewId ?? tab.id)}
-          />
+          <>
+            <title.Toolbar editor compact={compact()} />
+            <WorkbenchEditorArea
+              store={workbench}
+              viewport={
+                <ErrorBoundary fallback={viewportFallback}>
+                  <LazyViewport3D />
+                </ErrorBoundary>
+              }
+              renderTab={(tab) => renderView(tab.viewId ?? tab.id)}
+              onViewportContextMenu={openViewportContextMenu}
+            />
+          </>
         }
         rightPanel={
-          <Show when={shellLayout.showRightPanel()}>
+          <Show when={shellLayout.secondaryVisible()}>
             <RightPanel
-              width={shellLayout.rightPanelBaseWidth()}
-              onToggle={() => {
-                if (workbench.containersInArea("SecondarySideBar").length > 0) {
-                  workbench.setAreaCollapsed("SecondarySideBar", true);
-                }
-                shellLayout.closeRightPanel();
-              }}
-              onResize={shellLayout.resizeRightPanel}
+              onToggle={() => workbench.toggleArea("SecondarySideBar")}
+              minWidth={shellLayout.state().minRightWidthPx}
+              maxWidth={shellLayout.state().maxRightWidthPx}
+              width={shellLayout.state().presentation.rightPanelWidthPx}
+              onReset={() => shellLayout.resizeRightPanel(shellLayout.state().workAreaWidthPx * 0.25)}
+              onResize={shellLayout.drawer() ? undefined : shellLayout.resizeRightPanel}
               renderView={renderView}
-              renderFallbackGui={() => (
-                <Show when={viewer.layer1SessionActive()}>
-                  <DocumentGuiPanel />
-                </Show>
-              )}
+              renderFallbackGui={hasFallbackControls() && workbench.selectedContainer("SecondarySideBar") !== agentViewId
+                ? () => <DocumentGuiPanel /> : undefined}
             />
           </Show>
         }
@@ -417,46 +474,35 @@ const ViewerContents: Component<{
         canvasBackground="var(--vscode-editor-background)"
       />
 
-      <Show when={shellLayout.showRightPanelExpandButton()}>
-        <HoverTooltip text={debug.appendClientSuffix("Expand panel")} popup>
-          <button
-            type="button"
-            onClick={() => {
-              if (workbench.secondarySideBarCollapsed()) {
-                workbench.setAreaCollapsed("SecondarySideBar", false);
-              }
-              shellLayout.openRightPanel();
-            }}
-            aria-label="Expand panel"
-            class="workbench-icon-button"
-            style={{
-              position: "fixed",
-              top: "calc(var(--size-header) + var(--viser-spacing-sm))",
-              [workbench.sideBarPosition() === "Left" ? "right" : "left"]:
-                "var(--space-3)",
-              "z-index": "100",
-            }}
-          >
-            <WorkbenchIcon name="dock_to_right" />
-          </button>
-        </HoverTooltip>
-      </Show>
-
+      <CustomizeLayout
+        store={workbench}
+        open={layoutCommands.customizing()}
+        onOpenChange={layoutCommands.setCustomizing}
+      />
+      <WorkbenchSettings store={workbench} live={viewer.layer1SessionActive()} />
       <WorkbenchQuickPick store={workbench} />
-      <Show when={workbench.dialog()?.open && workbench.dialog()}>
-        {(dialog) => <DialogModal
-          dialog={dialog()}
-          respondDialog={(response) => {
-            const id = response.dialogId, revision = dialog().revision;
-            const revisions = answeredDialogs.get(id) ?? new Set<number>();
-            if (revisions.has(revision) || !liveInteractions.respondDialog(response)) return false;
-            revisions.add(revision);
-            answeredDialogs.set(id, revisions);
-            return true;
-          }}
-        />}
+      <Show when={activeDialog()}>
+        {(dialog) => (
+          <DialogModal
+            dialog={dialog()}
+            respondDialog={(response) => liveInteractions.respondDialog(response)}
+          />
+        )}
+      </Show>
+      <Show when={contextMenu()} keyed>
+        {(menu) => (
+          <ContextMenu
+            x={menu.x}
+            y={menu.y}
+            ownerDocument={menu.ownerDocument}
+            items={menu.items}
+            invokeAction={(id) => workbench.invokeAction(id)}
+            close={() => setContextMenu(null)}
+          />
+        )}
       </Show>
       <NotificationContainer />
+      <StudioAccessibility />
     </>
   );
 };

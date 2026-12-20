@@ -1,6 +1,7 @@
 #pragma once
 
 #include <rmlui_visual/actions.hpp>
+#include <rmlui_visual/agent_session.hpp>
 #include <rmlui_visual/collection.hpp>
 #include <rmlui_visual/context_keys.hpp>
 #include <rmlui_visual/document.hpp>
@@ -57,10 +58,29 @@ struct SessionWebHooks {
     std::function<void(const WebJobCommand&)> on_job_command;
     std::function<void(const DialogResponse&)> on_dialog_response;
     std::function<void(const WebViewport2DCommand&)> on_viewport2d_command;
+    std::function<bool(const WebEditorSession&)> on_editor_session_change;
+    std::function<bool(std::string_view)> allow_editor_command;
+    // Share one assistant with all authenticated clients. Requires WebBridgeOptions::auth_token.
+    // While shared, allow_action also limits plain assistant commands on the desktop.
+    bool share_agent = false;
+    // Allow trusted clients to register tools on the shared assistant for the life of their connection.
+    bool share_agent_tools = false;
+    // Updated at web sync in an isolated scope. Every key in this scope is public to all connected clients.
+    std::function<void(ContextKeyService&)> update_public_context_keys;
+    // Borrow a module's controller on this session's document instead of the built-in one until stop_web().
+    // The optional timeline_state and on_timeline_command overrides still take precedence.
+    TimelineController* timeline_controller = nullptr;
 };
 
 WebTimelineState build_web_timeline_state(
     const Document& document, std::string_view sequence_id, const Transport& transport);
+
+// Enable connection-scoped tools before constructing a WebBridge. WebBridge::start requires auth_token.
+// Replaces on_agent_tool, on_disconnect and on_client_command; the host still handles on_agent_command.
+// The hooks own the registrations. Keep agent alive until the bridge and all hook copies are destroyed.
+// Forward send to WebBridge::send_agent_tool on the session thread; the message is borrowed for the call.
+void attach_web_agent_tools(WebBridgeHost& host, AgentSession& agent,
+    std::function<void(std::uint64_t client_id, std::string_view message_json)> send);
 #endif
 
 // Headless session owning Document, UndoStack, ActionRegistry, OperatorRegistry, ObjectTypes, Selection,
@@ -96,8 +116,10 @@ class Session {
     bool builtin_controllers_attached_ = false;
 
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+    std::optional<ContextKeyService> public_web_context_;
     std::unique_ptr<WebBridge> bridge_;
     SessionWebHooks web_hooks_;
+    std::function<bool(std::string_view)> shared_agent_actions_;
     std::shared_ptr<const CollectionSnapshot> synced_outliner_snapshot_;
     bool selection_synced_ = false;
     std::uint64_t selection_revision_ = 0;
@@ -107,19 +129,20 @@ class Session {
     std::uint64_t property_selection_revision_ = 0;
     std::uint64_t property_evaluated_revision_ = 0;
     std::uint64_t property_types_revision_ = 0;
-    bool timeline_synced_ = false;
-    std::string timeline_sequence_;
-    std::int64_t timeline_time_ = 0;
-    std::int64_t timeline_start_ = 0;
-    std::int64_t timeline_duration_ = 0;
-    std::int64_t timeline_rate_num_ = 24;
-    std::int64_t timeline_rate_den_ = 1;
-    bool timeline_playing_ = false;
-    bool timeline_loop_ = true;
-    std::uint64_t timeline_doc_revision_ = 0;
+    WebTimelineState synced_timeline_;
+    std::optional<std::uint64_t> timeline_doc_revision_;
+    std::uint64_t timeline_selection_revision_ = 0;
+    TimelineController& web_timeline();
+    void sync_timeline();
     bool status_synced_ = false;
     std::vector<UiStatusBarItemConfig> synced_status_items_;
+    std::optional<std::uint64_t> synced_agent_revision_;
+    void sync_agent();
 #endif
+    friend class AgentSession;
+    std::size_t agent_count_ = 0; // Includes assistants constructed directly by the host.
+    bool enabling_agent_ = false;
+    std::unique_ptr<AgentSession> agent_;
 
     void follow_outliner_types();
     const Translate* translate_ptr() const;
@@ -158,6 +181,11 @@ public:
     const TimelineController& timeline() const { return timeline_; }
     const std::optional<std::filesystem::path>& project_path() const { return project_path_; }
 
+    // Options apply on first enable. Sharing an assistant over the web enables it with defaults if needed.
+    AgentSession& enable_agent(AgentOptions options = {});
+    AgentSession* agent() { return agent_.get(); }
+    const AgentSession* agent() const { return agent_.get(); }
+
     bool tick();
 
     std::shared_ptr<const CollectionSnapshot> outliner();
@@ -195,6 +223,7 @@ public:
     bool web_running() const;
     std::uint16_t web_port() const;
     std::string web_url() const;
+    // Split frame loops drain jobs themselves before polling web commands and the local assistant.
     void poll_web();
     void sync_web();
     WebBridge* web_bridge();

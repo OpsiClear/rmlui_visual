@@ -1,4 +1,5 @@
 #include <rmlui_visual/actions.hpp>
+#include <rmlui_visual/icon_names.hpp>
 
 #include <algorithm>
 #include <stdexcept>
@@ -6,6 +7,13 @@
 #include <utility>
 
 namespace rmlui_visual {
+
+void ToolbarPresentation::validate() const {
+    if ((role == ToolbarRole::Choice) != !group.empty())
+        throw std::invalid_argument("Only toolbar choices require a nonempty group");
+    if (!unchecked_icon.empty() && (role != ToolbarRole::Toggle || !icon_codepoint(unchecked_icon)))
+        throw std::invalid_argument("Toolbar uncheckedIcon must name a toggle's Material Symbol");
+}
 
 void ActionRegistry::add(ActionDefinition definition, std::function<void()> invoke,
         std::function<ActionStatus()> status, Shortcut shortcut) {
@@ -22,6 +30,7 @@ void ActionRegistry::add_contextual(ActionDefinition definition, Handler invoke,
     const auto id = definition.id;
     if (bindings_.find(id) != bindings_.end())
         throw std::invalid_argument("Duplicate action ID: " + id);
+    definition.toolbar.validate();
     for (auto it = definition.placements.begin(); it != definition.placements.end(); ++it) {
         if (it->surface.empty() || std::any_of(definition.placements.begin(), it, [&](const auto& previous) {
             return previous.surface == it->surface;
@@ -43,7 +52,10 @@ void ActionRegistry::add_contextual(ActionDefinition definition, Handler invoke,
 }
 
 ActionStatus ActionRegistry::effective_status(const Binding& binding, const ActionContext& context) const {
-    auto current = binding.status ? binding.status(context) : ActionStatus{};
+    return apply_conditions(binding, binding.status ? binding.status(context) : ActionStatus{});
+}
+
+ActionStatus ActionRegistry::apply_conditions(const Binding& binding, ActionStatus current) const {
     if (context_keys_ && (binding.when_clause || binding.enablement_clause)) {
         if (binding.when_clause && !binding.when_clause->evaluate(*context_keys_)) {
             current.visible = false;
@@ -98,14 +110,31 @@ std::vector<ActionPresentation> ActionRegistry::actions_at(std::string_view surf
     return present(capture_actions(surface, context));
 }
 
+std::vector<ActionPresentation> ActionRegistry::all_actions(const ActionContext& context) const {
+    std::vector<ActionPresentation> result;
+    result.reserve(bindings_.size());
+    for (auto it = bindings_.begin(); it != bindings_.end();) {
+        const auto binding = it->second;
+        result.push_back({binding->presentation(), effective_status(*binding, context), 0});
+        it = bindings_.upper_bound(binding->definition.id);
+    }
+    return result;
+}
+
+ActionTarget ActionRegistry::make_target(const std::shared_ptr<const Binding>& binding, const ActionContext& context,
+        int group) {
+    ActionTarget target;
+    target.id_ = binding->definition.id;
+    target.context_ = context;
+    target.binding_ = binding;
+    target.group_ = group;
+    return target;
+}
+
 std::optional<ActionTarget> ActionRegistry::capture_action(std::string_view id, const ActionContext& context) const {
     const auto found = bindings_.find(id);
     if (found == bindings_.end()) return {};
-    ActionTarget target;
-    target.id_ = found->first;
-    target.context_ = context;
-    target.binding_ = found->second;
-    return target;
+    return make_target(found->second, context);
 }
 
 std::vector<ActionTarget> ActionRegistry::capture_actions(std::string_view surface, const ActionContext& context) const {
@@ -129,32 +158,53 @@ std::vector<ActionTarget> ActionRegistry::capture_actions(std::string_view surfa
     });
     std::vector<ActionTarget> result;
     result.reserve(ordered.size());
-    for (const auto& item : ordered) {
-        auto& target = result.emplace_back();
-        target.id_ = item.binding->definition.id;
-        target.context_ = context;
-        target.binding_ = item.binding;
-        target.group_ = item.placement->group;
-    }
+    for (const auto& item : ordered)
+        result.push_back(make_target(item.binding, context, item.placement->group));
     return result;
+}
+
+void ActionRegistry::visit_visible(const ActionContext& context,
+        const std::function<bool(const ActionPresentation&, ActionTarget)>& visit) const {
+    for (auto it = bindings_.begin(); it != bindings_.end();) {
+        const auto binding = it->second;
+        auto current = effective_status(*binding, context);
+        if (current.visible && !visit({binding->presentation(), std::move(current)}, make_target(binding, context)))
+            return;
+        it = bindings_.upper_bound(binding->definition.id);
+    }
+}
+
+std::optional<ActionPresentation> ActionRegistry::present_action(const ActionTarget& target) const {
+    const auto found = bindings_.find(target.id_);
+    if (found == bindings_.end() || target.binding_.lock() != found->second) return {};
+    const auto binding = found->second;
+    auto current = effective_status(*binding, target.context_);
+    if (!current.visible) return {};
+    return ActionPresentation{binding->presentation(), std::move(current), target.group_};
 }
 
 std::vector<ActionPresentation> ActionRegistry::present(const std::vector<ActionTarget>& targets) const {
     std::vector<ActionPresentation> result;
     result.reserve(targets.size());
-    for (const auto& target : targets) {
-        const auto found = bindings_.find(target.id_);
-        if (found == bindings_.end() || target.binding_.lock() != found->second) continue;
-        const auto binding = found->second;
-        auto current = effective_status(*binding, target.context_);
-        if (current.visible) result.push_back({binding->presentation(), std::move(current), target.group_});
-    }
+    for (const auto& target : targets)
+        if (auto item = present_action(target)) result.push_back(std::move(*item));
     return result;
 }
 
 bool ActionRegistry::invoke(const ActionTarget& target) const {
     const auto found = bindings_.find(target.id_);
     return found != bindings_.end() && target.binding_.lock() == found->second && invoke(target.id_, target.context_);
+}
+
+bool ActionRegistry::permits_parameters(const ActionTarget& target) const {
+    const auto found = bindings_.find(target.id_);
+    return found != bindings_.end() && target.binding_.lock() == found->second &&
+        found->second->definition.parameterized && apply_conditions(*found->second, {}).enabled;
+}
+
+bool ActionRegistry::conditions_allow(std::string_view id) const {
+    const auto found = bindings_.find(id);
+    return found == bindings_.end() || apply_conditions(*found->second, {}).enabled;
 }
 
 }

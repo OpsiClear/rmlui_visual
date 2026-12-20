@@ -58,29 +58,32 @@ function highlights(
     ) continue;
     const last = result.at(-1);
     if (last?.end === segment.originalStart) last.end = segment.originalEnd;
-    else {result.push({
-        start: segment.originalStart,
-        end: segment.originalEnd,
-      });}
+    else result.push({ start: segment.originalStart, end: segment.originalEnd });
   }
   return result;
 }
 
+export interface QuickPickCandidate extends QuickPickItem {
+  searchId?: string;
+  prefiltered?: boolean;
+}
+
 export function filterQuickPickItems(
   query: string,
-  items: readonly QuickPickItem[],
+  items: readonly QuickPickCandidate[],
   presentation: QuickPickPresentation,
 ): QuickPickMatchedItem[] {
   const foldedQuery = fold(query).trim();
   const terms = foldedQuery ? foldedQuery.split(/ +/) : [];
   const ranked = items.flatMap((item, index) => {
+    if (!terms.length || item.prefiltered) return [{ item, index, rank: 0 }];
     const title = fold(item.title);
     const searchable = fold(
       [
         item.category,
         item.title,
         item.shortcut,
-        item.id,
+        item.searchId ?? item.id,
         item.keywords,
         item.detail,
       ].join(" "),
@@ -125,20 +128,27 @@ export function initialQuickPickSelection(
   return results.find(({ item }) => item.enabled !== false)?.index ?? null;
 }
 
+export type QuickPickNavigation = 1 | -1 | "first" | "last" | { index: number };
+
 export function moveQuickPickSelection(
   currentIndex: number | null,
-  direction: 1 | -1,
+  direction: QuickPickNavigation,
   results: readonly QuickPickMatchedItem[],
 ): number | null {
-  const enabled = results.filter(({ item }) => item.enabled !== false);
-  if (!enabled.length) return null;
-  const position = results.findIndex(({ index }) => index === currentIndex);
+  if (direction === "first") return initialQuickPickSelection(results);
+  if (direction === "last") {
+    return results.findLast(({ item }) => item.enabled !== false)?.index ?? null;
+  }
+  if (typeof direction === "object") {
+    const target = results.find(({ index }) => index === direction.index);
+    return target && target.item.enabled !== false ? target.index : currentIndex;
+  }
+  let position = results.findIndex(({ index }) => index === currentIndex);
   if (position < 0) return initialQuickPickSelection(results);
-  const next = direction === 1
-    ? results.slice(position + 1).find(({ item }) => item.enabled !== false) ??
-      enabled[0]
-    : results.slice(0, position).findLast(({ item }) =>
-      item.enabled !== false
-    ) ?? enabled.at(-1)!;
-  return next.index;
+  for (let step = 0; step < results.length; step++) {
+    position = (position + direction + results.length) % results.length;
+    const next = results[position];
+    if (next.item.enabled !== false) return next.index;
+  }
+  return null;
 }

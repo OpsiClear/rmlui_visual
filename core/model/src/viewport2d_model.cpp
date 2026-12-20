@@ -1,9 +1,11 @@
 #include <rmlui_visual/viewport2d_model.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <limits>
 #include <tuple>
+#include <utility>
 
 namespace rmlui_visual {
 namespace {
@@ -13,13 +15,145 @@ bool positive(double value) {
 }
 
 Point2D rotate(double x, double y, double degrees) {
+    const auto turn = std::remainder(degrees, 360.0);
+    // A residual cosine at a quarter turn can select the wrong half-open texel.
+    if (turn == 0) return {x, y};
+    if (turn == 90) return {-y, x};
+    if (turn == -90) return {y, -x};
+    if (std::abs(turn) == 180) return {-x, -y};
     constexpr double radians_per_degree = 0.01745329251994329577;
-    const auto angle = std::remainder(degrees, 360.0) * radians_per_degree;
+    const auto angle = turn * radians_per_degree;
     const auto cosine = std::cos(angle), sine = std::sin(angle);
     return {x * cosine - y * sine, x * sine + y * cosine};
 }
 
+std::string significant(double value, int digits) {
+    char text[40];
+    const auto end = std::to_chars(text, text + sizeof(text), value, std::chars_format::general, digits).ptr;
+    return {text, end};
+}
+
+constexpr auto um = "\xc2\xb5m";
+
+bool microns(const std::string& unit) {
+    return unit == "um" || unit == um || unit == "\xce\xbcm";
+}
+
 } // namespace
+
+Viewport2DLabelLayout::Viewport2DLabelLayout(double width, double height, double line_height, double dpr)
+    : width_(width), height_(height), dpr_(dpr) {
+    const double unit = line_height / 16;
+    if (!positive(dpr) || !positive(width * dpr) || !positive(height * dpr) ||
+            !positive(unit) || width < 32 * unit) return;
+    const double width_px = std::floor(std::min(width, 160 * unit) * dpr + .5);
+    const double height_px = std::floor(20 * unit * dpr + .5);
+    const double gap_px = std::floor(4 * unit * dpr + .5);
+    if (width_px == 0 || height_px == 0) return;
+    box_width_ = width_px / dpr;
+    box_height_ = height_px / dpr;
+    gap_ = gap_px / dpr;
+    pitch_x_px_ = width_px + gap_px;
+    pitch_y_px_ = height_px + gap_px;
+}
+
+std::optional<Viewport2DLabelBox> Viewport2DLabelLayout::place(Point2D screen_anchor) {
+    if (full() || box_width_ == 0 ||
+            !(screen_anchor.x >= 0 && screen_anchor.x < width_ &&
+              screen_anchor.y >= 0 && screen_anchor.y < height_)) return std::nullopt;
+    double y = screen_anchor.y - box_height_ - gap_;
+    if (y < 0) {
+        y = screen_anchor.y + gap_;
+        if (y + box_height_ > height_) return std::nullopt;
+    }
+    const double x = std::min(screen_anchor.x, std::max(0., width_ - box_width_));
+    const Point2D origin{std::floor(x * dpr_ + .5), std::floor(y * dpr_ + .5)};
+    // Compare whole device pixels so a gap of exactly one pitch survives fractional DPR.
+    for (std::size_t i = 0; i < count_; ++i) {
+        if (std::abs(origin.x - origins_px_[i].x) < pitch_x_px_ &&
+            std::abs(origin.y - origins_px_[i].y) < pitch_y_px_) return std::nullopt;
+    }
+    origins_px_[count_++] = origin;
+    return Viewport2DLabelBox{origin.x / dpr_, origin.y / dpr_, box_width_, box_height_};
+}
+
+Viewport2DScale Viewport2DState::scale() const {
+    if (microns_per_world) return {microns_per_world->x, microns_per_world->y, um};
+    return {units_per_world, units_per_world, microns(unit_name) ? um : unit_name};
+}
+
+std::string Viewport2DScale::distance(Point2D delta) const {
+    const double length = std::hypot(delta.x * x, delta.y * y);
+    if (microns(unit) && length >= 1000) return significant(length / 1000, 3) + " mm";
+    return significant(length, 3) + " " + unit;
+}
+
+std::string Viewport2DScale::pixel_size(double world_per_pixel) const {
+    auto text = significant(x * world_per_pixel, 6);
+    if (x != y) text += " \xc3\x97 " + significant(y * world_per_pixel, 6);
+    return text + " " + unit + "/px";
+}
+
+Viewport2DRuler Viewport2DScale::ruler(double view_width, double zoom, double rotation_deg) const {
+    if (!positive(view_width) || !positive(zoom) || !positive(x) || !positive(y) || !std::isfinite(rotation_deg))
+        return {};
+    // A horizontal screen pixel projects onto both world axes in a rotated view.
+    double horizontal = x;
+    if (x != y && std::remainder(rotation_deg, 180.) != 0) {
+        const auto direction = rotate(1, 0, -rotation_deg);
+        horizontal = std::hypot(direction.x * x, direction.y * y);
+    }
+    const auto per_pixel = horizontal / zoom;
+    const auto limit = std::min(120., view_width / 3) * per_pixel;
+    if (!positive(limit)) return {};
+    int exponent = static_cast<int>(std::floor(std::log10(limit)));
+    auto power = std::pow(10., exponent);
+    if (!positive(power)) return {};
+    int digit = static_cast<int>(std::floor(limit / power));
+    if (digit < 1) {
+        --exponent;
+        power = std::pow(10., exponent);
+        if (!positive(power)) return {};
+        digit = std::clamp(static_cast<int>(std::floor(limit / power)), 1, 9);
+    } else if (digit >= 10) {
+        ++exponent;
+        power = std::pow(10., exponent);
+        if (!positive(power)) return {};
+        digit = 1;
+    }
+    const int label_digit = digit;
+    const double pixels = label_digit * power / per_pixel;
+    const bool mm = microns(unit) && exponent >= 3;
+    if (mm) exponent -= 3;
+    std::string label;
+    if (exponent < 0) {
+        label = "0.";
+        label.append(-exponent - 1, '0');
+    }
+    label += std::to_string(label_digit);
+    for (int place = exponent; place > 0; --place) {
+        if (place % 3 == 0) label += ',';
+        label += '0';
+    }
+    label += ' ';
+    label += mm ? "mm" : unit;
+    if (x != y && std::remainder(rotation_deg, 90.) == 0)
+        label += std::remainder(rotation_deg, 180.) == 0 ? " (X)" : " (Y)";
+    return {std::move(label), pixels};
+}
+
+std::string viewport2d_zoom_percent(double zoom) {
+    if (!positive(zoom)) return {};
+    const int decimals = zoom < 1 ? static_cast<int>(std::ceil(-std::log10(zoom))) : 0;
+    char text[std::numeric_limits<double>::max_exponent10 + std::numeric_limits<double>::max_digits10 + 4];
+    auto* end = std::to_chars(text, text + sizeof(text) - 1, zoom * 100, std::chars_format::fixed, decimals).ptr;
+    if (decimals) {
+        while (end[-1] == '0') --end;
+        if (end[-1] == '.') --end;
+    }
+    *end++ = '%';
+    return {text, end};
+}
 
 bool Rgba8::operator==(const Rgba8& other) const {
     return std::tie(r, g, b, a) == std::tie(other.r, other.g, other.b, other.a);

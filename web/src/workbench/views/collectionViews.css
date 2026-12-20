@@ -1,0 +1,426 @@
+.workbench-collection-row {
+  position: relative;
+}
+.workbench-collection-disclosure,
+.workbench-collection-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 var(--size-icon-s);
+  height: var(--size-icon-s);
+}
+.workbench-collection-disclosure {
+  margin-inline-start: min(40%, calc(var(--space-indent) * var(--collection-depth)));
+}
+.workbench-collection-icon {
+  margin-inline-end: var(--space-icon);
+}
+.workbench-collection-swatch {
+  width: var(--size-swatch);
+  height: var(--size-swatch);
+  border-radius: var(--radius-s);
+  border: var(--border-width) solid var(--vscode-contrastBorder);
+}
+.workbench-collection-label {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+}
+.workbench-collection-title,
+.workbench-collection-detail,
+.workbench-collection-badge,
+.workbench-collection-title .workbench-icon-label > span:not(.workbench-icon) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workbench-collection-row[role="treeitem"].selected .workbench-collection-title {
+  font-weight: var(--collection-selected-weight, 600);
+}
+.app-shell--editor-toolbar .workbench-view-content > .workbench-list[role="tree"] > .workbench-collection-row {
+  --collection-selected-weight: 400;
+  border: var(--workbench-border-width, var(--border-width)) solid transparent;
+  @supports (width: round(nearest, 100%, 1%)) {
+    --collection-pitch: round(nearest, var(--workbench-row-height, var(--size-row)), var(--chrome-pixel));
+    height: var(--collection-pitch);
+    line-height: calc(var(--collection-pitch) - 2 * var(--chrome-rule));
+    border-width: var(--chrome-rule);
+  }
+  border-radius: var(--radius-l);
+}
+@media screen and (forced-colors: none) {
+  :root:not(.contrast, .hc-black, .hc-light) .app-shell--editor-toolbar .workbench-sidebar
+    .workbench-view-content > .workbench-list[role="tree"]:not(:focus-within, .focused) > .workbench-collection-row.selected {
+    border-image: var(--wb-frame-sideBar-selection, none);
+  }
+}
+.workbench-collection-title .workbench-icon-label,
+.workbench-property-label .workbench-icon-label {
+  display: flex;
+  min-width: 0;
+  gap: var(--space-2);
+}
+.workbench-collection-detail {
+  flex: 0 1000 auto;
+  margin-inline-start: var(--space-description);
+  font-size: var(--font-description);
+  --wb-text-opacity: var(--opacity-description);
+  opacity: var(--wb-text-opacity);
+}
+.workbench-collection-detail[data-workbench-text-run="label"]:not([data-workbench-text-mask]) {
+  opacity: 1;
+}
+:root:is(.contrast, .hc-black, .hc-light) .workbench-collection-detail {
+  --wb-text-opacity: 1;
+}
+.workbench-collection-badge {
+  flex: none;
+  min-width: var(--size-badge);
+  max-width: 40%;
+  margin-inline-start: var(--space-3);
+  padding: 0 var(--space-2);
+  border: var(--border-width) solid var(--vscode-contrastBorder);
+  color: var(--vscode-badge-foreground);
+  background-color: var(--vscode-badge-background);
+  border-radius: var(--radius-badge);
+  font-size: var(--font-caption);
+  line-height: var(--line-badge);
+  text-align: center;
+}
+.workbench-collection-progress {
+  position: absolute;
+  inset-inline: var(--space-3);
+  bottom: 0;
+  height: var(--border-indicator);
+  pointer-events: none;
+}
+.workbench-collection-progress > span {
+  display: block;
+  height: 100%;
+  background-color: var(--vscode-progressBar-background);
+}
+.workbench-collection-progress:not([aria-valuenow]) > span {
+  width: 24%;
+  margin-inline-start: 38%;
+}
+
+.workbench-collection-heading,
+.workbench-gallery-fields > p:first-child {
+  margin: 0;
+  color: var(--inspector-foreground, var(--vscode-foreground));
+  font-size: var(--font-body);
+  font-weight: 600;
+  line-height: var(--line-tight);
+}
+.workbench-gallery {
+  --gallery-divider: var(--workbench-border-width, var(--border-width));
+  container: gallery / inline-size;
+}
+.workbench-gallery,
+.workbench-collection-task {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  gap: var(--space-2);
+  min-width: 0;
+  height: 100%;
+  overflow: auto;
+  padding: 0 var(--space-3) var(--space-3);
+  color: var(--vscode-foreground);
+  font-size: var(--font-body);
+  line-height: var(--line-tight);
+  overflow-wrap: anywhere;
+}
+.workbench-gallery .workbench-inspector-heading {
+  flex: none;
+}
+.workbench-gallery .workbench-inspector-heading:has(> .workbench-view-action) > .workbench-collection-heading:first-child {
+  flex-basis: auto;
+  min-width: min(100%, 12ch);
+}
+:is(.workbench-gallery, .workbench-gallery-details) > .workbench-inspector-heading
+  > .workbench-inspector-action.workbench-view-action--secondary {
+  --secondary-frame: none;
+  color: var(--inspector-secondary, var(--vscode-descriptionForeground));
+  &:not(:enabled:hover) {
+    background-color: transparent;
+  }
+}
+.workbench-gallery-name,
+.workbench-collection-chooser > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workbench-gallery-name {
+  padding-inline: var(--space-3);
+}
+.workbench-gallery .workbench-collection-chooser {
+  container: chooser / inline-size;
+}
+.workbench-collection-chooser:has(> .workbench-gallery-status) > span:first-child {
+  /* Keep the status intact until the name reaches its readable prefix. */
+  flex-shrink: 1000;
+  min-inline-size: min(2lh, 40%, var(--wb-text-advance, 2lh));
+}
+.workbench-collection-chooser > .workbench-gallery-divider {
+  flex: none;
+}
+@container chooser (width < 5lh) {
+  .workbench-collection-chooser > .workbench-gallery-divider {
+    display: none;
+  }
+  .workbench-collection-chooser > .workbench-gallery-status {
+    margin-inline-start: var(--space-2);
+  }
+}
+.workbench-collection-task > .workbench-view-empty {
+  padding: 0;
+  gap: var(--space-2);
+  color: inherit;
+  line-height: inherit;
+}
+.workbench-collection-task > .workbench-view-empty > [role="status"] {
+  /* Wrap against the task body, not the browser face's max-content width. */
+  align-self: stretch;
+  white-space: pre-line;
+}
+.workbench-collection-task .workbench-view-empty .workbench-view-action {
+  min-height: var(--size-input);
+}
+
+.workbench-gallery-body {
+  --gallery-preview: calc(2 * var(--size-icon-m));
+  --gallery-row-size: max(calc(2 * var(--size-icon-m)), calc(2 * var(--line-tight) + 2 * var(--space-2)));
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: calc(2 * var(--gallery-row-size));
+}
+.workbench-gallery-body:has(> .workbench-gallery-details) > :is(.workbench-list, .workbench-view-empty) {
+  box-sizing: border-box;
+  height: var(--gallery-list-height, auto);
+  max-height: var(--gallery-list-height, 55%);
+  overflow: auto;
+}
+.workbench-gallery-sash {
+  position: relative;
+  flex: none;
+  margin-block-start: calc(var(--space-3) + var(--space-1) - var(--gallery-divider) / 2);
+  height: var(--gallery-divider);
+  background-color: var(--vscode-panel-border);
+}
+.workbench-gallery-sash::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--space-2)) 0;
+}
+.workbench-gallery .workbench-list {
+  color: inherit;
+}
+.workbench-gallery .workbench-collection-row {
+  height: var(--gallery-row-size);
+  padding-inline: var(--space-2);
+}
+.app-workspace-area--inset-sidebars .workbench-gallery .workbench-collection-row:has(.workbench-collection-detail) {
+  padding-inline-end: min(25%, calc(var(--size-input) + var(--space-2)));
+}
+.workbench-gallery .workbench-collection-row + .workbench-collection-row {
+  margin-block-start: var(--space-2);
+}
+/* The pointer highlights the full entry, including an already selected one.
+   Keyboard focus remains an independent outline. */
+.app-workspace-area--inset-sidebars .workbench-gallery .workbench-collection-row:hover {
+  background-color: var(--vscode-list-hoverBackground);
+  color: var(--inspector-foreground);
+}
+/* Some themes give keyboard focus and selection the same fill. Only the
+   inspected row should stay filled when the keyboard moves elsewhere. */
+.workbench-gallery .workbench-collection-row:focus:not(.selected) {
+  background-color: transparent;
+  outline: var(--border-indicator) solid var(--vscode-focusBorder);
+  outline-offset: calc(-1 * var(--border-indicator));
+}
+.workbench-gallery-thumbnail {
+  flex: none;
+  width: var(--gallery-preview);
+  height: calc(var(--gallery-preview) * 0.75);
+  margin-inline-end: var(--space-3);
+  background-color: var(--vscode-button-secondaryBackground);
+}
+.workbench-gallery .workbench-collection-label {
+  flex-direction: column;
+  align-items: stretch;
+  line-height: var(--line-tight);
+}
+.workbench-gallery [role="option"] .workbench-collection-title,
+.workbench-gallery .workbench-collection-chooser > span {
+  white-space: pre;
+  block-size: 1lh;
+}
+.workbench-gallery .workbench-collection-title:has(+ .workbench-collection-detail) {
+  font-weight: 600;
+}
+.workbench-gallery .workbench-collection-detail {
+  margin-inline-start: 0;
+  color: var(--inspector-secondary, inherit);
+  --wb-text-opacity: 1;
+  font-size: inherit;
+}
+
+.workbench-gallery-details {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-block-start: calc(var(--space-icon) - var(--gallery-divider) / 2);
+}
+.workbench-gallery-editor,
+.workbench-gallery-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+.workbench-gallery-editor {
+  flex: none;
+  padding-block-start: var(--space-2);
+}
+.workbench-gallery-details:has(.workbench-gallery-editor),
+.workbench-gallery-form {
+  scroll-padding-block: var(--space-2);
+}
+/* Give the edit target its own track outside the scrolling fields. Without
+   a target the details pane remains the only scrollport. */
+.workbench-gallery-editor:has(> .workbench-collection-heading) {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.workbench-gallery-editor > .workbench-collection-heading,
+.workbench-gallery-fields summary > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workbench-gallery-editor > .workbench-collection-heading + .workbench-gallery-form {
+  overflow: auto;
+}
+.workbench-gallery-editor .workbench-inspector--stacked textarea.workbench-property-input {
+  field-sizing: content;
+  resize: none;
+  height: auto;
+  min-height: var(--size-input);
+  max-height: calc(var(--size-input) + 3 * var(--line-tight));
+  line-height: var(--line-tight);
+  padding-block: calc((var(--size-input) - var(--line-tight)) / 2 - var(--border-width));
+}
+.workbench-gallery-form > .workbench-inspector-commands:empty {
+  display: none;
+}
+
+.workbench-gallery-fields,
+.workbench-gallery-fields .workbench-inspector-section > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.workbench-gallery-fields {
+  /* Size metadata against the text area left after its own scrollbar, not the sidebar. */
+  container: metadata / inline-size;
+  --metadata-control: max(var(--size-input), var(--size-icon-l));
+  --metadata-padding: calc((var(--metadata-control) - var(--line-tight)) / 2);
+  min-height: var(--line-tight);
+  overflow: auto;
+  padding: var(--space-3) var(--space-2) var(--space-2);
+  white-space: pre-wrap;
+  user-select: text;
+}
+.workbench-gallery-fields .workbench-inspector-section > div {
+  padding-block-start: var(--space-2);
+}
+.workbench-gallery-fields :is(p, dl, dd) {
+  margin: 0;
+}
+.workbench-gallery-fields p {
+  color: var(--vscode-input-placeholderForeground);
+  font-size: var(--font-caption);
+  line-height: var(--line-badge);
+}
+.workbench-gallery-fields p + dl {
+  margin-block-start: var(--space-2);
+}
+.workbench-gallery-fields dl {
+  display: grid;
+  grid-template-columns: min(42%, calc(4 * var(--size-input))) minmax(0, 1fr);
+  column-gap: var(--space-3);
+  align-items: start;
+  line-height: var(--line-tight);
+  padding-block: var(--metadata-padding);
+}
+.workbench-gallery-fields dt {
+  color: var(--inspector-secondary, var(--vscode-descriptionForeground));
+}
+.workbench-gallery-fields dd > span {
+  display: block;
+}
+/* The run painter supplies a minimum block size for all shaped lines. The
+   browser font can wrap earlier and must not contribute an extra empty line. */
+.workbench-collection-task > .workbench-view-empty > [role="status"][data-workbench-text-run="label"],
+.workbench-gallery-fields :is(p, dt, dd > span)[data-workbench-text-run="label"] {
+  block-size: 1lh;
+}
+.workbench-gallery-fields dd:has(.workbench-inspector-action) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-1);
+}
+.workbench-gallery-fields dd:has(.workbench-icon-button):not(:has([role="alert"])) > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.workbench-gallery-fields dd [role="alert"] {
+  grid-column: 1 / -1;
+  color: var(--vscode-errorForeground);
+  font-size: var(--font-caption);
+}
+.workbench-gallery-fields .workbench-inspector-action.workbench-icon-button {
+  width: var(--size-icon-l);
+  height: var(--metadata-control);
+  margin-block: calc(-1 * var(--metadata-padding));
+}
+.app-workspace-area--inset-sidebars .workbench-gallery-fields .workbench-inspector-action.workbench-icon-button .workbench-icon {
+  width: var(--size-icon-s);
+  height: var(--size-icon-s);
+  font-size: var(--size-icon-s);
+}
+/* Inset panes use a 16-unit line. Keep the same 240/160 and 220 breakpoints
+   as the native catalog while allowing larger text to claim space first. */
+@container gallery (width >= 15lh) {
+  .workbench-gallery--previews .workbench-gallery-body {
+    --gallery-preview: calc(2 * var(--size-icon-m) + var(--size-icon-l));
+    --gallery-row-size: calc(2 * max(var(--size-icon-l), var(--line-tight)) + 2 * var(--space-2));
+  }
+}
+@container gallery (width < 10lh) {
+  .workbench-gallery-thumbnail {
+    display: none;
+  }
+}
+@container metadata (width < 13.75lh) {
+  .workbench-gallery-fields dl:not(:has(.workbench-icon-button)) {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: calc(var(--metadata-padding) / 2);
+    row-gap: calc(var(--space-1) + var(--metadata-padding) / 2);
+  }
+  /* The inset layout paints the key at its fractional offset, then truncates
+     the next row's origin. Don't accumulate half-pixels down the group. */
+  .app-workspace-area--inset-sidebars .workbench-gallery-fields dl:not(:has(.workbench-icon-button)) {
+    padding-block-end: round(down, var(--metadata-padding) / 2,
+      calc(var(--border-width) / max(1, var(--workbench-zoom, 1))));
+  }
+}

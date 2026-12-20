@@ -25,7 +25,7 @@ namespace rmlui_visual {
 namespace {
 
 constexpr float clip_inset = 2;          // dp
-constexpr float clip_radius = 3;         // dp
+constexpr float clip_radius = 2;         // dp
 constexpr float label_size = 11;         // dp
 constexpr float ruler_tick_spacing = 16; // dp
 constexpr float ruler_label_width = 80;  // dp
@@ -42,7 +42,9 @@ constexpr auto key_color = "charts.yellow";
 constexpr auto summary_color = "charts.orange";
 constexpr auto selected_color = "list.activeSelectionBackground";
 constexpr auto selected_stroke_color = "focusBorder";
-constexpr auto label_color = "editor.foreground";
+constexpr auto label_color = "charts.foreground";
+constexpr auto muted_label_color = "descriptionForeground";
+constexpr auto selected_label_color = "list.activeSelectionForeground";
 constexpr auto separator_color = "panel.border";
 constexpr auto tick_color = "editorRuler.foreground";
 constexpr auto ruler_label_color = "descriptionForeground";
@@ -186,6 +188,8 @@ CanvasItem item_of(std::string id, CanvasShape shape, std::vector<CanvasPoint> p
     CanvasItem item;
     item.id = std::move(id);
     item.shape = shape;
+    // Share the ruler's physical columns without changing frame times or hit targets at the first key.
+    item.pixel_snap = true;
     item.points = std::move(points);
     item.style.fill = std::move(fill);
     return item;
@@ -233,10 +237,11 @@ bool same_points(const std::vector<CanvasPoint>& a, const std::vector<CanvasPoin
 }
 
 bool same_item(const CanvasItem& a, const CanvasItem& b) {
-    return a.id == b.id && a.shape == b.shape && same_points(a.points, b.points) && a.style.fill == b.style.fill &&
+    return a.id == b.id && a.shape == b.shape && a.pixel_snap == b.pixel_snap &&
+        same_points(a.points, b.points) && a.style.fill == b.style.fill &&
         a.style.stroke == b.style.stroke && a.style.selected_fill == b.style.selected_fill &&
         a.style.selected_stroke == b.style.selected_stroke && a.style.stroke_dp == b.style.stroke_dp &&
-        a.radius_dp == b.radius_dp && a.size_dp == b.size_dp && a.text == b.text &&
+        a.radius_dp == b.radius_dp && a.size_dp == b.size_dp && a.text_inset_dp == b.text_inset_dp && a.text == b.text &&
         a.accessible_name == b.accessible_name && a.hit_testable == b.hit_testable && a.widget == b.widget;
 }
 
@@ -251,10 +256,14 @@ void keep_or_replace(CanvasLayer& held, CanvasLayer fresh, std::size_t& builds) 
 
 std::vector<std::string> TimelineScene::selected_items(const Selection& selection) const {
     std::vector<std::string> out;
-    for (const auto& [item, objects] : members)
-        if (!objects.empty() && std::all_of(objects.begin(), objects.end(),
-                [&](const std::string& object) { return selection.contains(object); }))
-            out.push_back(item);
+    if (selection.empty()) return out;
+    for (const auto& [item, objects] : members) {
+        if (objects.empty() || !std::all_of(objects.begin(), objects.end(),
+                [&](const std::string& object) { return selection.contains(object); })) continue;
+        // A key can select both a property and a summary. Unrelated selections need no storage.
+        if (out.empty()) out.reserve(std::min(members.size(), 2 * selection.size()));
+        out.push_back(item);
+    }
     return out;
 }
 
@@ -337,7 +346,8 @@ TimelineRows timeline_rows(const Document& document, std::string_view sequence,
 namespace {
 
 TimelineScene build_scene(const Document& document, std::string_view sequence, const TimelineRows& rows,
-        const std::unordered_set<std::string>& left_out, const Translate* translate, std::string_view trim_clip) {
+        const std::unordered_set<std::string>& left_out, const Translate* translate, std::string_view trim_clip,
+        std::unordered_map<std::int64_t, std::string>* single_keys = nullptr) {
     TimelineScene scene;
     std::vector<CanvasItem> separators, clips, far_clips, keys, outside;
     if (!is_sequence(document, sequence)) {
@@ -388,10 +398,13 @@ TimelineScene build_scene(const Document& document, std::string_view sequence, c
                 rect.style.selected_fill = selected_color;
                 rect.style.selected_stroke = selected_stroke_color;
                 rect.accessible_name = name_of(document, clip);
-                auto label = item_of("label/" + id_part(clip), CanvasShape::Text, box, label_color);
+                auto label = item_of("label/" + id_part(clip), CanvasShape::Text, box,
+                    muted ? muted_label_color : label_color);
                 scene.labels[clip_id] = label.id;
                 label.text = rect.accessible_name;
                 label.size_dp = label_size;
+                label.text_inset_dp = timeline_clip_edge + clip_inset;
+                label.style.selected_fill = selected_label_color;
                 label.hit_testable = false;
                 auto& layer = window->end <= span.low || window->start > span.high ? far_clips : clips;
                 layer.push_back(std::move(rect));
@@ -405,7 +418,7 @@ TimelineScene build_scene(const Document& document, std::string_view sequence, c
                 const auto* object_row = find_row("object/" + object_part);
                 const auto* property_row = object_row ?
                     find_row("property/" + object_part + "/" + id_part(*parts->property)) : nullptr;
-                if (!object_row) return;
+                if (!object_row && (!single_keys || muted)) return;
                 for (const auto& key : document.children(channel)) {
                     if (document.type(key) != key_type || left_out.count(key)) continue;
                     const auto time = key_time(document, key);
@@ -414,8 +427,13 @@ TimelineScene build_scene(const Document& document, std::string_view sequence, c
                     if (clip == trim_clip) {
                         if (!within_time_limit(at)) continue;
                     } else if (at < window->start || at >= window->end) continue;
+                    // Count the key once, not its diamonds. An empty ID keeps a third key ambiguous too.
+                    if (single_keys && !muted) {
+                        const auto [found, added] = single_keys->try_emplace(at.flicks, key);
+                        if (!added) found->second.clear();
+                    }
                     if (property_row) entries.push_back({*property_row, at.flicks, &key, muted});
-                    entries.push_back({*object_row, at.flicks, &key, muted});
+                    if (object_row) entries.push_back({*object_row, at.flicks, &key, muted});
                 }
             });
         });
@@ -525,7 +543,9 @@ void TimelineLayers::update(const Document& document, std::string_view sequence,
         const std::unordered_set<std::string>& collapsed, const std::unordered_set<std::string>& left_out,
         const Translate* translate) {
     rows_ = timeline_rows(document, sequence, collapsed, translate);
-    auto scene = timeline_scene(document, sequence, rows_, left_out, translate);
+    single_keys_.clear();
+    auto scene = build_scene(document, sequence, rows_, left_out, translate, {},
+        left_out.empty() ? &single_keys_ : nullptr);
     keep_or_replace(scene_.rows, std::move(scene.rows), builds_.rows);
     keep_or_replace(scene_.clips, std::move(scene.clips), builds_.clips);
     keep_or_replace(scene_.clips_outside, std::move(scene.clips_outside), builds_.clips_outside);
@@ -580,6 +600,11 @@ bool TimelineLayers::affected_by(const Document& document, const DocumentChange&
             return true;
     }
     return false;
+}
+
+std::string_view TimelineLayers::single_key_at(Time time) const {
+    const auto found = single_keys_.find(time.flicks);
+    return found == single_keys_.end() ? std::string_view() : std::string_view(found->second);
 }
 
 void TimelineLayers::set_ruler(const TimeAxis& axis, double frames_per_second) {

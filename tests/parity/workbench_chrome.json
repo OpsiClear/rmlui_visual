@@ -1,0 +1,29 @@
+{
+  "widths": [320, 390, 920, 1365],
+  "height": 560,
+  "splitWidth": 920,
+  "scales": [1, 1.5, 2],
+  "roundingPx": 0.55,
+  "anchorTolerancePx": 1,
+  "standard": {
+    "zoom": 1, "textSize": 1, "tabWidth": 120, "tabHeight": 32, "tabClose": 28, "tabFont": 13,
+    "toolbarButton": 22, "compactMenuButton": 28, "statusHeight": 22, "sashWidth": 1, "focusRing": 1
+  },
+  "enlarged": {
+    "zoom": 1.2, "textSize": 1.2, "tabWidth": 172.8, "tabHeight": 43.2, "tabClose": 38.4, "tabFont": 18.72,
+    "toolbarButton": 31.2, "compactMenuButton": 38.4, "statusHeight": 31.2, "sashWidth": 1.2, "focusRing": 1.2
+  },
+  "sashHitWidth": 6,
+  "tabs": ["Plan", "Preview", "Outline", "History"],
+  "navigation": "Explorer",
+  "menu": { "title": "File", "action": "save-copy", "label": "Save a Copy" },
+  "dialog": {
+    "title": "Save changes?",
+    "message": "Choose what to do with the changes to the current project.",
+    "actions": [
+      { "id": "cancel", "label": "Cancel", "primary": false, "destructive": false },
+      { "id": "discard", "label": "Discard Changes", "primary": false, "destructive": true },
+      { "id": "save", "label": "Save Changes", "primary": true, "destructive": false }
+    ]
+  }
+}

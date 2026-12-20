@@ -10,59 +10,28 @@ import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 
 import HoverTooltip from "../../workbench/ui/HoverTooltip.tsx";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
-import { COLORS, SIZES } from "../../workbench/ui/StyleConstants.ts";
 
 import { BindingTreeDropdown } from "./BindingTreeDropdown.tsx";
 import { useTimelineBarContext } from "./TimelineBarContext.ts";
 import {
-  formatFpsValue,
-  formatSpeedValue,
-  handleDraftKeyDown,
+    formatFpsValue,
+    formatSpeedValue,
+    handleDraftKeyDown,
 } from "./timelineBarHelpers.ts";
 import {
-  formatInterpolationLabel,
-  parseColorHexValue,
-  valueEditorInputWidth,
+    formatInterpolationLabel,
+    parseColorHexValue,
+    valueEditorInputWidth,
 } from "./timelineValueEditor.ts";
 
 export const TimelinePlaybackBar: Component = () => {
   const ctx = useTimelineBarContext();
   const props = ctx.props;
+  const keyName = () => ctx.cameraEditorMode() ? "camera key" : "key";
 
   return (
-    <div
-      class="viser-timeline-main-row"
-      data-camera-mode={ctx.cameraEditorMode() ? "true" : undefined}
-      style={{
-        display: "grid",
-        "align-items": "center",
-        gap: SIZES.spacingSm,
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          "align-items": "center",
-          gap: SIZES.spacingXxs,
-          padding: "2px",
-          "background-color":
-            "color-mix(in srgb, var(--vscode-editorWidget-border) 18%, transparent)",
-          border: `1px solid ${COLORS.border}`,
-          "border-radius": SIZES.radiusSm,
-        }}
-      >
-        <HoverTooltip text="Step backward  [left arrow]" popup>
-          <button
-            type="button"
-            class="viser-toolbar-button"
-            onClick={() => ctx.stepByFrames(-1, 1)}
-            style={{ color: COLORS.text }}
-            aria-label="Step backward"
-          >
-            <WorkbenchIcon name="chevron_left" size="sm" />
-          </button>
-        </HoverTooltip>
-
+    <div class="rvis-timeline-main-row">
+      <div class="rvis-timeline-actions" role="group" aria-label="Playback">
         <Show
           when={props.jumpToPreviousMarker !== undefined &&
             ctx.markerPositions().length > 0}
@@ -70,9 +39,8 @@ export const TimelinePlaybackBar: Component = () => {
           <HoverTooltip text="Previous key" popup>
             <button
               type="button"
-              class="viser-toolbar-button"
+              class="rvis-toolbar-button"
               onClick={() => props.jumpToPreviousMarker?.()}
-              style={{ color: COLORS.text }}
               aria-label="Previous key"
             >
               <WorkbenchIcon name="skip_previous" size="sm" />
@@ -80,22 +48,38 @@ export const TimelinePlaybackBar: Component = () => {
           </HoverTooltip>
         </Show>
 
+        <HoverTooltip text="Step backward [Left Arrow]" popup>
+          <button
+            type="button"
+            class="rvis-toolbar-button"
+            onClick={() => ctx.stepByFrames(-1, 1)}
+            aria-label="Step backward"
+          >
+            <WorkbenchIcon name="chevron_left" size="sm" />
+          </button>
+        </HoverTooltip>
+
         <HoverTooltip text={ctx.displayPlaying() ? "Pause" : "Play"} popup>
           <button
             type="button"
-            class="viser-toolbar-button"
+            class="rvis-toolbar-button"
             onClick={() => ctx.requestPlayback(!ctx.displayPlaying())}
             data-active={ctx.displayPlaying() || undefined}
             aria-pressed={ctx.displayPlaying()}
-            style={{ color: COLORS.text }}
             aria-label={ctx.displayPlaying() ? "Pause" : "Play"}
           >
-            <Show
-              when={ctx.displayPlaying()}
-              fallback={<WorkbenchIcon name="play_arrow" size="sm" />}
-            >
-              <WorkbenchIcon name="pause" size="sm" />
-            </Show>
+            <WorkbenchIcon name={ctx.displayPlaying() ? "pause" : "play_arrow"} />
+          </button>
+        </HoverTooltip>
+
+        <HoverTooltip text="Step forward [Right Arrow]" popup>
+          <button
+            type="button"
+            class="rvis-toolbar-button"
+            onClick={() => ctx.stepByFrames(1, 1)}
+            aria-label="Step forward"
+          >
+            <WorkbenchIcon name="chevron_right" size="sm" />
           </button>
         </HoverTooltip>
 
@@ -106,9 +90,8 @@ export const TimelinePlaybackBar: Component = () => {
           <HoverTooltip text="Next key" popup>
             <button
               type="button"
-              class="viser-toolbar-button"
+              class="rvis-toolbar-button"
               onClick={() => props.jumpToNextMarker?.()}
-              style={{ color: COLORS.text }}
               aria-label="Next key"
             >
               <WorkbenchIcon name="skip_next" size="sm" />
@@ -116,324 +99,175 @@ export const TimelinePlaybackBar: Component = () => {
           </HoverTooltip>
         </Show>
 
-        <HoverTooltip text="Step forward  [right arrow]" popup>
-          <button
-            type="button"
-            class="viser-toolbar-button"
-            onClick={() => ctx.stepByFrames(1, 1)}
-            style={{ color: COLORS.text }}
-            aria-label="Step forward"
-          >
-            <WorkbenchIcon name="chevron_right" size="sm" />
-          </button>
-        </HoverTooltip>
+        <Show when={props.toggleLoop}>
+          <HoverTooltip text="Loop playback" popup>
+            <button
+              type="button"
+              class="rvis-toolbar-button"
+              onClick={() => props.toggleLoop?.()}
+              data-active={props.loop() || undefined}
+              aria-pressed={props.loop()}
+              aria-label="Loop playback"
+            >
+              <WorkbenchIcon name="repeat" />
+            </button>
+          </HoverTooltip>
+        </Show>
       </div>
 
-      <Show when={!ctx.cameraEditorMode()}>
-        <div
-          style={{
-            display: "flex",
-            "align-items": "center",
-            gap: "0.45rem",
-            "min-width": "0",
-            overflow: "hidden",
-            color: COLORS.text,
-            "white-space": "nowrap",
-          }}
-        >
-          <span style={{ "font-size": SIZES.fontSm, "font-weight": "600" }}>
-            {ctx.currentDisplayLabel()}
-          </span>
-          <span style={{ "font-size": SIZES.fontXs, color: COLORS.textDimmed }}>
-            / {ctx.totalDisplayLabel()}
-          </span>
-        </div>
-      </Show>
+      <PlaybackFields />
 
       <Show
-        when={!ctx.cameraEditorMode() &&
-          (props.activeBindingLabel !== undefined ||
-            props.selectSceneTimeTarget !== undefined ||
-            props.addKey !== undefined ||
-            props.overwriteKey !== undefined)}
+        when={props.addKey || props.overwriteKey || props.deleteKey ||
+          (!ctx.cameraEditorMode() &&
+            (props.activeBindingLabel?.() || props.selectSceneTimeTarget ||
+              props.selectBindingOption || props.toggleRecordArmed ||
+              props.setKeyframeValue || props.setKeyframeInterpolation))}
       >
-        <div
-          style={{
-            display: "flex",
-            "align-items": "center",
-            gap: SIZES.spacingXxs,
-            "min-width": "0",
-            overflow: "hidden",
-          }}
-        >
-          <Show
-            when={props.bindingOptions === undefined &&
-              props.selectSceneTimeTarget !== undefined}
-          >
-            <HoverTooltip text="Select scene time target" popup>
-              <button
-                type="button"
-                class="viser-toolbar-button"
-                onClick={() => props.selectSceneTimeTarget?.()}
-                aria-label="Select scene time target"
-                style={{ color: COLORS.text }}
-              >
-                <WorkbenchIcon name="history" size="sm" />
-              </button>
-            </HoverTooltip>
-          </Show>
-
-          <Show
-            when={props.bindingOptions !== undefined &&
-              props.selectBindingOption !== undefined &&
-              props.activeBindingLabel?.()}
-            fallback={
-              <Show when={props.activeBindingLabel?.()}>
-                <div
-                  style={{
-                    "min-width": "0",
-                    "max-width": "18rem",
-                    height: "var(--viser-component-toolbar-buttonSize)",
-                    display: "inline-flex",
-                    "align-items": "center",
-                    padding: "0 0.55rem",
-                    border: `1px solid ${COLORS.border}`,
-                    "border-radius": SIZES.radiusSm,
-                    "background-color":
-                      "color-mix(in srgb, var(--vscode-editorWidget-border) 10%, transparent)",
-                    color: COLORS.textDimmed,
-                    "font-size": SIZES.fontXs,
-                    "font-family": "var(--viser-typography-fontFamily-mono)",
-                    overflow: "hidden",
-                    "text-overflow": "ellipsis",
-                    "white-space": "nowrap",
-                  }}
-                  title={props.activeBindingLabel?.() ?? undefined}
-                >
-                  {props.activeBindingLabel?.()}
-                </div>
-              </Show>
-            }
-          >
-            <BindingTreeDropdown />
-          </Show>
-
-          <Show when={props.toggleRecordArmed !== undefined}>
-            <HoverTooltip
-              text={ctx.recordArmed()
-                ? "Record mode armed. Value edits add or overwrite keys at the playhead."
-                : "Arm record mode to let value edits create a key at the playhead."}
-              popup
-            >
-              <button
-                type="button"
-                class="viser-toolbar-button"
-                data-active={ctx.recordArmed() || undefined}
-                onClick={() => props.toggleRecordArmed?.()}
-                aria-pressed={ctx.recordArmed()}
-                aria-label={ctx.recordArmed()
-                  ? "Disarm record mode"
-                  : "Arm record mode"}
-                style={{
-                  width: "auto",
-                  gap: "0.4rem",
-                  padding: "0 0.55rem",
-                  border: `1px solid ${
-                    ctx.recordArmed()
-                      ? "color-mix(in srgb, var(--vscode-errorForeground) 65%, transparent)"
-                      : COLORS.border
-                  }`,
-                  "background-color": ctx.recordArmed()
-                    ? "color-mix(in srgb, var(--vscode-errorForeground) 16%, transparent)"
-                    : "color-mix(in srgb, var(--vscode-editorWidget-border) 10%, transparent)",
-                  color: ctx.recordArmed()
-                    ? "var(--vscode-errorForeground)"
-                    : COLORS.textDimmed,
-                  "font-size": SIZES.fontXs,
-                  "font-family": "var(--viser-typography-fontFamily-mono)",
-                }}
-                title={ctx.recordHint() ?? undefined}
-              >
-                <span
-                  style={{
-                    width: "0.46rem",
-                    height: "0.46rem",
-                    "border-radius": SIZES.radiusFull,
-                    "background-color": ctx.recordArmed()
-                      ? "var(--vscode-errorForeground)"
-                      : "color-mix(in srgb, var(--vscode-errorForeground) 22%, transparent)",
-                    "box-shadow": ctx.recordArmed()
-                      ? "0 0 0 1px color-mix(in srgb, var(--vscode-editor-background) 55%, transparent)"
-                      : "none",
-                  }}
-                />
-                <span>REC</span>
-              </button>
-            </HoverTooltip>
-          </Show>
-
-          <Show when={ctx.recordHint() !== null}>
-            <div
-              style={{
-                height: "var(--viser-component-toolbar-buttonSize)",
-                display: "inline-flex",
-                "align-items": "center",
-                padding: "0 0.5rem",
-                border: `1px solid ${COLORS.border}`,
-                "border-radius": SIZES.radiusSm,
-                "background-color":
-                  "color-mix(in srgb, var(--vscode-editorWidget-border) 8%, transparent)",
-                color: COLORS.textDimmed,
-                "font-size": "0.68rem",
-                "font-family": "var(--viser-typography-fontFamily-mono)",
-                "white-space": "nowrap",
-              }}
-              title={ctx.recordHint() ?? undefined}
-            >
-              {ctx.recordHint()}
-            </div>
-          </Show>
-
-          <Show
-            when={props.setKeyframeValue !== undefined &&
-              ctx.activeBindingEditorKind() !== null}
-          >
+        <div class="rvis-timeline-editing" role="group" aria-label="Keyframes">
+          <Show when={!ctx.cameraEditorMode()}>
             <Show
-              when={ctx.activeBindingEditorKind() === "enum" &&
-                ctx.enumValueTriggerLabel() !== null}
-              fallback={
-                <Show
-                  when={ctx.activeBindingEditorKind() === "boolean"}
-                  fallback={
-                    <Show when={ctx.valueEditorHasInlineInputs()}>
-                      <ValueEditorInline />
-                    </Show>
-                  }
+              when={props.bindingOptions === undefined &&
+                props.selectSceneTimeTarget !== undefined}
+            >
+              <HoverTooltip text="Select scene time target" popup>
+                <button
+                  type="button"
+                  class="rvis-toolbar-button"
+                  onClick={() => props.selectSceneTimeTarget?.()}
+                  aria-label="Select scene time target"
                 >
-                  <BoolValueDropdown />
+                  <WorkbenchIcon name="history" />
+                </button>
+              </HoverTooltip>
+            </Show>
+            <Show
+              when={props.selectBindingOption && props.bindingOptions &&
+                (props.activeBindingLabel?.() || props.bindingOptions().length)}
+              fallback={
+                <Show when={props.activeBindingLabel?.()}>
+                  <span
+                    class="rvis-timeline-label rvis-timeline-target"
+                    title={props.activeBindingLabel?.() ?? undefined}
+                  >
+                    {props.activeBindingLabel?.()}
+                  </span>
                 </Show>
               }
             >
-              <EnumValueDropdown />
+              <BindingTreeDropdown />
             </Show>
           </Show>
 
-          <Show
-            when={props.setKeyframeInterpolation !== undefined &&
-              ctx.activeKeyframeInterpolation() !== null &&
-              ctx.activeKeyframeInterpolationOptions().length > 1 &&
-              ctx.interpolationTriggerLabel() !== null}
-          >
-            <InterpolationDropdown />
-          </Show>
-
-          <Show when={props.addKey !== undefined}>
-            <HoverTooltip text="Add key at playhead" popup>
-              <button
-                type="button"
-                class="viser-toolbar-button"
-                onClick={() => props.addKey?.()}
-                disabled={props.canAddKey !== undefined && !props.canAddKey()}
-                aria-label="Add key at playhead"
-                style={{ color: COLORS.text }}
+          <div class="rvis-timeline-actions">
+            <Show when={!ctx.cameraEditorMode() && props.toggleRecordArmed}>
+              <HoverTooltip
+                text={ctx.recordHint() ?? (ctx.recordArmed()
+                  ? "Disarm record mode"
+                  : "Arm record mode to key value edits at the playhead")}
+                popup
               >
-                <WorkbenchIcon name="add" size="sm" />
-              </button>
-            </HoverTooltip>
-          </Show>
+                <button
+                  type="button"
+                  class="rvis-toolbar-button rvis-timeline-record"
+                  data-active={ctx.recordArmed() || undefined}
+                  onClick={() => props.toggleRecordArmed?.()}
+                  aria-pressed={ctx.recordArmed()}
+                  aria-label={ctx.recordArmed()
+                    ? "Disarm record mode"
+                    : "Arm record mode"}
+                >
+                  REC
+                </button>
+              </HoverTooltip>
+            </Show>
+            <Show when={props.addKey}>
+              <HoverTooltip text={`Add ${keyName()} at playhead`} popup>
+                <button
+                  type="button"
+                  class="rvis-toolbar-button"
+                  onClick={() => props.addKey?.()}
+                  disabled={props.canAddKey?.() === false}
+                  aria-label={`Add ${keyName()} at playhead`}
+                >
+                  <WorkbenchIcon name="add" />
+                </button>
+              </HoverTooltip>
+            </Show>
 
-          <Show when={props.overwriteKey !== undefined}>
-            <HoverTooltip text="Overwrite key at playhead" popup>
-              <button
-                type="button"
-                class="viser-toolbar-button"
-                onClick={() => props.overwriteKey?.()}
-                disabled={props.canOverwriteKey !== undefined &&
-                  !props.canOverwriteKey()}
-                aria-label="Overwrite key at playhead"
-                style={{ color: COLORS.text }}
-              >
-                <WorkbenchIcon name="edit" size="sm" />
-              </button>
-            </HoverTooltip>
-          </Show>
+            <Show when={props.overwriteKey}>
+              <HoverTooltip text={`Overwrite ${keyName()} at playhead`} popup>
+                <button
+                  type="button"
+                  class="rvis-toolbar-button"
+                  onClick={() => props.overwriteKey?.()}
+                  disabled={props.canOverwriteKey?.() === false}
+                  aria-label={`Overwrite ${keyName()} at playhead`}
+                >
+                  <WorkbenchIcon name="edit" />
+                </button>
+              </HoverTooltip>
+            </Show>
 
-          <Show when={props.deleteKey !== undefined}>
-            <HoverTooltip text="Delete key at playhead" popup>
-              <button
-                type="button"
-                class="viser-toolbar-button"
-                onClick={() => props.deleteKey?.()}
-                disabled={props.canDeleteKey !== undefined &&
-                  !props.canDeleteKey()}
-                aria-label="Delete key at playhead"
-                style={{ color: COLORS.text }}
-              >
-                <WorkbenchIcon name="delete" size="sm" />
-              </button>
-            </HoverTooltip>
-          </Show>
-        </div>
-      </Show>
-
-      <Show when={ctx.cameraEditorMode() && props.addKey !== undefined}>
-        <div
-          style={{
-            display: "flex",
-            "align-items": "center",
-            gap: SIZES.spacingXxs,
-            "min-width": "max-content",
-          }}
-        >
-          <HoverTooltip text="Add camera key at playhead" popup>
-            <button
-              type="button"
-              class="viser-toolbar-button"
-              onClick={() => props.addKey?.()}
-              disabled={props.canAddKey !== undefined && !props.canAddKey()}
-              aria-label="Add camera key at playhead"
-              style={{ color: COLORS.text }}
+            <Show
+              when={props.deleteKey &&
+                (!ctx.cameraEditorMode() || props.canDeleteKey?.() !== false)}
             >
-              <WorkbenchIcon name="add" size="sm" />
-            </button>
-          </HoverTooltip>
+              <HoverTooltip text={`Delete ${keyName()} at playhead`} popup>
+                <button
+                  type="button"
+                  class="rvis-toolbar-button"
+                  onClick={() => props.deleteKey?.()}
+                  disabled={props.canDeleteKey?.() === false}
+                  aria-label={`Delete ${keyName()} at playhead`}
+                >
+                  <WorkbenchIcon name="delete" />
+                </button>
+              </HoverTooltip>
+            </Show>
+          </div>
 
-          <Show when={props.overwriteKey !== undefined}>
-            <HoverTooltip text="Overwrite camera key at playhead" popup>
-              <button
-                type="button"
-                class="viser-toolbar-button"
-                onClick={() => props.overwriteKey?.()}
-                disabled={props.canOverwriteKey !== undefined &&
-                  !props.canOverwriteKey()}
-                aria-label="Overwrite camera key at playhead"
-                style={{ color: COLORS.text }}
+          <Show when={!ctx.cameraEditorMode()}>
+            <Show
+              when={props.setKeyframeValue !== undefined &&
+                ctx.activeBindingEditorKind() !== null}
+            >
+              <Show
+                when={ctx.canSetKeyframeValue() ||
+                  ctx.activeBindingValue() !== null ||
+                  ctx.activeBindingEnumValue() !== null}
+                fallback={
+                  <span class="rvis-timeline-hint">No key at playhead</span>
+                }
               >
-                <WorkbenchIcon name="edit" size="sm" />
-              </button>
-            </HoverTooltip>
-          </Show>
+                <Show
+                  when={ctx.activeBindingEditorKind() === "enum" &&
+                    ctx.enumValueTriggerLabel() !== null}
+                >
+                  <EnumValueDropdown />
+                </Show>
+                <Show when={ctx.activeBindingEditorKind() === "boolean"}>
+                  <BoolValueDropdown />
+                </Show>
+                <Show when={ctx.valueEditorHasInlineInputs()}>
+                  <ValueEditorInline />
+                </Show>
+              </Show>
+            </Show>
 
-          <Show
-            when={props.deleteKey !== undefined &&
-              (props.canDeleteKey?.() ?? true)}
-          >
-            <HoverTooltip text="Delete camera key at playhead" popup>
-              <button
-                type="button"
-                class="viser-toolbar-button"
-                onClick={() => props.deleteKey?.()}
-                aria-label="Delete camera key at playhead"
-                style={{ color: COLORS.text }}
-              >
-                <WorkbenchIcon name="delete" size="sm" />
-              </button>
-            </HoverTooltip>
+            <Show
+              when={props.setKeyframeInterpolation !== undefined &&
+                ctx.activeKeyframeInterpolation() !== null &&
+                ctx.activeKeyframeInterpolationOptions().length > 1}
+            >
+              <InterpolationDropdown />
+            </Show>
+            <Show when={ctx.recordHint()}>
+              <span class="rvis-timeline-hint">{ctx.recordHint()}</span>
+            </Show>
           </Show>
         </div>
       </Show>
-
-      <PlaybackFields />
     </div>
   );
 };
@@ -441,20 +275,7 @@ export const TimelinePlaybackBar: Component = () => {
 const ValueEditorInline: Component = () => {
   const ctx = useTimelineBarContext();
   return (
-    <div
-      style={{
-        display: "flex",
-        "align-items": "center",
-        gap: "0.3rem",
-        height: "var(--viser-component-toolbar-buttonSize)",
-        padding: "0 0.4rem",
-        border: `1px solid ${COLORS.border}`,
-        "border-radius": SIZES.radiusSm,
-        "background-color":
-          "color-mix(in srgb, var(--vscode-editorWidget-border) 10%, transparent)",
-        opacity: ctx.canSetKeyframeValue() ? 1 : 0.7,
-      }}
-    >
+    <div class="rvis-timeline-values">
       <Show when={ctx.valueEditorUsesColorChannels()}>
         <input
           type="color"
@@ -468,45 +289,28 @@ const ValueEditorInline: Component = () => {
             }
             ctx.setValueDraft(rgb.map((item) => `${item}`));
           }}
-          style={{
-            width: "1rem",
-            height: "1rem",
-            padding: "0",
-            border: "none",
-            "border-radius": SIZES.radiusXs,
-            "background-color": "transparent",
-          }}
         />
       </Show>
-      <Index each={ctx.valueEditorFieldSet()}>
-        {(label, index) => (
-          <>
-            <Show when={ctx.valueEditorFieldSet().length > 0}>
-              <span
-                style={{
-                  "font-size": "0.68rem",
-                  "font-family": "var(--viser-typography-fontFamily-mono)",
-                  color: COLORS.textDimmed,
-                  "text-transform": "uppercase",
-                }}
-              >
-                {label()}
-              </span>
-            </Show>
+      <Index each={ctx.valueEditorDraft()}>
+        {(value, index) => (
+          <label class="rvis-timeline-field">
+            {ctx.valueEditorFieldSet()[index] ?? "Value"}
             <input
+              class="wb-timeline-input"
               type={ctx.valueEditorUsesTextInput() ? "text" : "number"}
               inputMode={ctx.valueEditorUsesTextInput() ? "text" : "decimal"}
+              aria-label={`Keyframe value${
+                ctx.valueEditorFieldSet()[index]
+                  ? ` ${ctx.valueEditorFieldSet()[index]}`
+                  : ""
+              }`}
               step={ctx.valueEditorUsesColorChannels() ? 1 : "any"}
               min={ctx.valueEditorUsesColorChannels() ? 0 : undefined}
               max={ctx.valueEditorUsesColorChannels() ? 255 : undefined}
               disabled={!ctx.canSetKeyframeValue()}
-              value={ctx.valueEditorDraft()[index] ?? ""}
-              placeholder={label()}
+              value={value()}
               onInput={(event) =>
-                ctx.updateValueDraftEntry(
-                  index,
-                  event.currentTarget.value,
-                )}
+                ctx.updateValueDraftEntry(index, event.currentTarget.value)}
               onKeyDown={(event) =>
                 handleDraftKeyDown(
                   event,
@@ -514,65 +318,20 @@ const ValueEditorInline: Component = () => {
                   ctx.cancelValueDraft,
                 )}
               style={{
-                width: ctx.valueEditorFieldSet().length === 0
-                  ? valueEditorInputWidth(ctx.activeBindingEditorKind())
-                  : valueEditorInputWidth(ctx.activeBindingEditorKind()),
-                height: "1.2rem",
-                padding: "0 0.2rem",
-                border: "none",
-                outline: "none",
-                "border-radius": SIZES.radiusXs,
-                "font-size": SIZES.fontXs,
-                "font-family": "var(--viser-typography-fontFamily-mono)",
+                width: valueEditorInputWidth(ctx.activeBindingEditorKind()),
                 "text-align": ctx.valueEditorUsesTextInput() ? "left" : "right",
-                "background-color": "var(--vscode-input-background)",
-                color: COLORS.text,
               }}
             />
-          </>
+          </label>
         )}
       </Index>
-      <Show when={ctx.valueEditorFieldSet().length === 0}>
-        <input
-          type={ctx.valueEditorUsesTextInput() ? "text" : "number"}
-          inputMode={ctx.valueEditorUsesTextInput() ? "text" : "decimal"}
-          step={ctx.valueEditorUsesColorChannels() ? 1 : "any"}
-          min={ctx.valueEditorUsesColorChannels() ? 0 : undefined}
-          max={ctx.valueEditorUsesColorChannels() ? 255 : undefined}
-          disabled={!ctx.canSetKeyframeValue()}
-          value={ctx.valueEditorDraft()[0] ?? ""}
-          placeholder="Value"
-          onInput={(event) =>
-            ctx.updateValueDraftEntry(0, event.currentTarget.value)}
-          onKeyDown={(event) =>
-            handleDraftKeyDown(
-              event,
-              ctx.commitValueDraft,
-              ctx.cancelValueDraft,
-            )}
-          style={{
-            width: valueEditorInputWidth(ctx.activeBindingEditorKind()),
-            height: "1.2rem",
-            padding: "0 0.3rem",
-            border: "none",
-            outline: "none",
-            "border-radius": SIZES.radiusXs,
-            "font-size": SIZES.fontXs,
-            "font-family": "var(--viser-typography-fontFamily-mono)",
-            "text-align": ctx.valueEditorUsesTextInput() ? "left" : "right",
-            "background-color": "var(--vscode-input-background)",
-            color: COLORS.text,
-          }}
-        />
-      </Show>
       <HoverTooltip text="Set keyframe value" popup>
         <button
           type="button"
-          class="viser-toolbar-button"
+          class="rvis-toolbar-button"
           onClick={ctx.commitValueDraft}
           disabled={!ctx.canSetKeyframeValue()}
           aria-label="Set keyframe value"
-          style={{ color: COLORS.text }}
         >
           <WorkbenchIcon name="check" size="sm" />
         </button>
@@ -588,32 +347,19 @@ const BoolValueDropdown: Component = () => {
     <DropdownMenu open={ctx.boolMenuOpen()} onOpenChange={ctx.setBoolMenuOpen}>
       <DropdownMenu.Trigger
         as="button"
-        class="viser-toolbar-button"
+        class="rvis-toolbar-button rvis-timeline-picker"
         data-active={ctx.boolMenuOpen() || undefined}
         disabled={!ctx.canSetKeyframeValue()}
         aria-label="Set keyframe boolean value"
-        style={{
-          width: "auto",
-          gap: "0.35rem",
-          padding: "0 0.55rem",
-          border: `1px solid ${COLORS.border}`,
-          "background-color":
-            "color-mix(in srgb, var(--vscode-editorWidget-border) 10%, transparent)",
-          color: typeof ctx.activeBindingValue() === "boolean"
-            ? COLORS.text
-            : COLORS.textDimmed,
-          "font-size": SIZES.fontXs,
-          "font-family": "var(--viser-typography-fontFamily-mono)",
-        }}
         title={ctx.boolValueTriggerLabel()}
       >
         <span>{ctx.boolValueTriggerLabel()}</span>
         <WorkbenchIcon name="expand_more" size="sm" />
       </DropdownMenu.Trigger>
 
-      <DropdownMenu.Portal>
+      <DropdownMenu.Portal mount={ctx.ownerDocument().body}>
         <DropdownMenu.Content
-          class="vscode-menu-content"
+          class="vscode-menu-content rvis-timeline-menu"
           style={{ "min-width": "120px" }}
         >
           <Index each={[true, false] as const}>
@@ -628,7 +374,7 @@ const BoolValueDropdown: Component = () => {
                 <span
                   class="vscode-menu-item-icon"
                   style={{
-                    width: "var(--viser-component-toolbar-iconSize)",
+                    width: "var(--rvis-component-toolbar-iconSize)",
                     display: "flex",
                     "justify-content": "center",
                   }}
@@ -656,43 +402,19 @@ const EnumValueDropdown: Component = () => {
     <DropdownMenu open={ctx.enumMenuOpen()} onOpenChange={ctx.setEnumMenuOpen}>
       <DropdownMenu.Trigger
         as="button"
-        class="viser-toolbar-button"
+        class="rvis-toolbar-button rvis-timeline-picker"
         data-active={ctx.enumMenuOpen() || undefined}
         disabled={!ctx.canSetKeyframeValue()}
         aria-label="Set keyframe value"
-        style={(() => {
-          const hasValue = ctx.activeBindingEnumValue() !== null;
-          return {
-            width: "auto",
-            "max-width": "9rem",
-            gap: "0.35rem",
-            padding: "0 0.55rem",
-            border: `1px solid ${COLORS.border}`,
-            "background-color":
-              "color-mix(in srgb, var(--vscode-editorWidget-border) 10%, transparent)",
-            color: hasValue ? COLORS.text : COLORS.textDimmed,
-            "font-size": SIZES.fontXs,
-            "font-family": "var(--viser-typography-fontFamily-mono)",
-          };
-        })()}
         title={ctx.enumValueTriggerLabel() ?? undefined}
       >
-        <span
-          style={{
-            "min-width": "0",
-            overflow: "hidden",
-            "text-overflow": "ellipsis",
-            "white-space": "nowrap",
-          }}
-        >
-          {ctx.enumValueTriggerLabel()}
-        </span>
+        <span>{ctx.enumValueTriggerLabel()}</span>
         <WorkbenchIcon name="expand_more" size="sm" />
       </DropdownMenu.Trigger>
 
-      <DropdownMenu.Portal>
+      <DropdownMenu.Portal mount={ctx.ownerDocument().body}>
         <DropdownMenu.Content
-          class="vscode-menu-content"
+          class="vscode-menu-content rvis-timeline-menu"
           style={{ "min-width": "160px" }}
         >
           <Index each={ctx.activeBindingEnumValues() ?? []}>
@@ -707,7 +429,7 @@ const EnumValueDropdown: Component = () => {
                 <span
                   class="vscode-menu-item-icon"
                   style={{
-                    width: "var(--viser-component-toolbar-iconSize)",
+                    width: "var(--rvis-component-toolbar-iconSize)",
                     display: "flex",
                     "justify-content": "center",
                   }}
@@ -736,29 +458,18 @@ const InterpolationDropdown: Component = () => {
     >
       <DropdownMenu.Trigger
         as="button"
-        class="viser-toolbar-button"
+        class="rvis-toolbar-button rvis-timeline-picker"
         data-active={ctx.interpolationMenuOpen() || undefined}
         aria-label="Set keyframe interpolation"
-        style={{
-          width: "auto",
-          gap: "0.35rem",
-          padding: "0 0.55rem",
-          border: `1px solid ${COLORS.border}`,
-          "background-color":
-            "color-mix(in srgb, var(--vscode-editorWidget-border) 10%, transparent)",
-          color: COLORS.textDimmed,
-          "font-size": SIZES.fontXs,
-          "font-family": "var(--viser-typography-fontFamily-mono)",
-        }}
         title="Set keyframe interpolation"
       >
         <span>{ctx.interpolationTriggerLabel()}</span>
         <WorkbenchIcon name="expand_more" size="sm" />
       </DropdownMenu.Trigger>
 
-      <DropdownMenu.Portal>
+      <DropdownMenu.Portal mount={ctx.ownerDocument().body}>
         <DropdownMenu.Content
-          class="vscode-menu-content"
+          class="vscode-menu-content rvis-timeline-menu"
           style={{ "min-width": "140px" }}
         >
           <Index each={ctx.activeKeyframeInterpolationOptions()}>
@@ -773,7 +484,7 @@ const InterpolationDropdown: Component = () => {
                 <span
                   class="vscode-menu-item-icon"
                   style={{
-                    width: "var(--viser-component-toolbar-iconSize)",
+                    width: "var(--rvis-component-toolbar-iconSize)",
                     display: "flex",
                     "justify-content": "center",
                   }}
@@ -799,143 +510,11 @@ const InterpolationDropdown: Component = () => {
 const PlaybackFields: Component = () => {
   const ctx = useTimelineBarContext();
   return (
-    <div
-      class="viser-timeline-fields"
-      style={{
-        display: "flex",
-        "align-items": "center",
-        gap: SIZES.spacingXs,
-        "min-width": "0",
-        overflow: "hidden",
-        "justify-content": "flex-end",
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          "align-items": "center",
-          gap: "0.35rem",
-          height: "1.55rem",
-          padding: "0 0.35rem",
-          border: ctx.fpsInputInvalid()
-            ? "1px solid var(--vscode-inputValidation-errorBorder, #f48771)"
-            : `1px solid ${COLORS.border}`,
-          "border-radius": SIZES.radiusXs,
-          "background-color": "var(--vscode-input-background)",
-        }}
-      >
+    <>
+      <label class="rvis-timeline-field">
+        {ctx.timeDisplayMode() === "frames" ? "Frame" : "Time"}
         <input
-          type="number"
-          aria-label="Set timeline frames per second"
-          aria-invalid={ctx.fpsInputInvalid()}
-          value={ctx.fpsInputDraft() ?? formatFpsValue(ctx.displayFps())}
-          step={0.001}
-          min={0.001}
-          onFocus={() => ctx.setFpsInputDraft(formatFpsValue(ctx.displayFps()))}
-          onInput={(event) => {
-            ctx.setFpsInputInvalid(false);
-            ctx.setFpsInputDraft(event.currentTarget.value);
-          }}
-          onKeyDown={(event) =>
-            handleDraftKeyDown(event, ctx.commitFpsInput, ctx.cancelFpsInput)}
-          onBlur={ctx.commitFpsInput}
-          style={{
-            width: "3.4rem",
-            height: "100%",
-            padding: "0",
-            border: "none",
-            outline: "none",
-            "font-family": "monospace",
-            "text-align": "right",
-            "font-size": SIZES.fontXs,
-            "background-color": "transparent",
-            color: COLORS.text,
-          }}
-        />
-        <span
-          style={{
-            "font-size": SIZES.fontXs,
-            color: COLORS.textDimmed,
-            "font-family": "monospace",
-            "white-space": "nowrap",
-          }}
-        >
-          fps
-        </span>
-      </div>
-      <div
-        style={{
-          display: "flex",
-          "align-items": "center",
-          gap: "0.35rem",
-          height: "1.55rem",
-          padding: "0 0.35rem",
-          border: ctx.speedInputInvalid()
-            ? "1px solid var(--vscode-inputValidation-errorBorder, #f48771)"
-            : `1px solid ${COLORS.border}`,
-          "border-radius": SIZES.radiusXs,
-          "background-color": "var(--vscode-input-background)",
-        }}
-      >
-        <input
-          type="number"
-          aria-label="Set timeline playback speed"
-          aria-invalid={ctx.speedInputInvalid()}
-          value={ctx.speedInputDraft() ?? formatSpeedValue(ctx.displaySpeed())}
-          step={0.05}
-          min={0}
-          onFocus={() =>
-            ctx.setSpeedInputDraft(formatSpeedValue(ctx.displaySpeed()))}
-          onInput={(event) => {
-            ctx.setSpeedInputInvalid(false);
-            ctx.setSpeedInputDraft(event.currentTarget.value);
-          }}
-          onKeyDown={(event) =>
-            handleDraftKeyDown(
-              event,
-              ctx.commitSpeedInput,
-              ctx.cancelSpeedInput,
-            )}
-          onBlur={ctx.commitSpeedInput}
-          style={{
-            width: "3.4rem",
-            height: "100%",
-            padding: "0",
-            border: "none",
-            outline: "none",
-            "font-family": "monospace",
-            "text-align": "right",
-            "font-size": SIZES.fontXs,
-            "background-color": "transparent",
-            color: COLORS.text,
-          }}
-        />
-        <span
-          style={{
-            "font-size": SIZES.fontXs,
-            color: COLORS.textDimmed,
-            "font-family": "monospace",
-            "white-space": "nowrap",
-          }}
-        >
-          speed
-        </span>
-      </div>
-      <div
-        style={{
-          height: "1.55rem",
-          display: "flex",
-          "align-items": "center",
-          gap: "0.35rem",
-          padding: "0 0.35rem",
-          border: ctx.playheadInputInvalid()
-            ? "1px solid var(--vscode-inputValidation-errorBorder, #f48771)"
-            : `1px solid ${COLORS.border}`,
-          "border-radius": SIZES.radiusXs,
-          "background-color": "var(--vscode-input-background)",
-        }}
-      >
-        <input
+          class="wb-timeline-input"
           type="text"
           aria-label="Set timeline playhead"
           aria-invalid={ctx.playheadInputInvalid()}
@@ -954,30 +533,77 @@ const PlaybackFields: Component = () => {
               ctx.cancelPlayheadInput,
             )}
           onBlur={ctx.commitPlayheadInput}
-          style={{
-            width: ctx.playheadInputWidth(),
-            height: "100%",
-            padding: "0",
-            border: "none",
-            outline: "none",
-            "font-family": "monospace",
-            "text-align": "right",
-            "font-size": SIZES.fontXs,
-            "background-color": "transparent",
-            color: COLORS.text,
-          }}
+          style={{ width: ctx.playheadInputWidth() }}
         />
-        <span
-          style={{
-            "font-size": SIZES.fontXs,
-            color: COLORS.textDimmed,
-            "font-family": "monospace",
-            "white-space": "nowrap",
-          }}
+        <span class="rvis-timeline-hint">/ {ctx.totalDisplayLabel()}</span>
+      </label>
+
+      <div class="rvis-timeline-fields">
+        <Show
+          when={ctx.props.setFps}
+          fallback={<span>{formatFpsValue(ctx.displayFps())} fps</span>}
         >
-          / {ctx.totalDisplayLabel()}
-        </span>
+          <label class="rvis-timeline-field">
+            <input
+              class="wb-timeline-input"
+              type="number"
+              aria-label="Set timeline frames per second"
+              aria-invalid={ctx.fpsInputInvalid()}
+              value={ctx.fpsInputDraft() ?? formatFpsValue(ctx.displayFps())}
+              step={0.001}
+              min={0.001}
+              onFocus={() =>
+                ctx.setFpsInputDraft(formatFpsValue(ctx.displayFps()))}
+              onInput={(event) => {
+                ctx.setFpsInputInvalid(false);
+                ctx.setFpsInputDraft(event.currentTarget.value);
+              }}
+              onKeyDown={(event) =>
+                handleDraftKeyDown(
+                  event,
+                  ctx.commitFpsInput,
+                  ctx.cancelFpsInput,
+                )}
+              onBlur={ctx.commitFpsInput}
+            />
+            fps
+          </label>
+        </Show>
+        <Show
+          when={ctx.props.setSpeed}
+          fallback={
+            <Show when={ctx.displaySpeed() !== 1}>
+              <span>{formatSpeedValue(ctx.displaySpeed())}×</span>
+            </Show>
+          }
+        >
+          <label class="rvis-timeline-field" title="Playback speed">
+            <input
+              class="wb-timeline-input"
+              type="number"
+              aria-label="Set timeline playback speed"
+              aria-invalid={ctx.speedInputInvalid()}
+              value={ctx.speedInputDraft() ?? formatSpeedValue(ctx.displaySpeed())}
+              step={0.05}
+              min={0}
+              onFocus={() =>
+                ctx.setSpeedInputDraft(formatSpeedValue(ctx.displaySpeed()))}
+              onInput={(event) => {
+                ctx.setSpeedInputInvalid(false);
+                ctx.setSpeedInputDraft(event.currentTarget.value);
+              }}
+              onKeyDown={(event) =>
+                handleDraftKeyDown(
+                  event,
+                  ctx.commitSpeedInput,
+                  ctx.cancelSpeedInput,
+                )}
+              onBlur={ctx.commitSpeedInput}
+            />
+            ×
+          </label>
+        </Show>
       </div>
-    </div>
+    </>
   );
 };

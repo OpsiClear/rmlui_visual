@@ -9,6 +9,7 @@
 namespace rmlui_visual {
 
 class GpuDevice;
+class GpuSurface;
 
 // Draws RmlUi with WebGPU into GpuDevice::frame(). It supports compiled geometry, generated, TGA file and registered
 // textures, scissor regions, transforms and clip masks. Layers, filters and shaders are unsupported, and each kind
@@ -31,6 +32,9 @@ public:
     // Throws std::logic_error without an active GpuDevice frame, and std::invalid_argument when the size
     // differs from GpuDevice::frame().
     void begin_frame(int width, int height) override;
+    // Instead of begin_frame(), draw into an active frame on another surface of this backend's device.
+    // Finish the pass with end_frame() before presenting the surface.
+    void begin_surface(GpuSurface& surface);
     void end_frame() override;
     void clear() override;
     // False, so the workbench writes its shadow tokens as none.

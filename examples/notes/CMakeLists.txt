@@ -26,6 +26,7 @@ set_target_properties(workbench_notes_draft_index PROPERTIES C_VISIBILITY_PRESET
 add_executable(workbench_notes notes.cpp)
 add_dependencies(workbench_notes workbench_notes_draft_index)
 target_compile_definitions(workbench_notes PRIVATE
+  WORKBENCH_NOTES_CATALOG="${CMAKE_CURRENT_SOURCE_DIR}/extensions"
   WORKBENCH_NOTES_DRAFT_INDEX="$<TARGET_FILE_NAME:workbench_notes_draft_index>")
 target_link_libraries(workbench_notes PRIVATE rmlui_visual::workbench rmlui_visual::jobs glfw OpenGL::GL)
 

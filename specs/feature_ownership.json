@@ -1,0 +1,214 @@
+{
+  "version": 1,
+  "features": {
+    "appearance": {
+      "framework": "Define shared themes, typography, spacing, scaling and icon rendering.",
+      "host": "Choose branding, font assets and supported appearance presets.",
+      "sdk": {
+        "core/model/include/rmlui_visual/settings.hpp": ["appearance_settings()", "workbench_appearance_settings()", "ui_text_scale()"],
+        "core/workbench/include/rmlui_visual/design_tokens.hpp": ["WorkbenchAppearance", "design_tokens_stylesheet()"],
+        "core/workbench/include/rmlui_visual/icons.hpp": ["icon_mesh()"]
+      },
+      "web": {
+        "web/src/theme/appearancePreferences.ts": ["resolveAppearanceState"],
+        "web/src/workbench/workbenchAppearance.ts": ["useWorkbenchAppearance"],
+        "web/src/icons/WorkbenchIcon.tsx": ["WorkbenchIcon"]
+      },
+      "requires": ["appearance_settings()", "ui_text_scale()", "icon_mesh()"]
+    },
+    "workbench": {
+      "framework": "Register shared manifest contributions and layout commands on desktop and in the browser. Validate view and container placement, manage dock state and editor groups, render the shell, and handle focus and navigation.",
+      "host": "Declare mountable destinations, supply view bodies and documents, choose defaults and persist workspace preferences.",
+      "sdk": {
+        "core/model/include/rmlui_visual/views.hpp": ["ViewPlacement", "ContainerPlacement", "ContainerPolicy", "place_view()", "place_container()"],
+        "core/workbench/include/rmlui_visual/workbench.hpp": ["Workbench", "place_view_header()"],
+        "core/workbench/include/rmlui_visual/widget_manager.hpp": ["WorkbenchController", "register_layout_actions()"],
+        "core/workbench/include/rmlui_visual/workbench_manifest.hpp": [
+          "WorkbenchManifest", "WorkbenchRegistration", "load_workbench_manifest_json()", "load_workbench_manifest_file()",
+          "register_workbench()", "register_views()"
+        ],
+        "core/model/include/rmlui_visual/workbench_layout.hpp": ["WorkbenchLayout", "workbench_editor_columns()"],
+        "core/extensions/include/rmlui_visual/ui_config.hpp": ["UiWorkbenchConfig", "build_view_layout()"],
+        "core/web_bridge/include/rmlui_visual/web_bridge.hpp": ["publish_editor_session()"]
+      },
+      "web": {
+        "web/src/visual/controller.ts": ["createWorkbenchController"],
+        "web/src/visual/application.tsx": ["mountWorkbench"],
+        "web/src/visual/collection.tsx": ["mountCollection", "mountStatusBar"],
+        "web/src/workbench/viewLayout.ts": ["ViewLayout"],
+        "web/src/workbench/workbenchStore.ts": ["createWorkbenchStore"],
+        "web/src/workbench/components/WorkbenchViewContainer.tsx": ["WorkbenchViewContainer"],
+        "web/src/workbench/components/WorkbenchEditorArea.tsx": ["WorkbenchEditorArea"]
+      },
+      "publicWeb": ["createWorkbenchController", "mountWorkbench", "mountCollection", "mountStatusBar"],
+      "registration": {
+        "loaders": ["load_workbench_manifest_json()", "load_workbench_manifest_file()"],
+        "sdk": ["WorkbenchRegistration", "register_workbench()", "register_views()"],
+        "web": ["createWorkbenchController", "mountWorkbench"]
+      },
+      "requires": ["Workbench", "WorkbenchController", "register_layout_actions()", "workbench_editor_columns()", "build_view_layout()", "publish_editor_session()", "place_view()", "place_container()"]
+    },
+    "toolbar": {
+      "framework": "Render commands, choices and toggles, resolve selection and handle input and overflow.",
+      "host": "Choose tools, labels, groups, order and placement, and supply command availability.",
+      "sdk": {
+        "core/model/include/rmlui_visual/actions.hpp": ["ToolbarRole", "ToolbarPresentation", "capture_actions()"],
+        "core/workbench/include/rmlui_visual/workbench.hpp": ["place_toolbar()", "set_toolbar_visible()"]
+      },
+      "web": {
+        "web/src/workbench/components/EditorToolbar.tsx": ["EditorToolbar", "EditorToolbarRow"],
+        "web/src/workbench/components/chromeVisibility.ts": ["appendToolbarChoices", "customizeToolbar"]
+      },
+      "requires": ["ToolbarRole", "ToolbarPresentation", "place_toolbar()", "set_toolbar_visible()", "capture_actions()"]
+    },
+    "settings": {
+      "framework": "Validate layered preferences, edit settings and shortcuts, and transfer portable profiles.",
+      "host": "Define application preferences and choose storage locations and workspace scope.",
+      "sdk": {
+        "core/model/include/rmlui_visual/settings.hpp": ["SettingDefinition", "SettingScope"],
+        "core/extensions/include/rmlui_visual/portable_preferences.hpp": ["PortablePreferences", "editor_settings()", "parse_portable_preferences()", "write_portable_preferences()"],
+        "core/workbench/include/rmlui_visual/preferences_editor.hpp": ["PreferencesEditor", "dispatch_profiles()"]
+      },
+      "web": {
+        "web/src/workbench/workbenchPreferences.ts": ["createWorkbenchPreferences"],
+        "web/src/workbench/WorkbenchSettings.tsx": ["WorkbenchSettings"]
+      },
+      "requires": ["editor_settings()", "parse_portable_preferences()", "write_portable_preferences()", "PreferencesEditor", "dispatch_profiles()"]
+    },
+    "viewport": {
+      "framework": "Render node graphs, groups, guides and routed edges, manage picking, minimaps and camera navigation. Render 3D scenes and handle scene navigation, tool modes and guides. Project world coordinates, validate camera moves, refine a complete 2D preview with visible tiles and distinguish superseded requests from missing tiles.",
+      "host": "Choose views and actions, map domain data to graph primitives and selection, supply scene content, images, bounded previews, tile revisions, calibration and bounds, check the active view and apply camera changes.",
+      "sdk": {
+        "core/node_graph_model/include/rmlui_visual/node_graph_model.hpp": ["GraphScene", "GraphNode", "GraphEdge", "GraphGroup", "GraphGuide"],
+        "core/node_graph/include/rmlui_visual/node_graph.hpp": ["NodeGraphView", "NodeGraphOptions", "NodeGraphEvent"],
+        "core/model/include/rmlui_visual/viewport2d_model.hpp": ["Viewport2DCamera", "Viewport2DScale", "viewport2d_zoom_percent()", "plan_pyramid_tiles()"],
+        "core/session/include/rmlui_visual/agent_viewport.hpp": ["AgentViewportKind", "AgentViewportCommand", "agent_viewport_camera()"],
+        "core/session/include/rmlui_visual/agent_session.hpp": ["pending_viewport_command()", "complete_viewport_command()", "fail_viewport_command()"],
+        "core/web_bridge/include/rmlui_visual/web_bridge.hpp": ["make_tile_http_handler()", "make_revisioned_tile_http_handler()", "publish_viewport2d()", "invalidate_viewport2d()"],
+        "modules/viewport/include/rmlui_visual/viewport.hpp": ["ViewportCamera", "ViewportModule"],
+        "modules/viewport2d/include/rmlui_visual/viewport2d.hpp": ["Viewport2DRenderer", "set_overview_callback()"]
+      },
+      "web": {
+        "web/src/modules/node_graph/index.ts": ["createNodeGraphViewport"],
+        "web/src/modules/node_graph/types.ts": ["NodeGraphScene", "NodeGraphViewport", "NodeGraphViewportOptions"],
+        "web/src/modules/viewport/Viewer3DViewport.tsx": ["Viewer3DViewport"],
+        "web/src/modules/viewport/DocumentSceneLayer.tsx": ["DocumentSceneLayer"],
+        "web/src/modules/viewport2d/viewport2dCamera.ts": ["worldToView", "viewToWorld", "zoomAt", "fitBounds"],
+        "web/src/modules/viewport2d/pyramidPlan.ts": ["planPyramidTiles", "planOverview"],
+        "web/src/modules/viewport2d/Viewport2DRenderer.ts": ["prepareOverview"],
+        "web/src/modules/viewport2d/Viewport2DView.tsx": ["Viewport2DView"]
+      },
+      "publicWeb": ["createNodeGraphViewport"],
+      "requires": [
+        "Viewport2DCamera", "viewport2d_zoom_percent()", "make_revisioned_tile_http_handler()", "publish_viewport2d()", "invalidate_viewport2d()",
+        "pending_viewport_command()", "agent_viewport_camera()", "complete_viewport_command()", "fail_viewport_command()"
+      ]
+    },
+    "annotations": {
+      "framework": "Represent and render editable geometry, including polygon holes, hit testing, selection highlights and collision-aware captions.",
+      "host": "Map objects to shapes, choose colors, labels and anchors, assign classifications and decide which edits and selections to accept.",
+      "sdk": {
+        "core/model/include/rmlui_visual/viewport2d_model.hpp": [
+          "Viewport2DTool", "Viewport2DGeometry", "Viewport2DVectorItem", "label_anchor", "Viewport2DLabelLayout", "Viewport2DLabelBox"
+        ],
+        "core/model/include/rmlui_visual/polygon2d.hpp": ["triangulate_polygon2d()", "point_in_polygon2d()"],
+        "core/web_bridge/include/rmlui_visual/web_bridge.hpp": ["WebViewport2DCommand", "on_viewport2d_command"]
+      },
+      "web": {
+        "web/src/modules/viewport2d/polygon2d.ts": ["geometryOutline", "triangulatePolygon", "pointInPolygon"],
+        "web/src/modules/viewport2d/vectorOverlay.ts": ["planVectorLabels"]
+      },
+      "requires": [
+        "Viewport2DTool", "Viewport2DGeometry", "Viewport2DVectorItem", "label_anchor", "Viewport2DLabelLayout",
+        "WebViewport2DCommand", "on_viewport2d_command"
+      ]
+    },
+    "overlays": {
+      "framework": "Snapshot visible geometry and composite vector and raster layers in camera coordinates with opacity and draw order.",
+      "host": "Supply masks, detections and analysis results, and choose which layers and styles are visible.",
+      "sdk": {
+        "core/model/include/rmlui_visual/viewport2d_overlay.hpp": [
+          "Viewport2DRasterOverlay", "Viewport2DOverlays", "snapshot_viewport2d_overlays()", "composite_viewport2d_overlays()"
+        ]
+      },
+      "web": {
+        "web/src/modules/viewport2d/vectorOverlay.ts": ["vectorMesh", "sameOverlay"],
+        "web/src/modules/viewport2d/viewport2dShaders.ts": ["tileFragmentShader", "vectorFragmentShader"]
+      },
+      "requires": ["Viewport2DOverlays", "snapshot_viewport2d_overlays()", "composite_viewport2d_overlays()"]
+    },
+    "agent": {
+      "framework": "Manage providers, conversations, permissions, tool registration, command routing and shared client state.",
+      "host": "Choose available domain tools, restrict commands and recheck the active document and selection before execution.",
+      "sdk": {
+        "core/model/include/rmlui_visual/agent.hpp": ["AgentCommand", "AgentSnapshot", "AgentApproval", "AgentProvider"],
+        "core/session/include/rmlui_visual/agent_session.hpp": [
+          "AgentSession", "AgentOptions", "AgentBackend", "AgentToolPolicy", "register_tool()", "register_deferred_tool()",
+          "parse_agent_command_json()", "agent_snapshot_json()"
+        ],
+        "core/session/include/rmlui_visual/agent_action_router.hpp": ["AgentActionRouter"],
+        "core/session/include/rmlui_visual/session.hpp": ["attach_web_agent_tools()"],
+        "core/workbench/include/rmlui_visual/agent_pane.hpp": ["AgentPane"],
+        "core/web_bridge/include/rmlui_visual/web_bridge.hpp": ["on_agent_command", "publish_agent()", "send_agent_tool()"]
+      },
+      "web": {
+        "web/src/sdk/agentApi.ts": ["AgentApi", "AgentToolOptions"],
+        "web/src/sdk/agentTools.ts": ["AgentToolRegistry"],
+        "web/src/protocol/agent.ts": ["isAgentCommand", "isAgentSnapshot"]
+      },
+      "requires": [
+        "AgentSession", "AgentPane", "AgentCommand", "AgentActionRouter", "register_tool()",
+        "on_agent_command", "parse_agent_command_json()", "agent_snapshot_json()", "publish_agent()", "attach_web_agent_tools()", "send_agent_tool()"
+      ]
+    },
+    "agent_vision": {
+      "framework": "Authorize render requests, distinguish clean and annotated captures, bound image attachments and complete or reject image handoffs.",
+      "host": "Opt in to capture, choose safe project pixels and visible layers, and refuse stale or unavailable views.",
+      "sdk": {
+        "core/session/include/rmlui_visual/agent_session.hpp": [
+          "render_project", "render_overlays", "pending_project_render()", "project_render_overlays()", "complete_project_render()", "fail_project_render()"
+        ],
+        "core/session/include/rmlui_visual/agent_tools.hpp": ["encode_agent_image()", "read_agent_image()"],
+        "core/workbench/include/rmlui_visual/viewport_image.hpp": ["encode_viewport_png()"]
+      },
+      "web": {
+        "web/src/sdk/agentApi.ts": ["AgentSendOptions"],
+        "web/src/protocol/agent.ts": ["AGENT_MAX_IMAGES", "AGENT_MAX_IMAGE_BYTES"]
+      },
+      "requires": [
+        "render_project", "render_overlays", "pending_project_render()", "project_render_overlays()",
+        "encode_viewport_png()", "encode_agent_image()", "complete_project_render()", "fail_project_render()"
+      ]
+    },
+    "tables": {
+      "framework": "Render paged tables, source choices and commands, handle filtering, sorting, column navigation and resizing, and route scoped interactions.",
+      "host": "Supply columns, rows, queries and selection for each source, contribute actions and validate the current source and target before acting.",
+      "sdk": {
+        "core/model/include/rmlui_visual/table.hpp": ["TableColumn", "TableCell", "TableRow", "TableQuery", "TableSnapshot", "TableModel"],
+        "core/workbench/include/rmlui_visual/table_view.hpp": ["TableView"],
+        "core/workbench/include/rmlui_visual/table_pane.hpp": ["TablePane", "set_toolbar()"],
+        "core/workbench/include/rmlui_visual/widgets.hpp": ["ActionBarItem"],
+        "core/web_bridge/include/rmlui_visual/web_bridge.hpp": ["WebTableInteraction", "on_table_interaction", "publish_table()"]
+      },
+      "web": {
+        "web/src/workbench/types.ts": ["TableInteraction"],
+        "web/src/workbench/views/TableView.tsx": ["TableViewProps"]
+      },
+      "requires": ["TableQuery", "TableSnapshot", "TablePane", "set_toolbar()", "WebTableInteraction", "on_table_interaction", "publish_table()"]
+    },
+    "processing": {
+      "framework": "Run background jobs, report progress and completion, and route cancellation and dismissal requests.",
+      "host": "Choose algorithms, inputs and workflow order, and decide how to apply results to project data.",
+      "sdk": {
+        "core/jobs/include/rmlui_visual/jobs.hpp": ["JobSystem", "JobHandle"],
+        "core/model/include/rmlui_visual/jobs_view.hpp": ["JobsSnapshot"],
+        "core/workbench/include/rmlui_visual/jobs_view_pane.hpp": ["JobsViewPane"],
+        "core/web_bridge/include/rmlui_visual/web_bridge.hpp": ["WebJobCommand", "on_job_command", "publish_jobs()"]
+      },
+      "web": {
+        "web/src/workbench/views/JobsView.tsx": ["JobsView"]
+      },
+      "requires": ["JobHandle", "JobsSnapshot", "WebJobCommand", "on_job_command", "publish_jobs()"]
+    }
+  }
+}

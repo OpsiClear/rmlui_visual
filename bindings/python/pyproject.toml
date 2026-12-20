@@ -9,5 +9,19 @@ description = "Thin Python client and embedded bindings for rmlui_visual headles
 requires-python = ">=3.10"
 dependencies = ["msgpack>=1.0", "numpy>=1.24"]
 
+[tool.scikit-build]
+cmake.source-dir = "../.."
+build.targets = ["_native"]
+install.components = ["Python"]
+wheel.packages = []
+
+[tool.scikit-build.cmake.define]
+RMLUI_VISUAL_BUILD_PYTHON = "ON"
+RMLUI_VISUAL_BUILD_WEB_BRIDGE = "ON"
+RMLUI_VISUAL_BUILD_WORKBENCH = "OFF"
+RMLUI_VISUAL_BUILD_EXAMPLE = "OFF"
+RMLUI_VISUAL_BUILD_TESTS = "OFF"
+RMLUI_VISUAL_INSTALL = "OFF"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

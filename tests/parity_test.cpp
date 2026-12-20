@@ -15,8 +15,10 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 
 using namespace rmlui_visual;
@@ -45,6 +47,7 @@ ViewArea parse_area(std::string_view name) {
 
 ActivityBarPosition parse_activity_pos(std::string_view name) {
     if (name == "Top") return ActivityBarPosition::Top;
+    if (name == "Bottom") return ActivityBarPosition::Bottom;
     if (name == "Hidden") return ActivityBarPosition::Hidden;
     return ActivityBarPosition::Side;
 }
@@ -54,6 +57,7 @@ SideBarPosition parse_sidebar_pos(std::string_view name) {
 }
 
 PanelPosition parse_panel_pos(std::string_view name) {
+    if (name == "Top") return PanelPosition::Top;
     if (name == "Left") return PanelPosition::Left;
     if (name == "Right") return PanelPosition::Right;
     return PanelPosition::Bottom;
@@ -145,6 +149,121 @@ int main(int argc, char** argv) {
                 check(restored.serialize() == serialized, "rejected restore keeps state");
             }
         }},
+        {"view_docking", [] {
+            const auto fixture = load_json(repo_root / "tests/parity/view_layout_cases.json");
+            const auto& doc = fixture.at("docking");
+            const auto loaded = load_ui_config_json(doc.at("config").dump());
+            check(loaded.config && loaded.diagnostics.empty(), "docking config and legacy snapshot");
+            const auto written = Json::parse(serialize_ui_config_json(*loaded.config));
+            const auto& groups = written.at("contributions").at("containers");
+            check(groups.at(0).at("policy").at("sidebarsOnly") == true &&
+                !groups.at(2).at("policy").contains("sidebarsOnly") && !groups.at(2).at("policy").contains("hostManaged") &&
+                groups.at(3).at("policy").at("hostManaged") == true, "only opted-in hosts emit new policies");
+            auto layout = build_view_layout(*loaded.config);
+            check(layout.area("tree") == ViewArea::PrimarySideBar && layout.panel_position() == PanelPosition::Right,
+                "legacy panel placement is ignored without losing valid geometry");
+            check(layout.can_place_container({"explorer", ViewArea::PrimarySideBar}) &&
+                !layout.can_drop_container({"explorer", ViewArea::PrimarySideBar}), "capability is not a drop");
+            check(layout.containers(ViewArea::Panel) == std::vector<std::string_view>{"output"} &&
+                layout.reveal_container("setup").empty(), "closed forms have no user activation surface");
+            layout.reveal("account");
+            layout.reveal("billing");
+            check(layout.selected(ViewArea::Panel) == "billing" && layout.host_managed("account") &&
+                !layout.can_place_view({"account", "setup", "billing", true}) &&
+                !layout.can_place_view({"log", "setup"}) && !layout.can_place_container({"setup", ViewArea::Panel}),
+                "provider pages can be selected but not rearranged");
+            const auto live = layout.serialize();
+            layout.reveal("account");
+            check(layout.restore_user_layout(live) && layout.selected(ViewArea::Panel) == "billing",
+                "user may select another open page");
+            layout.close("account");
+            layout.close("billing");
+            check(layout.restore_user_layout(live) && !layout.open("billing"), "user restore cannot reopen forms");
+            check(layout.restore(live) && layout.selected(ViewArea::Panel) == "billing", "live provider replay");
+            layout.close("account");
+            layout.close("billing");
+            check(layout.containers(ViewArea::Panel) == std::vector<std::string_view>{"output"}, "closed forms disappear");
+            check(layout.view_destinations("stats") == std::vector<std::string_view>{"tools"}, "eligible mounts");
+            layout.close("notes");
+            check(!layout.can_place_view({"layers", "tools"}) && !layout.can_place_view({"stats", "tools", "notes"}),
+                "closed siblings are neither anchors nor a reason to reorder");
+            layout.reveal("notes");
+            layout.set_container_available("tools", false);
+            check(layout.view_destinations("stats").empty() && !layout.can_place_view({"stats", "tools"}) &&
+                !layout.can_place_container({"explorer", ViewArea::SecondarySideBar, "tools"}), "unavailable mount");
+            layout.set_container_available("tools", true);
+            layout.set_view_collapsed("notes", true);
+            layout.set_view_collapsed("stats", true);
+            for (const auto& drop : doc.at("drops")) {
+                const auto before = layout.serialize();
+                const auto target = drop.at("container").get<std::string>();
+                const auto anchor = drop.value("anchor", std::string{});
+                const auto after = drop.value("after", false), accept = drop.at("accept").get<bool>();
+                const auto message = drop.dump();
+                if (drop.contains("view")) {
+                    const ViewPlacement placement{drop.at("view").get<std::string>(), target, anchor, after};
+                    check(layout.can_place_view(placement) == accept && before == layout.serialize(), message.c_str());
+                    check(layout.place_view(placement) == accept, message.c_str());
+                } else {
+                    const ContainerPlacement placement{target, parse_area(drop.at("area").get<std::string>()), anchor, after};
+                    check(layout.can_drop_container(placement) == accept && before == layout.serialize(), message.c_str());
+                    if (!anchor.empty()) check(layout.can_place_container(placement) == accept, message.c_str());
+                    check(layout.place_container(placement) == accept, message.c_str());
+                }
+                if (!accept) check(before == layout.serialize(), message.c_str());
+            }
+            check(layout.home_in("stats", ViewArea::Panel) == "output" &&
+                layout.view_destinations("stats") == std::vector<std::string_view>{"output"}, "implicit return mount");
+            check(layout.resize_stack_pair("layers", "stats", .25f), "resize expanded pair");
+            const auto snapshot = layout.serialize();
+            check(snapshot == doc.at("expectedSnapshot"), "portable docking snapshot");
+            check(layout.can_reset_view_location("stats"), "moved member can reset");
+            layout.reset_view_location("stats");
+            check(layout.views("output") == std::vector<std::string_view>{"log", "stats"} &&
+                !layout.can_reset_view_location("stats"), "reset just one member");
+            layout.reset();
+            check(layout.area("tree") == ViewArea::PrimarySideBar && layout.stack_weight("stats") == 1.f,
+                "reset container location and stack size");
+            check(layout.restore(snapshot) && layout.serialize() == snapshot, "restore moved stack");
+            check(Json(layout.containers(ViewArea::SecondarySideBar)) == doc.at("expectedSideBar") &&
+                Json(layout.views("tools")) == doc.at("expectedStack") &&
+                Json(layout.views("output")) == doc.at("expectedOutput"), "container and view order");
+            check(layout.selected(ViewArea::SecondarySideBar) == "notes" && layout.view_collapsed("notes") &&
+                !layout.view_collapsed("stats") && layout.stack_weight("stats") == 1.5f, "reorder versus reveal");
+        }},
+        {"stack fractions include hidden members", [] {
+            constexpr auto area = ViewArea::PrimarySideBar;
+            ViewLayout layout({{"tree", area}, {"notes", area, false}, {"outline", area}},
+                {{"tools", area, {"tree", "notes", "outline"}}});
+            layout.set_stacked("tools", true);
+            layout.set_view_collapsed("outline", true);
+            layout.set_collapsed(area, true);
+            layout.set_stack_fractions({{"notes", .5}});
+            check(layout.stack_weight("notes") == 1.5f && layout.stack_weight("tree") == .75f &&
+                layout.stack_weight("outline") == .75f, "closed member gets its share and siblings split the rest");
+            check(!layout.open("notes") && layout.view_collapsed("outline") && layout.collapsed(area),
+                "initial sizing does not reveal hidden members");
+            layout.set_stack_fractions({{"tree", 1}, {"notes", .75}, {"outline", .25}});
+            check(layout.stack_weight("tree") == 1.5f && layout.stack_weight("notes") == 1.125f &&
+                layout.stack_weight("outline") == .375f, "complete stack normalizes relative shares");
+        }},
+        {"invalid stack fractions leave all stacks unchanged", [] {
+            constexpr auto area = ViewArea::Panel;
+            ViewLayout layout({{"log", area}, {"tasks", area}, {"status", area}, {"errors", area}},
+                {{"output", area, {"log", "tasks"}}, {"checks", area, {"status", "errors"}}});
+            layout.set_stacked("output", true);
+            layout.set_stacked("checks", true);
+            const auto before = layout.serialize();
+            for (const double value : {-1., 0., 1., 1.25, std::numeric_limits<double>::infinity(),
+                    std::numeric_limits<double>::quiet_NaN()}) {
+                try {
+                    layout.set_stack_fractions({{"log", .25}, {"status", value}});
+                    check(false, "reject invalid shares or no room for unspecified members");
+                } catch (const std::invalid_argument&) {
+                    check(layout.serialize() == before, "invalid second stack must not resize first stack");
+                }
+            }
+        }},
         {"ui_config_cases", [] {
             const auto doc = load_json(repo_root / "tests/parity/ui_config_cases.json");
             for (const auto& entry : doc.at("valid")) {
@@ -167,6 +286,28 @@ int main(int argc, char** argv) {
                         check(actual.at(key) == entry.at("input").at("views").at(id).at(key), "binding round-trip");
                         check(static_cast<std::size_t>(res.config->view_bindings.at(id).kind) >= 5,
                             "original view kind indices preserved");
+                    }
+                }
+                if (entry.contains("expectPolicy")) {
+                    const auto& expected = entry.at("expectPolicy");
+                    const auto written = Json::parse(serialize_ui_config_json(*res.config));
+                    const auto& chrome = written.at("workbench");
+                    check(chrome.value("menuControls", false) == expected.at("menuControls"), "menu controls round-trip");
+                    check(chrome.at("insetSidebars") == expected.at("insetSidebars"), "inset sidebars round-trip");
+                    check(chrome.at("editorToolbar") == expected.at("editorToolbar"), "editor toolbar round-trip");
+                    const auto target = chrome.at("quickOpenCollection").get<std::string>();
+                    const auto& views = written.at("views");
+                    check(target == expected.at("quickOpenCollection") && views.at(target).at("collection").contains("gallery"),
+                        "Quick Open gallery round-trip");
+                    for (const auto& [id, tools] : expected.at("toolbarTools").items())
+                        check(views.at(id).at("toolbarTools") == tools, "per-view toolbar order round-trip");
+                    const auto& roles = expected.at("toolbar");
+                    const auto& actions = written.at("contributions").at("actions");
+                    check(actions.size() == roles.size(), "toolbar actions preserved");
+                    for (const auto& action : actions) {
+                        const auto& role = roles.at(action.at("id").get<std::string>());
+                        check(role.is_null() ? !action.contains("toolbar") : action.at("toolbar") == role,
+                            "toolbar role, group and unchecked icon round-trip");
                     }
                 }
             }

@@ -8,15 +8,20 @@ namespace rmlui_visual {
 
 // The options of navigate_canvas() and the pan it carries between events. A host keeps one per canvas.
 struct CanvasNavigation {
-    // The axes that Ctrl+wheel zooms about the pointer. With neither, Ctrl+wheel is the host's.
+    // The axes that wheel zooming scales about the pointer. With neither, zoom is left to the host.
     bool zoom_x = true, zoom_y = false;
-    // The zoom factor per wheel line with Ctrl, and the pan per wheel line without it in dp. 0 leaves that wheel to the
-    // host.
+    // The zoom factor per wheel line, and the pan per wheel line in dp. 0 leaves plain wheel panning to the host.
     double zoom_step = 1.25, wheel_step = 40;
     // Whether a primary-button drag that starts on empty space pans.
     bool drag_pans = true;
+    // Optional node-canvas navigation modes: plain mouse wheel zooms uniformly toward pointer and middle-drag pans.
+    bool wheel_zooms = false, middle_drag_pans = false;
+    double min_scale = canvas_min_scale, max_scale = canvas_max_scale;
     // The view point the pan has reached, from the Down on empty space to its Up. navigate_canvas() keeps it.
     std::optional<CanvasPoint> pan;
+    bool pan_middle = false;
+
+    static CanvasNavigation diagram_2d();
 };
 
 // Applies the view-changing part of an event to the canvas's view and returns whether it consumed the event:

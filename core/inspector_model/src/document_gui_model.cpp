@@ -498,7 +498,7 @@ std::optional<std::vector<GuiChannelEntry>> parse_gui_channels(std::string_view 
         }
         if (entry.id.empty() || !ids.insert(entry.id).second) return std::nullopt;
         if (entry.name.empty()) entry.name = entry.id;
-        entry.max_val = std::max(entry.min_val, entry.max_val);
+        if (entry.min_val > entry.max_val) entry.min_val = entry.max_val;
         entry.gamma = std::max(1e-6, entry.gamma);
         entry.opacity = std::clamp(entry.opacity, 0.0, 1.0);
         entries.push_back(std::move(entry));
@@ -537,7 +537,7 @@ std::string serialize_gui_channels(const std::vector<GuiChannelEntry>& channels)
 
 OperatorResult commit_gui_range_slider(OperatorRegistry& operators, const Document& document, std::string_view id,
         double min_val, double max_val, double gamma, const Translate* translate) {
-    if (document.type(id) != gui_range_slider_type) return refuse(translate, "The control does not exist.");
+    if (!document.contains(id) || document.type(id) != gui_range_slider_type) return refuse(translate, "The control does not exist.");
     if (!std::isfinite(min_val) || !std::isfinite(max_val) || !std::isfinite(gamma))
         return refuse(translate, "Enter a finite number.");
     const auto bound = [&](std::string_view key, double fallback) {
@@ -553,13 +553,13 @@ OperatorResult commit_gui_range_slider(OperatorRegistry& operators, const Docume
 
 OperatorResult commit_gui_scatter_selection(OperatorRegistry& operators, const Document& document,
         std::string_view id, std::string_view selected_ids, const Translate* translate) {
-    if (document.type(id) != gui_scatter_type) return refuse(translate, "The control does not exist.");
+    if (!document.contains(id) || document.type(id) != gui_scatter_type) return refuse(translate, "The control does not exist.");
     return set_gui_property(operators, id, "selected_ids", std::string(selected_ids), translate);
 }
 
 OperatorResult commit_gui_channel_list(OperatorRegistry& operators, const Document& document,
         std::string_view id, std::string_view channels_json, const Translate* translate) {
-    if (document.type(id) != gui_channel_list_type) return refuse(translate, "The control does not exist.");
+    if (!document.contains(id) || document.type(id) != gui_channel_list_type) return refuse(translate, "The control does not exist.");
     const auto channels = parse_gui_channels(channels_json);
     if (!channels) return refuse(translate, "Enter a valid channel list.");
     return set_gui_property(operators, id, "channels_json", serialize_gui_channels(*channels), translate);
@@ -567,7 +567,7 @@ OperatorResult commit_gui_channel_list(OperatorRegistry& operators, const Docume
 
 OperatorResult commit_gui_file_picker(OperatorRegistry& operators, const Document& document,
         std::string_view id, std::string_view path, const Translate* translate) {
-    if (document.type(id) != gui_file_picker_type) return refuse(translate, "The control does not exist.");
+    if (!document.contains(id) || document.type(id) != gui_file_picker_type) return refuse(translate, "The control does not exist.");
     return set_gui_property(operators, id, "path", std::string(path), translate);
 }
 

@@ -4,11 +4,13 @@
 /build-dawn/
 /build-headless/
 /build-python/
+/workbench-diffs/
 /.venv-py/
 **/__pycache__/
 *.pyc
 *.pyd
 /bindings/python/rmlui_visual/_native*.so
+/core/session/agent/node_modules/
 /web/node_modules/
 /web/build/
 /web/.deno/

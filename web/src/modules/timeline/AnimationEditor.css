@@ -1,0 +1,214 @@
+.rvis-animation-editor {
+  --animation-edge: var(--workbench-border-width, var(--border-width));
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  font-size: var(--workbench-grid-font-body, var(--font-body));
+  line-height: var(--line-control);
+  font-variant-numeric: normal;
+}
+
+.rvis-animation-toolbar,
+.rvis-animation-strip {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: center;
+  row-gap: var(--space-2);
+  min-width: 0;
+  min-height: var(--size-header);
+  padding: var(--space-2) var(--space-3);
+  white-space: nowrap;
+}
+
+.rvis-animation-toolbar {
+  border-bottom: var(--animation-edge) solid var(--vscode-panel-border);
+}
+
+.rvis-animation-strip {
+  border-top: var(--animation-edge) solid var(--vscode-panel-border);
+}
+
+.rvis-timeline-root :is(.rvis-animation-toolbar, .rvis-animation-strip) .rvis-toolbar-button {
+  border-width: var(--animation-edge);
+}
+
+.rvis-animation-editor .rvis-animation-add {
+  flex: 0 0 auto;
+  display: block;
+  min-width: 0;
+  max-width: calc(100% - var(--space-3));
+  height: var(--size-control);
+  margin-inline-start: var(--space-3);
+  border-radius: var(--radius);
+  border-width: var(--animation-edge);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rvis-animation-editor :where(.rvis-animation-frame, .rvis-animation-input, select) {
+  appearance: none;
+  min-width: 0;
+  height: var(--size-control);
+  margin: 0;
+  padding: 0 var(--space-2);
+  font: inherit;
+  text-align: start;
+  color: var(--vscode-input-foreground);
+  background-color: var(--vscode-input-background);
+  border: var(--animation-edge) solid var(--vscode-input-border);
+  border-radius: var(--radius-s);
+}
+
+.rvis-animation-editor .rvis-animation-frame {
+  width: var(--size-tab-min);
+  max-width: min(var(--size-menu-min), 100% - 2 * var(--space-4));
+  margin-inline: var(--space-4);
+  padding: 0;
+  border: 0;
+  color: var(--vscode-foreground);
+  background-color: transparent;
+}
+
+@supports (field-sizing: content) {
+  .rvis-animation-editor .rvis-animation-frame {
+    field-sizing: content;
+    width: auto;
+    min-width: var(--size-tab-min);
+  }
+}
+
+.rvis-animation-editor .rvis-animation-frame:is(:hover, :focus) {
+  background-color: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+}
+
+.rvis-animation-editor select {
+  cursor: pointer;
+  text-overflow: ellipsis;
+  color: var(--vscode-dropdown-foreground);
+  background-color: var(--vscode-dropdown-background);
+  border-color: var(--vscode-dropdown-border);
+}
+
+.rvis-animation-toolbar .rvis-animation-sequence {
+  width: var(--size-menu-min);
+  max-width: calc(100% - var(--size-control));
+  border-radius: 0;
+  border-color: transparent;
+  background-clip: padding-box;
+}
+
+.rvis-animation-editor select:hover {
+  border-color: var(--vscode-contrastActiveBorder, transparent);
+}
+
+.rvis-animation-editor select:focus-visible,
+.rvis-animation-fields :is(input, select):focus {
+  border-color: var(--vscode-focusBorder);
+  outline: none;
+}
+
+.rvis-timeline-root .rvis-animation-editor input[aria-invalid="true"] {
+  outline: var(--animation-edge) solid var(--vscode-inputValidation-errorBorder) !important;
+  outline-offset: calc(-1 * var(--animation-edge));
+}
+
+.rvis-animation-caption {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: calc(100% - var(--space-4));
+  line-height: var(--line-control);
+  margin-inline-end: var(--space-4);
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rvis-animation-caption:enabled:is(:hover, [aria-expanded="true"]) {
+  background-color: var(--vscode-toolbar-hoverBackground);
+}
+
+/* Match TimelineView's pre-layout measure: wrap the handles together, then
+   give the fields the full pane width before breaking individual controls. */
+.rvis-animation-strip[data-key] {
+  --parameter-width: calc(3 * var(--size-editor-tab) + var(--size-tab-min) + 2 * var(--space-3));
+  --handle-width: calc(4 * var(--size-editor-tab) + 3 * var(--space-3));
+  column-gap: var(--space-3);
+  padding-block: calc((var(--size-header) - var(--size-control) - var(--animation-edge)) / 2);
+}
+
+.rvis-animation-strip[data-key] .rvis-animation-caption {
+  flex-basis: calc(2 * var(--size-editor-tab));
+  max-width: 100%;
+  margin: 0;
+  line-height: var(--size-control);
+}
+
+.rvis-animation-fields,
+.rvis-animation-handles {
+  display: flex;
+  flex: 1 1 var(--parameter-width);
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.rvis-animation-fields:has(.rvis-animation-handles) {
+  flex-basis: max(var(--parameter-width), var(--handle-width));
+}
+
+.rvis-animation-handles {
+  flex: 4 1 var(--handle-width);
+}
+
+.rvis-animation-fields label {
+  display: flex;
+  align-items: center;
+  flex: 1 1 var(--size-editor-tab);
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--vscode-descriptionForeground);
+}
+
+.rvis-animation-fields .rvis-animation-interpolation {
+  flex-basis: calc(var(--size-editor-tab) + var(--size-tab-min));
+}
+
+.rvis-animation-fields label > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rvis-animation-fields :is(input, select) {
+  flex: 1 0 var(--size-rail);
+  width: 0;
+}
+
+@media screen and (forced-colors: none) {
+  :root:not(.contrast, .hc-black, .hc-light) {
+    .rvis-animation-toolbar .rvis-toolbar-button[data-active] {
+      border-image: var(--wb-frame-panel-loop, none);
+    }
+    .rvis-animation-add {
+      border-color: transparent;
+    }
+    .rvis-animation-add:enabled:not(:focus-visible) {
+      border-image: var(--secondary-frame, none);
+      &:hover {
+        border-image: var(--hover-frame, none);
+      }
+    }
+    .rvis-animation-input:not(:focus, [aria-invalid="true"]) {
+      border-image: var(--wb-frame-panel-input, none);
+    }
+    .rvis-animation-fields select:not(:focus) {
+      border-image: var(--wb-frame-panel-dropdown, none);
+    }
+  }
+}

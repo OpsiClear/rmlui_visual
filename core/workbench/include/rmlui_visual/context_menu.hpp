@@ -28,6 +28,8 @@ public:
         ActionContext context = {});
     void close();
     bool is_open() const;
+    void describe_accessibility(AccessibilityFrame& frame, float framebuffer_scale) const;
+    bool accessibility_request(const AccessibilityRequest& request);
 };
 
 }

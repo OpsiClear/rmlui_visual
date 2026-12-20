@@ -1,7 +1,18 @@
-.rvis-viewport2d {
-  position: relative;
+.rvis-viewport2d-frame {
+  display: flex;
+  flex-direction: column;
   width: 100%;
   height: 100%;
+}
+
+.rvis-viewport2d {
+  position: relative;
+  container-type: size;
+  --viewport-line: round(nearest, var(--font-inset-body, var(--line-tight)),
+    calc(var(--border-width) / max(1, var(--workbench-zoom, 1))));
+  line-height: var(--viewport-line);
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
   background: var(--vscode-editor-background);
   color: var(--vscode-editor-foreground);
@@ -14,55 +25,262 @@
   touch-action: none;
 }
 
-.rvis-viewport2d-tools {
-  position: absolute;
-  inset-block-start: var(--space-2);
-  inset-inline-start: var(--space-2);
-  display: flex;
-  flex-wrap: wrap;
-  background: var(--vscode-editorWidget-background);
-  border: var(--border-indicator) solid var(--vscode-editorWidget-border);
+.rvis-viewport2d > canvas[aria-hidden="true"] {
+  visibility: hidden;
 }
 
-.rvis-viewport2d-tools > button {
-  min-height: var(--size-row);
-  color: var(--vscode-editor-foreground);
-  padding-inline: var(--space-2);
-  background: transparent;
-  border: 0;
+.rvis-viewport2d > canvas:not([data-tool="select"], [data-tool="vertexEdit"]) {
+  cursor: crosshair;
+}
+
+.rvis-viewport2d > canvas[data-space="true"] {
+  cursor: grab;
+}
+
+.rvis-viewport2d > canvas[data-panning="true"] {
+  cursor: grabbing;
+}
+
+.rvis-viewport2d > canvas[data-tool="vertexEdit"][data-vertex-hover="true"] {
   cursor: pointer;
 }
 
-.rvis-viewport2d-tools > button:hover {
-  background: var(--vscode-toolbar-hoverBackground);
-}
-
-.rvis-viewport2d-tools > button[aria-pressed="true"] {
-  color: var(--vscode-button-foreground);
-  background: var(--vscode-button-background);
-}
-
-.rvis-viewport2d-scale {
+.rvis-viewport2d-tile-error {
   position: absolute;
-  inset-inline-start: var(--space-2);
-  inset-block-end: var(--space-2);
-  background: var(--vscode-editor-background);
-  border-block-end: var(--border-indicator) solid
-    var(--vscode-editor-foreground);
-  text-align: center;
-  white-space: nowrap;
+  inset-block-start: var(--space-3);
+  inset-inline-start: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--vscode-inputValidation-errorBorder);
+  border-radius: var(--radius);
+  background: var(--vscode-inputValidation-errorBackground);
+  color: var(--vscode-errorForeground);
+  font-size: var(--font-caption);
+  line-height: var(--line-tight);
   pointer-events: none;
+}
+
+.rvis-viewport2d > canvas:focus-visible {
+  outline: var(--border-indicator) solid var(--vscode-focusBorder);
+  outline-offset: calc(-1 * var(--border-indicator));
+}
+
+.rvis-viewport2d-tool-glyph {
+  width: var(--size-icon-m);
+  height: var(--size-icon-m);
+  flex: none;
+  pointer-events: none;
+}
+
+.rvis-viewport2d-measure,
+.rvis-viewport2d-status {
+  box-sizing: border-box;
+  border: var(--border-width) solid var(--vscode-editorWidget-border);
+  border-radius: var(--radius);
+  background: var(--vscode-editorWidget-background);
+  color: var(--vscode-editorWidget-foreground);
+  user-select: none;
+}
+
+.rvis-viewport2d-readouts {
+  position: absolute;
+  inset-inline: var(--space-3);
+  inset-block-end: var(--space-3);
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--font-small);
+  line-height: var(--line-tight);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.rvis-viewport2d-measure {
+  padding: var(--space-1) var(--space-2);
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.rvis-viewport2d-label,
+.rvis-viewport2d-readout {
+  --workbench-inset-em: var(--workbench-inset-scale);
+  display: flex;
+  box-sizing: border-box;
+  background: var(--vscode-editorWidget-background);
+  color: var(--vscode-editorWidget-foreground);
+  font-family: var(--workbench-inset-family);
+  font-size: calc(var(--viewport-line) * var(--workbench-inset-em));
+  line-height: var(--viewport-line);
+  user-select: none;
+}
+
+.rvis-viewport2d-labels {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  overflow: clip;
+  list-style: none;
+  pointer-events: none;
+}
+
+.rvis-viewport2d-label {
+  position: absolute;
+  width: max-content;
+  font-weight: normal;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.rvis-viewport2d-label::before {
+  content: "";
+  flex: none;
+  width: calc(var(--viewport-line) / 8);
+  background: var(--label-stroke);
+}
+
+.rvis-viewport2d-label > span {
+  margin-block-start: calc(var(--viewport-line) / 8);
+  margin-inline: calc(var(--viewport-line) / 4);
+  overflow: hidden;
+}
+
+.rvis-viewport2d-readout {
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  max-inline-size: 100%;
+  padding: var(--space-2) var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.rvis-viewport2d-scale,
+.rvis-viewport2d-values {
+  max-inline-size: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Row flex items size the backing to the painted text advance, not the browser's fallback face. */
+.rvis-viewport2d-scale-label,
+.rvis-viewport2d-calibration,
+.rvis-viewport2d-digital {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.rvis-viewport2d-scale-bar {
+  box-sizing: border-box;
+  margin-block-start: var(--space-2);
+  height: round(nearest, var(--space-chip-y), var(--scale-pixel));
+  background: currentColor;
+  --scale-tip: color-mix(in srgb, currentColor var(--scale-coverage), var(--vscode-editorWidget-background));
+  border-inline-end: var(--scale-pixel) solid var(--scale-tip);
+  /* Match the native ruler's sRGB byte interpolation at the fractional tip. */
+  @supports (color: color(from currentColor srgb round(r, 1 / 255) g b)) {
+    border-inline-end-color: color(from var(--scale-tip) srgb
+      round(r, 1 / 255) round(g, 1 / 255) round(b, 1 / 255) / alpha);
+  }
+}
+
+.rvis-viewport2d-measure {
+  margin-inline-start: auto;
+  font-weight: 600;
+}
+
+.rvis-viewport2d-overview {
+  position: absolute;
+  box-sizing: border-box;
+  padding: var(--overview-padding);
+  box-shadow: inset 0 0 0 var(--overview-padding) var(--vscode-editorWidget-background);
+  outline: var(--border-width) solid var(--vscode-editorWidget-border);
+  outline-offset: calc(-1 * var(--border-width));
+  user-select: none;
+}
+
+.rvis-viewport2d-overview svg {
+  display: block;
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.rvis-viewport2d-overview polygon {
+  fill: none;
+  stroke: var(--vscode-charts-blue);
 }
 
 .rvis-viewport2d-marquee {
   position: absolute;
-  border: var(--border-indicator) solid var(--vscode-focusBorder);
+  box-sizing: border-box;
+  border: var(--border-width) solid var(--vscode-focusBorder);
+  background: color-mix(in srgb, var(--vscode-focusBorder) 20%, transparent);
   pointer-events: none;
 }
 
 .rvis-viewport2d-status {
   position: absolute;
-  inset: 40% 0 auto;
+  inset: 40% var(--space-3) auto;
+  margin-inline: auto;
+  width: fit-content;
+  max-width: calc(100% - 2 * var(--space-3));
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-body);
+  line-height: var(--line-body);
   text-align: center;
+  overflow-wrap: anywhere;
   pointer-events: none;
+}
+
+.rvis-viewport2d-loading {
+  background: transparent;
+  border-color: transparent;
+}
+
+.rvis-viewport2d-loading,
+.rvis-viewport2d-preview {
+  color: var(--vscode-descriptionForeground);
+}
+
+/* A maximized panel can leave only one readout row. */
+@container (height < 6lh) {
+  .rvis-viewport2d-readouts {
+    inset-inline: var(--space-2);
+    inset-block-end: 0;
+    gap: var(--space-1);
+  }
+
+  .rvis-viewport2d-readout {
+    padding-block: 0;
+  }
+
+  .rvis-viewport2d-calibration {
+    display: none;
+  }
+
+  .rvis-viewport2d-scale,
+  .rvis-viewport2d-measure {
+    min-inline-size: 0;
+    overflow: auto;
+    scrollbar-width: none;
+    white-space: nowrap;
+    pointer-events: auto;
+  }
+
+  .rvis-viewport2d-measure {
+    flex-shrink: 0;
+  }
+
+  .rvis-viewport2d-readouts:has(+ .rvis-viewport2d-status) {
+    display: none;
+  }
+
+  .rvis-viewport2d-status:not(.rvis-viewport2d-loading) {
+    inset: 0 var(--space-2);
+    padding-block: 0;
+    overflow: auto;
+    scrollbar-width: thin;
+    pointer-events: auto;
+  }
 }

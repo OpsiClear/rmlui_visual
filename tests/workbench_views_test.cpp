@@ -1,21 +1,72 @@
 #include <rmlui_visual/actions.hpp>
+#include <rmlui_visual/agent_pane.hpp>
 #include <rmlui_visual/context_menu.hpp>
+#include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/dialog_overlay.hpp>
+#include <rmlui_visual/glfw_input.hpp>
 #include <rmlui_visual/jobs_view_pane.hpp>
+#include <rmlui_visual/table_pane.hpp>
 #include <rmlui_visual/table_view.hpp>
+#include <rmlui_visual/widget_manager.hpp>
 #include <rmlui_visual/workbench_views_stylesheet.hpp>
 
+#include "../core/workbench/src/collection_view.hpp"
 #include "canvas_harness.hpp"
 #include "check.hpp"
+#include "workbench_chrome.hpp"
+#include "workbench_hosts.hpp"
+#include "workbench_navigation.hpp"
+#include "workbench_semantics.hpp"
+#include "workbench_states.hpp"
+#include "workbench_visual.hpp"
 
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
+#include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <initializer_list>
+#include <map>
+#include <memory>
+#include <stdexcept>
 #include <string>
+#include <string_view>
+#include <variant>
 #include <vector>
 
 using namespace rmlui_visual;
+using Json = nlohmann::json;
 
 namespace {
+
+void collection_accessibility_replaces_a_multi_selection() {
+    CanvasHarness h{1, 640, 480};
+    CollectionView view;
+    auto* doc = Rml::GetContext("rmlui-visual-workbench")->GetDocument("workspace");
+    view.attach(*doc, "objects", h.workbench_frame());
+    CollectionSnapshot rows{"objects", "Objects", CollectionState::Ready, {}, {{"a", "Alpha"}, {"b", "Beta"}}};
+    rows.multiple = true;
+    rows.scope = "one";
+    const Rect box{0, 0, 320, 160};
+    view.present(rows, box, h.workbench_frame(), true);
+    view.select_rows("a", [](std::string_view row) { return row == "a"; });
+    AccessibilityFrame frame;
+    view.describe_accessibility(frame, 1, nullptr);
+    const auto& a = parity::semantics::node(frame, AccessibleRole::ListItem, "Alpha");
+    const auto& b = parity::semantics::node(frame, AccessibleRole::ListItem, "Beta");
+    std::vector<AccessibilityRequest> changes{{AccessibleAction::RemoveSelection, a.id, {}},
+        {AccessibleAction::AddSelection, b.id, {}}};
+    auto requests = changes;
+    check(view.submit_accessibility(requests), "the mounted collection accepted the selection replacement");
+    const auto remove = view.take_interaction(), add = view.take_interaction();
+    check(remove && remove->ctrl && remove->row == "a" && add && add->ctrl && add->row == "b" &&
+        !view.take_interaction(), "a native selection replacement removes Alpha and adds Beta exactly once");
+    check(view.submit_accessibility(changes), "the replacement was queued before rebinding");
+    rows.scope = "two";
+    view.present(rows, box, h.workbench_frame(), true);
+    check(!view.take_interaction(), "a replacement document with the same row IDs does not inherit pending toggles");
+}
 
 void table_renders_the_window_and_dispatches_interactions() {
     CanvasHarness h{1, 640, 480};
@@ -54,9 +105,36 @@ void table_renders_the_window_and_dispatches_interactions() {
         "table forwards row and modifiers");
     viewport->DispatchEvent("keydown", {{"key_identifier", Rml::Variant(int(Rml::Input::KI_DOWN))}});
     check(events.back().row == "row-1", "keyboard advances to the next row");
+    snapshot.primary_id = "row-3";
+    snapshot.selected_ids = {snapshot.primary_id};
+    snapshot.rows[3].selected = true;
+    ++snapshot.revision;
+    table.update(snapshot);
+    h.context().Update();
+    AccessibilityFrame selected;
+    table.describe_accessibility(selected, 1.f);
+    check(std::any_of(selected.controls.begin(), selected.controls.end(), [&](const AccessibleControl& control) {
+        return control.id == selected.focused && control.role == AccessibleRole::ListItem &&
+            control.selected.value_or(false) && control.name == "Row 3, 42";
+    }), "a newly published primary becomes the focused row");
+    check(std::any_of(selected.controls.begin(), selected.controls.end(), [](const AccessibleControl& control) {
+        return control.role == AccessibleRole::Status && control.live &&
+            control.name == "1000 rows · Loaded 1–100 · 1 selected overall" &&
+            control.bounds.width > 0 && control.bounds.height > 0;
+    }), "the toolbar visibly reports the entire result, not the mounted page");
+    viewport->DispatchEvent("keydown", {{"key_identifier", Rml::Variant(int(Rml::Input::KI_DOWN))}});
+    check(events.back().row == "row-4", "keyboard navigation resumes at the published primary");
+    viewport->DispatchEvent("keydown", {{"key_identifier", Rml::Variant(int(Rml::Input::KI_HOME))}});
+    check(events.back().row == "row-0", "Home returns to the first row");
     auto* heading = h.body().QuerySelector(".rv-table-header button");
     heading->DispatchEvent("click", {});
     check(events.back().column == "name" && events.back().ascending, "sortable header emits ascending query");
+    heading->DispatchEvent("click", {});
+    check(events.back().column == "name" && !events.back().ascending &&
+        heading->GetAttribute<Rml::String>("aria-sort", "") == "descending",
+        "a second activation reverses the pending sort and its indicator");
+    snapshot.query.sort_column = events.back().column;
+    snapshot.query.ascending = events.back().ascending;
     auto* filter = static_cast<Rml::ElementFormControlInput*>(h.body().QuerySelector(".rv-table-filter"));
     filter->SetValue("match");
     filter->DispatchEvent("change", {});
@@ -68,6 +146,23 @@ void table_renders_the_window_and_dispatches_interactions() {
     ++snapshot.revision;
     table.update(snapshot);
     check(filter->GetValue() == "match more", "older query acknowledgement preserves a newer draft");
+    h.context().ProcessKeyDown(Rml::Input::KI_ESCAPE, 0);
+    h.context().ProcessKeyUp(Rml::Input::KI_ESCAPE, 0);
+    check(filter->GetValue().empty() && events.back().filter.empty() &&
+        events.back().column == "name" && !events.back().ascending, "Escape clears the filter without losing the sort");
+    filter->SetValue("match more");
+    filter->DispatchEvent("change", {});
+    h.context().Update();
+    AccessibilityFrame filtered;
+    table.describe_accessibility(filtered, 1.f);
+    const auto clear = std::find_if(filtered.controls.begin(), filtered.controls.end(), [](const AccessibleControl& c) {
+        return c.name == "Clear filter" && c.invokable;
+    });
+    check(clear != filtered.controls.end() && table.accessibility_request({AccessibleAction::Invoke, clear->id, {}}) &&
+        filter->GetValue().empty() && events.back().filter.empty() && h.context().GetFocusElement() == filter,
+        "the accessible clear action returns focus to the filter");
+    filter->SetValue("match more");
+    filter->DispatchEvent("change", {});
     check(heading->Focus(), "column header can take focus");
     snapshot.columns[0].label = "Updated name";
     snapshot.query.filter_text = "match more";
@@ -76,9 +171,122 @@ void table_renders_the_window_and_dispatches_interactions() {
     check(h.context().GetFocusElement() == heading && h.body().QuerySelector(".rv-table-header button") == heading,
         "column identity and focus survive a snapshot");
     h.context().Update();
+    const auto interactions = events.size();
+    const auto press = [&](Rml::Input::KeyIdentifier key, int modifiers = 0) {
+        h.context().ProcessKeyDown(key, modifiers);
+        h.context().ProcessKeyUp(key, modifiers);
+        h.context().Update();
+    };
+    const auto width = [](Rml::Element* element) { return element->GetBox().GetSize(Rml::BoxArea::Border).x; };
+    auto* line = heading->GetParentNode();
+    auto* value = line->GetChild(1);
+    press(Rml::Input::KI_RIGHT);
+    check(h.context().GetFocusElement() == heading && width(heading) == 128.f &&
+        width(viewport->QuerySelector(".rv-table-row")->GetChild(0)) == 128.f && width(value) == 120.f,
+        "Right widens only the focused header and its visible cells");
+    AccessibilityFrame resized;
+    table.describe_accessibility(resized, 1.f);
+    check(!resized.focused.empty() && std::any_of(resized.controls.begin(), resized.controls.end(),
+        [](const AccessibleControl& control) {
+            return control.role == AccessibleRole::Status && control.live && control.bounds.width > 0 &&
+                control.name == "Updated name column width: 128 pixels";
+        }), "keyboard resizing announces the column and logical width");
+    const auto& count = parity::semantics::visible(h.body(), ".rv-table-count");
+    check(count.GetInnerRML() == "1000 of 1000 rows · Loaded 1–100 · 1 selected overall" &&
+        heading->GetAttribute<Rml::String>("title", "").find("Updated name column width: 128 pixels") == 0,
+        "resizing leaves the result count visible and confines layout guidance to the column");
+    check(value->Focus(), "a non-sortable column can be resized by keyboard");
+    press(Rml::Input::KI_LEFT, Rml::Input::KM_SHIFT);
+    check(width(value) == 119.f, "Shift+Left narrows a column by one logical pixel");
+    std::swap(snapshot.columns[0], snapshot.columns[1]);
+    for (auto& row : snapshot.rows) std::swap(row.cells[0], row.cells[1]);
+    snapshot.columns[1].width_dp = 160.f;
+    ++snapshot.revision;
+    table.update(snapshot);
+    h.context().Update();
+    check(h.context().GetFocusElement() == value && line->GetChild(0) == value &&
+        width(value) == 119.f && width(heading) == 128.f &&
+        width(viewport->QuerySelector(".rv-table-row")->GetChild(1)) == 128.f,
+        "focus and widths follow column IDs after reordering a refreshed table");
+    check(table.accessibility_request({AccessibleAction::Focus, resized.focused, {}}) &&
+        h.context().GetFocusElement() == heading, "the accessible header ID still targets the same column");
+    press(Rml::Input::KI_HOME);
+    check(width(heading) == 160.f && width(value) == 119.f && events.size() == interactions,
+        "Home follows the latest host width without sorting, filtering, or selecting");
+    h.set_dp_ratio(2.f);
+    table.layout();
+    h.context().Update();
+    press(Rml::Input::KI_RIGHT);
+    check(width(heading) == 336.f && width(value) == 238.f &&
+        width(viewport->QuerySelector(".rv-table-row")->GetChild(1)) == 336.f &&
+        heading->GetAttribute<Rml::String>("title", "").find("Updated name column width: 168 pixels") == 0 &&
+        count.GetInnerRML().find("pixels") == std::string::npos,
+        "density scales resized cells while the announcement stays in logical pixels");
+    const auto scaled = parity::semantics::describe(h, table);
+    check(parity::semantics::node(scaled, AccessibleRole::Status, "Updated name column width: 168 pixels").live,
+        "the focused column announces its logical rather than framebuffer width");
     viewport->SetScrollTop(10000.f);
     table.layout();
     check(events.back().offset > 100, "scrolling beyond the current page requests its window");
+}
+
+void table_reveals_clipped_columns_and_distinguishes_empty_filters() {
+    CanvasHarness h{1, 320, 240};
+    h.add_content_sheet(workbench_views_stylesheet);
+    h.body().SetProperty("height", "100%");
+    int interactions = 0;
+    TableView table(h.body(), [&](auto...) { ++interactions; });
+    TableSnapshot snapshot;
+    snapshot.view_id = "records";
+    snapshot.columns = {{"name", "Name"}, {"notes", "Notes", false, true, 460.f}, {"area", "Area", true}};
+    snapshot.rows = {{"one", {{"Record", {}}, {"Long notes", {}}, {"42", 42.}}}};
+    snapshot.total_rows = snapshot.total_unfiltered = 1;
+    const auto present = [&] {
+        ++snapshot.revision;
+        table.update(snapshot);
+        h.context().Update();
+        table.layout();
+        h.context().Update();
+    };
+    const auto press = [&](Rml::Input::KeyIdentifier key, int modifiers = 0) {
+        h.context().ProcessKeyDown(key, modifiers);
+        h.context().ProcessKeyUp(key, modifiers);
+        h.context().Update();
+    };
+    present();
+    auto& grid = parity::semantics::visible(h.body(), ".rv-table-viewport");
+    auto& header = parity::semantics::visible(h.body(), ".rv-table-header");
+    const auto end = grid.GetScrollWidth() - grid.GetClientWidth();
+    const auto frame = parity::semantics::describe(h, table);
+    const auto& next = parity::semantics::node(frame, AccessibleRole::Button, "Show next columns");
+    check(end > 0 && next.invokable &&
+        !parity::semantics::node(frame, AccessibleRole::Button, "Show previous columns").enabled,
+        "clipped columns expose the available direction");
+    check(table.accessibility_request({AccessibleAction::Invoke, next.id, {}}) && grid.GetScrollLeft() > 0 &&
+        h.context().GetFocusElement() == &grid, "the pan action reveals more columns and focuses the grid");
+    press(Rml::Input::KI_RIGHT, Rml::Input::KM_CTRL);
+    check(grid.GetScrollLeft() == end && header.GetScrollLeft() == end, "Ctrl+Right reveals the final measurement");
+    press(Rml::Input::KI_LEFT);
+    check(grid.GetScrollLeft() < end, "Left pans the grid without resizing a column");
+    press(Rml::Input::KI_LEFT, Rml::Input::KM_CTRL);
+    check(grid.GetScrollLeft() == 0, "Ctrl+Left returns to the first column");
+    auto& first = parity::semantics::visible(header, "button");
+    check(first.Focus(), "the first header accepts focus");
+    press(Rml::Input::KI_RIGHT, Rml::Input::KM_CTRL);
+    check(h.context().GetFocusElement() == first.GetParentNode()->GetLastChild() && grid.GetScrollLeft() == end &&
+        !interactions, "the last header is reachable without sorting, selecting or requesting another row page");
+
+    snapshot.rows.clear();
+    snapshot.total_rows = 0;
+    snapshot.query.filter_text = "missing";
+    present();
+    check(parity::semantics::visible(h.body(), ".rv-table-count").GetInnerRML() == "0 of 1 row" &&
+        parity::semantics::visible(h.body(), ".rv-table-empty").GetInnerRML().find("Clear the filter") != std::string::npos,
+        "an empty filter offers a way back to existing rows");
+    snapshot.total_unfiltered = 0;
+    present();
+    check(parity::semantics::visible(h.body(), ".rv-table-empty").GetInnerRML() == "No results yet.",
+        "a truly empty source does not promise rows if the filter is cleared");
 }
 
 void jobs_and_dialog_dispatch_commands_and_one_response_per_revision() {
@@ -100,6 +308,16 @@ void jobs_and_dialog_dispatch_commands_and_one_response_per_revision() {
     check(buttons.size() == 2, "running and finished jobs have commands");
     for (auto* button : buttons) button->DispatchEvent("click", {});
     check(commands == std::vector<std::string>{"running:cancel", "finished:dismiss"}, "job commands are dispatched");
+    auto* icon = h.body().QuerySelector(".rv-job-icon .icon");
+    check(icon && icon->GetParentNode()->GetAttribute<Rml::String>("title", "") == "Failed",
+        "the failed job shows its error indicator");
+    jobs.update({"tasks", 2, {
+        {"running", "Build", "Working", "", 0.7, true, false, true, false},
+        {"finished", "Export", "Done", "", 1.0, false, false, false, true},
+    }});
+    icon = h.body().QuerySelector(".rv-job-icon .icon");
+    check(icon && icon->GetParentNode()->GetAttribute<Rml::String>("title", "") == "Completed" &&
+        !h.body().QuerySelector(".rv-job-error"), "recovery replaces the error indicator and detail");
 
     std::vector<DialogResponse> responses;
     DialogOverlay dialog(h.body(), [&](const DialogResponse& response) { responses.push_back(response); });
@@ -131,6 +349,10 @@ void jobs_and_dialog_dispatch_commands_and_one_response_per_revision() {
     dialog.update(state);
     auto* cancel = h.body().QuerySelector("[data-dialog-action=cancel]");
     const auto before = responses.size();
+    h.context().ProcessKeyDown(Rml::Input::KI_RETURN, 0);
+    h.context().ProcessKeyUp(Rml::Input::KI_RETURN, 0);
+    check(responses.size() == before && h.context().GetFocusElement() == h.body().QuerySelector(".rv-dialog-input"),
+        "Enter in the path field cannot implicitly overwrite a file");
     check(cancel && cancel->Focus(), "Cancel can take focus");
     cancel->DispatchEvent("keydown", {{"key_identifier", Rml::Variant(int(Rml::Input::KI_RETURN))}});
     check(responses.size() == before + 1 && responses.back().cancelled && responses.back().action_id == "cancel",
@@ -144,6 +366,37 @@ void jobs_and_dialog_dispatch_commands_and_one_response_per_revision() {
     check(responses.size() == before + 2 && responses.back().action_id == "apply" && !responses.back().cancelled,
         "closing and reopening with the same ID and revision allows one new response");
 
+    ++state.revision;
+    state.kind = DialogKind::Confirm;
+    state.actions = {{"keep", "Keep"}, {"discard", "Discard", false, true}};
+    dialog.update(state);
+    auto* keep = h.body().QuerySelector("[data-dialog-action=keep]");
+    auto* discard = h.body().QuerySelector("[data-dialog-action=discard]");
+    check(keep && discard && h.context().GetFocusElement() == keep, "without a primary, focus starts at the first action");
+    AccessibilityFrame modal;
+    dialog.describe_accessibility(modal, 1);
+    const auto discard_id = modal.controls.back().id;
+    check(modal.controls.back().help == "Destructive action", "the last action warns before discarding");
+    check(dialog.accessibility_request({AccessibleAction::Focus, modal.controls.front().id, {}}),
+        "assistive navigation can reach the dialog before its controls");
+    h.context().ProcessKeyDown(Rml::Input::KI_TAB, 0);
+    h.context().ProcessKeyUp(Rml::Input::KI_TAB, 0);
+    check(h.context().GetFocusElement() == keep, "Tab from the dialog itself does not skip the first action");
+    h.context().ProcessKeyDown(Rml::Input::KI_TAB, Rml::Input::KM_SHIFT);
+    h.context().ProcessKeyUp(Rml::Input::KI_TAB, Rml::Input::KM_SHIFT);
+    check(h.context().GetFocusElement() == discard, "Shift+Tab stays in the modal and wraps to the last action");
+    h.context().ProcessKeyDown(Rml::Input::KI_SPACE, 0);
+    h.context().ProcessKeyUp(Rml::Input::KI_SPACE, 0);
+    check(responses.size() == before + 3 && responses.back().action_id == "discard", "Space runs the focused action once");
+    state.open = false;
+    dialog.update(state);
+    state.open = true;
+    dialog.update(state);
+    check(!dialog.accessibility_request({AccessibleAction::Invoke, discard_id, {}}),
+        "a closed modal's command cannot discard a later request with the same ID and revision");
+    h.context().ProcessKeyDown(Rml::Input::KI_NUMPADENTER, 0);
+    h.context().ProcessKeyUp(Rml::Input::KI_NUMPADENTER, 0);
+    check(responses.size() == before + 4 && responses.back().action_id == "keep", "keypad Enter runs the focused action");
 }
 
 void context_menu_stays_in_bounds_and_closes() {
@@ -174,34 +427,2453 @@ void context_menu_stays_in_bounds_and_closes() {
     open();
     h.body().QuerySelector(".rv-context-overlay")->DispatchEvent("mousedown", {});
     check(!menu.is_open() && calls == 1, "click outside closes without invoking an action");
-    menu.open(20, 20, bounds, {{"inspect", "First"}, {"inspect", "Disabled", false}, {"inspect", "Last"}},
-        {"records", "", "record"});
-    Rml::ElementList buttons;
-    popup->QuerySelectorAll(buttons, "button");
-    const auto key = [&](Rml::Input::KeyIdentifier value) {
-        h.context().GetFocusElement()->DispatchEvent("keydown", {{"key_identifier", Rml::Variant(int(value))}});
+
+    auto* origin = h.body().AppendChild(h.body().GetOwnerDocument()->CreateElement("button"));
+    origin->SetClass("rv-view-button", true);
+    origin->SetInnerRML("Actions");
+    h.context().Update();
+    check(origin->Focus(true), "a menu can be opened by a focused button");
+    actions.add({"locked", "Archive"}, [&] { ++calls; }, [] { return ActionStatus{true, false, false, "Read only"}; });
+    ActionDefinition toggle{"preview", "Add preview"};
+    toggle.toolbar.role = ToolbarRole::Toggle;
+    bool preview = false;
+    actions.add(toggle, [&] { preview = !preview; }, [&] { return ActionStatus{true, true, preview, {}}; });
+    const auto show = [&] {
+        menu.open(20, 40, bounds, {{"inspect", ""}, {"locked", ""}, {"preview", "$(add) Add preview"}},
+            {"records", "", "record"});
+        h.context().Update();
     };
-    check(buttons.size() == 3 && h.context().GetFocusElement() == buttons[0], "first enabled menu item takes focus");
+    show();
+    AccessibilityFrame frame;
+    menu.describe_accessibility(frame, 1);
+    check(frame.modal && frame.controls.size() == 4 && frame.focused == frame.controls[1].id,
+        "menu replaces the host tree and focuses the first command");
+    const auto& disabled = frame.controls[2];
+    check(!disabled.enabled && !disabled.invokable && disabled.help == "Read only" &&
+        !menu.accessibility_request({AccessibleAction::Invoke, disabled.id, {}}),
+        "unavailable menu actions explain their state and refuse invocation");
+    const auto& add = frame.controls[3];
+    check(add.name == "Add preview" && add.checked == false, "checkbox name omits the icon and reports its unchecked state");
+    h.context().ProcessTextInput("a");
+    AccessibilityFrame typed;
+    menu.describe_accessibility(typed, 1);
+    check(typed.focused == add.id, "typing skips the disabled first match and finds the unadorned label");
+    h.context().ProcessKeyDown(Rml::Input::KI_TAB, 0);
+    h.context().ProcessKeyUp(Rml::Input::KI_TAB, 0);
+    check(!menu.is_open() && h.context().GetFocusElement() == origin, "Tab dismisses a context menu without losing its origin");
+    show();
+    check(!menu.accessibility_request({AccessibleAction::Toggle, add.id, {}}), "a retained provider cannot toggle a reopened menu");
+    h.context().ProcessKeyDown(Rml::Input::KI_UP, 0);
+    h.context().ProcessKeyUp(Rml::Input::KI_UP, 0);
+    h.context().ProcessKeyDown(Rml::Input::KI_SPACE, 0);
+    h.context().ProcessKeyUp(Rml::Input::KI_SPACE, 0);
+    check(!menu.is_open() && preview && calls == 1, "Up wraps to the last enabled action and Space checks it");
+    show();
+    AccessibilityFrame reopened;
+    menu.describe_accessibility(reopened, 1);
+    check(reopened.controls.back().checked == true &&
+        menu.accessibility_request({AccessibleAction::Toggle, reopened.controls.back().id, {}}) &&
+        !preview && !menu.is_open() && h.context().GetFocusElement() == origin,
+        "assistive toggle activates the same command and restores the menu origin");
+}
+
+void menu_typeahead_moves_focus_without_filtering() {
+    CanvasHarness h{1, 640, 480};
+    auto& wb = h.workbench();
+    auto* window = glfwGetCurrentContext();
+    GlfwInput router(window, wb, h.context());
+    const auto key = glfwSetKeyCallback(window, nullptr);
+    glfwSetKeyCallback(window, key);
+    const auto character = glfwSetCharCallback(window, nullptr);
+    glfwSetCharCallback(window, character);
+    wb.set_activity({{"files", "Files", "$(search)", true}});
+    wb.place_rail(0, 0, 480);
+    check(wb.focus_section(Section::Activity), "a focused activity can open the menu");
+    const Rect anchor{300, 20, 32, 24}, limits{0, 0, 640, 480};
+    const std::vector<CommandContribution> rows{
+        {"zoom", "Zoom"}, {"locked", "Add file", {}, {}, false}, {"other", "Readd file"},
+        {"folder", "$(folder_open) Add folder"}, {"archive", "$(check_circle) Archive", {}, {}, true, {}, {}, {}, 0, true},
+        {"file", "$(visibility_off) Hide Add file"}, {"doc", "$(save) Document", {}, {}, true, {}, {}, {}, 0, true},
+        {"pin", "Épingler"}};
+    const auto open = [&] {
+        wb.open_quick_pick({"Actions", {}, QuickPickPresentation::Menu});
+        wb.place_view_menu(rows, anchor, limits);
+    };
+    const auto focused = [&](const char* label, const char* icon, bool checked = false) {
+        AccessibilityFrame frame;
+        wb.describe_accessibility(frame);
+        const auto& item = parity::semantics::node(frame, AccessibleRole::MenuItem, label);
+        check(item.id == frame.focused && item.enabled, "typing focuses an enabled item by its visible name");
+        auto* doc = Rml::GetContext("rmlui-visual-quick-pick")->GetDocument(0);
+        auto& row = parity::semantics::visible(*doc, ".quick-pick-row.selected");
+        auto& glyph = parity::semantics::visible(row, ".menu-check .icon");
+        check(glyph.GetAttribute<Rml::String>("name", "") == icon && !row.QuerySelector(".quick-pick-label .icon"),
+            "menu icons and checks occupy a single marker slot");
+        check(item.checked.value_or(false) == checked, "a menu marker preserves the item's checked state");
+    };
+
+    open();
+    character(window, 'a');
+    focused("Add folder", "folder_open");
+    character(window, 'A');
+    focused("Archive", "check_circle", true);
+    character(window, 'd');
+    focused("Add folder", "folder_open");
+    wb.input_quick_pick({{}, {}, {QuickPickKey::Home}});
+    character(window, 'd');
+    focused("Document", "check", true);
+    QuickPickInput shortcut{{}, U"a"};
+    shortcut.pointer.ctrl = true;
+    wb.input_quick_pick(shortcut);
+    wb.input_quick_pick({{}, U"a", {}, true});
+    focused("Document", "check", true);
+
+    wb.input_quick_pick({{}, U"Add"});
+    key(window, GLFW_KEY_SPACE, 0, GLFW_PRESS, 0);
+    character(window, ' ');
+    key(window, GLFW_KEY_SPACE, 0, GLFW_RELEASE, 0);
+    character(window, 'f');
+    character(window, 'i');
+    focused("Hide Add file", "visibility_off");
+    check(wb.quick_pick_query().empty() && wb.quick_pick_bounds("locked").height > 0 &&
+        wb.quick_pick_bounds("zoom").height > 0 && !wb.take_quick_pick_result(),
+        "a space refines the label without activation or filtering");
+    character(window, 'e');
+    character(window, U'\u0301');
+    wb.input_quick_pick({{}, {}, {QuickPickKey::Accept}});
+    const auto pin = wb.take_quick_pick_result();
+    check(pin && pin->id == "pin" && wb.focused_control() == "files",
+        "a decomposed initial finds the composed label and Enter restores focus");
+
+    open();
+    wb.input_quick_pick({{}, U"ADD FILE", {QuickPickKey::Accept}});
+    const auto file = wb.take_quick_pick_result();
+    check(file && file->id == "file", "a word match outranks a substring after reopening");
+    open();
+    key(window, GLFW_KEY_SPACE, 0, GLFW_PRESS, 0);
+    const auto action = wb.take_quick_pick_result(true);
+    character(window, ' ');
+    key(window, GLFW_KEY_SPACE, 0, GLFW_REPEAT, 0);
+    character(window, ' ');
+    key(window, GLFW_KEY_SPACE, 0, GLFW_RELEASE, 0);
+    check(action && action->id == "zoom" && !wb.take_quick_pick_result(),
+        "only the first Space press activates, not its text event or a key repeat");
+
+    const auto plain = wb.place_view_menu({{"width", "Open the containing folder", {}, "Alt+F1"}}, anchor, limits);
+    const auto marked = wb.place_view_menu({{"width", "$(folder_open) Open the containing folder", {}, "Alt+F1"}}, anchor, limits);
+    check(std::abs(plain.width - marked.width) < 1, "menu width measures the caption without the icon token");
+    auto* doc = Rml::GetContext("rmlui-visual-quick-pick")->GetDocument(0);
+    parity::semantics::single_line(*doc, ".quick-pick-label");
+    parity::semantics::single_line(*doc, ".quick-pick-shortcut > span");
+}
+
+void activity_focus_follows_input() {
+    CanvasHarness h{1, 640, 480};
+    auto& wb = h.workbench();
+    wb.set_activity({{"files", "Files", "$(search)", true}, {"search", "Search", "$(search)"}});
+    wb.place_rail(0, 0, 480);
+    auto* context = Rml::GetContext("rmlui-visual-workbench");
+    const auto indicator = [&](const char* selector) {
+        context->Update();
+        auto* button = context->GetFocusElement();
+        auto* part = button ? button->QuerySelector(selector) : nullptr;
+        check(part != nullptr, "the focused activity has an indicator");
+        return part->IsVisible(true);
+    };
+    check(wb.focus_section(Section::Activity) && indicator(".focus-ring"), "keyboard entry outlines the active activity");
+    const auto box = wb.bounds("files");
+    Input pointer{box.x + box.width / 2, box.y + box.height / 2};
+    pointer.down = true;
+    wb.input(pointer);
+    check(wb.focused_control() == "files", "pressing the glyph focuses its activity button");
+    check(!indicator(".focus-ring") && indicator(".active-indicator"), "pressing the focused activity keeps only its stripe");
+    pointer.down = false;
+    pointer.up = true;
+    wb.input(pointer);
+    check(wb.take_commands() == std::vector<std::string>{"files"}, "the pointer activates the activity once");
+    wb.set_activity({{"search", "Search", "$(search)", true}});
+    check(wb.focused_control() == "search" && !indicator(".focus-ring") && indicator(".active-indicator"),
+        "replacing the clicked activity transfers focus without a keyboard ring");
+    AccessibilityFrame accessible;
+    wb.describe_accessibility(accessible);
+    check(accessible.focused == "control/search", "the replacement stays focused for assistive technology");
+    Input key{-1, -1};
+    key.enter = true;
+    wb.input(key);
+    wb.input({100, 200});
+    check(wb.take_commands() == std::vector<std::string>{"search"} && indicator(".focus-ring"),
+        "Enter activates the replacement and pointer movement leaves its keyboard ring intact");
+    wb.open_quick_pick({"Search", "No results"});
+    wb.place_quick_pick({}, {0, 0, 640, 480});
+    wb.input_quick_pick({{-1, -1, 0, true}, {}, {}});
+    const auto dismissed = wb.take_quick_pick_result();
+    check(dismissed && dismissed->dismissed() && wb.focused_control() == "search" && !indicator(".focus-ring"),
+        "a pointer dismissal returns focus without restoring an old keyboard ring");
+    key.enter = false;
+    key.collection_navigation = CollectionNavigation::Next;
+    wb.input(key);
+    check(indicator(".focus-ring"), "an arrow key shows keyboard focus even when the activity doesn't change");
+}
+
+struct DockReplay {
+    CanvasHarness harness{1, 900, 560};
+    Workbench& wb = harness.workbench();
+    ViewLayout layout{{}};
+
+    DockReplay() {
+        wb.set_toolbar_visible(false);
+        wb.place_rail(0, 0, 560);
+    }
+
+    Rect tab(std::string_view mount, ViewHeaderAction action, std::string_view id) const {
+        const auto box = wb.bounds(view_mount_control_id(mount, view_header_id(action, id)));
+        check(box.width > 0 && box.height > 0, "the requested dock handle must be on screen");
+        return box;
+    }
+
+    void press(Rect box) {
+        wb.input({box.x + box.width / 2, box.y + box.height / 2, 0, true}, &layout);
+    }
+
+    Rect hover(Rect box, float x = .25f, float y = .5f) {
+        wb.input({box.x + x * box.width, box.y + y * box.height}, &layout);
+        return wb.view_drop_indicator();
+    }
+
+    void release(Rect box, float x = .25f, float y = .5f) {
+        wb.input({box.x + x * box.width, box.y + y * box.height, 0, false, true}, &layout);
+    }
+
+    bool no_move() {
+        return !wb.view_drag_active() && wb.view_drop_indicator().width == 0 &&
+            !wb.take_view_placement() && !wb.take_container_placement() && wb.take_editor_tab_gestures().empty();
+    }
+};
+
+void native_group_tabs_insert_by_id_not_by_area() {
+    DockReplay p;
+    auto& wb = p.wb;
+    auto& layout = p.layout;
+    constexpr auto panel = ViewArea::Panel;
+    layout.add_container("one", panel, "Output");
+    layout.add_container("two", panel, "Diagnostics and warnings");
+    layout.add_container("three", panel, "Other");
+    layout.add_view({"a", panel, true, "Build"}, "one");
+    layout.add_view({"b", panel, true, "Tests"}, "one");
+    layout.add_view({"c", panel}, "two");
+    layout.add_view({"d", panel}, "two");
+    layout.add_view({"e", panel}, "three");
+    ViewHeader header{layout, panel};
+    const auto group = [&](const char* id) { return p.tab("panel", ViewHeaderAction::Container, id); };
+    const auto mixed = [&](float width) {
+        wb.place_view_header(header.present(), 64, 56, width, 0, "panel", true, panel);
+        auto* doc = Rml::GetContext("rmlui-visual-workbench")->GetDocument(0);
+        Rml::ElementList dividers;
+        doc->GetElementsByClassName(dividers, "tab-group-divider");
+        check(dividers.size() == 1 && dividers.front()->IsVisible(true),
+            "a single divider must separate the visible groups from their views");
+        auto* line = dividers.front();
+        const auto origin = line->GetAbsoluteOffset(Rml::BoxArea::Border);
+        const auto size = line->GetBox().GetSize(Rml::BoxArea::Border);
+        const auto view = p.tab("panel", ViewHeaderAction::View, layout.selected(panel));
+        const auto first = group("one");
+        float end = first.x + first.width;
+        for (const auto* id : {"two", "three"}) {
+            const auto next = wb.bounds(view_mount_control_id("panel", view_header_id(ViewHeaderAction::Container, id)));
+            if (next.width > 0) end = std::max(end, next.x + next.width);
+        }
+        check(size.x > 0 && size.y > 0 && line->GetComputedValues().border_left_color().alpha > 0 &&
+            std::abs(end - origin.x) < .5f && std::abs(origin.x - view.x) < .5f && size.x == 1,
+            "the divider must occupy the first view's leading border without opening a gap between hit targets");
+    };
+    mixed(210);
+    check(wb.bounds(view_mount_control_id("panel", view_header_id(ViewHeaderAction::Container, "two"))).width == 0,
+        "the long inactive group goes to overflow before the selection");
+    mixed(800);
+    const auto first = group("one"), second = group("two"), third = group("three");
+    wb.set_container_drop_zones({{panel, {64, 56, 800, 280}}});
+    const auto before = layout.serialize();
+    p.press(second);
+    p.release(second, .51f);
+    check(p.no_move() && wb.take_view_commands("panel") ==
+        std::vector<std::string>{view_header_id(ViewHeaderAction::Container, "two")},
+        "a small motion on an inactive tab still invokes it once");
+    p.press(second);
+    check(p.hover(third).width == 0 && p.hover(first, .75f).width == 0,
+        "both no-op gaps must reject the hit instead of appending to the enclosing area");
+    const auto cue = p.hover(first);
+    check(cue.width > 0 && cue.width < first.width && cue.x == first.x && layout.serialize() == before &&
+        !wb.take_container_placement(), "the leading edge previews insertion without selecting or moving anything");
+    p.release(first);
+    const auto move = wb.take_container_placement();
+    check(move && move->container == "two" && move->anchor_container == "one" && !move->after &&
+        layout.place_container(*move) && layout.containers(panel) == std::vector<std::string_view>{"two", "one", "three"} &&
+        layout.selected_container(panel) == "two" && p.no_move() && wb.take_view_commands("panel").empty(),
+        "the inactive container and both of its views move together exactly once");
+
+    mixed(800);
+    const auto single = group("three");
+    p.press(single);
+    const auto destination = group("one");
+    p.release(destination);
+    const auto child = wb.take_view_placement();
+    check(child && child->view == "e" && child->container == "one" && layout.place_view(*child) &&
+        layout.container("e") == "one" && p.no_move(), "the tab of a lone relocatable view moves just that view");
+}
+
+void native_headings_and_legacy_tabs_share_rail_order() {
+    DockReplay p;
+    constexpr auto left = ViewArea::PrimarySideBar, right = ViewArea::SecondarySideBar;
+    auto& layout = p.layout;
+    auto& wb = p.wb;
+    ContainerPolicy sidebars;
+    sidebars.sidebars_only = true;
+    layout.add_container("project", left, "Files", sidebars);
+    layout.add_container("history", left, "History", sidebars);
+    layout.add_container("details", right, "Details", sidebars);
+    layout.add_container("outline", right, "Outline", sidebars);
+    layout.add_view({"files", left, true, "Files", {}, true}, "project");
+    layout.add_view({"log", left}, "history");
+    layout.add_view({"metadata", right, true, "Metadata", {}, true}, "details");
+    layout.add_view({"tree", right}, "outline");
+    wb.set_activity({{"project", "Files", "$(search)", true}, {"history", "History", "$(search)"}});
+    wb.set_container_drop_zones({{left, {60, 40, 280, 340}}, {right, {530, 40, 340, 340}},
+        {ViewArea::Panel, {60, 400, 810, 120}}});
+    ViewHeader header{layout, left};
+    wb.place_view_header(header.present(), 60, 40, 280, 0, "primary", true, left);
+    const auto title = p.tab("primary", ViewHeaderAction::Title, "project");
+    auto items = mounted_view_tabs(layout, {"metadata", "tree"}, "metadata");
+    for (auto& tab : items) tab.drag_container = layout.container(tab.view_tab());
+    const auto present = [&] { wb.place_view_header(items, 530, 40, 340, 0, "secondary", true, right); };
+    present();
+    const auto tree = p.tab("secondary", ViewHeaderAction::View, "tree");
+    const auto files = wb.bounds("project");
+    const auto before = layout.serialize();
+    check(wb.focus_control(view_mount_control_id("secondary", view_header_id(ViewHeaderAction::View, "tree"))) &&
+        wb.focused_view_tab() == "tree" && layout.selected(right) == "metadata" && layout.serialize() == before,
+        "Move Focused View must find the inactive tab without selecting it");
+    p.press(title);
+    p.release(title, .5f);
+    check(p.no_move() && wb.take_view_commands("primary").empty(), "the heading is not a click command");
+    p.press(title);
+    check(p.hover({100, 420, 200, 60}).width == 0, "the Panel must not offer to accept a sidebar-only group");
+    const auto cue = p.hover(tree, .75f);
+    check(cue.width > 0 && cue.x == tree.x + tree.width && layout.serialize() == before,
+        "a plain title can preview its whole group after an inactive sidebar tab");
+    Input escape;
+    escape.escape = true;
+    wb.input(escape, &layout);
+    p.release(tree, .75f);
+    check(p.no_move() && layout.serialize() == before, "Escape cancels without waiting for release or changing the layout");
+
+    ViewHeader groups{layout, right};
+    wb.place_view_header(groups.present(), 530, 150, 340, 0, "groups", true, right);
+    const auto fixed = p.tab("groups", ViewHeaderAction::Container, "details");
+    p.press(fixed);
+    const Rect body{100, 130, 160, 120};
+    check(p.hover(body).width == 280 && layout.serialize() == before,
+        "a fixed child leaves its singleton tab available to move the group into the opposite area");
+    p.release(body);
+    const auto append = wb.take_container_placement();
+    check(append && append->container == "details" && append->area == left && append->anchor_container.empty() &&
+        p.no_move(), "the sidebar body receives a whole-group append rather than a disallowed child move");
+
+    p.press(tree);
+    check(p.hover({560, 220, 150, 80}).width == 0, "the last group cannot append to its own area again");
+    const auto rail = p.hover(files, .5f, .75f);
+    check(rail.height > 0 && rail.y == files.y + files.height && rail.width == files.width,
+        "a legacy view tab opted into group drag uses the lower edge of the vertical rail");
+    p.release(files, .5f, .75f);
+    const auto move = wb.take_container_placement();
+    check(move && move->anchor_container == "project" && move->after && layout.place_container(*move) &&
+        layout.containers(left) == std::vector<std::string_view>{"project", "outline", "history"} &&
+        wb.take_view_commands("secondary").empty() && p.no_move(),
+        "rail insertion took the whole group without invoking the underlying view");
+}
+
+void controller_revalidates_queued_dock_input() {
+    DockReplay p;
+    auto& layout = p.layout;
+    constexpr auto side = ViewArea::PrimarySideBar;
+    layout.add_container("files", side);
+    layout.add_container("history", side);
+    layout.add_container("outline", side);
+    layout.add_view({"tree", side}, "files");
+    layout.add_view({"recent", side}, "history");
+    layout.add_view({"older", side}, "history");
+    layout.add_view({"symbols", side}, "outline");
+    ActionRegistry actions;
+    ContextKeyService context;
+    WorkbenchController controller(layout, actions, context);
+
+    check(layout.select_container(side, "history"), "Select the sibling of the first rail button");
+    layout.set_collapsed(side, true);
+    const auto collapsed = layout.serialize();
+    check(layout.can_drop_container({"files", side}) && !controller.can_dock_container("files", side) &&
+        !controller.dock_container("files", side) && layout.serialize() == collapsed,
+        "A named move to the current area must not append, select, or expand a live container");
+
+    layout.set_collapsed(side, false);
+    p.wb.set_activity(controller.activity_bar().present());
+    p.wb.place_view_header(controller.header(side).present(), 64, 56, 720, 0, "primary", true, side);
+    const auto files = p.wb.bounds("files"), history = p.wb.bounds("history");
+    const auto older = p.tab("primary", ViewHeaderAction::View, "older");
+    const auto reorder = [&] {
+        p.press(files);
+        check(p.hover(history, .5f, .75f).height > 0, "The rail offers insertion after History");
+        p.release(history, .5f, .75f);
+    };
+
+    const auto before = layout.serialize();
+    p.press(files);
+    p.release(files, .5f);
+    p.press(older);
+    p.release(older, .5f);
+    p.press(older);
+    check(p.hover(files).width > 0, "The Files button accepts a view from History");
+    p.release(files);
+    reorder();
+    check(controller.enter_zen_mode(), "Enter Zen after input but before dispatch");
+    controller.dispatch(p.wb);
+    check(p.no_move() && controller.exit_zen_mode(), "Zen consumes pending view and container drops");
+    controller.dispatch(p.wb);
+    check(layout.serialize() == before && controller.pending_focus().empty(),
+        "Queued rail and header clicks and drops cannot run in Zen or replay on exit");
+
+    reorder();
+    controller.dispatch(p.wb);
+    check(layout.containers(side) == std::vector<std::string_view>{"history", "files", "outline"} &&
+        layout.selected(side) == "tree", "A fresh same-area drag still inserts at its chosen rail anchor");
+}
+
+void native_drag_invalidations_do_not_fall_through() {
+    DockReplay p;
+    constexpr auto side = ViewArea::SecondarySideBar, panel = ViewArea::Panel;
+    auto& wb = p.wb;
+    auto& layout = p.layout;
+    layout.add_container("output", panel);
+    layout.add_container("shared", side);
+    layout.add_container("private", side);
+    layout.add_view({"alpha", panel}, "output");
+    layout.add_view({"beta", panel, true, "Beta", {"shared"}}, "output");
+    layout.add_view({"dest", side}, "shared");
+    layout.add_view({"other", side}, "shared");
+    layout.add_view({"private-tab", side}, "private");
+    auto source = mounted_view_tabs(layout, {"alpha", "beta"}, "alpha");
+    auto targets = mounted_view_tabs(layout, {"dest", "other", "private-tab"}, "dest");
+    targets[1].enabled = false;
+    const auto mount_source = [&] { wb.place_view_header(source, 64, 60, 300, 0, "panel", true, panel); };
+    const auto mount_targets = [&] { wb.place_view_header(targets, 470, 60, 380, 0, "side", true, side); };
+    mount_source();
+    mount_targets();
+    const Rect zone{470, 60, 380, 350};
+    wb.set_view_drop_zones({{"shared", zone, side}});
+    const auto tab = [&](const char* id) { return p.tab("side", ViewHeaderAction::View, id); };
+    const auto beta = p.tab("panel", ViewHeaderAction::View, "beta"), dest = tab("dest");
+    const auto before = layout.serialize();
+    const auto start = [&] {
+        p.press(beta);
+        const auto marker = p.hover(dest);
+        check(marker.width > 0 && marker.x == dest.x && !wb.take_view_placement() && layout.serialize() == before,
+            "an inactive view must preview without changing the visible view");
+    };
+    const auto cancelled = [&] {
+        p.release(dest);
+        check(p.no_move() && wb.take_view_commands("panel").empty() && layout.serialize() == before,
+            "a stale pointer release cannot activate, append, or move a replacement");
+    };
+    start();
+    check(p.hover(tab("private-tab")).width == 0 && p.hover(tab("other")).width == 0,
+        "a forbidden or disabled tab must mask the otherwise legal area beneath it");
+    p.release(tab("other"));
+    check(p.no_move(), "a disabled tab did not submit an area drop");
+
+    start();
+    targets.front().enabled = false;
+    mount_targets();
+    check(wb.view_drop_indicator().width == 0, "disabling the target clears the cue before the next event");
+    targets.front().enabled = true;
+    mount_targets();
+    cancelled();
+    start();
+    source.back().draggable = false;
+    mount_source();
+    source.back().draggable = true;
+    mount_source();
+    cancelled();
+    start();
+    layout.set_container_available("shared", false);
+    layout.set_container_available("shared", true);
+    cancelled();
+    start();
+    wb.hide_view_header("panel");
+    mount_source();
+    cancelled();
+    start();
+    wb.clear_focus();
+    cancelled();
+    {
+        auto* window = glfwGetCurrentContext();
+        GlfwInputOptions options;
+        options.layout = [&] { return &layout; };
+        GlfwInput router(window, wb, p.harness.context(), std::move(options));
+        const auto focus = glfwSetWindowFocusCallback(window, nullptr);
+        glfwSetWindowFocusCallback(window, focus);
+        const auto iconify = glfwSetWindowIconifyCallback(window, nullptr);
+        glfwSetWindowIconifyCallback(window, iconify);
+        check(focus && iconify, "native focus and visibility events must reach the pointer capture");
+        start();
+        focus(window, GLFW_FALSE);
+        cancelled();
+        start();
+        iconify(window, GLFW_TRUE);
+        cancelled();
+    }
+    start();
+    const auto replacement = layout;
+    wb.input({dest.x, dest.y, 0, false, true}, &replacement);
+    check(p.no_move(), "a different host with the same contribution IDs cannot inherit a drag");
+    start();
+    auto blocked = p.harness.workbench_frame();
+    blocked.blocked = true;
+    wb.update(blocked, {});
+    wb.update(p.harness.workbench_frame(), {});
+    cancelled();
+    start();
+    wb.open_quick_pick({"Choose", "Empty"});
+    wb.close_quick_pick();
+    cancelled();
+    start();
+    const auto body = p.hover(zone);
+    check(body.width == zone.width && body.height == zone.height, "the open side body previews an append");
+    wb.set_view_drop_zones({});
+    p.release(zone);
+    check(p.no_move(), "a removed area cannot accept the drop");
+    start();
+    p.release(dest);
+    const auto move = wb.take_view_placement();
+    check(move && move->view == "beta" && move->anchor == "dest" && !move->after &&
+        layout.place_view(*move) && layout.views("shared") == std::vector<std::string_view>{"beta", "dest", "other"} &&
+        layout.selected(side) == "beta" && p.no_move(), "the next fresh drag commits once at its visible anchor");
+}
+
+void native_stack_drag_keeps_selection_until_dispatch() {
+    DockReplay p;
+    constexpr auto side = ViewArea::PrimarySideBar;
+    p.layout.add_container("tools", side, "Tools", {}, true);
+    p.layout.add_view({"first", side}, "tools");
+    p.layout.add_view({"second", side}, "tools");
+    ViewStack stack{p.layout, "tools"};
+    const auto& sections = stack.present(p.wb, {80, 50, 360, 420}, 1, {});
+    const auto handle = [&](std::size_t i) {
+        const auto& section = sections.at(i);
+        return p.tab(section.mount, ViewHeaderAction::StackSection, section.view);
+    };
+    const auto first = handle(0), second = handle(1);
+    const auto before = p.layout.serialize();
+    p.press(second);
+    stack.dispatch(p.wb);
+    const auto cue = p.hover(first, .5f, .25f);
+    stack.dispatch(p.wb);
+    check(cue.height > 0 && cue.y == first.y && cue.width == first.width && p.layout.serialize() == before,
+        "press and hover on a stack preview a horizontal edge without changing preference or expansion");
+    p.release(first, .5f, .25f);
+    stack.dispatch(p.wb);
+    const auto move = p.wb.take_view_placement();
+    check(move && p.layout.serialize() == before && p.layout.place_view(*move) &&
+        p.layout.views("tools") == std::vector<std::string_view>{"second", "first"} &&
+        p.layout.preferred_view("tools") == "second" && !p.layout.view_collapsed("second"),
+        "the section moves only at commit and neither toggles nor loses its focus target");
+}
+
+void header_toggle_keeps_its_name_and_updates_its_state() {
+    CanvasHarness h{1, 640, 480};
+    auto& wb = h.workbench();
+    std::vector<ViewHeaderItem> items{{ViewHeaderAction::Command, "details", "Details", 0}};
+    auto& item = items.front();
+    item.command_role = ToolbarRole::Toggle;
+    item.glyph = "$(dock_to_right)";
+    item.help = "Details (Ctrl+D)";
+    const auto present = [&] {
+        const auto side = wb.control_size();
+        wb.place_view_header(items, 600, 8, side, side, "actions");
+    };
+    present();
+    check(wb.focus_view_header("actions"), "the header toggle accepts keyboard focus");
+    wb.input({-1, -1});
+    AccessibilityFrame frame;
+    wb.describe_accessibility(frame);
+    const auto& off = parity::semantics::node(frame, AccessibleRole::Button, "Details");
+    check(off.checked == false && !off.selected && off.help == item.help && frame.focused == off.id &&
+        parity::semantics::node(frame, AccessibleRole::Text, item.help).id == "tooltip",
+        "an unchecked header button has a separate shortcut tooltip, not a tab selection");
+    Input key{-1, -1};
+    key.space = true;
+    wb.input(key);
+    check(wb.take_view_commands("actions") == std::vector<std::string>{item.id},
+        "Space invokes the focused header toggle once");
+    item.selected = true;
+    present();
+    item.help = "Details (F9)";
+    present();
+    AccessibilityFrame changed;
+    wb.describe_accessibility(changed);
+    const auto& on = parity::semantics::node(changed, AccessibleRole::Button, "Details");
+    check(on.checked == true && on.help == item.help && changed.focused == on.id,
+        "a changed shortcut reaches the checked button without disturbing focus");
+    item.command_role = ToolbarRole::Command;
+    item.help.clear();
+    present();
+    AccessibilityFrame plain;
+    wb.describe_accessibility(plain);
+    const auto& command = parity::semantics::node(plain, AccessibleRole::Button, "Details");
+    check(!command.checked && command.help == item.title, "a plain command inherits neither the toggle nor its shortcut");
+}
+
+void status_labels_fit_separate_icon_and_text_runs() {
+    CanvasHarness h{1, 640, 480};
+    auto& wb = h.workbench();
+    StatusBarSnapshot bar{"files", "Status Bar", {{"sync", R"(File\$(save)$(check)Ready)", "Compact"}}};
+    Rect slot{0, 452, 640, 28};
+    wb.place_status_bar(slot, bar);
+    auto* doc = Rml::GetContext("rmlui-visual-workbench")->GetDocument("workspace");
+    auto* button = doc->GetElementById(status_control_id("sync"));
+    auto* left = button->GetFirstChild();
+    auto* right = button->GetLastChild();
+    check(left && right && left->GetInnerRML() == "File$(save)" &&
+        left->GetClientWidth() >= Rml::ElementUtilities::GetStringWidth(left, "File$(save)") &&
+        right->GetClientWidth() >= Rml::ElementUtilities::GetStringWidth(right, "Ready"),
+        "an inline icon leaves both its literal neighbours readable, including an escaped token");
+
+    slot.width = button->GetBox().GetSize(Rml::BoxArea::Margin).x;
+    bar.items.front().label = R"(File\$(save) $(check) Ready)";
+    wb.place_status_bar(slot, bar);
+    check(button->QuerySelector(".icon") && button->GetLastChild()->GetInnerRML() == "Ready",
+        "spaces around an icon must not force a compact reading when the same visible label fits");
+}
+
+void status_navigation_and_hover_dismissal() {
+    CanvasHarness h{1, 640, 480};
+    auto& wb = h.workbench();
+    const Rect slot{0, 452, 640, 28};
+    StatusBarSnapshot bar{"files", "Status Bar", {
+        {"save", "Save", "", "Save changes"},
+        {"progress", "Idle", "", "", "", false},
+        {"run", "Run", "", "Run task"},
+        {"locked", "Read only", "", "", "", true, false},
+    }};
+    wb.place_status_bar(slot, bar);
+    check(wb.focus_status_bar(), "status commands can be reached with the keyboard");
+    Input key{-1, -1};
+    wb.input(key);
+    check(wb.focused_control() == status_control_id("save") && wb.bounds("tooltip").width > 0,
+        "keyboard focus exposes help for the first action");
+    key.escape = true;
+    wb.input(key);
+    key.escape = false;
+    wb.input(key);
+    check(wb.focused_control() == status_control_id("save") && wb.bounds("tooltip").width == 0,
+        "Escape keeps focus and dismisses the hover until the target changes");
+    key.collection_navigation = CollectionNavigation::Last;
+    wb.input(key);
+    check(wb.focused_control() == status_control_id("run") && wb.bounds("tooltip").width > 0,
+        "End skips a disabled final item and shows help for the new action");
+    const auto save = wb.bounds(status_control_id("save"));
+    const float x = save.x + save.width / 2, y = save.y + save.height / 2;
+    wb.input({x, y, 0, true});
+    wb.input({x, y, 0, false, true});
+    check(wb.focused_control() == status_control_id("save"), "pressing the label focuses its status action");
+    key.collection_navigation = CollectionNavigation::Right;
+    wb.input(key);
+    check(wb.focused_control() == status_control_id("run"), "Right from a clicked status label moves to the next action");
+    key.collection_navigation = CollectionNavigation::First;
+    wb.input(key);
+    check(wb.focused_control() == status_control_id("save"), "Home returns to the first action");
+    bar.items.front().enabled = false;
+    wb.place_status_bar(slot, bar);
+    check(wb.focused_control() == status_control_id("run"), "focus moves to an available action when a command disables");
+    bar.items.erase(bar.items.begin() + 2);
+    wb.place_status_bar(slot, bar);
+    check(!wb.keyboard_active(), "removing the last available action releases keyboard input to the host");
+}
+
+void require_fields(const Json& object, const char* path, std::initializer_list<const char*> fields) {
+    for (const auto& [name, value] : object.items())
+        if (std::find(fields.begin(), fields.end(), name) == fields.end())
+            throw std::runtime_error(std::string(path) + ": unexpected field " + name);
+    for (const auto* name : fields)
+        if (!object.contains(name)) throw std::runtime_error(std::string(path) + ": missing field " + name);
+}
+
+template <typename T>
+void expect(const std::string& what, const T& expected, const T& actual) {
+    if (expected != actual)
+        throw std::runtime_error(what + ": expected " + Json(expected).dump() + ", got " + Json(actual).dump());
+}
+
+void retained_assistant_survives_reload_and_routes_input() {
+    CanvasHarness h{1, 1080, 840};
+    auto& wb = h.workbench();
+    const auto pixels = h.workbench_frame();
+    auto frame = pixels;
+    std::vector<AgentCommand> commands;
+    AgentPane pane(wb, [&](const AgentCommand& request) { commands.push_back(request); });
+    AgentSnapshot snapshot;
+    snapshot.providers = {{"codex", "Codex"}, {"second", "Second"}, {"other", "Other"}};
+    const Rect bounds{140, 36, 370, 320};
+    pane.set_visible(true);
+    pane.place(bounds);
+    pane.update(snapshot);
+    const auto draw = [&] {
+        wb.render(pixels.width, pixels.height);
+        AccessibilityFrame tree;
+        wb.describe_accessibility(tree);
+        return tree;
+    };
+    const auto click = [&](const Rect& box, bool inside = true) {
+        QuickPickInput event;
+        event.pointer = {box.x + box.width / 2, box.y + box.height / 2, 0, true};
+        check(pane.input(event) == inside, "the pane claims only presses over its controls and open options");
+        event.pointer.down = false;
+        event.pointer.up = true;
+        check(pane.input(event) == inside, "the same surface owns the release");
+    };
+    using parity::semantics::node;
+    glClearColor(1, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    const auto underlay = h.pixel(80, 180);
+    auto tree = draw();
+    expect("retained pane does not clear host content", underlay, h.pixel(80, 180));
+    expect("retained pane background", h.theme_color("sideBar.background"), h.pixel(142, 38));
+    click(node(tree, AccessibleRole::Edit, "Message the assistant").bounds);
+    pane.input({{}, U"replace me"});
+    QuickPickInput select_all{{}, {}, {QuickPickKey::A}};
+    select_all.pointer.ctrl = true;
+    pane.input(select_all);
+    pane.input({{}, U"first line"});
+    QuickPickInput newline{{}, {}, {QuickPickKey::Accept}};
+    newline.pointer.shift = true;
+    pane.input(newline);
+    pane.input({{}, U"second"});
+    check(pane.keyboard_active() && pane.caret() && !wb.keyboard_active() && commands.empty(),
+        "Shift+Enter edits the focused draft without dispatching or activating chrome");
+
+    check(wb.reload(), "reload while editing");
+    frame.light = true;
+    frame.framebuffer_scale = 2;
+    frame.width /= 2;
+    frame.height /= 2;
+    wb.update(frame, {});
+    pane.place(bounds, frame.framebuffer_scale);
+    tree = draw();
+    expect("retained pane follows light theme and scale", h.theme_color("sideBar.background"), h.pixel(284, 76));
+    const auto& edit = node(tree, AccessibleRole::Edit, "Message the assistant");
+    check(tree.focused == edit.id && edit.value == "first line\nsecond", "reload preserves pane focus and draft");
+    click(node(tree, AccessibleRole::CheckBox, "Include the current selection").bounds);
+    pane.focus();
+    pane.input({{}, U" line", {QuickPickKey::Accept}});
+    check(commands.size() == 1 && commands.front().op == "send" && commands.front().selection &&
+        commands.front().text == "first line\nsecond line", "scaled pointer and Enter submit the complete draft once");
+
+    click(node(tree, AccessibleRole::List, "Provider").bounds);
+    tree = draw();
+    click(node(tree, AccessibleRole::ListItem, "Other").bounds);
+    check(commands.size() == 2 && commands.back().op == "configure" && commands.back().provider == "other",
+        "the mounted provider dropdown receives real pointer input");
+    pane.focus();
+    pane.input({{}, U"draft"});
+    wb.open_quick_pick({"Search", "No results"});
+    pane.input({{}, {}, {QuickPickKey::Accept}});
+    check(!pane.keyboard_active() && !pane.caret() && commands.size() == 2, "Quick Pick owns modal input");
+    wb.close_quick_pick();
+    pane.focus();
+    click({80, 180, 1, 1}, false);
+    check(!pane.keyboard_active(), "an outside press returns keyboard ownership to the host");
+    pane.set_visible(false);
+    tree = draw();
+    check(std::none_of(tree.controls.begin(), tree.controls.end(), [](const auto& item) {
+        return item.name == "Message the assistant";
+    }), "hiding the Assistant also removes it from the accessibility tree");
+}
+
+TableSnapshot mounted_records() {
+    TableSnapshot page;
+    page.view_id = "records";
+    page.columns = {{"name", "Name", false, true, 140}, {"score", "Score", true}, {"notes", "Notes", false, true, 420}};
+    for (int i = 0; i < 30; ++i) {
+        const auto id = std::to_string(i);
+        page.rows.push_back({id, {{"Row " + id, {}}, {id, double(i)}, {"Text", {}}}});
+    }
+    page.total_rows = page.total_unfiltered = page.rows.size();
+    return page;
+}
+
+void mounted_table_routes_input_and_scopes_queries() {
+    CanvasHarness h{1, 1280, 900};
+    auto& wb = h.workbench();
+    const auto pixels = h.workbench_frame();
+    auto frame = pixels;
+    frame.width /= 2;
+    frame.height /= 2;
+    frame.framebuffer_scale = 2;
+    wb.update(frame, {});
+    std::vector<std::string> actions, rows;
+    std::vector<TableQuery> queries;
+    bool toggled = false, extended = false;
+    TablePane pane(wb, [&](std::string_view, std::string_view row, std::string_view column, bool ascending,
+            std::string_view filter, std::size_t offset, std::size_t limit, bool ctrl, bool shift) {
+        if (row.empty()) queries.push_back({std::string(column), std::string(filter), ascending, offset, limit});
+        else {
+            rows.emplace_back(row);
+            toggled = ctrl;
+            extended = shift;
+        }
+    }, [&](std::string_view id) { actions.emplace_back(id); });
+    const auto draw = [&] {
+        wb.render(pixels.width, pixels.height);
+        AccessibilityFrame tree;
+        wb.describe_accessibility(tree);
+        return tree;
+    };
+    const auto click = [&](Rect box, bool ctrl = false, bool shift = false) {
+        QuickPickInput event;
+        event.pointer = {box.x + box.width / 2, box.y + box.height / 2, 0, true};
+        event.pointer.ctrl = ctrl;
+        event.pointer.shift = shift;
+        check(pane.input(event), "a visible table control captures its press");
+        event.pointer.down = false;
+        event.pointer.up = true;
+        check(pane.input(event), "the table captures its release");
+    };
+    using parity::semantics::node;
+    auto page = mounted_records();
+    page.rows[0].selected = true;
+    page.primary_id = "0";
+    page.selected_ids = {page.primary_id};
+    std::vector<ActionBarItem> sources{{"current", "Current", {}, {}, true, true}, {"saved", "Saved"}};
+    const std::vector<ActionBarItem> commands{{"open", "Open"}, {"share", "Share", {}, "Choose a file", false}};
+    const Rect box{72, 30, 480, 307};
+    pane.place(box, frame.framebuffer_scale);
+    pane.set_toolbar(sources, commands, "From the current file");
+    pane.set_visible(true);
+    pane.update(page, "Current values");
+    auto tree = draw();
+    const auto current = node(tree, AccessibleRole::Button, "Current");
+    const auto saved = node(tree, AccessibleRole::Button, "Saved");
+    const auto disabled = node(tree, AccessibleRole::Button, "Share");
+    const auto summary = node(tree, AccessibleRole::Status, "From the current file");
+    const auto grid = node(tree, AccessibleRole::List, "Rows");
+    check(current.selected.value_or(false) && !saved.selected.value_or(true) && current.invokable &&
+        disabled.bounds.x > saved.bounds.x + saved.bounds.width && !disabled.enabled && !disabled.invokable &&
+        !disabled.focusable && disabled.help == "Choose a file", "source choices and disabled commands expose their state");
+    check(summary.bounds.y >= saved.bounds.y + saved.bounds.height &&
+        node(tree, AccessibleRole::Edit, "Filter rows").bounds.y >= summary.bounds.y + summary.bounds.height &&
+        node(tree, AccessibleRole::Status, "30 rows · 1 selected overall · Current values").live,
+        "the toolbar and summary precede the filter and the labeled count includes a single selection");
+    expect("active source underline", h.theme_color("panelTitle.activeBorder"),
+        h.pixel(int(2 * current.bounds.x + current.bounds.width), int(2 * (current.bounds.y + current.bounds.height - 1))));
+    for (const auto& item : tree.controls) {
+        if (item.role != AccessibleRole::ListItem) continue;
+        const auto& row = item.bounds;
+        check(row.x >= grid.bounds.x && row.y >= grid.bounds.y &&
+            row.x + row.width <= grid.bounds.x + grid.bounds.width &&
+            row.y + row.height <= grid.bounds.y + grid.bounds.height, "real row targets exclude clipped cells and scrollbars");
+    }
+    click(disabled.bounds);
+    check(!pane.accessibility_request({AccessibleAction::Invoke, disabled.id, {}}) && actions.empty(),
+        "a disabled command rejects both pointer and accessibility activation");
+    click(saved.bounds);
+    check(pane.accessibility_request({AccessibleAction::Focus, current.id, {}}), "an enabled source takes keyboard focus");
+    pane.input({{}, {}, {QuickPickKey::Accept}});
+    check(actions == std::vector<std::string>{"saved", "current"} && wb.focus_origin() == FocusOrigin::Keyboard,
+        "pointer and keyboard choose each source exactly once");
+    click(node(tree, AccessibleRole::ListItem, "Row 1, 1, Text").bounds, true, true);
+    check(toggled && extended && rows == std::vector<std::string>{"1"} && wb.focus_origin() == FocusOrigin::Pointer,
+        "the scaled row target forwards both modifiers");
+    pane.input({{}, {}, {QuickPickKey::Down}});
+    check(!toggled && !extended && rows == std::vector<std::string>{"1", "2"}, "keyboard navigation follows the click");
+
+    const auto column = node(tree, AccessibleRole::Button, "Name");
+    click(column.bounds);
+    check(!queries.empty() && queries.back().sort_column == "name" && queries.back().ascending,
+        "a mounted header starts a sort");
+    check(pane.accessibility_request({AccessibleAction::Focus, column.id, {}}), "the header accepts keyboard resizing");
+    pane.input({{}, {}, {QuickPickKey::Right}});
+    tree = draw();
+    check(node(tree, AccessibleRole::Button, "Name").value == "column width: 148 pixels", "resize uses logical pixels");
+    click(node(tree, AccessibleRole::Button, "Show next columns").bounds);
+    tree = draw();
+    check(node(tree, AccessibleRole::Button, "Show previous columns").enabled, "the pan button reveals clipped columns");
+    click(node(tree, AccessibleRole::Edit, "Filter rows").bounds);
+    pane.input({{}, U"draft β"});
+    pane.update(page, "Renamed");
+    tree = draw();
+    const auto edit = node(tree, AccessibleRole::Edit, "Filter rows");
+    check(pane.keyboard_active() && !wb.keyboard_active() && pane.caret() && tree.focused == edit.id &&
+        edit.value == "draft β" && queries.back().filter_text == edit.value && queries.back().sort_column == "name" &&
+        node(tree, AccessibleRole::Status, "30 rows · 1 selected overall · Renamed").live,
+        "unacknowledged committed text, caret and sort survive a same-revision caption change");
+
+    std::swap(sources[0].selected, sources[1].selected);
+    pane.set_toolbar(sources, commands);
+    page.columns[0] = {"batch", "Batch"};
+    page.query = {"batch", "stored", false};
+    page.primary_id.clear();
+    page.selected_ids.clear();
+    page.rows.clear();
+    page.total_rows = 0;
+    ++page.revision;
+    pane.update(page, "Saved values", "Nothing saved.");
+    tree = draw();
+    check(node(tree, AccessibleRole::Button, "Saved").selected.value_or(false) &&
+        node(tree, AccessibleRole::Edit, "Filter rows").value == "stored" &&
+        !node(tree, AccessibleRole::Button, "Show previous columns").enabled &&
+        node(tree, AccessibleRole::Status, "No rows match this filter. Clear the filter to see all rows.").live &&
+        !pane.accessibility_request({AccessibleAction::SetValue, edit.id, "obsolete"}),
+        "a new schema replaces the focused draft and pan and retires the old accessibility targets");
+    pane.input({{}, {}, {QuickPickKey::Dismiss}});
+    check(queries.back().filter_text.empty() && queries.back().sort_column == "batch" && !queries.back().ascending,
+        "Escape clears only the active source's filter");
+    page.query.filter_text.clear();
+    page.total_unfiltered = 0;
+    ++page.revision;
+    pane.update(page, "Saved values", "Nothing saved.");
+    tree = draw();
+    check(node(tree, AccessibleRole::Status, "Nothing saved.").live && node(tree, AccessibleRole::Button, "Current").enabled,
+        "an empty source retains the choices and uses the host hint instead of filter guidance");
+    wb.open_quick_pick({"Search", "No matches"});
+    pane.input({{}, U"ignored"});
+    check(!pane.keyboard_active() && !pane.caret() && queries.back().filter_text.empty(),
+        "modal input preempts the mounted filter");
+    wb.close_quick_pick();
+}
+
+void mounted_table_releases_capture_and_pending_navigation() {
+    CanvasHarness h{1, 900, 540};
+    auto& wb = h.workbench();
+    auto frame = h.workbench_frame();
+    frame.appearance.reduced_motion = false;
+    wb.update(frame, {});
+    using parity::semantics::node;
+    const auto draw = [&] {
+        wb.render(h.workbench_frame().width, h.workbench_frame().height);
+        AccessibilityFrame tree;
+        wb.describe_accessibility(tree);
+        return tree;
+    };
+    std::vector<std::string> selected, invoked;
+    std::vector<std::size_t> requests;
+    TablePane pane(wb, [&](std::string_view, std::string_view row, std::string_view, bool, std::string_view,
+            std::size_t first, std::size_t, bool, bool) {
+        if (row.empty()) requests.push_back(first);
+        else selected.emplace_back(row);
+    }, [&](std::string_view id) { invoked.emplace_back(id); });
+    auto page = mounted_records();
+    page.rows.resize(1);
+    page.query.limit = 1;
+    const Rect box{48, 30, 218, 300};
+    pane.place(box);
+    pane.set_toolbar({{"active", "Active items"}, {"history", "History"}}, {{"export", "Export selected rows"}},
+        "This status wraps inside a narrow panel without covering any row.");
+    pane.set_visible(true);
+    pane.update(page);
+    pane.focus();
+    pane.input({{}, {}, {QuickPickKey::End}});
+    check(!requests.empty() && requests.back() > 0 && selected.empty(),
+        "navigation requests an unloaded last row without selecting it");
+    page = mounted_records();
+    page.columns[0] = {"other", "Other"};
+    ++page.revision;
+    pane.update(page);
+    auto tree = draw();
+    const auto first = node(tree, AccessibleRole::ListItem, "Row 0, 0, Text");
+    const auto action = node(tree, AccessibleRole::Button, "Export selected rows");
+    const auto history = node(tree, AccessibleRole::Button, "History");
+    check(selected.empty() && first.bounds.y > action.bounds.y && action.bounds.y >= history.bounds.y + history.bounds.height &&
+        action.bounds.x + action.bounds.width <= box.x + box.width,
+        "a narrow toolbar wraps in order and a pending row cannot select in a different source");
+
+    QuickPickInput pointer;
+    pointer.pointer = {action.bounds.x + action.bounds.width / 2, action.bounds.y + action.bounds.height / 2, 0, true};
+    check(pane.input(pointer), "an action press is captured before hiding");
+    pane.set_visible(false);
+    tree = draw();
+    check(!pane.keyboard_active() && !pane.caret() && !pane.accessibility_request({AccessibleAction::Invoke, action.id, {}}) &&
+        std::none_of(tree.controls.begin(), tree.controls.end(), [](const auto& c) { return c.name == "Filter rows"; }),
+        "hidden tables neither own input nor expose controls");
+    pane.set_visible(true);
+    pointer.pointer.down = false;
+    pointer.pointer.up = true;
+    pane.input(pointer);
+    check(invoked.empty(), "a release after reopening does not activate a canceled press");
+    const Rect short_box{box.x, box.y, box.width, 78};
+    pane.place(short_box);
+    tree = draw();
+    check(std::none_of(tree.controls.begin(), tree.controls.end(), [](const auto& c) {
+        return c.role == AccessibleRole::ListItem;
+    }), "a clipped grid has no phantom row targets behind the toolbar");
+    pane.focus();
+    tree = draw();
+    const auto revealed = node(tree, AccessibleRole::ListItem, "Row 0, 0, Text").bounds;
+    check(revealed.y >= short_box.y && revealed.y + revealed.height <= short_box.y + short_box.height,
+        "grid focus scrolls a short pane to expose a real data row");
+    const auto wheel = [&](Rect target, float delta) {
+        QuickPickInput event;
+        event.pointer = {target.x + target.width / 2, target.y + target.height / 2, delta};
+        check(pane.input(event), "the scrolled table captures a wheel over its visible content");
+        return draw();
+    };
+    tree = wheel(revealed, -32);
+    const auto bottom = node(tree, AccessibleRole::ListItem, "Row 29, 29, Text").bounds;
+    check(bottom.height == first.bounds.height && selected.empty(), "a wheel reaches the full last row without selecting");
+    tree = wheel(bottom, 32);
+    const auto command = node(tree, AccessibleRole::Button, "Export selected rows").bounds;
+    pointer.pointer = {command.x + command.width / 2, command.y + command.height / 2, 0, true};
+    pane.input(pointer);
+    pointer.pointer.down = false;
+    pointer.pointer.up = true;
+    pane.input(pointer);
+    check(invoked == std::vector<std::string>{"export"},
+        "unused upward travel reaches the pane toolbar and the next click stays on its target");
+    tree = wheel(command, -32);
+    check(node(tree, AccessibleRole::ListItem, "Row 0, 0, Text").bounds.height == first.bounds.height,
+        "scrolling the toolbar exposes the grid without bypassing the first row");
+    pane.focus();
+    pane.set_toolbar({}, {});
+    pane.place({48, 30, 440, 260});
+    tree = draw();
+    check(node(tree, AccessibleRole::Edit, "Filter rows").bounds.y < history.bounds.y + history.bounds.height &&
+        std::none_of(tree.controls.begin(), tree.controls.end(), [&](const auto& c) { return c.id == action.id; }),
+        "removing contributions reclaims the top of the pane at the same revision");
+    page.total_rows = page.total_unfiltered = 90;
+    page.query.offset = 60;
+    page.query.limit = 30;
+    page.primary_id = "29";
+    page.selected_ids = {page.primary_id};
+    page.rows.back().selected = true;
+    ++page.revision;
+    requests.clear();
+    pane.update(page);
+    pane.reveal_primary();
+    tree = draw();
+    const auto target = node(tree, AccessibleRole::ListItem, "Row 29, 29, Text");
+    check(target.selected.value_or(false) && tree.focused == target.id && selected.empty() && requests.empty(),
+        "an explicit primary reveal reaches the end of a host-supplied page without requesting the old window or selecting");
+    pane.place({48, 30, 440, 180});
+    tree = draw();
+    check(node(tree, AccessibleRole::ListItem, "Row 29, 29, Text").bounds.height == target.bounds.height &&
+        selected.empty() && requests.empty(), "a shorter dock keeps the active row fully visible without a query");
+    {
+        AgentPane agent(wb, [](const AgentCommand&) {});
+        agent.place({500, 30, 380, 360});
+        agent.set_visible(true);
+        agent.update({});
+        agent.focus();
+        check(agent.keyboard_active() && !pane.keyboard_active(), "the two mounts share keyboard ownership");
+        pane.focus();
+        check(pane.keyboard_active() && !agent.keyboard_active(), "grid focus returns from a sibling mount");
+    }
+    tree = draw();
+    const auto edit = node(tree, AccessibleRole::Edit, "Filter rows");
+    check(pane.accessibility_request({AccessibleAction::Focus, edit.id, {}}) && pane.keyboard_active(),
+        "destroying a sibling leaves the retained context active");
+    h.close();
+    AccessibilityFrame detached;
+    pane.describe_accessibility(detached, 1);
+    check(detached.controls.empty() && !pane.keyboard_active() && !pane.caret() && !pane.input(pointer) &&
+        !pane.accessibility_request({AccessibleAction::SetValue, edit.id, "late"}),
+        "workbench-first teardown detaches the live filter and rejects late input");
+}
+
+void assistant_permissions_follow_live_registrations() {
+    CanvasHarness h{1, 680, 640};
+    h.add_content_sheet(workbench_views_stylesheet);
+    std::vector<AgentCommand> commands;
+    AgentPane pane(h.body(), [&](const AgentCommand& request) { commands.push_back(request); });
+    AgentSnapshot snapshot;
+    snapshot.tools = {
+        {"route", "run_command", "Run an application command", "builtin", "default", "ask", true},
+        {"py-17", "measure_region", std::string(400, 'x'), "python", "default", "ask"},
+    };
+    for (int i = 0; i < 20; ++i) snapshot.messages.push_back({"user", std::to_string(i)});
+    const Rect bounds{60, 40, 246, 420};
+    pane.place(bounds);
+    pane.set_visible(true);
+    AccessibilityFrame tree;
+    const auto draw = [&] {
+        h.frame();
+        tree = {};
+        pane.describe_accessibility(tree, 1);
+    };
+    const auto publish = [&] {
+        ++snapshot.revision;
+        pane.update(snapshot);
+        draw();
+    };
+    using Role = AccessibleRole;
+    using Action = AccessibleAction;
+    using parity::semantics::node;
+    using parity::semantics::visible;
+    const auto has = [&](const char* name) {
+        return std::any_of(tree.controls.begin(), tree.controls.end(), [&](const auto& item) { return item.name == name; });
+    };
+    const auto click = [&](Role role, const char* name) {
+        const auto box = node(tree, role, name).bounds;
+        h.context().ProcessMouseMove(int(box.x + box.width / 2), int(box.y + box.height / 2), 0);
+        h.context().ProcessMouseButtonDown(0, 0);
+        h.context().ProcessMouseButtonUp(0, 0);
+        draw();
+    };
+    const auto key = [&](Rml::Input::KeyIdentifier code) {
+        h.context().ProcessKeyDown(code, 0);
+        h.context().ProcessKeyUp(code, 0);
+        draw();
+    };
+
+    publish();
+    pane.focus();
+    h.context().ProcessTextInput("keep this draft");
+    draw();
+    click(Role::CheckBox, "Include the current selection");
+    auto& history = visible(h.body(), ".rv-agent-log");
+    history.SetScrollTop(32);
+    const auto top = history.GetScrollTop();
+    click(Role::Button, "Tool permissions");
+    check(!has("Message the assistant") && tree.focused == node(tree, Role::List, "Tool access").id &&
+        node(tree, Role::List, "Tool access").value == "Standard", "settings replace the chat and focus tool access");
+    const auto& defaults = node(tree, Role::Button, "Reset permissions");
+    check(!defaults.enabled && !pane.accessibility_request({Action::Invoke, defaults.id, {}}),
+        "standard access with no overrides cannot dispatch a no-op reset");
+    click(Role::List, "Permission");
+    check(has("Block") && !has("Allow for session"), "dispatch tools cannot be granted session access");
+    key(Rml::Input::KI_ESCAPE);
+    check(!has("Block") && has("Back to chat"), "Escape closes just the picker");
+    click(Role::List, "Tool");
+    click(Role::ListItem, "measure_region");
+    check(has("Python · measure_region") && node(tree, Role::List, "Tool").value == "measure_region" && commands.empty(),
+        "choosing a registration displays its origin without changing policy");
+    auto& description = visible(h.body(), ".rv-agent-description");
+    check(description.GetScrollHeight() > description.GetClientHeight() &&
+        description.GetScrollWidth() <= description.GetClientWidth() + 1, "a long unbroken description scrolls vertically");
+    key(Rml::Input::KI_TAB);
     key(Rml::Input::KI_DOWN);
-    check(h.context().GetFocusElement() == buttons[2], "Down skips a disabled menu item");
+    check(description.GetScrollTop() > 0, "keyboard users can read the full tool description");
+    key(Rml::Input::KI_TAB);
+    check(tree.focused == node(tree, Role::List, "Permission").id, "Tab reaches the inspected tool's permission");
     key(Rml::Input::KI_DOWN);
-    check(h.context().GetFocusElement() == buttons[0], "Down wraps");
-    key(Rml::Input::KI_UP);
-    check(h.context().GetFocusElement() == buttons[2], "Up wraps");
-    key(Rml::Input::KI_HOME);
-    check(h.context().GetFocusElement() == buttons[0], "Home focuses first");
-    key(Rml::Input::KI_END);
-    check(h.context().GetFocusElement() == buttons[2], "End focuses last");
+    key(Rml::Input::KI_DOWN);
+    key(Rml::Input::KI_DOWN);
+    check(commands.empty(), "navigating past Allow to Block does not grant access");
     key(Rml::Input::KI_RETURN);
-    check(!menu.is_open() && calls == 2, "Enter invokes the focused action");
+    check(commands.size() == 1 && commands.back().op == "permission" && commands.back().tool == "py-17" &&
+        commands.back().rule == "deny", "Enter commits the rule by registration id");
+    snapshot.tools[1].rule = snapshot.tools[1].effective = "deny";
+    publish();
+    check(has("Effective: Blocked") && node(tree, Role::Button, "Reset permissions").enabled,
+        "the host's effective rule is announced and can be reset even under Standard");
+    click(Role::List, "Tool access");
+    click(Role::ListItem, "Ask every time");
+    check(commands.size() == 2 && commands.back().op == "access" && commands.back().access == "ask",
+        "the mode picker sends an access change");
+    snapshot.access = "ask";
+    publish();
+    click(Role::List, "Permission");
+    const auto stale = node(tree, Role::ListItem, "Allow for session").id;
+    snapshot.tools[1] = {"remote-2", "measure_region", "Measure a region", "remote", "default", "ask"};
+    publish();
+    check(!has("Permission") && !pane.accessibility_request({Action::Select, stale, {}}),
+        "a replacement with the same name cannot inherit a pending edit");
+    click(Role::List, "Tool");
+    click(Role::ListItem, "measure_region");
+    click(Role::List, "Permission");
+    check(has("Remote SDK · measure_region") && !pane.accessibility_request({Action::Select, stale, {}}) &&
+        pane.accessibility_request({Action::Select, node(tree, Role::ListItem, "Allow for session").id, {}}) &&
+        commands.size() == 3 && commands.back().tool == "remote-2" && commands.back().rule == "allow",
+        "assistive changes apply only to the newly chosen registration");
+    snapshot.tools[1].rule = "allow";
+    publish();
+    check(has("Effective: Ask every time") && node(tree, Role::List, "Permission").value == "Allow for session",
+        "a restrictive mode leaves the stored rule visible");
+    const auto reset = node(tree, Role::Button, "Reset permissions").id;
+    pane.place({60, 40, 212, 138});
+    draw();
+    check(pane.accessibility_request({Action::Focus, reset, {}}), "offscreen settings can receive focus");
+    draw();
+    auto& panel = visible(h.body(), ".rv-agent-content");
+    check(panel.GetScrollTop() > 0 && panel.GetScrollWidth() <= panel.GetClientWidth() + 1,
+        "short, narrow settings scroll to focused controls without horizontal clipping");
+    click(Role::Button, "Reset permissions");
+    check(commands.size() == 4 && commands.back().op == "resetPermissions", "reset restores all session defaults");
+    pane.place(bounds);
+    snapshot.phase = "running";
+    snapshot.access = "standard";
+    snapshot.tools[1].rule = "default";
+    publish();
+    check(!node(tree, Role::List, "Tool access").enabled && !node(tree, Role::List, "Permission").enabled &&
+        node(tree, Role::List, "Tool").enabled && !pane.accessibility_request({Action::Invoke, reset, {}}),
+        "the catalog remains inspectable but not editable while running");
+    key(Rml::Input::KI_ESCAPE);
+    check(tree.focused == node(tree, Role::Button, "Tool permissions").id && commands.size() == 4 &&
+        node(tree, Role::Edit, "Message the assistant").value == "keep this draft" &&
+        node(tree, Role::CheckBox, "Include the current selection").checked == true && history.GetScrollTop() == top,
+        "closing settings restores focus, draft, context and reading position without cancelling a request");
+    click(Role::Button, "Tool permissions");
+    snapshot.phase = "approval";
+    snapshot.approval = AgentApproval{"review-1", "measure_region", "{}"};
+    publish();
+    check(has("Approve") && has("Reject") && !has("Back to chat"), "a new approval returns to the chat immediately");
+    const auto grant = node(tree, Role::Button, "Allow for session").id;
+    click(Role::Button, "Allow for session");
+    check(commands.size() == 5 && commands.back().op == "allow" && commands.back().approval == "review-1",
+        "session consent addresses only the reviewed call");
+    snapshot.approval = AgentApproval{"review-2", "run_command", "{}"};
+    publish();
+    check(!has("Allow for session") && !pane.accessibility_request({Action::Invoke, grant, {}}),
+        "the previous grant cannot approve a new, approval-only command");
+    snapshot.approval = AgentApproval{"review-3", "measure_region", "{}"};
+    snapshot.access = "ask";
+    publish();
+    check(!has("Allow for session"), "Ask every time omits the session grant");
+    snapshot.approval.reset();
+    snapshot.phase = "idle";
+    snapshot.tools.clear();
+    publish();
+    click(Role::Button, "Tool permissions");
+    check(!has("Permission") && node(tree, Role::List, "Tool").value == "No tools registered",
+        "removing the last tool leaves no stale permission selector");
+    snapshot.tools.push_back({"host-3", "host_summary", "Read a summary", "host", "default", "ask"});
+    publish();
+    check(has("Host · host_summary") && has("Permission"), "the open catalog receives new host registrations");
+    click(Role::Button, "Back to chat");
+    snapshot.tools.clear();
+    snapshot.access.clear();
+    publish();
+    check(!has("Tool permissions") && has("Message the assistant"), "old snapshots still present the chat without controls");
+}
+
+void assistant_requires_explicit_confirmation_to_skip_approvals() {
+    CanvasHarness h{1, 720, 600};
+    auto& wb = h.workbench();
+    const auto& pixels = h.workbench_frame();
+    std::vector<AgentCommand> commands;
+    AgentPane pane(wb, [&](const AgentCommand& request) { commands.push_back(request); });
+    AgentSnapshot snapshot;
+    snapshot.tools = {{"cmd", "run_command", "Run a command", "builtin", "default", "ask", true}};
+    pane.place({140, 36, 246, 420});
+    pane.set_visible(true);
+    AccessibilityFrame tree;
+    const auto draw = [&] {
+        wb.render(pixels.width, pixels.height);
+        tree = {};
+        wb.describe_accessibility(tree);
+    };
+    const auto publish = [&] {
+        ++snapshot.revision;
+        pane.update(snapshot);
+        draw();
+    };
+    using Role = AccessibleRole;
+    using Action = AccessibleAction;
+    using parity::semantics::node;
+    const auto has = [&](const char* name) {
+        return std::any_of(tree.controls.begin(), tree.controls.end(), [&](const auto& item) { return item.name == name; });
+    };
+    const auto click = [&](Role role, const char* name) {
+        const auto box = node(tree, role, name).bounds;
+        QuickPickInput event;
+        event.pointer = {box.x + box.width / 2, box.y + box.height / 2, 0, true};
+        check(pane.input(event), "permission control owns its press");
+        event.pointer.down = false;
+        event.pointer.up = true;
+        check(pane.input(event), "permission control owns its release");
+        draw();
+    };
+    const auto key = [&](QuickPickKey code) {
+        pane.input({{}, {}, {code}});
+        draw();
+    };
+    constexpr auto dangerous = "Dangerously skip permissions";
+    constexpr auto confirm = "Enable without prompts";
+
+    publish();
+    click(Role::Button, "Tool permissions");
+    click(Role::List, "Tool access");
+    check(!has(dangerous) && !has("Restore approvals"), "the host must make dangerous access available");
+    check(tree.focused == node(tree, Role::List, "Tool access").id, "clicking the displayed value focuses the picker");
+    key(QuickPickKey::Dismiss);
+    snapshot.dangerous_available = true;
+    publish();
+    key(QuickPickKey::Down);
+    key(QuickPickKey::Down);
+    key(QuickPickKey::Down);
+    const auto& preview = node(tree, Role::List, "Tool access");
+    check(tree.focused == preview.id && preview.expanded == true && preview.value == dangerous && commands.empty(),
+        "arrows after pointer focus only preview access choices");
+    key(QuickPickKey::Accept);
+    const auto old_confirm = node(tree, Role::Button, confirm).id;
+    check(tree.focused == node(tree, Role::Button, "Cancel").id && !has("Tool access") && commands.empty(),
+        "a keyboard choice opens a warning focused on Cancel without changing access");
+    key(QuickPickKey::Dismiss);
+    const auto& access = node(tree, Role::List, "Tool access");
+    check(tree.focused == access.id && access.value == "Standard" && !has(confirm) && commands.empty(),
+        "Escape cancels the intent without closing settings or changing the mode");
+    click(Role::List, "Tool access");
+    click(Role::ListItem, dangerous);
+    check(tree.focused == node(tree, Role::Button, "Cancel").id &&
+        !pane.accessibility_request({Action::Invoke, old_confirm, {}}),
+        "a stale confirmation cannot enable a later pointer choice");
+    key(QuickPickKey::Accept);
+    check(!has(confirm) && tree.focused == node(tree, Role::List, "Tool access").id &&
+        node(tree, Role::List, "Tool access").expanded == false && commands.empty(),
+        "Enter on Cancel does not also open the newly focused picker");
+    click(Role::List, "Tool access");
+    click(Role::ListItem, dangerous);
+    snapshot.tools.push_back({"new", "custom", "Custom tool", "remote", "default", "ask"});
+    publish();
+    check(!has(confirm) && has("Tool access") && commands.empty(), "catalog changes invalidate outstanding consent");
+    click(Role::List, "Tool access");
+    click(Role::ListItem, dangerous);
+    click(Role::Button, confirm);
+    check(commands.size() == 1 && commands.back().op == "dangerouslySkipPermissions" && commands.back().access.empty() &&
+        !has(confirm), "only explicit confirmation sends the dedicated command, exactly once");
+    snapshot.access = "dangerous";
+    for (auto& item : snapshot.tools) item.effective = "allow";
+    publish();
+    check(has("Approvals skipped") && has("Effective: Allowed") &&
+        !has("Built-in · run_command · Requires approval") && node(tree, Role::List, "Tool access").value == dangerous,
+        "the warning and effective tool state reflect the host's active policy");
+    click(Role::List, "Permission");
+    check(!has("Allow for session"), "skipping ordinary reviews does not unlock dispatcher session grants");
+    key(QuickPickKey::Dismiss);
+    key(QuickPickKey::Dismiss);
+    pane.place({140, 36, 212, 158});
+    snapshot.phase = "running";
+    publish();
+    const auto& restore = node(tree, Role::Button, "Restore approvals");
+    check(!restore.enabled && !pane.accessibility_request({Action::Invoke, restore.id, {}}),
+        "the active policy cannot be changed during a run");
+    const auto stop = std::find_if(tree.controls.begin(), tree.controls.end(), [](const auto& item) {
+        return item.name == "Stop the current request (Escape)";
+    });
+    check(stop != tree.controls.end() && pane.accessibility_request({Action::Focus, stop->id, {}}),
+        "Stop remains reachable under the warning");
+    draw();
+    check(node(tree, Role::Button, "Stop the current request (Escape)").enabled &&
+        node(tree, Role::Status, "Approvals skipped").live, "scrolling a short chat to Stop keeps the warning visible");
+    snapshot.phase = "idle";
+    publish();
+    click(Role::Button, "Restore approvals");
+    check(commands.size() == 2 && commands.back().op == "access" && commands.back().access == "standard",
+        "the chat shortcut returns to Standard without resetting individual permissions");
+    snapshot.access = "standard";
+    publish();
+    check(!has("Approvals skipped") && !has("Restore approvals"), "restoring standard access clears the warning");
+}
+
+void docked_editors_share_pixel_edges() {
+    CanvasHarness h{1, 800, 500};
+    h.set_size(800, 500);
+    auto& wb = h.workbench();
+    wb.set_color_customizations({{"sideBar.border", ThemeColor{20, 110, 210, 1}}});
+    ViewLayout layout{{}};
+    layout.set_activity_bar_position(ActivityBarPosition::Hidden);
+    const auto primary = ViewArea::PrimarySideBar, secondary = ViewArea::SecondarySideBar;
+    ActionRegistry actions;
+    ContextKeyService keys;
+    WorkbenchController views{layout, actions, keys};
+    Rect left, right, scene;
+    const auto add = [&](const char* name, ViewArea area, Rect& body) {
+        ViewPaneDescriptor view;
+        view.id = view.title = name;
+        view.default_area = area;
+        view.on_layout = [&body](const Rect& box) { body = box; };
+        views.register_view(std::move(view));
+    };
+    add("Tree", primary, left);
+    add("Properties", secondary, right);
+    add("One", ViewArea::Editor, scene);
+    add("Two", ViewArea::Editor, scene);
+    layout.extent(primary).fraction = .191f;
+    layout.extent(secondary).fraction = .22075f;
+
+    const auto place = [&](const Frame& frame) {
+        const auto editor = views.present(wb, frame, {}).editor;
+        const float bar = wb.place_toolbar(editor.x, editor.y, editor.width, {}, "More", true);
+        views.place_editors(wb, workbench_view_body(editor, bar));
+    };
+    const auto draw = [&] { h.frame([&] { place(h.workbench_frame()); }); };
+    const auto tab = [&](const char* name) {
+        return wb.bounds(view_mount_control_id("workbench.editors.0", view_header_id(ViewHeaderAction::View, name)));
+    };
+    const auto saved = layout.serialize();
+    draw();
+    const auto strip = wb.view_header_bounds("workbench.editors.0");
+    check(left.width == 152 && right.x == 624 && right.width == 176 && scene.x == 153 && scene.width == 470 &&
+        strip.x == scene.x && strip.width == scene.width && strip.y + strip.height == scene.y,
+        "the editor texture and tab strip occupy exactly the space between the two dividers");
+    const float tab_width = design_metric(h.body(), "--size-editor-tab");
+    const float pad = design_metric(h.body(), "--space-2");
+    check(tab("One").x == scene.x && tab("Two").x == left.width + tab_width &&
+        wb.bounds(toolbar_overflow_id).x == left.width + pad, "the sash counts toward the first control inset only");
+    const auto ink = h.theme_color("sideBar.border");
+    for (int x : {152, 623})
+        for (int y : {1, int(strip.y) + 1, int(scene.y) + 1})
+            check(h.pixel(x, y) == ink, "a dock divider vanished under the toolbar, tabs or content");
+    check(layout.serialize() == saved, "pixel placement changed the saved splits");
+
+    wb.input({152.5f, 100, 0, true});
+    check(wb.sash_active(), "the visible sidebar divider cannot be dragged");
+    wb.input({152.8f, 100, 0, false, true});
+    views.dispatch(wb);
+    draw();
+    check(left.width == 153 && scene.x == 154, "a fractional drag started at the rounded content width");
+    layout.set_collapsed(primary, true);
+    draw();
+    check(scene.x == 0 && tab("Two").x == tab_width && wb.bounds(toolbar_overflow_id).x == pad,
+        "hiding a dock left a stale inset on the toolbar or tab strip");
+
+    layout.set_sidebar_position(SideBarPosition::Right);
+    Frame frame{640, 400, 1.2f, 1.25f};
+    wb.update(frame, {});
+    place(frame);
+    const auto px = [&](float value) { return std::round(value * frame.framebuffer_scale); };
+    check(px(right.width) == 176 && px(scene.x) == 178 && px(scene.width) == 622 &&
+        px(wb.view_header_bounds("workbench.editors.0").width) == 622,
+        "a swapped sidebar at fractional DPI and zoom did not reserve one rounded stroke");
+    layout.set_collapsed(secondary, true);
+    place(frame);
+    check(scene.x == 0 && scene.width == frame.width, "hidden sidebars left divider space in the editor");
+}
+
+void native_host_surfaces_are_isolated() {
+    using test_hosts::Profile;
+    struct Client : test_hosts::Host {
+        using Host::Host;
+        WorkbenchController views{layout, actions, keys, nullptr, test_hosts::tools};
+        std::shared_ptr<const ColorTheme> theme = std::make_shared<const ColorTheme>(resolve_ui_config_theme(config));
+        bool compact = false;
+    };
+    Client writer{Profile::Writer}, reader{Profile::Reader};
+
+    // RmlUi has one runtime owner. Keep both hosts live and alternate them on the same retained mounts.
+    CanvasHarness h{1, 960, 540};
+    auto& wb = h.workbench();
+    const auto command = [](std::string_view id) { return view_header_id(ViewHeaderAction::Command, id); };
+    const auto draw = [&](Client& host, std::initializer_list<const char*> order, const char* label, bool can_copy) {
+        auto frame = h.workbench_frame();
+        frame.scale = static_cast<float>(std::get<double>(host.settings.value(scale_setting)));
+        frame.appearance.text_size = ui_text_scale(host.settings);
+        frame.appearance.compact = host.compact;
+        wb.set_color_theme(host.theme);
+        wb.update(frame, {});
+        host.views.present(wb, frame, {});
+        h.context().Update();
+        wb.render(frame.width, frame.height, h.context());
+
+        const auto panel = wb.view_header_bounds();
+        check(panel.width > 0 && panel.height > 0, "host panel mounted");
+        expect("painted panel background", h.theme_color("panel.background"),
+            h.pixel(int(panel.x + panel.width / 2), int(panel.y + panel.height / 2)));
+        float right = panel.x;
+        for (const auto* id : order) {
+            const auto box = wb.bounds(command(id));
+            check(box.width > 0 && box.height > 0 && box.x >= right && box.x + box.width <= panel.x + panel.width,
+                "panel tools occupy distinct hit targets in contribution order");
+            right = box.x + box.width;
+        }
+        auto* context = Rml::GetContext("rmlui-visual-workbench");
+        auto* doc = context ? context->GetDocument("workspace") : nullptr;
+        auto* open = doc ? doc->GetElementById(command("open")) : nullptr;
+        auto* copy = doc ? doc->GetElementById(command("copy")) : nullptr;
+        check(open && open->GetInnerRML() == label, "host-specific action title");
+        check(copy && copy->HasAttribute("disabled") == !can_copy, "host-specific enabled state");
+        return copy->GetComputedValues().font_size();
+    };
+    const auto click = [&](Client& host, const char* id) {
+        const auto target = wb.bounds(command(id));
+        Input pointer;
+        pointer.x = target.x + target.width / 2;
+        pointer.y = target.y + target.height / 2;
+        for (const bool down : {true, false}) {
+            pointer.down = down;
+            pointer.up = !down;
+            host.views.input(wb, pointer);
+        }
+        host.views.dispatch(wb);
+    };
+    const auto show_reader = [&] {
+        const auto font = draw(reader, {"copy", "open", "share"}, "Open book", false);
+        const auto primary = wb.view_header_bounds("primary"), secondary = wb.view_header_bounds("secondary");
+        check(primary.width > 0 && secondary.width > 0 && secondary.x + secondary.width <= primary.x &&
+            wb.view_header_bounds().y < primary.y, "reader shows right sidebar below top panel");
+        check(wb.theme_type() == ColorThemeType::Light && wb.bounds(command("save")).width == 0,
+            "reader shows light theme without writer-only tool");
+        return font;
+    };
+
+    const auto writer_font = draw(writer, {"save", "open", "copy"}, "Open draft", true);
+    const auto primary = wb.view_header_bounds("primary"), secondary = wb.view_header_bounds("secondary");
+    check(primary.width > 0 && secondary.width > 0 && primary.x + primary.width <= secondary.x &&
+        wb.view_header_bounds().y > primary.y, "writer shows left sidebar above bottom panel");
+    check(wb.theme_type() == ColorThemeType::Dark && wb.bounds(command("share")).width == 0,
+        "writer shows dark theme without reader-only tool");
+    click(writer, "copy");
+    const auto reader_font = show_reader();
+    check(reader_font > writer_font * 1.25f, "reader text enlargement applies in addition to zoom");
+    const auto reader_open = wb.bounds(command("open"));
+    click(reader, "copy");
+    click(reader, "open");
+    expect("disabled reader action and reader dispatch", std::vector<std::string>{"open"}, reader.invoked);
+    expect("writer dispatch", std::vector<std::string>{"copy"}, writer.invoked);
+
+    expect("writer font after reader", writer_font, draw(writer, {"save", "open", "copy"}, "Open draft", true));
+    const float height = wb.view_header_bounds().height;
+    writer.keys.set("showExtra", false);
+    writer.layout.set_collapsed(ViewArea::PrimarySideBar, true);
+    writer.compact = true;
+    check(wb.reload(), "rebuild writer chrome");
+    draw(writer, {"open", "copy"}, "Open draft", true);
+    check(wb.view_header_bounds("primary").width == 0 && wb.view_header_bounds("secondary").width > 0 &&
+        wb.view_header_bounds().height < height && wb.bounds(command("save")).width == 0,
+        "rebuilt writer applies compact density, sidebar collapse and hidden action");
+    click(writer, "open");
+    expect("rebuilt writer dispatch", std::vector<std::string>{"copy", "open"}, writer.invoked);
+    expect("reader font after writer rebuild", reader_font, show_reader());
+    expect("reader hit target after writer rebuild", reader_open.x, wb.bounds(command("open")).x);
+    expect("writer did not dispatch to reader", std::vector<std::string>{"open"}, reader.invoked);
+}
+
+struct WorkbenchChecks {
+    CanvasHarness& h;
+    const Json& fixture;
+
+    void control(const std::string& name, Rml::Element* element) const {
+        if (!element) throw std::runtime_error(name + ": expected a rendered control, got none");
+        expect(name + " visible", true, element->IsVisible(true));
+        const auto size = element->GetBox().GetSize(Rml::BoxArea::Border);
+        if (!(size.x > 0 && size.y > 0))
+            throw std::runtime_error(name + ": expected a nonempty box, got " + std::to_string(size.x) + " x " +
+                std::to_string(size.y));
+
+        const auto& metrics = fixture.at("metrics");
+        if (const auto it = metrics.find(name); it != metrics.end()) {
+            const auto& token = it->get_ref<const std::string&>();
+            try {
+                const float px = design_metric(h.body(), token) * h.context().GetDensityIndependentPixelRatio();
+                expect(name + " height in px (" + token + ")", px, size.y);
+            } catch (const std::invalid_argument& error) {
+                throw std::runtime_error(name + ": " + error.what());
+            }
+        }
+
+        const auto& backgrounds = fixture.at("backgrounds");
+        if (const auto it = backgrounds.find(name); it != backgrounds.end()) {
+            const auto& role = it->get_ref<const std::string&>();
+            const auto expected = h.workbench().theme_color(role);
+            if (!expected) throw std::runtime_error(name + ": expected a resolved background, got no color for " + role);
+            const auto actual = element->GetComputedValues().background_color();
+            expect(name + " background (" + role + ")", css_color(*expected),
+                css_color({double(actual.red), double(actual.green), double(actual.blue), actual.alpha / 255.0}));
+        }
+    }
+
+    void context_menu() const {
+        const auto& spec = fixture.at("menu");
+        std::vector<ContextMenuItem> items;
+        std::vector<std::string> invoked;
+        ActionRegistry actions;
+        for (const auto& item : spec.at("items").get_ref<const Json::array_t&>()) {
+            require_fields(item, "menu.items", {"id", "label", "enabled"});
+            items.push_back({item.at("id").get<std::string>(), item.at("label").get<std::string>(),
+                item.at("enabled").get<bool>()});
+            const auto& entry = items.back();
+            actions.add({entry.action_id, entry.label}, [&invoked, id = entry.action_id] { invoked.push_back(id); });
+        }
+        ContextMenu menu(h.body(), actions);
+        menu.open(20, 20, {0, 0, 640, 480}, items);
+        h.frame();
+        auto* popup = h.body().QuerySelector(".rv-context-menu");
+        control("menu", popup);
+        Rml::ElementList buttons;
+        popup->QuerySelectorAll(buttons, ".rv-context-item");
+        expect("menu item count", items.size(), buttons.size());
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            control("menuItem", buttons[i]);
+            const auto* text = dynamic_cast<Rml::ElementText*>(buttons[i]->GetFirstChild());
+            expect("menu " + items[i].action_id + " label", items[i].label, text ? text->GetText() : std::string{});
+            expect("menu " + items[i].action_id + " enabled", items[i].enabled, !buttons[i]->HasAttribute("disabled"));
+        }
+
+        const auto focus = [&](const std::string& step, const Json& expected) {
+            expect("menu open after " + step, true, menu.is_open());
+            expect("menu invocations after " + step, std::vector<std::string>{}, invoked);
+            const auto at = std::find(buttons.begin(), buttons.end(), h.context().GetFocusElement());
+            const auto& id = expected.get_ref<const std::string&>();
+            if (at == buttons.end())
+                throw std::runtime_error("menu focus after " + step + ": expected " + id + ", got no focused item");
+            expect("menu focus after " + step, id, items[static_cast<std::size_t>(at - buttons.begin())].action_id);
+        };
+        const auto press = [&](Rml::Input::KeyIdentifier key) {
+            h.context().ProcessKeyDown(key, 0);
+            h.context().ProcessKeyUp(key, 0);
+            h.context().Update();
+        };
+        focus("open", spec.at("initialFocus"));
+        const auto& steps = spec.at("steps").get_ref<const Json::array_t&>();
+        check(!steps.empty(), "menu.steps: expected keyboard navigation, got no steps");
+        for (const auto& step : steps) {
+            require_fields(step, "menu.steps", {"key", "focus"});
+            const auto& key = step.at("key").get_ref<const std::string&>();
+            if (key == "ArrowUp") press(Rml::Input::KI_UP);
+            else if (key == "ArrowDown") press(Rml::Input::KI_DOWN);
+            else if (key == "Home") press(Rml::Input::KI_HOME);
+            else if (key == "End") press(Rml::Input::KI_END);
+            else throw std::runtime_error("menu.steps: unexpected key " + key);
+            focus(key, step.at("focus"));
+        }
+        press(Rml::Input::KI_RETURN);
+        expect("menu open after Enter", false, menu.is_open());
+        const auto* remaining = h.body().QuerySelector(".rv-context-menu");
+        expect("menu visible after Enter", false, remaining && remaining->IsVisible(true));
+        expect("menu actions after Enter", std::vector<std::string>{spec.at("accept").get<std::string>()}, invoked);
+    }
+
+    void run() const {
+        {
+            TableView table(h.body(), {});
+            TableSnapshot snapshot;
+            snapshot.view_id = "records";
+            snapshot.columns = {{"name", "Name"}};
+            snapshot.rows = {{"row", {{"Sample", {}}}}};
+            snapshot.total_rows = snapshot.total_unfiltered = snapshot.rows.size();
+            table.update(snapshot);
+            h.context().Update();
+            table.layout();
+            h.frame();
+            control("tableRow", h.body().QuerySelector(".rv-table-row"));
+            control("tableFilter", h.body().QuerySelector(".rv-table-filter"));
+        }
+        {
+            JobsViewPane jobs(h.body(), {});
+            jobs.update({"tasks", 1, {{"running", "Build", "Working", "", 0.4, true}}});
+            h.frame();
+            control("jobProgress", h.body().QuerySelector(".rv-job-progress"));
+            control("jobFill", h.body().QuerySelector(".rv-job-fill"));
+        }
+        {
+            DialogOverlay dialog(h.body(), {});
+            DialogState state;
+            state.id = "request";
+            state.open = true;
+            state.kind = DialogKind::Prompt;
+            dialog.update(state);
+            h.frame();
+            control("dialogInput", h.body().QuerySelector(".rv-dialog-input"));
+        }
+        context_menu();
+    }
+};
+
+Json read_fixture(const std::string& path) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) throw std::runtime_error("Cannot open fixture: " + path);
+    return Json::parse(input);
+}
+
+void workbench_ui_matches_fixture(const char* path) {
+    const auto fixture = read_fixture(path);
+    require_fields(fixture, "workbench_ui", {"themes", "metrics", "backgrounds", "menu"});
+    require_fields(fixture.at("metrics"), "metrics", {"tableRow", "tableFilter", "menuItem", "dialogInput", "jobProgress"});
+    require_fields(fixture.at("backgrounds"), "backgrounds", {"tableFilter", "menu", "dialogInput", "jobFill"});
+    require_fields(fixture.at("menu"), "menu", {"items", "initialFocus", "steps", "accept"});
+
+    std::map<std::string, BuiltinTheme> themes = {
+        {"Dark2026", BuiltinTheme::Dark2026}, {"Light2026", BuiltinTheme::Light2026},
+        {"HighContrastDark", BuiltinTheme::HighContrastDark}, {"HighContrastLight", BuiltinTheme::HighContrastLight},
+    };
+    CanvasHarness h{1, 640, 480};
+    h.add_content_sheet(workbench_views_stylesheet);
+    h.body().SetProperty("height", "100%");
+    for (const auto& entry : fixture.at("themes").get_ref<const Json::array_t&>()) {
+        const auto& name = entry.get_ref<const std::string&>();
+        const auto theme = themes.extract(name);
+        if (!theme) throw std::runtime_error("Unexpected or duplicate theme " + name);
+        h.set_theme(theme.mapped());
+        for (const float ratio : {1.f, 2.f}) {
+            if (h.context().GetDensityIndependentPixelRatio() != ratio) h.set_dp_ratio(ratio);
+            try {
+                expect("theme type", builtin_color_theme(theme.mapped()).type, h.workbench().theme_type());
+                WorkbenchChecks{h, fixture}.run();
+            } catch (const std::exception& error) {
+                throw std::runtime_error(name + " at " + std::to_string(ratio) + "x: " + error.what());
+            }
+        }
+    }
+    if (!themes.empty()) throw std::runtime_error("Missing theme " + themes.begin()->first);
+}
+
+void controller_dispatches_activity_panels_and_preserves_unhandled_commands() {
+    CanvasHarness h{1, 900, 600};
+    auto& wb = h.workbench();
+    ViewLayout layout({
+        {"v1", ViewArea::PrimarySideBar, true, "View One"},
+        {"v2", ViewArea::PrimarySideBar, true, "View Two"},
+    });
+    layout.add_container("c1", ViewArea::PrimarySideBar, "First");
+    layout.add_container("c2", ViewArea::PrimarySideBar, "Second");
+    layout.move_view("v1", "c1", 0);
+    layout.move_view("v2", "c2", 0);
+
+    ActionRegistry actions;
+    ContextKeyService context;
+    WorkbenchController controller(layout, actions, context);
+    controller.register_container({"c1", "First", "$(search)", ViewArea::PrimarySideBar, {}, false, true});
+    controller.register_container({"c2", "Second", "$(layers)", ViewArea::PrimarySideBar, {}, false, true});
+    controller.set_container_badge("c2", "3", true);
+
+    controller.present(wb, h.workbench_frame(), WorkbenchInsets{});
+    const auto second_box = wb.bounds("c2");
+    check(second_box.width > 0 && second_box.height > 0, "second activity destination placed");
+
+    // Click c2 to switch active container to c2, then click c2 again to collapse sidebar.
+    wb.input({second_box.x + second_box.width / 2, second_box.y + second_box.height / 2, 0, true}, &layout);
+    wb.input({second_box.x + second_box.width / 2, second_box.y + second_box.height / 2, 0, false, true}, &layout);
+    controller.dispatch(wb);
+    check(layout.selected_container(ViewArea::PrimarySideBar) == "c2" &&
+        !layout.collapsed(ViewArea::PrimarySideBar), "clicking second activity button selects c2");
+    check(controller.take_unhandled_commands().empty(), "activity activation is consumed by controller");
+
+    controller.present(wb, h.workbench_frame(), WorkbenchInsets{});
+    wb.input({second_box.x + second_box.width / 2, second_box.y + second_box.height / 2, 0, true}, &layout);
+    wb.input({second_box.x + second_box.width / 2, second_box.y + second_box.height / 2, 0, false, true}, &layout);
+    controller.dispatch(wb);
+    check(layout.collapsed(ViewArea::PrimarySideBar), "clicking active activity button collapses PrimarySideBar");
+    check(controller.take_unhandled_commands().empty(), "activity collapse is consumed cleanly");
+}
+
+void floating_action_bar_with_labels() {
+    CanvasHarness h{1, 900, 600};
+    auto& wb = h.workbench();
+    std::vector<ActionBarItem> items = {
+        {"fit", "Fit", "$(search)", "", true, false, true},
+        {"link", "Connect", "$(layers)", "", true, true, true},
+    };
+    const float h1 = wb.place_action_bar("hud", {24, 520, 220, 28}, items, true);
+    check(h1 > 0.f, "Floating labeled action bar laid out non-zero height");
+    const Rect fit_btn = wb.bounds("action-bar:hud:fit");
+    check(fit_btn.width > 30.f, "Icon+label action button expands wider than icon-only");
+    wb.input({fit_btn.x + fit_btn.width * 0.5f, fit_btn.y + fit_btn.height * 0.5f, 0, true}, nullptr);
+    wb.input({fit_btn.x + fit_btn.width * 0.5f, fit_btn.y + fit_btn.height * 0.5f, 0, false, true}, nullptr);
+    const auto cmds = wb.take_action_bar_commands("hud");
+    check(cmds.size() == 1u && cmds.front() == "fit", "Clicking floating action bar dispatches command");
+
+    // Verify strict zero-overflow inside a narrow slot (overflowing buttons are hidden cleanly).
+    std::vector<ActionBarItem> many = {
+        {"b1", "One", "$(search)", "", true, false, true},
+        {"b2", "Two", "$(layers)", "", true, false, true},
+        {"b3", "Three", "$(search)", "", true, false, true},
+        {"b4", "Four", "$(layers)", "", true, false, true},
+        {"b5", "Five", "$(search)", "", true, false, true},
+        {"b6", "Six", "$(layers)", "", true, false, true},
+    };
+    const Rect narrow{40.f, 80.f, 110.f, 28.f};
+    wb.place_action_bar("narrow_hud", narrow, many, true, true);
+    for (const auto& item : many) {
+        const Rect br = wb.bounds("action-bar:narrow_hud:" + item.id);
+        check(br.width <= 0.f || br.x + br.width <= narrow.x + narrow.width + 1.f,
+            "No visible action bar button may bleed past slot right edge");
+    }
+    check(h.log.empty(), "Floating action bar logged no RmlUi errors");
+}
+
+void opengl_clear_preserves_filtered_tooltip_transparency() {
+    CanvasHarness h{1, 900, 600};
+    h.body().SetProperty("display", "block");
+    h.body().SetProperty("width", "100%");
+    h.body().SetProperty("height", "100%");
+    h.body().SetProperty("background-color", "#336699");
+
+    StatusBarSnapshot sb;
+    sb.id = "test.status";
+    sb.label = "Status";
+    sb.items = {
+        {"zoom", "100%", "", "Fit Diagram", "fit", true, true, false, StatusAlignment::Right},
+    };
+    const Rect sb_slot{0.f, 578.f, 900.f, 22.f};
+    auto& wb = h.workbench();
+    h.frame([&] { wb.place_status_bar(sb_slot, sb); });
+
+    const Rect btn = wb.bounds(status_control_id("zoom"));
+    check(btn.width > 0.f && btn.height > 0.f, "Status bar button bounds exist");
+    wb.input({btn.x + btn.width * 0.5f, btn.y + btn.height * 0.5f, 0.f});
+    h.frame([&] { wb.place_status_bar(sb_slot, sb); });
+
+    const Rect tip = wb.bounds("tooltip");
+    check(tip.width > 0.f && tip.width < 280.f && tip.height > 0.f && tip.height < 48.f,
+          "Status tooltip stays compact instead of filling large box");
+
+    auto near_px = [](std::uint8_t a, std::uint8_t b) {
+        return std::abs(static_cast<int>(a) - static_cast<int>(b)) <= 3;
+    };
+    const auto bg_far = h.pixel(120, 300);
+    const int outside_x = std::clamp(static_cast<int>(tip.x) - 24, 16, 880);
+    const int outside_y = std::clamp(static_cast<int>(tip.y) - 24, 48, 560);
+    const auto bg_near_tip = h.pixel(outside_x, outside_y);
+    check(near_px(bg_far[0], 51) && near_px(bg_far[1], 102) && near_px(bg_far[2], 153),
+          "Content background renders expected #336699 color");
+    check(near_px(bg_near_tip[0], 51) && near_px(bg_near_tip[1], 102) && near_px(bg_near_tip[2], 153),
+          "Filtered #tooltip layer preserves transparent surroundings over content");
+    check(h.log.empty(), "Tooltip GL clear test logged no RmlUi errors");
+}
+
+void collection_honors_snapshot_primary_id() {
+    CanvasHarness h{1, 640, 480};
+    CollectionView view;
+    auto* doc = Rml::GetContext("rmlui-visual-workbench")->GetDocument("workspace");
+    view.attach(*doc, "nav", h.workbench_frame());
+    const Rect box{0, 0, 280, 160};
+
+    CollectionSnapshot s1{"nav", "Views", CollectionState::Ready, {}, {{"r1", "First"}, {"r2", "Second"}, {"r3", "Third"}}};
+    s1.primary_id = "r2";
+    s1.selected_ids = {"r2"};
+    view.present(s1, box, h.workbench_frame(), false);
+    check(view.selection() == "r2", "CollectionView honors snapshot.primary_id on initial present");
+
+    CollectionSnapshot s2 = s1;
+    s2.primary_id = "r3";
+    s2.selected_ids = {"r3"};
+    view.present(s2, box, h.workbench_frame(), false);
+    check(view.selection() == "r3", "CollectionView updates selection when snapshot.primary_id changes");
+}
+
+void controller_hides_inactive_sidebar_collections() {
+    CanvasHarness h{1, 900, 600};
+    auto& wb = h.workbench();
+    ViewLayout layout{{}};
+    ActionRegistry actions;
+    ContextKeyService context;
+    WorkbenchController controller(layout, actions, context);
+    controller.register_container({"explorer", "Explorer", "$(search)", ViewArea::PrimarySideBar, {}, true, true});
+    controller.register_container({"outline", "Outline", "$(layers)", ViewArea::PrimarySideBar, {}, false, true});
+
+    auto reg_col = [&](const char* id, const char* container, const char* title) {
+        ViewPaneDescriptor d;
+        d.id = id;
+        d.container = container;
+        d.title = title;
+        d.default_area = ViewArea::PrimarySideBar;
+        d.fixed_container = true;
+        d.collection = [id = std::string(id), title = std::string(title)]() {
+            return std::make_shared<CollectionSnapshot>(
+                CollectionSnapshot{id, title, CollectionState::Ready, {}, {{"row1", "Row One"}}});
+        };
+        controller.register_view(std::move(d));
+    };
+    reg_col("views", "explorer", "Views");
+    reg_col("groups", "explorer", "Subsystems");
+    reg_col("outline_view", "outline", "Outline View");
+
+    controller.present(wb, h.workbench_frame(), {}, {}, true, false);
+    check(wb.collection_bounds("views").width > 0.f && wb.collection_bounds("groups").width > 0.f,
+        "Initial stacked Explorer views are visible");
+    check(wb.collection_bounds("outline_view").width <= 0.f, "Inactive Outline collection is initially hidden");
+
+    const Rect outline_btn = wb.bounds("outline");
+    wb.input({outline_btn.x + outline_btn.width * 0.5f, outline_btn.y + outline_btn.height * 0.5f, 0, true}, &layout);
+    wb.input({outline_btn.x + outline_btn.width * 0.5f, outline_btn.y + outline_btn.height * 0.5f, 0, false, true}, &layout);
+    controller.dispatch(wb);
+    controller.present(wb, h.workbench_frame(), {}, {}, true, false);
+    check(wb.collection_bounds("outline_view").width > 0.f, "Outline collection appears after clicking Outline activity");
+    check(wb.collection_bounds("views").width <= 0.f && wb.collection_bounds("groups").width <= 0.f,
+        "Stacked Explorer collections are hidden when switching to Outline");
+
+    const Rect exp_btn = wb.bounds("explorer");
+    wb.input({exp_btn.x + exp_btn.width * 0.5f, exp_btn.y + exp_btn.height * 0.5f, 0, true}, &layout);
+    wb.input({exp_btn.x + exp_btn.width * 0.5f, exp_btn.y + exp_btn.height * 0.5f, 0, false, true}, &layout);
+    controller.dispatch(wb);
+    controller.present(wb, h.workbench_frame(), {}, {}, true, false);
+    check(wb.collection_bounds("views").width > 0.f && wb.collection_bounds("groups").width > 0.f,
+        "Explorer collections reappear when switching back to Explorer");
+    check(wb.collection_bounds("outline_view").width <= 0.f, "Outline collection hides when switching back to Explorer");
+}
+
+void controller_stack_sash_and_square_collection_rows() {
+    CanvasHarness h{1, 900, 600};
+    auto& wb = h.workbench();
+    ViewLayout layout{{}};
+    ActionRegistry actions;
+    ContextKeyService context;
+    WorkbenchController controller(layout, actions, context);
+    controller.register_container({"explorer", "Explorer", "$(search)", ViewArea::PrimarySideBar, {}, true, true});
+    for (const char* id : {"views", "groups"}) {
+        ViewPaneDescriptor d;
+        d.id = id;
+        d.container = "explorer";
+        d.title = id;
+        d.default_area = ViewArea::PrimarySideBar;
+        d.fixed_container = true;
+        d.collection = [id = std::string(id)]() {
+            return std::make_shared<CollectionSnapshot>(
+                CollectionSnapshot{id, id, CollectionState::Ready, {}, {{"r1", "Row One"}}});
+        };
+        controller.register_view(std::move(d));
+    }
+
+    h.frame([&] { controller.present(wb, h.workbench_frame(), {}, {}, true, false); });
+
+    auto* doc = Rml::GetContext("rmlui-visual-workbench")->GetDocument("workspace");
+    Rml::ElementList rows;
+    doc->QuerySelectorAll(rows, ".workbench-collection .collection-row");
+    check(!rows.empty(), "Mounted collection rows exist");
+    check(rows.front()->IsClassSet("collection-row"), "Mounted collection rows carry expected class");
+
+    const Rect top_box = wb.collection_bounds("views");
+    const Rect bot_box = wb.collection_bounds("groups");
+    check(top_box.width > 0.f && bot_box.y > top_box.y + top_box.height,
+        "Stacked collections are separated by ViewStack section header");
+    const auto& stack_sections = controller.stack_for("explorer").sections();
+    check(stack_sections.size() == 2 &&
+        std::abs(stack_sections[1].header.y - (stack_sections[0].body.y + stack_sections[0].body.height)) <= 1.f,
+        "Stacked ViewStack section header sits flush without carving a blank sash gap");
+    const float sx = top_box.x + top_box.width * 0.5f;
+    const float sy = top_box.y + top_box.height;
+    check(controller.stack_sash_contains(sx, sy), "Controller detects ViewStack sash at boundary between sections");
+
+    const float initial_top_weight = layout.stack_weight("views");
+    check(controller.input(wb, {sx, sy, 0.f, true}, 0), "Controller captures pointer down on ViewStack sash");
+    check(controller.stack_resizing(), "ViewStack enters resizing state on sash press");
+    check(controller.input(wb, {sx, sy + 40.f, 0.f, false, false}, 0), "Controller routes sash drag");
+    check(controller.input(wb, {sx, sy + 40.f, 0.f, false, true}, 0), "Controller completes sash drag");
+    check(!controller.stack_resizing(), "ViewStack exits resizing state on release");
+    check(layout.stack_weight("views") > initial_top_weight, "Dragging ViewStack sash downward increases top weight");
+}
+
+void controller_primary_sidebar_never_orphans_containers() {
+    CanvasHarness h{1, 900, 600};
+    auto& wb = h.workbench();
+    ViewLayout layout{{}};
+    ActionRegistry actions;
+    ContextKeyService context;
+    WorkbenchController controller(layout, actions, context);
+    controller.register_layout_actions("menubar.view", "palette");
+
+    // 1. Empty PrimarySideBar -> zero activity strip width; Panel actions hidden when no Panel views exist.
+    const WorkbenchLayout empty_geom = controller.present(wb, h.workbench_frame(), {}, {}, true, false);
+    check(empty_geom.activity_bar.width <= 0.f,
+        "Empty PrimarySideBar does not reserve a blank Activity Bar strip");
+    check(!actions.status("workbench.panel.position.bottom").visible &&
+        !actions.status("workbench.panel.align.editor").visible,
+        "Panel layout actions are hidden when no Panel views are registered");
+    check(!controller.area_status(ViewArea::SecondarySideBar).enabled &&
+        !controller.toggle_area(ViewArea::SecondarySideBar),
+        "Empty SecondarySideBar disables toggle_area cleanly");
+
+    // 2. Register a PrimarySideBar view WITHOUT calling register_container() -> fallback Activity Bar destination.
+    ViewPaneDescriptor implicit_primary;
+    implicit_primary.id = "host.left_tree";
+    implicit_primary.container = "host.left_container";
+    implicit_primary.title = "Left Tree";
+    implicit_primary.default_area = ViewArea::PrimarySideBar;
+    implicit_primary.collection = []() {
+        return std::make_shared<CollectionSnapshot>(
+            CollectionSnapshot{"host.left_tree", "Left Tree", CollectionState::Ready, {}, {{"r1", "Row 1"}}});
+    };
+    controller.register_view(std::move(implicit_primary));
+
+    // 3. Register a movable SecondarySideBar container even with show_in_activity_bar=false and glyph=$(tune).
+    controller.register_container({"host.inspector", "Inspector", "$(tune)", ViewArea::SecondarySideBar, {}, false, false});
+    ViewPaneDescriptor insp;
+    insp.id = "host.insp_view";
+    insp.container = "host.inspector";
+    insp.title = "Inspector";
+    insp.default_area = ViewArea::SecondarySideBar;
+    insp.collection = []() {
+        return std::make_shared<CollectionSnapshot>(
+            CollectionSnapshot{"host.insp_view", "Inspector", CollectionState::Ready, {}, {{"i1", "Item 1"}}});
+    };
+    controller.register_view(std::move(insp));
+
+    const WorkbenchLayout with_left = controller.present(wb, h.workbench_frame(), {}, {}, true, false);
+    check(with_left.activity_bar.width > 0.f && wb.bounds("host.left_container").width > 0.f,
+        "Implicit PrimarySideBar container receives fallback Activity Bar button");
+    check(wb.bounds("host.inspector").width <= 0.f,
+        "SecondarySideBar container stays off Activity Bar while in SecondarySideBar");
+    check(controller.area_status(ViewArea::PrimarySideBar).enabled &&
+        controller.area_status(ViewArea::PrimarySideBar).checked,
+        "area_status reports enabled & checked for populated open PrimarySideBar");
+
+    // 4. Move Inspector into PrimarySideBar -> immediately gains Activity Bar button with its glyph.
+    check(layout.place_container({"host.inspector", ViewArea::PrimarySideBar}),
+        "Movable Inspector container docks into PrimarySideBar");
+    layout.select_container(ViewArea::PrimarySideBar, "host.left_container");
+    controller.present(wb, h.workbench_frame(), {}, {}, true, false);
+    const Rect insp_btn = wb.bounds("host.inspector");
+    check(insp_btn.width > 0.f, "Moved PrimarySideBar container appears on Activity Bar");
+
+    wb.input({insp_btn.x + insp_btn.width * 0.5f, insp_btn.y + insp_btn.height * 0.5f, 0, true}, &layout);
+    wb.input({insp_btn.x + insp_btn.width * 0.5f, insp_btn.y + insp_btn.height * 0.5f, 0, false, true}, &layout);
+    controller.dispatch(wb);
+    controller.present(wb, h.workbench_frame(), {}, {}, true, false);
+    check(layout.selected_container(ViewArea::PrimarySideBar) == "host.inspector" &&
+        wb.collection_bounds("host.insp_view").width > 0.f,
+        "Clicking moved container Activity Bar icon activates it");
+
+    // 5. Move Inspector back to SecondarySideBar -> leaves Activity Bar; toggle_area works symmetrically.
+    check(layout.place_container({"host.inspector", ViewArea::SecondarySideBar}),
+        "Inspector returns to SecondarySideBar");
+    controller.present(wb, h.workbench_frame(), {}, {}, true, false);
+    check(wb.bounds("host.inspector").width <= 0.f,
+        "Returned SecondarySideBar container leaves Activity Bar");
+    check(controller.toggle_area(ViewArea::PrimarySideBar) && layout.collapsed(ViewArea::PrimarySideBar),
+        "toggle_area collapses PrimarySideBar cleanly");
+    check(controller.toggle_area(ViewArea::PrimarySideBar) && !layout.collapsed(ViewArea::PrimarySideBar),
+        "toggle_area expands PrimarySideBar cleanly");
+
+    // 6. Closing the only PrimarySideBar view keeps area_status enabled (unchecked) and toggle_area reopens it.
+    layout.close("host.left_tree");
+    const ActionStatus closed_stat = controller.area_status(ViewArea::PrimarySideBar);
+    check(closed_stat.enabled && !closed_stat.checked,
+        "Closed PrimarySideBar view keeps toggle enabled and unchecked");
+    check(controller.toggle_area(ViewArea::PrimarySideBar) &&
+        layout.selected(ViewArea::PrimarySideBar) == "host.left_tree",
+        "toggle_area reopens closed PrimarySideBar view");
+
+    // 7. Dynamic badge callback on ContainerDescriptor surfaces live badge in ActivityBar without direct add_destination.
+    int badge_n = 7;
+    controller.register_container({"host.badge_box", "Badges", "$(notifications)",
+        ViewArea::PrimarySideBar, {}, false, true, [&badge_n] { return std::to_string(badge_n); }});
+    ViewPaneDescriptor badge_view;
+    badge_view.id = "host.badge_view";
+    badge_view.container = "host.badge_box";
+    badge_view.title = "Badges";
+    badge_view.default_area = ViewArea::PrimarySideBar;
+    badge_view.collection = []() {
+        return std::make_shared<CollectionSnapshot>(
+            CollectionSnapshot{"host.badge_view", "Badges", CollectionState::Ready, {}, {{"b1", "Alert"}}});
+    };
+    controller.register_view(std::move(badge_view));
+    const auto items_with_badge = controller.activity_bar().present();
+    const auto badge_it = std::find_if(items_with_badge.begin(), items_with_badge.end(),
+        [](const ActivityItem& item) { return item.id == "host.badge_box"; });
+    check(badge_it != items_with_badge.end() && badge_it->badge == "7",
+        "ContainerDescriptor dynamic badge surfaced on ActivityBar");
+}
+
+void collection_hides_unreadable_narrow_detail_slivers() {
+    CanvasHarness h{1, 640, 480};
+    CollectionView view;
+    auto* doc = Rml::GetContext("rmlui-visual-workbench")->GetDocument("workspace");
+    view.attach(*doc, "narrowtest", h.workbench_frame());
+    CollectionSnapshot snap{"narrowtest", "Narrow Test", CollectionState::Ready, {}, {
+        {"long", "Extremely Long Architecture Overview Label That Fills A Narrow Strip", "Verified Static"},
+        {"short", "Node", "OK"},
+    }};
+    view.present(snap, {0.f, 0.f, 180.f, 120.f}, h.workbench_frame(), false);
+    auto* root = doc->GetElementById(std::string(CollectionView::root_id) + "-narrowtest");
+    check(root != nullptr, "Narrow CollectionView mounted root");
+    Rml::ElementList narrow_details;
+    root->GetElementsByClassName(narrow_details, "collection-detail");
+    check(narrow_details.size() == 2 && narrow_details[0]->IsClassSet("detail-hidden"),
+        "Unreadable narrow detail sliver is hidden cleanly via .detail-hidden");
+
+    view.present(snap, {0.f, 0.f, 520.f, 120.f}, h.workbench_frame(), false);
+    Rml::ElementList wide_details;
+    root->GetElementsByClassName(wide_details, "collection-detail");
+    check(wide_details.size() == 2 && !wide_details[0]->IsClassSet("detail-hidden") &&
+        wide_details[0]->GetBox().GetSize(Rml::BoxArea::Border).x >= 18.f,
+        "Widening CollectionView restores previously hidden detail text");
+}
+
+void layout_state_and_tracker_enforce_reference_invariants() {
+    ViewLayout layout({
+        {"files", ViewArea::PrimarySideBar, true, "Files"},
+        {"props", ViewArea::SecondarySideBar, true, "Properties"},
+        {"term", ViewArea::Panel, true, "Terminal"},
+    });
+    ActivityBar activity(layout, {{"files", "$(files)"}});
+    activity.set_fallback_glyph("$(view_sidebar)");
+
+    const ViewLayoutRegistryView registry{layout};
+    check(registry.selected(ViewArea::PrimarySideBar) == "files" &&
+        registry.containers(ViewArea::SecondarySideBar).size() == 1,
+        "L0 ViewLayoutRegistryView mirrors ViewLayout state");
+
+    LayoutStateModel state(layout.activity_bar_position());
+    const LayoutStateView state_view{layout, state};
+    check(state_view.activity_bar_position() == ActivityBarPosition::Side &&
+        state_view.remembered_activity_bar_position() == ActivityBarPosition::Side,
+        "LayoutStateModel initializes remembered bar position");
+
+    state.set_activity_bar_position(layout, ActivityBarPosition::Top);
+    check(state.remembered_activity_bar_position() == ActivityBarPosition::Top &&
+        layout.activity_bar_position() == ActivityBarPosition::Top,
+        "Non-hidden position updates remembered bar position");
+    check(state.toggle_activity_bar_visibility(layout) == ActivityBarPosition::Hidden &&
+        layout.activity_bar_position() == ActivityBarPosition::Hidden &&
+        state.remembered_activity_bar_position() == ActivityBarPosition::Top,
+        "Toggling off remembers previous non-hidden ActivityBarPosition");
+    check(state.enter_zen(layout), "Enter Zen with an already hidden Activity Bar");
+    state.set_activity_bar_position(layout, ActivityBarPosition::Bottom);
+    check(state.toggle_activity_bar_visibility(layout) == ActivityBarPosition::Hidden &&
+        layout.activity_bar_position() == ActivityBarPosition::Hidden &&
+        state.remembered_activity_bar_position() == ActivityBarPosition::Top,
+        "Zen freezes both the configured and remembered Activity Bar positions");
+    check(state.exit_zen(layout) && state.toggle_activity_bar_visibility(layout) == ActivityBarPosition::Top &&
+        layout.activity_bar_position() == ActivityBarPosition::Top,
+        "Toggling back on after Zen restores the remembered ActivityBarPosition");
+
+    VisibleContainersTracker tracker;
+    for (const auto pos : {ActivityBarPosition::Side, ActivityBarPosition::Top,
+            ActivityBarPosition::Bottom, ActivityBarPosition::Hidden}) {
+        state.set_activity_bar_position(layout, pos);
+        for (const auto mode : {HorizontalActivityBarMode::ExternalStrip, HorizontalActivityBarMode::InlineHeader}) {
+            const auto plan = tracker.compute_activity_bar_plan(layout, activity, state, mode, true);
+            const int active_presentations = int(plan.show_external_rail) +
+                int(plan.show_horizontal_strip) + int(plan.show_inline_bar);
+            check(active_presentations <= 1, "Activity Bar rail, horizontal strip, and inline header are mutually exclusive");
+            if (pos == ActivityBarPosition::Hidden) {
+                check(active_presentations == 0 && plan.items.empty(), "Hidden suppresses all Activity Bar modes");
+            } else if (pos == ActivityBarPosition::Side) {
+                check(plan.show_external_rail && !plan.show_inline_bar && !plan.items.empty(),
+                    "Side shows dedicated vertical rail");
+            } else if (mode == HorizontalActivityBarMode::InlineHeader) {
+                check(plan.show_inline_bar && !plan.show_external_rail && !plan.show_horizontal_strip &&
+                    plan.items.empty(), "InlineHeader shows composite bar inside primary header without external rail");
+            } else {
+                check(plan.show_horizontal_strip && !plan.show_inline_bar && !plan.items.empty(),
+                    "ExternalStrip shows dedicated horizontal activity strip");
+            }
+        }
+    }
+
+    state.set_activity_bar_position(layout, ActivityBarPosition::Bottom);
+    layout.set_collapsed(ViewArea::PrimarySideBar, true);
+    check(!tracker.compute_activity_bar_plan(
+            layout, activity, state, HorizontalActivityBarMode::InlineHeader, true).show_inline_bar,
+        "Inline header bar stays hidden while PrimarySideBar is collapsed");
+    layout.set_collapsed(ViewArea::PrimarySideBar, false);
+
+    check(tracker.panel_actions_allowed(layout, false), "Panel actions allowed when Panel is open and populated");
+    layout.set_collapsed(ViewArea::Panel, true);
+    check(!tracker.panel_actions_allowed(layout, false), "Panel actions gated when Panel is collapsed");
+    layout.set_collapsed(ViewArea::Panel, false);
+
+    layout.set_collapsed(ViewArea::SecondarySideBar, true);
+    check(state.enter_zen(layout) && !state.enter_zen(layout), "Zen entry captures snapshot once");
+    check(state_view.zen_mode() && state_view.chrome_suppressed() &&
+        state_view.activity_bar_position() == ActivityBarPosition::Hidden &&
+        !tracker.panel_actions_allowed(layout, state.chrome_suppressed()),
+        "Zen suppresses activity bar and panel actions");
+    check(layout.move_container("props", ViewArea::PrimarySideBar), "Move props into PrimarySideBar");
+    check(state.exit_zen(layout) && !state.exit_zen(layout), "Zen exit restores non-zen state once");
+    check(layout.activity_bar_position() == ActivityBarPosition::Bottom &&
+        !layout.collapsed(ViewArea::PrimarySideBar) && layout.collapsed(ViewArea::SecondarySideBar),
+        "Zen exit restores ActivityBarPosition and the saved collapsed SecondarySideBar preference");
+    const auto& snapshot = state.zen_snapshot();
+    check(!snapshot.active && snapshot.activity_bar_position == ActivityBarPosition::Hidden &&
+        std::all_of(snapshot.area_collapsed.begin(), snapshot.area_collapsed.end(), [](bool value) { return value; }),
+        "An inactive snapshot no longer exposes the last session's saved chrome");
+    check(tracker.collapse_empty_regions(layout) == 0, "Empty SecondarySideBar is already collapsed");
+}
+
+void controller_container_commands_respect_provider_policy() {
+    constexpr auto primary = ViewArea::PrimarySideBar, secondary = ViewArea::SecondarySideBar, panel = ViewArea::Panel;
+    ContainerPolicy sidebars, fixed, managed;
+    sidebars.sidebars_only = true;
+    fixed.fixed_area = true;
+    managed.host_managed = true;
+    ViewLayout layout({{"tree", primary}, {"borrowed", primary}, {"props", secondary}, {"log", panel}, {"task", primary}},
+        {{"explorer", primary, {"tree", "borrowed"}}, {"guest", primary, {}},
+            {"inspector", secondary, {"props"}, "Inspector", sidebars},
+            {"terminal", panel, {"log"}, "Terminal", fixed}, {"jobs", primary, {"task"}, "Jobs", managed}});
+    ActionRegistry actions;
+    ContextKeyService context;
+    WorkbenchController controller(layout, actions, context);
+    const auto reject_dock = [&](std::string_view id, ViewArea area) {
+        const auto before = layout.serialize();
+        const auto revision = layout.contribution_revision();
+        check(!controller.can_dock_container(id, area) && !controller.dock_container(id, area) &&
+            layout.serialize() == before && layout.contribution_revision() == revision,
+            "Rejected docking must not move, reveal, or even briefly reactivate a provider");
+    };
+
+    for (const auto* id : {"unknown", "jobs"}) {
+        check(!controller.can_close_container(id) && !controller.close_container(id),
+            "Unknown and host-managed containers cannot be withdrawn by a user command");
+        reject_dock(id, secondary);
+    }
+    reject_dock("inspector", panel);
+    check(controller.can_close_container("inspector") && controller.close_container("inspector") &&
+        !controller.can_close_container("inspector") && !controller.close_container("inspector"),
+        "Only a live provider can be withdrawn");
+    layout.set_collapsed(secondary, true);
+    reject_dock("inspector", panel);
+    check(!layout.container_available("inspector") && layout.container_area("inspector") == secondary &&
+        controller.can_dock_container("inspector", secondary) && controller.dock_container("inspector", secondary) &&
+        layout.selected(secondary) == "props", "Reopening at a dormant sidebar's saved location expands it");
+
+    check(controller.close_container("terminal"), "Withdraw a fixed-area provider");
+    reject_dock("terminal", primary);
+    check(controller.dock_container("terminal", panel) && layout.selected(panel) == "log",
+        "A fixed-area provider can return to its home");
+    check(layout.move_view("borrowed", "guest", 0) && layout.set_container_available("guest", false) &&
+        controller.close_container("explorer"), "Withdraw both a guest container and its only view's provider");
+    reject_dock("guest", secondary);
+    layout.set_collapsed(panel, true);
+    check(controller.can_dock_container("explorer", panel) && controller.dock_container("explorer", panel) &&
+        layout.selected(panel) == "tree" && layout.container_area("explorer") == panel,
+        "Reopening in another allowed area selects the returned provider and expands the destination");
+    check(controller.dock_container("guest", secondary) && layout.selected(secondary) == "borrowed",
+        "A dormant group can reopen once its imported view is available again");
+}
+
+void controller_layout_commands_follow_live_visibility() {
+    constexpr auto primary = ViewArea::PrimarySideBar, secondary = ViewArea::SecondarySideBar, panel = ViewArea::Panel;
+    ViewLayout layout({{"files", primary}, {"outline", primary}, {"props", secondary}, {"term", panel}});
+    ActionRegistry actions;
+    ContextKeyService context;
+    WorkbenchController controller(layout, actions, context);
+    controller.register_layout_actions("menubar.view", "palette");
+    const auto panel_choices = [&](bool allowed) {
+        for (const auto* id : {"workbench.panel.position.right", "workbench.panel.align.editor"}) {
+            const auto status = actions.status(id);
+            check(status.visible == allowed && status.enabled == allowed,
+                "Panel position and alignment require an open, unsuppressed Panel");
+            if (!allowed) check(!actions.invoke(id), "Hidden Panel choices cannot be invoked");
+        }
+    };
+
+    panel_choices(true);
+    check(controller.toggle_area(panel) && layout.collapsed(panel), "Collapse a populated Panel");
+    panel_choices(false);
+    check(controller.area_status(panel).enabled && controller.toggle_area(panel) && layout.selected(panel) == "term",
+        "The independent Panel toggle remains available while the Panel is collapsed");
+    panel_choices(true);
+
+    check(actions.invoke("workbench.activityBar.top") && controller.close_container("outline") &&
+        controller.toggle_area(primary) && controller.can_dock_container("outline", primary) &&
+        controller.can_dock_container("props", primary) && controller.can_close_container("files"),
+        "Prepare a closed provider, collapsed sidebar and otherwise available layout commands");
+    const auto menu = actions.capture_actions("menubar.view");
+    const auto before = layout.serialize();
+    const auto revision = layout.contribution_revision();
+    check(controller.enter_zen_mode(), "Enter native Zen with a layout menu already captured");
+    for (const auto area : dock_areas) {
+        const auto status = controller.area_status(area);
+        check(!status.enabled && !status.checked && !controller.show_area(area) && !controller.toggle_area(area),
+            "Zen disables both reveal and toggle for every populated dock area");
+    }
+    for (const auto& target : menu) {
+        check(!actions.status(target.id()).enabled && !actions.invoke(target),
+            "Even previously captured Activity Bar, sidebar and Panel choices must respect Zen");
+    }
+    panel_choices(false);
+    check(controller.toggle_activity_bar_visibility() == ActivityBarPosition::Top &&
+        !controller.can_dock_container("props", primary) && !controller.dock_container("props", primary) &&
+        !controller.can_dock_container("outline", primary) && !controller.dock_container("outline", primary) &&
+        !controller.can_close_container("files") && !controller.close_container("files"),
+        "Zen rejects visibility changes, relocation, reopening, and withdrawal");
+    check(layout.serialize() == before && layout.contribution_revision() == revision && controller.exit_zen_mode() &&
+        layout.serialize() == before, "Rejected commands leave the underlying layout and providers intact");
+    panel_choices(true);
+    check(actions.invoke("workbench.panel.align.editor") && layout.panel_alignment() == PanelAlignment::EditorWidth &&
+        actions.invoke("workbench.panel.position.right") && layout.panel_position() == PanelPosition::Right &&
+        !actions.status("workbench.panel.align.left").visible && !actions.invoke("workbench.panel.align.left"),
+        "Restored Panel choices work, but a vertical Panel still cannot be aligned horizontally");
+
+    controller.set_editor_only(true);
+    check(controller.area_status(primary).enabled && controller.toggle_area(primary) &&
+        layout.selected(primary) == "files" && controller.toggle_area(panel) && layout.selected(panel) == "term" &&
+        actions.invoke("workbench.activityBar.bottom") && layout.activity_bar_position() == ActivityBarPosition::Bottom,
+        "Host editor-only presentation still allows reveal shortcuts and Activity Bar preferences");
+}
+
+void controller_unified_regions_inline_bar_and_zen_mode() {
+    CanvasHarness h{1, 900, 600};
+    auto& wb = h.workbench();
+    ViewLayout layout{{}};
+    ActionRegistry actions;
+    ContextKeyService context;
+    WorkbenchController controller(layout, actions, context);
+    controller.register_layout_actions("menubar.view", "palette");
+
+    controller.register_container({"explorer", "Explorer", "$(search)", ViewArea::PrimarySideBar});
+    controller.register_container({"outline", "Outline", "$(layers)", ViewArea::PrimarySideBar});
+    controller.register_container({"inspector", "Inspector", "$(tune)", ViewArea::SecondarySideBar});
+    controller.register_container({"terminal", "Terminal", "$(terminal)", ViewArea::Panel});
+
+    auto add_simple = [&](const char* id, const char* container, const char* title, ViewArea area) {
+        ViewPaneDescriptor d;
+        d.id = id;
+        d.container = container;
+        d.title = title;
+        d.default_area = area;
+        d.collection = [id = std::string(id), title = std::string(title)]() {
+            return std::make_shared<CollectionSnapshot>(
+                CollectionSnapshot{id, title, CollectionState::Ready, {}, {{"row", "Item"}}});
+        };
+        controller.register_view(std::move(d));
+    };
+    add_simple("files_view", "explorer", "Files", ViewArea::PrimarySideBar);
+    add_simple("outline_view", "outline", "Outline", ViewArea::PrimarySideBar);
+    add_simple("props_view", "inspector", "Inspector", ViewArea::SecondarySideBar);
+    add_simple("term_view", "terminal", "Terminal", ViewArea::Panel);
+
+    check(&controller.region(ViewArea::PrimarySideBar).header() == &controller.header(ViewArea::PrimarySideBar) &&
+        controller.region(ViewArea::PrimarySideBar).mount() == "primary" &&
+        controller.region(ViewArea::SecondarySideBar).mount() == "secondary" &&
+        controller.region(ViewArea::Panel).mount().empty(),
+        "Unified PaneRegionPart array exposes backward-compatible headers and mount names");
+
+    const WorkbenchLayout side_geom = controller.present(wb, h.workbench_frame(), {}, {}, true, false);
+    check(controller.should_show_external_rail() && !controller.should_show_inline_bar() &&
+        side_geom.activity_bar.width > 0.f && !controller.region(ViewArea::PrimarySideBar).inline_bar_visible() &&
+        controller.region(ViewArea::PrimarySideBar).header().items().front().is_title(),
+        "Side mode displays external rail and textual primary title");
+
+    controller.set_horizontal_activity_bar_mode(HorizontalActivityBarMode::InlineHeader);
+    check(actions.invoke("workbench.activityBar.top"), "Switch Activity Bar to Top");
+    const WorkbenchLayout top_inline_geom = controller.present(wb, h.workbench_frame(), {}, {}, true, false);
+    check(!controller.should_show_external_rail() && controller.should_show_inline_bar() &&
+        controller.region(ViewArea::PrimarySideBar).inline_bar_visible() &&
+        !controller.region(ViewArea::PrimarySideBar).external_strip_visible() &&
+        top_inline_geom.activity_bar.width == 0.f && top_inline_geom.activity_bar.height == 0.f &&
+        !controller.region(ViewArea::PrimarySideBar).header().items().front().container_tab().empty() &&
+        controller.region(ViewArea::PrimarySideBar).header().items().front().glyph == "$(search)",
+        "Top InlineHeader mode embeds icon container tabs in PrimarySideBar header and removes external rail");
+
+    check(actions.invoke("workbench.activityBar.hidden"), "Switch Activity Bar to Hidden");
+    const WorkbenchLayout hidden_geom = controller.present(wb, h.workbench_frame(), {}, {}, true, false);
+    check(!controller.should_show_external_rail() && !controller.should_show_inline_bar() &&
+        !controller.region(ViewArea::PrimarySideBar).inline_bar_visible() &&
+        hidden_geom.activity_bar.width == 0.f && hidden_geom.activity_bar.height == 0.f &&
+        controller.region(ViewArea::PrimarySideBar).header().items().front().is_title(),
+        "Hidden mode suppresses both external rail and inline icons without leaking container icon tabs");
+
+    check(controller.toggle_activity_bar_visibility() == ActivityBarPosition::Top &&
+        controller.should_show_inline_bar() && !controller.should_show_external_rail(),
+        "toggle_activity_bar_visibility restores previously remembered Top position");
+
+    check(controller.enter_zen_mode(), "Enter Zen Mode via WorkbenchController");
+    const WorkbenchLayout zen_geom = controller.present(wb, h.workbench_frame(), {}, {}, true, false);
+    check(zen_geom.primary_sidebar.width == 0.f && zen_geom.secondary_sidebar.width == 0.f &&
+        zen_geom.panel.height == 0.f && zen_geom.activity_bar.width == 0.f && zen_geom.activity_bar.height == 0.f &&
+        !controller.should_show_external_rail() && !controller.should_show_inline_bar() &&
+        !controller.tracker().panel_actions_allowed(layout, controller.chrome_suppressed()),
+        "Zen Mode suppresses all docked regions, rails, inline bars, and panel actions");
+
+    check(controller.exit_zen_mode(), "Exit Zen Mode via WorkbenchController");
+    const WorkbenchLayout restored_geom = controller.present(wb, h.workbench_frame(), {}, {}, true, false);
+    check(restored_geom.primary_sidebar.width > 0.f && restored_geom.secondary_sidebar.width > 0.f &&
+        restored_geom.panel.height > 0.f && controller.should_show_inline_bar() &&
+        controller.tracker().panel_actions_allowed(layout, controller.chrome_suppressed()),
+        "Exiting Zen Mode restores previous docked regions and Top InlineHeader bar");
+
+    check(controller.dock_container("inspector", ViewArea::PrimarySideBar) &&
+        !layout.collapsed(ViewArea::SecondarySideBar) && controller.enter_zen_mode(),
+        "Moving the last Inspector leaves the empty sidebar's expansion preference intact");
+    check(layout.set_container_available("terminal", false), "Provider cleanup is permitted during native Zen");
+    layout.set_collapsed(ViewArea::SecondarySideBar, true);
+    check(controller.exit_zen_mode(), "Exit Zen after the provider change");
+    const auto vacant = controller.present(wb, h.workbench_frame(), {}, {}, true, false);
+    check(!controller.area_status(ViewArea::SecondarySideBar).enabled && !layout.collapsed(ViewArea::SecondarySideBar) &&
+        vacant.secondary_sidebar.width == 0.f && !layout.container_available("terminal") &&
+        !layout.collapsed(ViewArea::Panel) && vacant.panel.height == 0.f,
+        "Zen restores expansion for empty regions without reserving space or resurrecting withdrawn providers");
+    check(layout.set_container_available("terminal", true), "The provider returns without a user toggle");
+    const auto returned = controller.present(wb, h.workbench_frame(), {}, {}, true, false);
+    check(returned.panel.height > 0.f && layout.selected(ViewArea::Panel) == "term_view",
+        "The saved expansion preference makes the returning provider physically visible");
+}
+
+void collection_preserves_click_across_intervening_identical_shared_snapshot() {
+    CanvasHarness h{1, 900, 600};
+    auto& wb = h.workbench();
+    ViewLayout layout{{}};
+    ActionRegistry actions;
+    ContextKeyService context;
+    WorkbenchController controller(layout, actions, context);
+    controller.register_container({"explorer", "Explorer", "$(search)", ViewArea::PrimarySideBar});
+
+    std::vector<CollectionInteraction> interactions;
+    ViewPaneDescriptor pane;
+    pane.id = "nav";
+    pane.container = "explorer";
+    pane.title = "Navigation";
+    pane.default_area = ViewArea::PrimarySideBar;
+    pane.collection = []() {
+        return std::make_shared<CollectionSnapshot>(CollectionSnapshot{
+            "nav", "Navigation", CollectionState::Ready, {}, {{"r1", "First"}, {"r2", "Second"}}});
+    };
+    pane.on_interaction = [&](const CollectionInteraction& ix) { interactions.push_back(ix); };
+    controller.register_view(std::move(pane));
+
+    controller.present(wb, h.workbench_frame(), {}, {}, true, false);
+    const Rect row_box = wb.bounds(collection_control_id("nav", "r2", "nav"));
+    check(row_box.width > 0.f && row_box.height > 0.f, "Collection row r2 has valid bounds");
+
+    const float cx = row_box.x + row_box.width * 0.5f;
+    const float cy = row_box.y + row_box.height * 0.5f;
+    wb.input({cx, cy, 0.f, true}, &layout);
+    controller.present(wb, h.workbench_frame(), {}, {}, true, false);
+    wb.input({cx, cy, 0.f, false, true}, &layout);
+    controller.dispatch(wb);
+
+    check(interactions.size() == 1 && interactions.front().action == CollectionAction::Select &&
+        interactions.front().row == "r2",
+        "Click completes even when a frame between mousedown and mouseup returns an identical shared snapshot");
 }
 
 }
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc != 2) return 2;
     return run_cases("workbench_views_test.cpp", {
+        {"native host surface isolation", native_host_surfaces_are_isolated},
+        {"docked editor pixel edges", docked_editors_share_pixel_edges},
+        {"retained Assistant mount", retained_assistant_survives_reload_and_routes_input},
+        {"Assistant tool permissions", assistant_permissions_follow_live_registrations},
+        {"Assistant dangerous access confirmation", assistant_requires_explicit_confirmation_to_skip_approvals},
+        {"workbench UI parity", [&] { workbench_ui_matches_fixture(argv[1]); }},
+        {"native chrome", [] { parity::chrome::check_chrome(read_fixture(RMLUI_VISUAL_PARITY_DIR "/workbench_chrome.json")); }},
+        {"native navigation", [] {
+            parity::navigation::check_navigation(read_fixture(RMLUI_VISUAL_PARITY_DIR "/workbench_navigation.json"));
+        }},
+        {"native semantics", [] {
+            parity::semantics::check_semantics(read_fixture(RMLUI_VISUAL_PARITY_DIR "/workbench_semantics.json"));
+        }},
+        {"native states", [] { parity::states::check_states(read_fixture(RMLUI_VISUAL_PARITY_DIR "/workbench_states.json")); }},
+        {"native screenshot", [] { parity::visual::check_visual(read_fixture(RMLUI_VISUAL_PARITY_DIR "/workbench_visual.json")); }},
+        {"collection accessibility replacement", collection_accessibility_replaces_a_multi_selection},
         {"table", table_renders_the_window_and_dispatches_interactions},
+        {"table navigation and empty results", table_reveals_clipped_columns_and_distinguishes_empty_filters},
+        {"mounted table input and source scope", mounted_table_routes_input_and_scopes_queries},
+        {"mounted table capture and lifecycle", mounted_table_releases_capture_and_pending_navigation},
         {"jobs and dialog", jobs_and_dialog_dispatch_commands_and_one_response_per_revision},
         {"context menu", context_menu_stays_in_bounds_and_closes},
+        {"menu typeahead", menu_typeahead_moves_focus_without_filtering},
+        {"activity focus follows input", activity_focus_follows_input},
+        {"native group drag and tab seam", native_group_tabs_insert_by_id_not_by_area},
+        {"native title, tab and rail drag", native_headings_and_legacy_tabs_share_rail_order},
+        {"controller queued dock input", controller_revalidates_queued_dock_input},
+        {"native drag invalidation", native_drag_invalidations_do_not_fall_through},
+        {"native stack drag", native_stack_drag_keeps_selection_until_dispatch},
+        {"header toggle semantics", header_toggle_keeps_its_name_and_updates_its_state},
+        {"status labels fit separate icon and text runs", status_labels_fit_separate_icon_and_text_runs},
+        {"status navigation and hover dismissal", status_navigation_and_hover_dismissal},
+        {"controller activity switching and badges", controller_dispatches_activity_panels_and_preserves_unhandled_commands},
+        {"floating action bar with labels", floating_action_bar_with_labels},
+        {"opengl clear preserves filtered tooltip transparency", opengl_clear_preserves_filtered_tooltip_transparency},
+        {"collection honors snapshot primary_id", collection_honors_snapshot_primary_id},
+        {"controller hides inactive sidebar collections", controller_hides_inactive_sidebar_collections},
+        {"controller stack sash and square collection rows", controller_stack_sash_and_square_collection_rows},
+        {"controller primary sidebar never orphans containers", controller_primary_sidebar_never_orphans_containers},
+        {"collection hides unreadable narrow detail slivers", collection_hides_unreadable_narrow_detail_slivers},
+        {"layout state and tracker enforce reference invariants", layout_state_and_tracker_enforce_reference_invariants},
+        {"controller container commands and provider policy", controller_container_commands_respect_provider_policy},
+        {"controller layout command visibility", controller_layout_commands_follow_live_visibility},
+        {"controller unified regions inline bar and zen mode", controller_unified_regions_inline_bar_and_zen_mode},
+        {"collection preserves click across intervening identical shared snapshot",
+            collection_preserves_click_across_intervening_identical_shared_snapshot},
     });
 }

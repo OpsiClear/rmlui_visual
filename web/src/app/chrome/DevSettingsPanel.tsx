@@ -1,256 +1,144 @@
-import { Show } from "solid-js";
+import { type Accessor, createUniqueId, type Setter, Show } from "solid-js";
 import { Select } from "@kobalte/core/select";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
-import type { Accessor, Setter } from "solid-js";
 import type { DevSettingsStore } from "../../session/stores/devSettingsStore.ts";
-import { LabeledInput } from "../../workbench/ui/common.tsx";
 
 interface DevSettingsPanelProps {
   devSettingsStore: DevSettingsStore;
   serverUrl?: Accessor<string>;
   setServerUrl?: Setter<string>;
+  show3DSettings?: boolean;
 }
 
-// DPR options for the select
 const dprOptions = [
-  { value: "adaptive", label: "Adaptive" },
-  { value: "0.5", label: "0.5" },
-  { value: "1", label: "1.0" },
-  { value: "1.5", label: "1.5" },
-  { value: "2", label: "2.0" },
+  { ratio: null, label: "Adaptive" },
+  { ratio: 0.5, label: "0.5" },
+  { ratio: 1, label: "1.0" },
+  { ratio: 1.5, label: "1.5" },
+  { ratio: 2, label: "2.0" },
 ];
 
-/** Native checkbox replacement for Kobalte Checkbox in dev settings */
-function NativeCheckbox(props: {
+function SettingCheckbox(props: {
+  label: string;
+  hint: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
 }) {
+  const id = createUniqueId();
   return (
-    <label
-      style={{
-        position: "relative",
-        display: "inline-flex",
-        "align-items": "center",
-      }}
-    >
+    <label class="rvis-setting-check">
       <input
         type="checkbox"
+        aria-labelledby={id}
+        aria-describedby={`${id}-hint`}
         checked={props.checked}
         onChange={(e) => props.onChange(e.currentTarget.checked)}
-        style={{
-          position: "absolute",
-          opacity: "0",
-          width: "var(--viser-component-checkbox-size)",
-          height: "var(--viser-component-checkbox-size)",
-          margin: "0",
-          cursor: "pointer",
-          "z-index": "1",
-        }}
       />
-      <span
-        class="viser-interactive-base"
-        style={{
-          width: "var(--viser-component-checkbox-size)",
-          height: "var(--viser-component-checkbox-size)",
-          border: "1px solid var(--vscode-checkbox-border)",
-          "border-radius": "var(--viser-radius-sm)",
-          "background-color": "var(--vscode-checkbox-background)",
-          display: "inline-flex",
-          "align-items": "center",
-          "justify-content": "center",
-          cursor: "pointer",
-        }}
-      >
-        <Show when={props.checked}>
-          <span style={{ color: "var(--vscode-checkbox-foreground)" }}>
-            <WorkbenchIcon name="check" size="sm" />
-          </span>
-        </Show>
-      </span>
+      <span id={id}>{props.label}</span>
+      <span class="rvis-setting-hint" id={`${id}-hint`}>{props.hint}</span>
     </label>
   );
 }
 
 export function DevSettingsPanel(props: DevSettingsPanelProps) {
-  const showStats = () => props.devSettingsStore.state.showStats;
-  const fixedDpr = () => props.devSettingsStore.state.fixedDpr;
-  const logCamera = () => props.devSettingsStore.state.logCamera;
-  const enableOrbitCrosshair = () =>
-    props.devSettingsStore.state.enableOrbitCrosshair;
-  const showUiDebugLabels = () =>
-    props.devSettingsStore.state.showUiDebugLabels;
-  const server = () => props.serverUrl?.() ?? "";
-
-  const dprValue = () => fixedDpr()?.toString() ?? "adaptive";
-  const dprLabel = () =>
-    dprOptions.find((o) => o.value === dprValue())?.label ?? "Adaptive";
+  const commitServer = (value: string) => {
+    if (value !== props.serverUrl?.()) props.setServerUrl?.(value);
+  };
 
   return (
-    <div
-      style={{
-        border: "1px solid var(--vscode-editorWidget-border)",
-        padding: "var(--viser-spacing-md)",
-        "border-radius": "var(--viser-radius-sm)",
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          "flex-direction": "column",
-          gap: "var(--viser-spacing-md)",
-        }}
-      >
-        {/* Server */}
-        <Show when={props.serverUrl && props.setServerUrl}>
-          <div title="WebSocket server address">
-            <LabeledInput
-              label="Server"
-              input={
-                <input
-                  type="text"
-                  class="viser-input-base"
-                  value={server()}
-                  onBlur={(event) =>
-                    props.setServerUrl?.(
-                      event.currentTarget.value,
-                    )}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.currentTarget.blur();
-                      event.currentTarget.focus();
-                    }
-                  }}
-                  style={{
-                    width: "100%",
-                    "background-color": "var(--vscode-input-background)",
-                    color: "var(--vscode-input-foreground)",
-                    height: "var(--viser-component-input-height)",
-                    padding: "var(--viser-component-input-padding)",
-                    "font-size": "var(--viser-component-input-fontSize)",
-                    border: "1px solid var(--vscode-input-border)",
-                    "border-radius": "var(--viser-radius-sm)",
-                    "box-sizing": "border-box",
-                  }}
-                />
+    <div class="rvis-settings">
+      <Show when={props.serverUrl && props.setServerUrl}>
+        <label class="rvis-setting-field">
+          Server
+          <input
+            type="text"
+            class="rvis-input-base"
+            title="WebSocket server address"
+            spellcheck={false}
+            value={props.serverUrl?.()}
+            onBlur={(e) => commitServer(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.isComposing) {
+                e.preventDefault();
+                commitServer(e.currentTarget.value);
               }
-            />
-          </div>
-        </Show>
+            }}
+          />
+        </label>
+      </Show>
 
-        {/* WebGL Stats */}
-        <LabeledInput
-          label="WebGL Stats"
-          input={
-            <NativeCheckbox
-              checked={showStats()}
-              onChange={(checked) =>
-                props.devSettingsStore.actions.setShowStats(checked)}
-            />
-          }
+      <Show when={props.show3DSettings !== false}>
+        <section class="rvis-settings-section" aria-label="3D viewport">
+          <h3>3D viewport</h3>
+          <Select
+            class="rvis-setting-field"
+            options={dprOptions}
+            optionValue="label"
+            optionTextValue="label"
+            value={dprOptions.find((option) =>
+              option.ratio === props.devSettingsStore.state.fixedDpr
+            ) ?? dprOptions[0]}
+            onChange={(option) =>
+              props.devSettingsStore.actions.setFixedDpr(option?.ratio ?? null)}
+            itemComponent={(itemProps) => (
+              <Select.Item item={itemProps.item} class="rvis-select-item">
+                <Select.ItemLabel class="rvis-select-item-label">
+                  {itemProps.item.rawValue.label}
+                </Select.ItemLabel>
+                <Select.ItemIndicator class="rvis-select-item-indicator">
+                  <WorkbenchIcon name="check" />
+                </Select.ItemIndicator>
+              </Select.Item>
+            )}
+          >
+            <Select.Label>Pixel ratio</Select.Label>
+            <Select.Trigger class="kobalte-select-trigger">
+              <Select.Value<typeof dprOptions[number]>>
+                {(state) => state.selectedOption().label}
+              </Select.Value>
+              <Select.Icon>
+                <WorkbenchIcon name="expand_more" />
+              </Select.Icon>
+            </Select.Trigger>
+            <Select.Description class="rvis-setting-hint">
+              Adaptive reduces resolution to maintain the frame rate.
+            </Select.Description>
+            <Select.Portal>
+              <Select.Content class="kobalte-select-content">
+                <Select.Listbox class="rvis-dropdown-listbox-reset" />
+              </Select.Content>
+            </Select.Portal>
+          </Select>
+          <SettingCheckbox
+            label="WebGL stats"
+            hint="Show rendering performance in the viewport."
+            checked={props.devSettingsStore.state.showStats}
+            onChange={props.devSettingsStore.actions.setShowStats}
+          />
+          <SettingCheckbox
+            label="Log camera"
+            hint="Write camera position and orientation to the console."
+            checked={props.devSettingsStore.state.logCamera}
+            onChange={props.devSettingsStore.actions.setLogCamera}
+          />
+          <SettingCheckbox
+            label="Orbit crosshair"
+            hint="Mark the orbit center while the camera moves."
+            checked={props.devSettingsStore.state.enableOrbitCrosshair}
+            onChange={props.devSettingsStore.actions.setEnableOrbitCrosshair}
+          />
+        </section>
+      </Show>
+
+      <section class="rvis-settings-section" aria-label="Interface">
+        <h3>Interface</h3>
+        <SettingCheckbox
+          label="UI debug labels"
+          hint="Include widget IDs and source labels in tooltips and panels."
+          checked={props.devSettingsStore.state.showUiDebugLabels}
+          onChange={props.devSettingsStore.actions.setShowUiDebugLabels}
         />
-
-        {/* Log Camera to Console */}
-        <div title="Log camera position and orientation to the Javascript console.">
-          <LabeledInput
-            label="Log Camera"
-            input={
-              <NativeCheckbox
-                checked={logCamera()}
-                onChange={(checked) =>
-                  props.devSettingsStore.actions.setLogCamera(checked)}
-              />
-            }
-          />
-        </div>
-
-        {/* Show Orbit Crosshair */}
-        <div title="Show crosshair at look-at point when moving camera.">
-          <LabeledInput
-            label="Orbit Crosshair"
-            input={
-              <NativeCheckbox
-                checked={enableOrbitCrosshair()}
-                onChange={(checked) =>
-                  props.devSettingsStore.actions.setEnableOrbitCrosshair(
-                    checked,
-                  )}
-              />
-            }
-          />
-        </div>
-
-        {/* Show UI debug labels */}
-        <div title="Append developer-only suffixes like [ui] or #widget-id to hover tooltips and panel labels.">
-          <LabeledInput
-            label="UI Debug Labels"
-            input={
-              <NativeCheckbox
-                checked={showUiDebugLabels()}
-                onChange={(checked) =>
-                  props.devSettingsStore.actions.setShowUiDebugLabels(checked)}
-              />
-            }
-          />
-        </div>
-
-        {/* Device Pixel Ratio */}
-        <div title="Device pixel ratio for rendering. Default (adaptive) behavior dynamically reduces resolution to maintain framerates.">
-          <LabeledInput
-            label="Pixel Ratio"
-            input={
-              <Select
-                value={dprValue()}
-                onChange={(value) =>
-                  props.devSettingsStore.actions.setFixedDpr(
-                    value && value !== "adaptive" ? parseFloat(value) : null,
-                  )}
-                options={dprOptions.map((o) => o.value)}
-                itemComponent={(itemProps) => (
-                  <Select.Item item={itemProps.item} class="viser-select-item">
-                    <Select.ItemLabel class="viser-select-item-label">
-                      {dprOptions.find((o) =>
-                        o.value === itemProps.item.rawValue
-                      )?.label}
-                    </Select.ItemLabel>
-                    <Select.ItemIndicator class="viser-select-item-indicator">
-                      <WorkbenchIcon name="check" size="sm" />
-                    </Select.ItemIndicator>
-                  </Select.Item>
-                )}
-              >
-                <Select.Trigger
-                  class="kobalte-select-trigger viser-input-base"
-                  style={{
-                    "border-radius": "var(--viser-radius-sm)",
-                    padding: "var(--viser-component-input-padding)",
-                    height: "var(--viser-component-input-height)",
-                    width: "100%",
-                    border: "1px solid var(--vscode-dropdown-border)",
-                    background: "var(--vscode-dropdown-background)",
-                    color: "var(--vscode-dropdown-foreground)",
-                    cursor: "pointer",
-                    display: "flex",
-                    "align-items": "center",
-                    "justify-content": "space-between",
-                    "box-sizing": "border-box",
-                    "font-size": "var(--viser-component-input-fontSize)",
-                  }}
-                >
-                  <Select.Value<string>>{() => dprLabel()}</Select.Value>
-                  <Select.Icon>
-                    <WorkbenchIcon name="expand_more" size="sm" />
-                  </Select.Icon>
-                </Select.Trigger>
-                <Select.Portal>
-                  <Select.Content class="kobalte-select-content">
-                    <Select.Listbox class="viser-dropdown-listbox-reset" />
-                  </Select.Content>
-                </Select.Portal>
-              </Select>
-            }
-          />
-        </div>
-      </div>
+      </section>
     </div>
   );
 }

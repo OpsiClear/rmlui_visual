@@ -11,14 +11,11 @@ import {
   useViewer,
   useViewerViewportMutable,
 } from "../../session/ViewerContext.tsx";
+import { parseThemeColor, useTheme } from "../../theme/index.ts";
 import { type ThreeState, useThree } from "./three/index.ts";
-import {
-  type BlobCache,
-  createBlobCache,
-} from "../../protocol/blobCache.ts";
-import {
-  projectDocumentViewportSettings,
-} from "../scene/documentSceneProjection.ts";
+import type { BlobCache } from "../../protocol/blobCache.ts";
+import type { ProjectedViewportSettings } from "../scene/documentSceneProjection.ts";
+import { createDefaultLighting } from "./layer1/lighting.ts";
 import {
   applyBackgroundImageFlags,
   applyEnvironmentMapState,
@@ -35,6 +32,7 @@ import {
 } from "./viewportPostFxRuntime.ts";
 
 export interface DocumentViewportSettingsSyncProps {
+  settings: ProjectedViewportSettings;
   setRenderFrame: (
     callback: ((state: ThreeState) => boolean) | undefined,
   ) => void;
@@ -54,12 +52,8 @@ const HDRI_PRESETS: ReadonlySet<string> = new Set<HdriPreset>([
 ]);
 
 function hexToRgb255(hex: string): [number, number, number] {
-  const color = new THREE.Color(hex);
-  return [
-    Math.round(color.r * 255),
-    Math.round(color.g * 255),
-    Math.round(color.b * 255),
-  ];
+  const rgb = parseInt(hex.slice(1), 16);
+  return [rgb >> 16, (rgb >> 8) & 255, rgb & 255];
 }
 
 function asHdriPreset(value: string): HdriPreset | null {
@@ -72,77 +66,26 @@ export const DocumentViewportSettingsSync: Component<
   const three = useThree();
   const viewer = useViewer();
   const viewport = useViewerViewportMutable();
+  const theme = useTheme();
 
-  const blobCache = createMemo<BlobCache | null>((prev) => {
-    prev?.clear();
-    const raw = viewer.serverUrl();
-    if (!raw) return null;
-    try {
-      const url = new URL(
-        raw,
-        globalThis.location?.href ?? "http://localhost",
-      );
-      if (url.protocol === "ws:") url.protocol = "http:";
-      else if (url.protocol === "wss:") url.protocol = "https:";
-      const token = url.searchParams.get("token") ?? undefined;
-      return createBlobCache({ baseUrl: url.origin, token });
-    } catch {
-      return null;
-    }
+  // Blend against the same editor clear as Studio, not a second quantized CSS composite.
+  // Explicit scene backgrounds still take precedence over the renderer's clear color.
+  createEffect(() => {
+    const color = parseThemeColor(theme.resolveThemeColor("editor.background") ?? "");
+    if (color?.a !== 1) return;
+    const previous = three.gl.getClearColor(new THREE.Color());
+    const alpha = three.gl.getClearAlpha();
+    three.gl.setClearColor((color.r << 16) | (color.g << 8) | color.b, 1);
+    onCleanup(() => three.gl.setClearColor(previous, alpha));
   });
 
-  onCleanup(() => {
-    blobCache()?.clear();
-  });
+  const blobCache = viewer.blobCache;
 
-  const settings = createMemo(() =>
-    projectDocumentViewportSettings({
-      roots: viewer.documentStore.roots(),
-      objects: viewer.documentStore.objects(),
-      evaluatedValues: viewer.documentStore.evaluatedValues(),
-      streamValues: viewer.documentStore.streamValues(),
-    })
-  );
-
-  // Default lights matching the Viewer3D three-point studio preset when no explicit scene lights exist.
-  const defaultLightsGroup = new THREE.Group();
-  defaultLightsGroup.name = "__rmlui_layer1_default_lights__";
-  const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
-  const keyLight = new THREE.DirectionalLight(0xffffff, 0.85);
-  keyLight.position.set(30, 50, 30);
-  const fillLight = new THREE.DirectionalLight(0xffffff, 0.35);
-  fillLight.position.set(-30, -20, -30);
-  defaultLightsGroup.add(ambientLight, keyLight, fillLight);
-  let defaultLightsAttached = false;
-
-  const setDefaultLightsEnabled = (enabled: boolean) => {
-    if (enabled && !defaultLightsAttached) {
-      three.scene.add(defaultLightsGroup);
-      defaultLightsAttached = true;
-    } else if (!enabled && defaultLightsAttached) {
-      three.scene.remove(defaultLightsGroup);
-      defaultLightsAttached = false;
-    }
-  };
+  const lighting = createDefaultLighting(three.scene);
+  createEffect(() => lighting.update(props.settings));
 
   createEffect(() => {
-    if (!viewer.layer1SessionActive()) {
-      setDefaultLightsEnabled(false);
-      return;
-    }
-    const s = settings();
-    const wantDefaults = !s.hasSceneLights &&
-      (s.environment?.enableDefaultLights ?? true);
-    setDefaultLightsEnabled(wantDefaults);
-  });
-
-  // Scene fog sync
-  createEffect(() => {
-    if (!viewer.layer1SessionActive()) {
-      applySceneFog(three.scene, null);
-      return;
-    }
-    const fog = settings().fog;
+    const fog = props.settings.fog;
     if (!fog) {
       applySceneFog(three.scene, null);
       return;
@@ -156,52 +99,41 @@ export const DocumentViewportSettingsSync: Component<
   });
 
   // HDRI environment + solid background color sync
-  const [loadedHdri, setLoadedHdri] = createSignal<{
-    preset: HdriPreset;
-    texture: THREE.Texture | null;
-  } | null>(null);
-  let hdriRequestSeq = 0;
+  const hdriPreset = createMemo(() => asHdriPreset(props.settings.environment?.hdri ?? ""));
+  const [loadedHdri, setLoadedHdri] = createSignal<THREE.Texture | null>(null);
 
   createEffect(() => {
-    const active = viewer.layer1SessionActive();
-    const env = active ? settings().environment : null;
-    const preset = env ? asHdriPreset(env.hdri) : null;
-    if (!preset) {
-      hdriRequestSeq++;
-      setLoadedHdri(null);
-      return;
-    }
-    const existing = loadedHdri();
-    if (existing && existing.preset === preset) return;
-    const seq = ++hdriRequestSeq;
-    void loadEnvironmentMapTexture(three.gl, preset)
-      .then((texture) => {
-        if (seq !== hdriRequestSeq) return;
-        setLoadedHdri({ preset, texture });
-      })
-      .catch(() => {
-        if (seq !== hdriRequestSeq) return;
-        setLoadedHdri({ preset, texture: null });
-      });
+    const preset = hdriPreset();
+    setLoadedHdri(null);
+    if (!preset) return;
+    let stale = false;
+    let current: THREE.Texture | null = null;
+    onCleanup(() => {
+      stale = true;
+      current?.dispose();
+    });
+    void loadEnvironmentMapTexture(preset).then((texture) => {
+      if (stale) {
+        texture.dispose();
+        return;
+      }
+      current = texture;
+      setLoadedHdri(texture);
+    }).catch((error) => {
+      if (!stale) console.warn("[Layer1Renderer] Failed loading environment:", error);
+    });
   });
 
+  const solidBgColor = new THREE.Color();
+
   createEffect(() => {
-    if (!viewer.layer1SessionActive()) {
-      three.scene.environment = null;
-      three.scene.background = null;
-      return;
-    }
-    const env = settings().environment;
+    const env = props.settings.environment;
     if (!env) {
       three.scene.environment = null;
       three.scene.background = null;
       return;
     }
-    const preset = asHdriPreset(env.hdri);
-    const hdriState = loadedHdri();
-    const texture = preset && hdriState?.preset === preset
-      ? hdriState.texture
-      : null;
+    const preset = hdriPreset();
 
     applyEnvironmentMapState(
       three.scene,
@@ -214,28 +146,30 @@ export const DocumentViewportSettingsSync: Component<
         background_wxyz: [1, 0, 0, 0],
         hdri: preset,
       },
-      texture,
+      loadedHdri(),
     );
 
     if (env.background && !preset && !env.backgroundImage) {
-      three.scene.background = new THREE.Color(env.backgroundColor);
+      solidBgColor.set(env.backgroundColor);
+      three.scene.background = solidBgColor;
     }
   });
 
   // Background image blob sync
   let bgImageSeq = 0;
   let lastBgHash: string | null = null;
+  let lastBgCache: BlobCache | null = null;
   const textureLoader = new THREE.TextureLoader();
 
   createEffect(() => {
-    const active = viewer.layer1SessionActive();
-    const imgBlob = active ? settings().environment?.backgroundImage ?? null : null;
+    const imgBlob = props.settings.environment?.backgroundImage;
     const material = viewport.backgroundMaterial;
     const cache = blobCache();
 
     if (!imgBlob || !cache || !material) {
       bgImageSeq++;
       lastBgHash = null;
+      lastBgCache = null;
       if (material) {
         replaceBackgroundTexture(material, "colorMap", null);
         replaceBackgroundTexture(material, "depthMap", null);
@@ -244,17 +178,19 @@ export const DocumentViewportSettingsSync: Component<
       return;
     }
 
-    if (imgBlob.hash === lastBgHash) return;
+    if (imgBlob.hash === lastBgHash && cache === lastBgCache) return;
     lastBgHash = imgBlob.hash;
+    lastBgCache = cache;
     const seq = ++bgImageSeq;
 
     void cache
       .getBytes(imgBlob.hash)
       .then(async (bytes) => {
         if (seq !== bgImageSeq) return;
-        const copy = new Uint8Array(bytes.byteLength);
-        copy.set(bytes);
-        const objectUrl = URL.createObjectURL(new Blob([copy.buffer]));
+        const blobPart = bytes.buffer instanceof ArrayBuffer
+          ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+          : bytes.slice();
+        const objectUrl = URL.createObjectURL(new Blob([blobPart]));
         try {
           const texture = await textureLoader.loadAsync(objectUrl);
           texture.colorSpace = THREE.SRGBColorSpace;
@@ -273,6 +209,8 @@ export const DocumentViewportSettingsSync: Component<
       })
       .catch(() => {
         if (seq === bgImageSeq && viewport.backgroundMaterial === material) {
+          lastBgHash = null;
+          lastBgCache = null;
           applyBackgroundImageFlags(material, null);
         }
       });
@@ -283,13 +221,19 @@ export const DocumentViewportSettingsSync: Component<
   let currentPostFx: { exposure: number; bloomIntensity: number } | null = null;
 
   createEffect(() => {
-    currentPostFx = viewer.layer1SessionActive() ? settings().postFx : null;
+    currentPostFx = props.settings.postFx;
   });
+
+  const disposePostFx = () => {
+    postFxHandle?.dispose();
+    postFxHandle = null;
+  };
 
   onMount(() => {
     props.setRenderFrame((state) => {
       const postFx = currentPostFx;
       if (!viewer.layer1SessionActive() || !postFx) {
+        disposePostFx();
         return false;
       }
       const msg = {
@@ -297,6 +241,7 @@ export const DocumentViewportSettingsSync: Component<
         bloom_intensity: postFx.bloomIntensity,
       };
       if (!isViewportPostFxActive(msg)) {
+        disposePostFx();
         return false;
       }
       if (!postFxHandle) {
@@ -313,6 +258,7 @@ export const DocumentViewportSettingsSync: Component<
         msg,
         Math.max(state.size.width, 1),
         Math.max(state.size.height, 1),
+        state.gl.getPixelRatio(),
       );
       if (!active) return false;
       postFxHandle.composer.render();
@@ -320,72 +266,10 @@ export const DocumentViewportSettingsSync: Component<
     });
   });
 
-  // Active scene camera sync (deduplicated so user orbit still works freely afterwards)
-  let lastCameraSignature = "";
-
-  createEffect(() => {
-    if (!viewer.layer1SessionActive()) {
-      lastCameraSignature = "";
-      return;
-    }
-    const cam = settings().activeCamera;
-    if (!cam) {
-      lastCameraSignature = "";
-      return;
-    }
-    const signature = JSON.stringify([
-      cam.id,
-      cam.position,
-      cam.target,
-      cam.fov,
-      cam.near,
-      cam.far,
-    ]);
-    if (signature === lastCameraSignature) return;
-    lastCameraSignature = signature;
-
-    if (three.camera instanceof THREE.PerspectiveCamera) {
-      three.camera.fov = cam.fov;
-      three.camera.near = cam.near;
-      three.camera.far = cam.far;
-      three.camera.updateProjectionMatrix();
-    }
-
-    const control = viewport.cameraControl;
-    const target = cam.target ?? (() => {
-      if (control?.getTarget) {
-        const current = new THREE.Vector3();
-        control.getTarget(current);
-        return [current.x, current.y, current.z] as [number, number, number];
-      }
-      return [0, 0, 0] as [number, number, number];
-    })();
-
-    if (control?.setLookAt) {
-      control.setLookAt(
-        cam.position[0],
-        cam.position[1],
-        cam.position[2],
-        target[0],
-        target[1],
-        target[2],
-        false,
-      );
-      control.update?.(0);
-    } else {
-      three.camera.position.set(
-        cam.position[0],
-        cam.position[1],
-        cam.position[2],
-      );
-      three.camera.lookAt(target[0], target[1], target[2]);
-    }
-  });
-
   onCleanup(() => {
-    hdriRequestSeq++;
     bgImageSeq++;
-    setDefaultLightsEnabled(false);
+    disposePostFx();
+    lighting.dispose();
     applySceneFog(three.scene, null);
     three.scene.environment = null;
     three.scene.background = null;

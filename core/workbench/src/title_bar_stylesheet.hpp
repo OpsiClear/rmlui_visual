@@ -25,6 +25,17 @@ inline constexpr char title_bar_stylesheet[] = R"rcss(
     border-radius: var(--radius-l); }
 .workbench-title-bar button.title-bar-layout-control:hover {
     background-color: var(--vscode-toolbar-hoverBackground); }
+.workbench-title-bar button.title-bar-toggle .icon { font-size: var(--size-icon-m);
+    line-height: var(--size-icon-m); width: var(--size-icon-m); height: var(--size-icon-m);
+    opacity: var(--opacity-secondary); }
+.workbench-title-bar button.title-bar-toggle.checked .icon, .workbench-title-bar button.title-bar-toggle:hover .icon,
+.workbench-title-bar button.title-bar-toggle:focus .icon, .workbench-title-bar button.title-bar-toggle:disabled .icon,
+body.contrast .workbench-title-bar button.title-bar-toggle .icon { opacity: 1; }
+.workbench-view-header .title-bar-indicator,
+.workbench-title-bar .title-bar-indicator { display: none; position: absolute; left: 0; right: 0; bottom: 0;
+    margin: 0 auto; width: var(--size-swatch); height: var(--border-indicator);
+    background-color: var(--vscode-titleBar-activeForeground); pointer-events: none; }
+.workbench-title-bar button.checked .title-bar-indicator { display: block; }
 .workbench-title-bar button.window-control { width: var(--size-window-control); height: 100%; border-width: 0; }
 .workbench-title-bar button.window-control:hover, .workbench-title-bar button.window-control.hover {
     background-color: var(--window-control-hover); }
@@ -47,11 +58,12 @@ inline constexpr char title_bar_stylesheet[] = R"rcss(
 /* The command center is one pill: a search label and a palette button inside one commandCenter.border. */
 .workbench-view-header.command-center { box-sizing: border-box; height: var(--size-control); padding: 0;
     overflow: hidden; font-size: var(--font-small); color: var(--vscode-commandCenter-foreground);
-    background-color: var(--vscode-commandCenter-background);
-    border: var(--border-width) var(--vscode-commandCenter-border); border-radius: var(--radius-l); }
+    background-color: transparent; border: var(--border-width) transparent; border-radius: var(--radius-l);
+    --command-fill: var(--vscode-commandCenter-background); --command-edge: var(--vscode-commandCenter-border);
+    decorator: rv-rounded-box(var(--command-fill) var(--command-edge) var(--vscode-titleBar-activeBackground)) border-box; }
 .workbench-view-header.command-center:hover { color: var(--vscode-commandCenter-activeForeground);
-    background-color: var(--vscode-commandCenter-activeBackground);
-    border-color: var(--vscode-commandCenter-activeBorder); }
+    --command-fill: var(--vscode-commandCenter-activeBackground);
+    --command-edge: var(--vscode-commandCenter-activeBorder); }
 .workbench-view-header.command-center:hover button.view-command { color: var(--vscode-commandCenter-activeForeground); }
 .workbench-view-header.command-center .view-header-row { flex-wrap: nowrap; height: 100%; }
 .workbench-view-header.command-center button.view-command { height: 100%; margin: 0; padding: 0 var(--space-3);

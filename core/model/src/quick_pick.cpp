@@ -2,10 +2,17 @@
 #include <rmlui_visual/search_text.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <charconv>
+#include <cmath>
 #include <tuple>
+#include <unordered_set>
 
 namespace rmlui_visual {
 namespace {
+
+// Replacing a provider session can reuse the same address and row IDs.
+std::atomic<std::uint64_t> input_sessions{0};
 
 // Advance by UTF-8 characters so a fuzzy match cannot join bytes from
 // different characters. Exact matches keep their higher rank.
@@ -28,79 +35,258 @@ bool fuzzy_match(std::string_view term, std::string_view title) {
     return true;
 }
 
+struct Rank {
+    int score;
+    std::size_t priority;
+    std::string label;
+    std::size_t index;
+
+    bool operator<(const Rank& other) const {
+        if (score != other.score) return score < other.score;
+        if (priority != other.priority) return priority > other.priority;
+        return std::tie(label, index) < std::tie(other.label, other.index);
+    }
+};
+
+class Search {
+    std::string text_;
+    std::vector<std::string_view> terms_;
+    bool fuzzy_;
+
+public:
+    Search(std::string_view query, bool fuzzy)
+        : text_(fold_search_text(query)), terms_(search_words(text_)), fuzzy_(fuzzy) {}
+
+    std::optional<Rank> match(const CommandContribution& command, std::size_t index, bool match_id = true) const {
+        const auto title = fold_search_text(command.title);
+        auto label = fold_search_text(command.category) + " " + title;
+        int score = title == text_ ? 0 : title.compare(0, text_.size(), text_) == 0 ? 1 : 2;
+        if (!terms_.empty()) {
+            const auto searchable = label + " " + fold_search_text(command.shortcut) + " " +
+                (match_id ? fold_search_text(command.id) : std::string{}) + " " + fold_search_text(command.keywords) +
+                " " + fold_search_text(command.detail);
+            for (const auto term : terms_) {
+                if (searchable.find(term) != std::string::npos) continue;
+                if (!fuzzy_ || !fuzzy_match(term, title)) return {};
+                score = 3;
+            }
+        }
+        return Rank{score, command.priority, std::move(label), index};
+    }
+};
+
+constexpr auto spaces = " \t\r\n";
+
+std::string_view trim(std::string_view value) {
+    const auto start = value.find_first_not_of(spaces);
+    if (start == std::string_view::npos) return {};
+    return value.substr(start, value.find_last_not_of(spaces) - start + 1);
+}
+
+}
+
+QuickInputQuery quick_input_query(std::string_view value) {
+    value = trim(value);
+    if (!value.empty() && std::string_view(">@#:?").find(value.front()) != std::string_view::npos)
+        return {value.substr(0, 1), trim(value.substr(1))};
+    return {{}, value};
+}
+
+std::optional<std::pair<double, double>> quick_input_coordinates(std::string_view text) {
+    text = trim(text);
+    const auto split = text.find_first_of(", \t\r\n");
+    if (split == std::string_view::npos) return {};
+    const auto x = text.substr(0, split);
+    auto y = trim(text.substr(split));
+    if (!y.empty() && y.front() == ',') y = trim(y.substr(1));
+    const auto number = [](std::string_view value, double& result) {
+        if (!value.empty() && value.front() == '+') {
+            value.remove_prefix(1);
+            if (!value.empty() && value.front() == '-') return false;
+        }
+        if (value.empty()) return false;
+        const auto* end = value.data() + value.size();
+        const auto read = std::from_chars(value.data(), end, result, std::chars_format::fixed);
+        return read.ec == std::errc{} && read.ptr == end && std::isfinite(result);
+    };
+    std::pair<double, double> point;
+    if (!number(x, point.first) || !number(y, point.second)) return {};
+    return point;
+}
+
+struct QuickInput::Match {
+    Rank rank;
+    std::string id, title, category, shortcut, reason, detail;
+    bool enabled, checked;
+
+    Match(Rank key, const CommandContribution& item)
+        : rank(std::move(key)), id(item.id), title(item.title), category(item.category), shortcut(item.shortcut),
+          reason(item.disabled_reason), detail(item.detail), enabled(item.enabled), checked(item.checked) {}
+    bool operator<(const Match& other) const { return rank < other.rank; }
+    bool operator==(const Match& other) const {
+        return std::tie(id, title, category, shortcut, reason, detail, enabled, checked, rank.priority) ==
+            std::tie(other.id, other.title, other.category, other.shortcut, other.reason, other.detail,
+                other.enabled, other.checked, other.rank.priority);
+    }
+};
+
+QuickInput::QuickInput() : session_(++input_sessions) {}
+QuickInput::~QuickInput() = default;
+
+bool QuickInput::update(std::string_view value) {
+    const bool refresh = query_ == value;
+    if (!stale_ && refresh) return false;
+    if (refresh) matches_.swap(previous_);
+    else query_ = value;
+    matches_.clear();
+    const auto request = query();
+    const auto provider = std::find_if(providers.begin(), providers.end(),
+        [&](const auto& p) { return p.prefix == request.prefix; });
+    const auto limit = provider == providers.end() ? 0 : provider->limit;
+    const Search search(request.prefix == ":" ? std::string_view{} : request.text, true);
+    std::size_t index = 0;
+    const auto add = [&](const CommandContribution& row) {
+        if (row.id.empty()) return;
+        // Opaque host keys may contain document revisions or other non-searchable identity.
+        auto key = search.match(row, index++, request.prefix == ">");
+        if (!key) return;
+        // Bound storage, not the search: a late exact match must beat an early fuzzy match.
+        if (limit && matches_.size() == limit) {
+            if (!(*key < matches_.front().rank)) return;
+            std::pop_heap(matches_.begin(), matches_.end());
+            matches_.pop_back();
+        }
+        matches_.emplace_back(std::move(*key), row);
+        if (limit) std::push_heap(matches_.begin(), matches_.end());
+    };
+    const auto& message = provider == providers.end() ? no_matches :
+        provider->disabled_reason.empty() ? provider->empty : provider->disabled_reason;
+    if (request.prefix == "?") {
+        auto priority = providers.size();
+        for (const auto& entry : providers) {
+            const auto title = entry.prefix.empty() ? entry.title : entry.prefix + " " + entry.title;
+            add({"?" + entry.prefix, title, {}, entry.shortcut, entry.disabled_reason.empty(), {},
+                entry.disabled_reason, {}, priority--});
+        }
+    } else if (provider != providers.end() && provider->disabled_reason.empty()) {
+        provider->search(request.text, add);
+    }
+    std::sort(matches_.begin(), matches_.end());
+    stale_ = false;
+    if (refresh && message_ == message && matches_ == previous_) {
+        matches_.swap(previous_);
+        previous_.clear();
+        return false;
+    }
+    message_ = message;
+    rows_.clear();
+    previous_.clear();
+    rows_.reserve(matches_.size());
+    for (const auto& item : matches_)
+        rows_.push_back({item.id, item.title, item.category, item.shortcut, item.enabled, {}, item.reason,
+            item.detail, item.rank.priority, item.checked});
+    return true;
+}
+
+void QuickPick::set_query(std::string_view query, std::uint64_t session) {
+    if (input_session_ != session) {
+        input_session_ = session;
+        cursors_.clear();
+    } else if (query_ == query) return;
+    query_ = query;
+    selection_.clear();
+    if (session) {
+        const auto prefix = quick_input_query(query_).prefix;
+        prefix_ = prefix.empty() ? 0 : prefix.front();
+    }
+}
+
+void QuickPick::update(const QuickInput& input) {
+    set_query(input.value(), input.session_);
+    checked_.clear();
+    checked_lookup_.clear();
+    results_.resize(input.rows().size());
+    for (std::size_t i = 0; i < results_.size(); ++i) results_[i] = i;
+    restore_selection(input.rows());
 }
 
 void QuickPick::update(std::string_view query, const std::vector<CommandContribution>& commands,
         QuickPickPresentation presentation) {
-    if (query_ != query) {
-        query_ = query;
-        selection_.clear();
-    }
-    checked_.erase(std::remove_if(checked_.begin(), checked_.end(), [&](const std::string& id) {
-        return std::none_of(commands.begin(), commands.end(), [&](const auto& command) {
-            return command.enabled && command.id == id;
-        });
-    }), checked_.end());
-    const auto text = fold_search_text(query_);
-    const auto terms = search_words(text);
-    struct Match { std::size_t index; int rank; std::string label; };
-    std::vector<Match> matches;
-    for (std::size_t i = 0; i < commands.size(); ++i) {
-        const auto& command = commands[i];
-        auto title = fold_search_text(command.title);
-        auto label = fold_search_text(command.category) + " " + title;
-        const auto searchable = label + " " + fold_search_text(command.shortcut) + " " +
-            fold_search_text(command.id) + " " + fold_search_text(command.keywords) + " " + fold_search_text(command.detail);
-        int rank = title == text ? 0 : title.compare(0, text.size(), text) == 0 ? 1 : 2;
-        if (!std::all_of(terms.begin(), terms.end(),
-                [&](std::string_view term) { return searchable.find(term) != std::string::npos; })) {
-            if (presentation != QuickPickPresentation::Search ||
-                    !std::all_of(terms.begin(), terms.end(), [&](std::string_view term) {
-                        return searchable.find(term) != std::string::npos || fuzzy_match(term, title);
-                    })) continue;
-            rank = 3;
+    set_query(query, 0);
+    if (!checked_.empty()) {
+        std::unordered_set<std::string_view> enabled_ids;
+        enabled_ids.reserve(commands.size());
+        for (const auto& command : commands) {
+            if (command.enabled) enabled_ids.insert(command.id);
         }
-        matches.push_back({i, rank, std::move(label)});
+        checked_.erase(std::remove_if(checked_.begin(), checked_.end(), [&](const std::string& id) {
+            if (enabled_ids.count(id)) return false;
+            checked_lookup_.erase(id);
+            return true;
+        }), checked_.end());
     }
-    if (presentation != QuickPickPresentation::Menu)
-        std::stable_sort(matches.begin(), matches.end(), [&](const Match& a, const Match& b) {
-            if (a.rank == b.rank && commands[a.index].priority != commands[b.index].priority)
-                return commands[a.index].priority > commands[b.index].priority;
-            return std::tie(a.rank, a.label) < std::tie(b.rank, b.label);
-        });
+    const Search search(query_, presentation == QuickPickPresentation::Search);
+    std::vector<Rank> matches;
+    for (std::size_t i = 0; i < commands.size(); ++i)
+        if (auto rank = search.match(commands[i], i)) matches.push_back(std::move(*rank));
+    if (presentation != QuickPickPresentation::Menu) std::sort(matches.begin(), matches.end());
 
     results_.clear();
+    for (const auto& match : matches) results_.push_back(match.index);
+    restore_selection(commands);
+}
+
+std::string* QuickPick::provider_cursor() {
+    for (auto& [prefix, id] : cursors_) if (prefix == prefix_) return &id;
+    return nullptr;
+}
+
+void QuickPick::choose(std::size_t index, std::string_view id) {
+    selected_ = index;
+    if (!input_session_) selection_ = id;
+    else if (auto* cursor = provider_cursor()) *cursor = id;
+    else cursors_.emplace_back(prefix_, id);
+}
+
+void QuickPick::restore_selection(const std::vector<CommandContribution>& commands) {
+    // A temporary fallback must not replace the user's cursor when filtering hides it.
+    const auto* cursor = provider_cursor();
+    const auto& preferred = cursor ? *cursor : selection_;
     selected_.reset();
     std::optional<std::size_t> first;
-    for (const auto& match : matches) {
-        results_.push_back(match.index);
-        const auto& command = commands[match.index];
+    for (const auto index : results_) {
+        const auto& command = commands[index];
         if (!command.enabled) continue;
-        if (!first) first = match.index;
-        if (command.id == selection_) selected_ = match.index;
+        if (!first) first = index;
+        if (command.id == preferred) selected_ = index;
     }
     if (!selected_) selected_ = first;
-    selection_ = selected_ ? commands[*selected_].id : std::string_view{};
+    if (!cursor) selection_ = selected_ ? commands[*selected_].id : std::string_view{};
 }
 
 bool QuickPick::select(std::size_t index, const std::vector<CommandContribution>& commands) {
     if (index >= commands.size() || !commands[index].enabled ||
             std::find(results_.begin(), results_.end(), index) == results_.end()) return false;
-    selected_ = index;
-    selection_ = commands[index].id;
+    choose(index, commands[index].id);
     return true;
 }
 
 bool QuickPick::toggle(std::size_t index, const std::vector<CommandContribution>& commands) {
     if (index >= commands.size() || commands[index].id.empty() || !select(index, commands)) return false;
-    const auto existing = std::find(checked_.begin(), checked_.end(), selection_);
-    if (existing == checked_.end()) checked_.push_back(selection_);
-    else checked_.erase(existing);
+    const auto id = commands[index].id;
+    const auto existing = std::find(checked_.begin(), checked_.end(), id);
+    if (existing == checked_.end()) {
+        checked_.emplace_back(id);
+        checked_lookup_.emplace(id);
+    } else {
+        checked_lookup_.erase(*existing);
+        checked_.erase(existing);
+    }
     return true;
 }
 
 bool QuickPick::is_checked(std::string_view id) const {
-    return std::find(checked_.begin(), checked_.end(), id) != checked_.end();
+    return checked_lookup_.find(id) != checked_lookup_.end();
 }
 
 void QuickPick::move(int direction, const std::vector<CommandContribution>& commands) {
@@ -113,8 +299,7 @@ void QuickPick::move(int direction, const std::vector<CommandContribution>& comm
         position = direction > 0 ? (position + 1) % count : (position + count - 1) % count;
         const auto candidate = results_[position];
         if (candidate >= commands.size() || !commands[candidate].enabled) continue;
-        selected_ = candidate;
-        selection_ = commands[candidate].id;
+        if (!input_session_ || candidate != *selected_) choose(candidate, commands[candidate].id);
         return;
     }
     selected_.reset();

@@ -3,6 +3,7 @@
 #include <rmlui_visual/actions.hpp>
 #include <rmlui_visual/activity_bar.hpp>
 #include <rmlui_visual/collection.hpp>
+#include <rmlui_visual/extension_provider_types.hpp>
 #include <rmlui_visual/settings.hpp>
 #include <rmlui_visual/shortcuts.hpp>
 #include <filesystem>
@@ -29,34 +30,37 @@ struct ExtensionInfo {
     std::string activity_icon;
 };
 
+// Inspection parses the manifest and checks host capabilities without activating providers.
+struct ExtensionPreview {
+    ExtensionInfo info;
+    std::string views, commands, settings;
+    std::optional<std::string> installed_version;
+    bool current = false;
+
+private:
+    friend class Extensions;
+    std::string bytes_;
+    std::uint64_t baseline_ = 0;
+};
+
+// Read-only projection for a second presentation of an enabled package. No
+// provider callbacks or command bindings escape their owning activation.
+struct ExtensionContributions {
+    struct View {
+        std::string id, title, provider;
+    };
+    struct Command {
+        std::string id, title, reveal_view, handler;
+        ActionStatus status;
+    };
+    std::vector<View> views;
+    std::vector<Command> commands;
+    ActionContext context;
+};
+
 struct ExtensionChange {
     std::string error;
     explicit operator bool() const { return error.empty(); }
-};
-
-struct LiveRowAction {
-    std::string id, title;
-    ActionRegistry::Handler invoke;
-    ActionRegistry::Availability status;
-};
-
-struct LiveCollection {
-    std::function<std::shared_ptr<const CollectionSnapshot>()> read;
-    std::vector<LiveRowAction> row_actions;
-    // Optional identity for commands on the view itself. Row actions continue
-    // to use the exact row supplied by the interaction.
-    std::function<std::string()> view_action_item;
-};
-
-using LiveCollectionFactory = std::function<LiveCollection()>;
-
-struct NativeProviderSource {
-    struct Snapshot {
-        std::shared_ptr<const CollectionSnapshot> collection;
-        std::string active_item;
-    };
-    std::function<Snapshot()> read;
-    std::function<void(std::string_view)> open;
 };
 
 class ExtensionRowContext {
@@ -75,6 +79,7 @@ class Extensions {
     struct State;
     std::shared_ptr<State> state_;
     bool current(const ExtensionRowContext&) const;
+    ExtensionChange install_manifest(const std::filesystem::path&, const ExtensionPreview*);
 
 public:
     Extensions(ViewLayout& layout, ActionRegistry& actions,
@@ -96,10 +101,18 @@ public:
     void discover(const std::filesystem::path& directory);
     // Local mutations and callbacks run on the UI thread between presentations.
     bool can_manage() const;
+    std::uint64_t revision() const;
+    std::vector<ExtensionPreview> inspect_catalog(const std::filesystem::path& directory) const;
+    // Inspect just the approved file, never its siblings.
+    ExtensionPreview inspect_manifest(const std::filesystem::path& manifest) const;
+    // Refuse a replaced catalog file or a changed installation since inspection.
+    ExtensionChange install_preview(const ExtensionPreview&);
     ExtensionChange install(const std::filesystem::path& manifest);
     ExtensionChange remove(std::string_view id);
     ExtensionChange rollback(std::string_view id);
     std::vector<ExtensionInfo> installed() const;
+    // Pass the view selected in the alternate presentation, or the editor.
+    ExtensionContributions contributions(std::string_view id, std::string_view view = editor_action_view) const;
     std::vector<ActivityDestination> activity_destinations() const;
     std::optional<ViewArea> sidebar_area(std::string_view container) const;
     const std::vector<SettingDefinition>& setting_definitions() const;

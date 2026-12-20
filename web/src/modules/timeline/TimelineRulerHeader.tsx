@@ -7,19 +7,27 @@
  * that drives playhead position.
  */
 
-import { type Component, For, Index, Show } from "solid-js";
+import {
+    type Component,
+    createMemo,
+    createSignal,
+    For,
+    Index,
+    onCleanup,
+    Show,
+} from "solid-js";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 
 import HoverTooltip from "../../workbench/ui/HoverTooltip.tsx";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
-import { COLORS, SIZES } from "../../workbench/ui/StyleConstants.ts";
+import { COLORS } from "../../workbench/ui/StyleConstants.ts";
 
 import { TimelineKeyframeOverlays } from "./TimelineKeyframeOverlays.tsx";
 import { useTimelineBarContext } from "./TimelineBarContext.ts";
 import {
-  timelineRangePercent,
-  type TimelineSequenceRangeEdge,
-  type TimelineSequenceRangeKind,
+    timelineRangePercent,
+    type TimelineSequenceRangeEdge,
+    type TimelineSequenceRangeKind,
 } from "./timelineRangeEditing.ts";
 
 export interface TimelineRulerHeaderProps {
@@ -35,6 +43,29 @@ export const TimelineRulerHeader: Component<TimelineRulerHeaderProps> = (
   const controllerProps = ctx.props;
 
   let rangeRulerElement: HTMLDivElement | undefined;
+  const [rulerWidth, setRulerWidth] = createSignal(0);
+  const visibleLabels = createMemo(() => {
+    const labels = ctx.rulerLabels();
+    const width = rulerWidth();
+    // Reserve room for the end label first: the last interval can be
+    // much shorter than the regular ticks, even on a wide timeline.
+    const end = labels[labels.length - 1];
+    if (!end) return [];
+    const endLeft = width - end.label.length * 8;
+    let nextLeft = 0;
+    return labels.filter((tick) => {
+      const size = tick.label.length * 8;
+      if (tick.percent === 100) return endLeft >= nextLeft;
+      const left = tick.percent === 0 ? 0 : width * tick.percent / 100 - size / 2;
+      const right = left + size;
+      if (
+        left < nextLeft || right > width ||
+        (tick.percent !== 0 && right + 8 > endLeft)
+      ) return false;
+      nextLeft = right + 8;
+      return true;
+    });
+  });
 
   return (
     <>
@@ -42,96 +73,92 @@ export const TimelineRulerHeader: Component<TimelineRulerHeaderProps> = (
         <RangeAssetSelector />
       </Show>
 
-      <div
-        style={{
-          position: "relative",
-          padding: "0.15rem 0.45rem 0.4rem",
-          border: `1px solid ${COLORS.border}`,
-          "border-radius": SIZES.radiusXs,
-          "background-color":
-            "color-mix(in srgb, var(--vscode-input-background) 85%, transparent)",
-        }}
-      >
-        <div
-          style={{
-            position: "relative",
-            height: "1rem",
-            "margin-bottom": "0.2rem",
-          }}
-        >
-          <Index each={ctx.rulerLabels()}>
-            {(label) => (
-              <span
-                class="viser-timeline-ruler-label"
-                style={{
-                  position: "absolute",
-                  left: `${label().percent}%`,
-                  top: "0",
-                  transform: "translateX(-50%)",
-                  "font-size": "0.68rem",
-                  "font-family": "monospace",
-                  color: COLORS.textDimmed,
-                  "pointer-events": "none",
-                }}
-              >
-                {label().label}
-              </span>
-            )}
-          </Index>
-
+      <div class="rvis-timeline-ruler">
+        <Show when={!ctx.cameraEditorMode() && ctx.hasBindingRowSections()}>
+          <div class="rvis-timeline-corner">Tracks</div>
+        </Show>
+        <div class="rvis-timeline-axis">
           <div
-            style={{
-              position: "absolute",
-              left: `clamp(${
-                ctx.playheadBadgeWidthRem() / 2
-              }rem, ${ctx.playheadPercent()}%, calc(100% - ${
-                ctx.playheadBadgeWidthRem() / 2
-              }rem))`,
-              top: "-0.08rem",
-              transform: "translateX(-50%)",
-              "min-width": `${ctx.playheadBadgeWidthRem()}rem`,
-              padding: "0.08rem 0.25rem",
-              "text-align": "center",
-              "border-radius": SIZES.radiusXs,
-              "font-size": "0.7rem",
-              "font-family": "monospace",
-              color: "var(--vscode-button-foreground, #ffffff)",
-              "background-color": COLORS.primary,
-              "pointer-events": "none",
+            class="rvis-timeline-scale"
+            ref={(element) => {
+              const observer = new ResizeObserver(([entry]) =>
+                setRulerWidth(entry.contentRect.width)
+              );
+              observer.observe(element);
+              onCleanup(() => observer.disconnect());
             }}
           >
-            {ctx.currentDisplayLabel()}
+            <Index each={visibleLabels()}>
+              {(label) => (
+                <span
+                  class="rvis-timeline-ruler-label"
+                  style={{
+                    left: `${label().percent}%`,
+                    transform: label().percent === 0
+                      ? "none"
+                      : label().percent === 100
+                      ? "translateX(-100%)"
+                      : "translateX(-50%)",
+                  }}
+                >
+                  {label().label}
+                </span>
+              )}
+            </Index>
+            <input
+              type="range"
+              class="rvis-timeline-scrubber"
+              aria-label="Timeline playhead"
+              aria-valuetext={`${ctx.currentDisplayLabel()} of ${ctx.totalDisplayLabel()}`}
+              min={0}
+              max={controllerProps.duration()}
+              step={1 / ctx.playbackFps()}
+              value={ctx.displayTime()}
+              onPointerDown={(event) => {
+                if (event.button !== 0) return;
+                event.currentTarget.setPointerCapture(event.pointerId);
+                ctx.setIsDragging(true);
+              }}
+              onPointerUp={() => {
+                ctx.setIsDragging(false);
+                ctx.flushSliderSeek();
+              }}
+              onPointerCancel={() => {
+                ctx.setIsDragging(false);
+                ctx.flushSliderSeek();
+              }}
+              onLostPointerCapture={() => {
+                ctx.setIsDragging(false);
+                ctx.flushSliderSeek();
+              }}
+              onBlur={() => {
+                ctx.setIsDragging(false);
+                ctx.flushSliderSeek();
+              }}
+              onInput={(event) => {
+                const value = parseFloat(event.currentTarget.value);
+                if (!Number.isNaN(value)) {
+                  ctx.scheduleSliderSeek(value);
+                }
+              }}
+              onChange={() => {
+                ctx.setIsDragging(false);
+                ctx.flushSliderSeek();
+              }}
+            />
+            <TimelineKeyframeOverlays />
           </div>
-
-          <TimelineKeyframeOverlays variant="ruler" />
-        </div>
-
-        <div style={{ position: "relative" }}>
-          <Show when={ctx.activeRangeAsset() !== null}>
+          <Show
+            when={ctx.displayedPreviewRange() !== null ||
+              ctx.displayedWorkRange() !== null}
+          >
             <div
               ref={(element) => {
                 rangeRulerElement = element;
                 props.setRangeRulerElement(element);
               }}
-              style={{
-                position: "relative",
-                height: "0.8rem",
-                margin: "0 0 0.24rem",
-                overflow: "visible",
-              }}
+              style={{ position: "relative", height: "var(--size-control)" }}
             >
-              <div
-                style={{
-                  position: "absolute",
-                  left: "0",
-                  right: "0",
-                  top: "50%",
-                  height: "1px",
-                  transform: "translateY(-50%)",
-                  "background-color":
-                    "color-mix(in srgb, var(--vscode-editorWidget-border) 55%, transparent)",
-                }}
-              />
               <Index each={["work", "preview"] as const}>
                 {(kind) => (
                   <RangeBar
@@ -142,47 +169,6 @@ export const TimelineRulerHeader: Component<TimelineRulerHeaderProps> = (
               </Index>
             </div>
           </Show>
-
-          <TimelineKeyframeOverlays variant="scrubber" />
-
-          <input
-            type="range"
-            class="viser-timeline-scrubber"
-            aria-label="Timeline playhead"
-            aria-valuetext={`${ctx.currentDisplayLabel()} of ${ctx.totalDisplayLabel()}`}
-            min={0}
-            max={controllerProps.duration()}
-            step={1 / ctx.playbackFps()}
-            value={ctx.displayTime()}
-            onPointerDown={() => ctx.setIsDragging(true)}
-            onPointerUp={() => {
-              ctx.setIsDragging(false);
-              ctx.flushSliderSeek();
-            }}
-            onPointerCancel={() => {
-              ctx.setIsDragging(false);
-              ctx.flushSliderSeek();
-            }}
-            onInput={(event) => {
-              const value = parseFloat(event.currentTarget.value);
-              if (!Number.isNaN(value)) {
-                ctx.scheduleSliderSeek(value);
-              }
-            }}
-            onChange={() => {
-              ctx.flushSliderSeek();
-            }}
-            style={{
-              position: "relative",
-              width: "100%",
-              height: "0.35rem",
-              "-webkit-appearance": "none",
-              appearance: "none",
-              background: ctx.sliderTrackBackground(),
-              "border-radius": SIZES.radiusFull,
-              border: "none",
-            }}
-          />
         </div>
       </div>
     </>
@@ -192,31 +178,13 @@ export const TimelineRulerHeader: Component<TimelineRulerHeaderProps> = (
 const RangeAssetSelector: Component = () => {
   const ctx = useTimelineBarContext();
   return (
-    <div
-      style={{
-        display: "flex",
-        "align-items": "center",
-        gap: SIZES.spacingXs,
-        "flex-wrap": "wrap",
-      }}
-    >
+    <div class="rvis-timeline-ranges">
       <Show
         when={ctx.rangeAssets().length > 1}
         fallback={
           <div
-            style={{
-              height: "1.55rem",
-              display: "inline-flex",
-              "align-items": "center",
-              padding: "0 0.55rem",
-              border: `1px solid ${COLORS.border}`,
-              "border-radius": SIZES.radiusXs,
-              "background-color":
-                "color-mix(in srgb, var(--vscode-editorWidget-border) 10%, transparent)",
-              color: COLORS.textDimmed,
-              "font-size": SIZES.fontXs,
-              "font-family": "var(--viser-typography-fontFamily-mono)",
-            }}
+            class="rvis-timeline-label"
+            title={ctx.activeRangeAsset()?.label ?? ctx.rangeAssets()[0]?.label}
           >
             {ctx.activeRangeAsset()?.label ?? ctx.rangeAssets()[0]?.label}
           </div>
@@ -228,37 +196,17 @@ const RangeAssetSelector: Component = () => {
         >
           <DropdownMenu.Trigger
             as="button"
-            class="viser-toolbar-button"
+            class="rvis-toolbar-button rvis-timeline-picker"
             data-active={ctx.rangeAssetMenuOpen() || undefined}
             aria-label="Select sequence range asset"
-            style={{
-              width: "auto",
-              "max-width": "12rem",
-              gap: "0.35rem",
-              padding: "0 0.55rem",
-              border: `1px solid ${COLORS.border}`,
-              "background-color":
-                "color-mix(in srgb, var(--vscode-editorWidget-border) 10%, transparent)",
-              color: COLORS.textDimmed,
-              "font-size": SIZES.fontXs,
-              "font-family": "var(--viser-typography-fontFamily-mono)",
-            }}
+            title={ctx.activeRangeAsset()?.label}
           >
-            <span
-              style={{
-                "min-width": "0",
-                overflow: "hidden",
-                "text-overflow": "ellipsis",
-                "white-space": "nowrap",
-              }}
-            >
-              {ctx.activeRangeAsset()?.label ?? "Select asset"}
-            </span>
+            <span>{ctx.activeRangeAsset()?.label ?? "Select asset"}</span>
             <WorkbenchIcon name="expand_more" size="sm" />
           </DropdownMenu.Trigger>
-          <DropdownMenu.Portal>
+          <DropdownMenu.Portal mount={ctx.ownerDocument().body}>
             <DropdownMenu.Content
-              class="vscode-menu-content"
+              class="vscode-menu-content rvis-timeline-menu"
               style={{ "min-width": "180px" }}
             >
               <For each={ctx.rangeAssets()}>
@@ -273,7 +221,7 @@ const RangeAssetSelector: Component = () => {
                     <span
                       class="vscode-menu-item-icon"
                       style={{
-                        width: "var(--viser-component-toolbar-iconSize)",
+                        width: "var(--rvis-component-toolbar-iconSize)",
                         display: "flex",
                         "justify-content": "center",
                       }}
@@ -310,76 +258,36 @@ const RangeKindBadge: Component<{ kind: TimelineSequenceRangeKind }> = (
   const label = badgeProps.kind === "preview" ? "Preview" : "Work";
   const range = () => ctx.displayedRangeForKind(badgeProps.kind);
   return (
-    <div
-      style={{
-        height: "1.55rem",
-        display: "inline-flex",
-        "align-items": "center",
-        gap: "0.35rem",
-        padding: "0 0.35rem 0 0.45rem",
-        border: `1px solid ${COLORS.border}`,
-        "border-radius": SIZES.radiusXs,
-        "background-color": badgeProps.kind === "preview"
-          ? "color-mix(in srgb, var(--vscode-focusBorder, #007acc) 10%, transparent)"
-          : "color-mix(in srgb, var(--vscode-editorWidget-border) 12%, transparent)",
-        color: COLORS.text,
-      }}
-    >
-      <span
-        style={{
-          "font-size": "0.66rem",
-          "font-weight": "600",
-          color: COLORS.textDimmed,
-          "letter-spacing": "0.04em",
-          "text-transform": "uppercase",
-        }}
-      >
-        {label}
-      </span>
+    <div class="rvis-timeline-field">
+      <span>{label}</span>
       <Show
         when={range() !== null}
         fallback={
           <button
             type="button"
-            class="viser-toolbar-button"
+            class="rvis-toolbar-button"
             onClick={() => ctx.createOrResetRange(badgeProps.kind)}
             disabled={ctx.activeRangeAsset() === null ||
               controllerProps.setSequenceRange === undefined}
             aria-label={`Create ${badgeProps.kind} range`}
-            style={{
-              width: "auto",
-              gap: "0.3rem",
-              padding: "0 0.45rem",
-              color: COLORS.textDimmed,
-            }}
+            style={{ width: "auto", padding: "0 var(--space-2)" }}
           >
             <WorkbenchIcon name="add" size="sm" />
-            <span
-              style={{
-                "font-size": SIZES.fontXs,
-                "font-family": "var(--viser-typography-fontFamily-mono)",
-              }}
-            >
-              Set
-            </span>
+            Set
           </button>
         }
       >
         <span
-          style={{
-            "font-size": SIZES.fontXs,
-            "font-family": "var(--viser-typography-fontFamily-mono)",
-            color: badgeProps.kind === "preview"
-              ? COLORS.text
-              : COLORS.textDimmed,
-          }}
+          class="rvis-timeline-label"
+          title={ctx.formatRangeSummary(range())}
+          style={{ color: COLORS.text }}
         >
           {ctx.formatRangeSummary(range())}
         </span>
         <HoverTooltip text={`Clear ${badgeProps.kind} range`} popup>
           <button
             type="button"
-            class="viser-toolbar-button"
+            class="rvis-toolbar-button"
             onClick={() => ctx.clearRange(badgeProps.kind)}
             disabled={controllerProps.clearSequenceRange === undefined}
             aria-label={`Clear ${badgeProps.kind} range`}
@@ -410,7 +318,7 @@ const RangeBar: Component<{
           left: `${
             timelineRangePercent(range()!.startTime, ctx.rangeEditDuration())
           }%`,
-          top: barProps.kind === "preview" ? "0.08rem" : "0.44rem",
+          top: barProps.kind === "preview" ? "var(--space-2)" : "65%",
           width: `${
             Math.max(
               timelineRangePercent(range()!.endTime, ctx.rangeEditDuration()) -
@@ -421,20 +329,10 @@ const RangeBar: Component<{
               0.5,
             )
           }%`,
-          height: "0.22rem",
-          transform: "translateX(0)",
-          "border-radius": SIZES.radiusFull,
+          height: "var(--space-2)",
           "background-color": barProps.kind === "preview"
-            ? active()
-              ? "color-mix(in srgb, var(--vscode-focusBorder, #007acc) 45%, transparent)"
-              : "color-mix(in srgb, var(--vscode-focusBorder, #007acc) 25%, transparent)"
-            : active()
-            ? "color-mix(in srgb, var(--vscode-editorWidget-border) 48%, transparent)"
-            : "color-mix(in srgb, var(--vscode-editorWidget-border) 26%, transparent)",
-          border: barProps.kind === "preview"
-            ? "1px solid var(--vscode-focusBorder, #007acc)"
-            : `1px solid ${COLORS.border}`,
-          "z-index": barProps.kind === "preview" ? "2" : "1",
+            ? "var(--timeline-cursor)"
+            : "var(--vscode-descriptionForeground)",
         }}
       >
         <RangeEdgeHandle
@@ -504,18 +402,16 @@ const RangeEdgeHandle: Component<{
       style={{
         position: "absolute",
         ...(handleProps.edge === "start"
-          ? { left: "-0.2rem" }
-          : { right: "-0.2rem" }),
-        top: "-0.12rem",
-        width: handleProps.active ? "0.42rem" : "0.34rem",
-        height: "0.46rem",
-        border: "none",
-        "border-radius": SIZES.radiusXs,
-        "background-color": handleProps.active
-          ? "var(--vscode-focusBorder, #007acc)"
-          : "color-mix(in srgb, var(--vscode-editor-background) 55%, var(--vscode-focusBorder, #007acc) 45%)",
-        cursor: "ew-resize",
-        padding: "0",
+          ? { left: "calc(-1 * var(--space-2))" }
+          : { right: "calc(-1 * var(--space-2))" }),
+        top: "50%",
+        transform: "translateY(-50%)",
+        width: "var(--size-swatch)",
+        height: "var(--size-scrollbar)",
+        "border-radius": "var(--radius-s)",
+        "background-color": handleProps.active ? COLORS.text : "inherit",
+        cursor: controllerProps.setSequenceRange ? "ew-resize" : "default",
+        "touch-action": "none",
       }}
     />
   );

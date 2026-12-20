@@ -38,6 +38,7 @@ public:
     std::string_view focused_view(const Workbench&) const;
     std::string_view tab_to_body(const Workbench&) const;
     bool focus(Workbench&, std::string_view view) const;
+    bool focus(Workbench&, std::string_view view, FocusOrigin origin) const;
     bool input(Workbench&, const Input&, int keyboard_resize = 0);
     void dispatch(Workbench&);
 };

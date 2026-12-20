@@ -1,6 +1,6 @@
 #include <rmlui_visual/canvas.hpp>
 
-#include "canvas_element.hpp"
+#include "canvas_impl.hpp"
 
 #include <RmlUi/Core/Context.h>
 
@@ -46,7 +46,7 @@ void CanvasView::pan(double view_dx, double view_dy) {
     origin.y -= view_dy / scale_y;
 }
 
-void Canvas::Impl::render() {
+void CanvasImpl::render() {
     stats = {};
     if (!element) return;
     scene.render(*element, view, stats, id);
@@ -57,7 +57,7 @@ void Canvas::Impl::render() {
 
 // The press in progress ends with a cancelled Up and keyboard focus with a Focus loss, which take_events() still
 // returns; nothing is queued afterwards.
-void Canvas::Impl::detach() {
+void CanvasImpl::detach() {
     pending_leave = false;
     cancel_press();
     set_element_focused(false);
@@ -69,7 +69,7 @@ void Canvas::Impl::detach() {
     hovering = pending_leave = element_focused = false;
 }
 
-Canvas::Canvas(Rml::Element& parent, std::string id) : impl_(std::make_unique<Impl>()) {
+Canvas::Canvas(Rml::Element& parent, std::string id) : impl_(std::make_unique<CanvasImpl>()) {
     if (id.empty()) throw std::invalid_argument("Empty canvas ID");
     if (id.find('/') != std::string::npos) throw std::invalid_argument("Invalid canvas ID: " + id);
     if (!parent.GetOwnerDocument()) throw std::invalid_argument("Canvas parent outside a document: " + id);

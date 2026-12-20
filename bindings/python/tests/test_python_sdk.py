@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import socket
 import subprocess
 import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import msgpack
@@ -74,6 +77,7 @@ def test_reader_skips_non_mapping_batches_and_runs_shutdown_cleanup() -> None:
     backend = RemoteBackend.__new__(RemoteBackend)
     backend._cv = threading.Condition()
     backend._stopped = False
+    backend._agent_tools = {}
     backend._ws = Socket()
     backend._apply_message = applied.append
     backend._read_loop()
@@ -219,6 +223,183 @@ def test_embedded_server_parity_and_rvis_v3(tmp_path: Path) -> None:
         assert isinstance(pts, np.ndarray) and pts.shape == (2, 3)
 
 
+def test_embedded_agent_opt_in_and_history(tmp_path: Path) -> None:
+    history = tmp_path / "assistant.json"
+    with rv.Server() as server:
+        assert server.agent.snapshot() is None
+        assert server.agent.wait_for_update(0) is None
+        with pytest.raises(RuntimeError, match="not enabled"):
+            server.agent.new()
+        with pytest.raises(ValueError, match="absolute"):
+            server.enable_agent(runtime="main.mjs")
+
+        for invalid in ("dangerous", True):
+            with pytest.raises(ValueError, match="dangerous_access"):
+                server.enable_agent(dangerous_access=invalid)
+        agent = server.enable_agent(history=history, dangerous_access="enabled")
+        initial = agent.snapshot()
+        assert initial is not None and initial["access"] == "dangerous"
+        providers = {item["id"]: item for item in initial["providers"]}
+        assert not providers["compatible"]["login"]
+        agent.configure("compatible", "local-model")
+        configured = agent.wait_for_update(initial["revision"], timeout=0)
+        assert configured is not None and configured["model"] == "local-model"
+        assert agent.wait_for_update(configured, timeout=0) is None
+
+        agent.branch()
+        branched = agent.snapshot()
+        assert branched is not None and branched["conversation"] != initial["conversation"]
+        agent.switch(initial["conversation"])
+        with pytest.raises(ValueError, match="file path"):
+            agent.send("Inspect", images=["local-file.png"])
+        assert not server.modified
+
+    with rv.Server(agent=rv.AgentOptions(history=history)) as reopened:
+        state = reopened.agent.snapshot()
+        assert state is not None and state["conversation"] == initial["conversation"]
+        assert state["access"] == "standard" and not state["dangerousAvailable"]
+        assert branched["conversation"] in {item["id"] for item in state["conversations"]}
+        assert (state["provider"], state["model"]) == ("compatible", "local-model")
+        assert state["messages"] == []
+
+
+def test_agent_sharing_requires_opt_in_and_auth() -> None:
+    with rv.Server() as server:
+        with pytest.raises(ValueError, match="Enable"):
+            server.start_web(share_agent=True, auth_token="py-token")
+        server.enable_agent()
+        with pytest.raises(ValueError, match="auth_token"):
+            server.start_web(share_agent=True)
+        server.start_web(auth_token="py-token")
+        with rv.connect(server.web_url, token="py-token") as remote:
+            assert remote.agent.snapshot() is None
+            assert remote.agent.wait_for_update(0) is None
+            with pytest.raises(RuntimeError, match="not shared"):
+                remote.agent.new()
+
+
+def test_connect_to_assistant_and_views_without_document() -> None:
+    fixture = Path(__file__).resolve().parents[3] / "tests" / "parity" / "protocol_cases.json"
+    messages = {msg["type"]: msg for msg in json.loads(fixture.read_text(encoding="utf-8"))["inbound"]}
+    agent = messages["AgentSnapshotMessage"]
+    agent["state"].pop("access", None)
+    agent["state"].pop("tools", None)
+    agent["state"].pop("dangerousAvailable", None)
+    jobs = messages["JobsSnapshotMessage"]
+    replay = msgpack.packb({"replayBroadcast": True, "messages": [jobs, agent]}, use_bin_type=True)
+
+    class Host(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self) -> None:
+            key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+            accept = base64.b64encode(hashlib.sha1(key.encode("ascii")).digest()).decode("ascii")
+            self.send_response(101)
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Sec-WebSocket-Accept", accept)
+            self.end_headers()
+            self.wfile.write(b"\x82\x7e" + len(replay).to_bytes(2, "big") + replay)
+            self.connection.settimeout(3)
+            self.rfile.read(1)  # Keep the connection open until the SDK closes it.
+            self.close_connection = True
+
+    with HTTPServer(("127.0.0.1", 0), Host) as host:
+        host.timeout = 3
+        thread = threading.Thread(target=host.handle_request)
+        thread.start()
+        try:
+            with rv.connect(f"http://127.0.0.1:{host.server_port}", token="py-token", timeout=2) as remote:
+                assert remote.agent.snapshot() == agent["state"]
+                with pytest.raises(RuntimeError, match="permissions"):
+                    remote.agent.set_access("off")
+                with pytest.raises(RuntimeError, match="permissions"):
+                    remote.agent.set_tool_permission("document_summary", "deny")
+                with pytest.raises(RuntimeError, match="permissions"):
+                    remote.agent.reset_permissions()
+                with pytest.raises(RuntimeError, match="permissions"):
+                    remote.agent.allow_for_session(agent["state"]["approval"]["id"])
+                assert remote.view_state()["jobs"][jobs["viewId"]]["entries"] == jobs["entries"]
+                assert remote.roots() == [] and remote.objects() == {}
+            assert remote.agent.snapshot() is None
+        finally:
+            thread.join()
+
+
+def test_remote_agent_ignores_ambiguous_or_invalid_permissions() -> None:
+    backend = RemoteBackend.__new__(RemoteBackend)
+    backend._cv = threading.Condition()
+    backend._reset_view_state()
+    agent = rv.AgentApi(backend)
+    tool = {
+        "id": "grant-1", "name": "run_action", "source": "host", "description": "Run a workbench action",
+        "rule": "default", "effective": "ask", "alwaysAsk": True,
+    }
+    state = {"revision": 7, "phase": "idle", "status": "", "access": "standard", "tools": [tool]}
+    backend._apply_message({"type": "AgentSnapshotMessage", "state": state})
+    with pytest.raises(ValueError, match="session grant"):
+        agent.set_tool_permission("run_action", "allow")
+
+    with pytest.raises(RuntimeError, match="not available"):
+        agent.dangerously_skip_permissions()
+    invalid = [
+        {"tools": []}, {"access": "standard"}, {"access": "unknown", "tools": []},
+        {"dangerousAvailable": True}, {"access": "dangerous", "tools": []},
+        {"access": "standard", "dangerousAvailable": 1, "tools": []},
+        {"access": "dangerous", "dangerousAvailable": False, "tools": []},
+        {"access": "dangerous", "dangerousAvailable": True, "tools": [dict(tool, alwaysAsk=False)]},
+        {"access": "dangerous", "dangerousAvailable": True, "tools": [dict(tool, rule="ask", effective="allow")]},
+        {"access": "standard", "tools": [tool, dict(tool, id="grant-2")]},
+        {"access": "standard", "tools": [tool, dict(tool, name="another_action")]},
+    ]
+    for key, value in (
+        ("id", ""), ("name", "not a name"), ("source", "unknown"), ("description", "µ" * 2049),
+        ("rule", "unknown"), ("effective", "default"), ("alwaysAsk", 1), ("rule", "allow"),
+        ("effective", "allow"), ("schema", "{}"),
+    ):
+        invalid.append({"access": "standard", "tools": [{**tool, key: value}]})
+    for permissions in invalid:
+        update = {"revision": 8, "phase": "idle", "status": "", **permissions}
+        backend._apply_message({"type": "AgentSnapshotMessage", "state": update})
+        assert agent.snapshot() == state
+
+    review = {**state, "revision": 8, "phase": "approval"}
+    for name in ("missing_tool", "run_action"):
+        review["approval"] = {"id": "call-1", "name": name, "arguments": "{}"}
+        backend._apply_message({"type": "AgentSnapshotMessage", "state": review})
+        if name == "missing_tool":
+            assert agent.snapshot() == state
+    with pytest.raises(ValueError, match="session grant"):
+        agent.allow_for_session("call-1")
+
+
+def test_remote_agent_replay_updates_and_refusal() -> None:
+    with rv.Server(agent=True, serve=True, share_agent=True, auth_token="py-token") as server:
+        server.agent.configure("compatible", "local-model")
+        with rv.connect(server.web_url, token="py-token") as remote:
+            initial = remote.agent.snapshot()
+            assert initial is not None and initial["model"] == "local-model"
+            initial["conversations"].clear()
+            assert remote.view_state()["agent"]["conversations"]
+
+            remote.agent.new()
+            created = remote.agent.wait_for_update(initial["revision"])
+            assert created is not None and created["conversation"] != initial["conversation"]
+            server_state = server.agent.snapshot()
+            assert server_state is not None and server_state["conversation"] == created["conversation"]
+
+            remote.agent.approve("expired-request")
+            refused = remote.agent.wait_for_update(created)
+            assert refused is not None and refused["phase"] == "error" and refused["status"]
+            assert refused["conversation"] == created["conversation"]
+            assert server.agent.snapshot() == server_state
+
+            server.agent.switch(initial["conversation"])
+            restored = remote.agent.wait_for_update(refused)
+            assert restored is not None and restored["conversation"] == initial["conversation"]
+        assert remote.agent.snapshot() is None
+
+
 def test_remote_client_parity_with_auth_and_streams() -> None:
     import time
 
@@ -325,6 +506,7 @@ def test_shared_protocol_parity_fixtures() -> None:
     backend = RemoteBackend.__new__(RemoteBackend)
     backend._cv = threading.Condition()
     backend._stopped = False
+    backend._agent_tools = {}
     backend._has_snapshot = False
     backend._doc_revision = 0
     backend._roots = []

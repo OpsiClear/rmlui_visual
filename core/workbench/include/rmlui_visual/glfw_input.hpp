@@ -12,6 +12,7 @@ class Context;
 namespace rmlui_visual {
 
 class Workbench;
+class WorkbenchController;
 class ViewLayout;
 
 struct GlfwInputOptions {
@@ -22,8 +23,18 @@ struct GlfwInputOptions {
     std::function<bool(int key, int action, int mods)> key;
     // Notifies the host after a mouse-button release or pointer cancellation.
     std::function<void()> pointer_release;
-    // Supplies the current layout for workbench view and container dragging.
+    // Optional controller owning ViewStack sashes, split-editor focus, layout drag-and-drop, and F6 focus cycling.
+    WorkbenchController* controller = nullptr;
+    // Supplies the current layout for workbench view and container dragging (falls back to controller->layout()).
     std::function<const ViewLayout*()> layout;
+    // Optional host shortcuts while Quick Pick owns input. Return true to consume the event.
+    std::function<bool(int key, int action, int mods)> picker_key;
+    // A separate host popup above both the Quick Pick and the content. Return null while closed.
+    // Its context must outlive the router. The underlying contexts retain their focus and drafts.
+    std::function<Rml::Context*()> popup_context;
+    // Hosts managing their own regions and content focus receive F6 (+1) and Shift+F6 (-1).
+    // While the workbench holds focus, key presses won't fall through to a retained content field.
+    std::function<void(int step)> cycle_focus;
 };
 
 // Routes a GLFW window to the workbench and a separate host RmlUi context.

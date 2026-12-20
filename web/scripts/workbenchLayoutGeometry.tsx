@@ -1,0 +1,474 @@
+import { Show } from "solid-js";
+import { render } from "solid-js/web";
+import { ThemeProvider, useTheme } from "../src/theme/ThemeProvider.tsx";
+import { EditorToolbar } from "../src/workbench/components/EditorToolbar.tsx";
+import { WorkbenchActivityBar } from "../src/workbench/components/WorkbenchActivityBar.tsx";
+import { WorkbenchEditorArea } from "../src/workbench/components/WorkbenchEditorArea.tsx";
+import { WorkbenchPanelArea } from "../src/workbench/components/WorkbenchPanelArea.tsx";
+import { WorkbenchQuickPick } from "../src/workbench/components/WorkbenchQuickPick.tsx";
+import AppShell from "../src/workbench/layout/AppShell.tsx";
+import { COMPACT_ACTIVITY_BAR_WIDTH_PX } from "../src/workbench/layout/responsiveLayout.ts";
+import { useLayoutCommands } from "../src/workbench/layout/layoutCommands.ts";
+import { useShellLayoutState } from "../src/workbench/layout/useShellLayoutState.ts";
+import { ViewLayout } from "../src/workbench/viewLayout.ts";
+import { JobsView } from "../src/workbench/views/JobsView.tsx";
+import { useWorkbenchAppearance } from "../src/workbench/workbenchAppearance.ts";
+import { createWorkbenchStore, WorkbenchStore } from "../src/workbench/workbenchStore.ts";
+import { click, key, mouse, painted, viewport } from "./workbenchBrowser.ts";
+import { VSCODE_BUILTIN_THEMES } from "../src/theme/generated/vscodeBuiltinThemes.generated.ts";
+import { ThemeContextValue } from "../src/theme/types.ts";
+
+function near(label: string, actual: number, expected: number) {
+  if (!(Math.abs(actual - expected) <= 1)) {
+    throw new Error(`Web ${label}: expected ${expected}px ±1, got ${actual}px`);
+  }
+}
+
+function bounds(selector: string) {
+  const element = document.querySelector<HTMLElement>(selector);
+  if (!element?.checkVisibility({ visibilityProperty: true, opacityProperty: true })) {
+    throw new Error(`Web layout: missing visible ${selector}`);
+  }
+  const rect = element.getBoundingClientRect();
+  if (!(rect.height > 0 && rect.width > 0)) throw new Error(`Web layout: empty ${selector}`);
+  return rect;
+}
+
+async function checkEditorTabEdges(store: WorkbenchStore) {
+  const group = store.activeEditorGroupId();
+  store.preferences.reset("zoom");
+  store.setPrimaryViewportEnabled(false);
+  store.closeEditorTab(group, "review", "unregister");
+  const titles = ["Editors", "Design", "Interactions", "Type check"];
+  for (const title of titles) store.openEditorTab({ id: title, title, kind: "custom" });
+  await viewport(385, 640);
+
+  const tab = (title: string) => document.querySelector<HTMLElement>(`[data-tab-id="${title}"]`)!;
+  const close = (item: HTMLElement) => item.querySelector<HTMLElement>(".workbench-editor-tab-close")!;
+  function exposed(item: HTMLElement) {
+    const row = item.parentElement!.getBoundingClientRect();
+    const rect = item.getBoundingClientRect();
+    const button = close(item);
+    const box = button.getBoundingClientRect();
+    if (rect.left < row.left - 1 || rect.right > row.right + 1 ||
+      !button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))) {
+      throw new Error(`Web editor tabs: ${item.dataset.tabId} or its close is not fully available`);
+    }
+  }
+  function guarded(item: HTMLElement) {
+    const row = item.parentElement!.getBoundingClientRect();
+    const button = close(item);
+    const box = button.getBoundingClientRect();
+    const left = Math.max(row.left, box.left), right = Math.min(row.right, box.right);
+    if (right <= left || button.checkVisibility({ visibilityProperty: true }) ||
+      item.contains(document.elementFromPoint((left + right) / 2, box.top + box.height / 2))) {
+      throw new Error(`Web editor tabs: exposed a clipped close for ${item.dataset.tabId}`);
+    }
+  }
+  const first = tab("Editors");
+  exposed(tab("Type check"));
+  guarded(first);
+  const mixed = "Detailed interaction report";
+  store.openEditorTab({ id: mixed, title: mixed, kind: "custom" });
+  await painted();
+  const row = first.parentElement!;
+  for (const [item, side] of [[first, "left"], [tab(mixed), "right"]] as const) {
+    const box = close(item).getBoundingClientRect();
+    row.scrollLeft += box.left + box.width / 2 - row.getBoundingClientRect()[side];
+    await painted();
+    guarded(item);
+  }
+  tab(mixed).querySelector<HTMLElement>('[role="tab"]')!.focus();
+  await key("Home", { ctrl: true });
+  await key("ArrowRight", { ctrl: true });
+  if (document.activeElement?.ariaLabel !== "Design" || store.activeEditorGroup().activeTabId !== mixed) {
+    throw new Error("Web editor tabs: focus-only navigation changed the selection");
+  }
+  await viewport(197, 640);
+  exposed(tab("Design"));
+  await key("End");
+  await painted();
+  exposed(tab(mixed));
+
+  store.preferences.set("zoom", 1.3);
+  store.preferences.set("pinnedRow", true);
+  for (const title of titles) store.updateEditorTab(group, { id: title, title, kind: "custom", pinned: true });
+  store.activateEditorTab(group, "Type check");
+  for (const sizing of ["normal", "shrink", "compact"] as const) {
+    store.preferences.set("pinnedSizing", sizing);
+    await painted();
+    exposed(tab("Type check"));
+    exposed(tab(mixed));
+  }
+  await viewport(72, 640);
+  if (close(tab("Type check")).checkVisibility({ visibilityProperty: true })) {
+    throw new Error("Web editor tabs: close crowded out a narrow pinned label");
+  }
+  bounds('[data-tab-id="Type check"] [role="tab"] .workbench-icon');
+}
+
+async function checkEditorDocks(store: WorkbenchStore) {
+  store.setEditorToolbar(true);
+  store.setActivityBarPosition("Hidden");
+  store.setPanelPosition("Bottom");
+  store.resizeSideBar("PrimarySideBar", 19, 100);
+  store.resizeSideBar("SecondarySideBar", 22, 100);
+  store.setAreaCollapsed("PrimarySideBar", false);
+  store.setAreaCollapsed("SecondarySideBar", false);
+  // The same saved fractions must leave both editor edges on physical pixels.
+  for (const [width, dpr, zoom, left, right] of [
+    [1264, 1, 1, 241, 985], [1280, 1, 1, 244, 998], [1600, 1.25, 1.3, 381, 1559],
+  ]) {
+    store.preferences.set("zoom", zoom);
+    await viewport(width, 832, dpr);
+    const editor = bounds(".app-canvas-area");
+    if (Math.abs(editor.left * dpr - left) > 0.05 || Math.abs(editor.right * dpr - right) > 0.05) {
+      throw new Error(`Web editor edge mismatch at ${width}px, ${dpr}× DPR: ${editor.left}..${editor.right}`);
+    }
+  }
+
+  await mouse(0, 0);
+  const header = document.querySelector<HTMLElement>(".workbench-panel-header")!;
+  const menu = bounds('.workbench-panel-header button[aria-label="View actions"]');
+  header.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')!.focus();
+  for (const label of ["Maximize Panel", "Close Panel"]) {
+    await key("Tab");
+    const selector = `.workbench-panel-header button[aria-label="${label}"]`;
+    bounds(selector);
+    if (!document.activeElement?.matches(selector)) throw new Error(`Web keyboard could not reach ${label}`);
+  }
+  if (bounds('.workbench-panel-header button[aria-label="View actions"]').left !== menu.left) {
+    throw new Error("Web panel menu moved when actions were revealed");
+  }
+  await key("Enter");
+  if (!store.panelCollapsed()) throw new Error("Web Close Panel did not close from the keyboard");
+}
+
+export async function checkLayoutGeometry() {
+  const initial = [innerWidth, innerHeight, devicePixelRatio] as const;
+  await viewport(1440, 820);
+  const store = createWorkbenchStore();
+  store.replaceLayout(new ViewLayout([
+    { id: "project", defaultArea: "PrimarySideBar" },
+    { id: "changes", defaultArea: "PrimarySideBar" },
+    { id: "info", defaultArea: "SecondarySideBar" },
+    { id: "jobs", title: "Jobs", defaultArea: "Panel" },
+  ]));
+  store.resizeSideBar("PrimarySideBar", 220, innerWidth);
+  store.resizeSideBar("SecondarySideBar", 220, innerWidth);
+  store.setActivityDestinations([
+    { id: "project", title: "Project", area: "PrimarySideBar" },
+    { id: "changes", title: "Changes", badge: "24", area: "PrimarySideBar" },
+    { id: "info", title: "Info", area: "SecondarySideBar" },
+    { id: "jobs", title: "Jobs", area: "Panel" },
+  ]);
+  const invoke = store.invokeAction;
+  let theme!: ThemeContextValue;
+  function Surface() {
+    theme = useTheme();
+    useWorkbenchAppearance(store);
+    const layout = useLayoutCommands(store);
+    const shell = useShellLayoutState({
+      store,
+      messageSource: "standalone",
+      primaryAvailable: () => true,
+      secondaryAvailable: () => true,
+      hasFallbackControls: () => false,
+      hasSideRail: () => store.activityBarPosition() === "Side",
+      showPanel: () => !store.panelCollapsed(),
+    });
+    return (
+      <>
+        <AppShell
+          class={store.editorToolbar() ? "app-shell--editor-toolbar" : undefined}
+          zoom={store.preferences.values().zoom}
+          topBarHeight="var(--workbench-titlebar-height, 0px)"
+          statusBarHeight="var(--workbench-statusbar-height, 0px)"
+          leftPanelWidth={shell.leftPanelWidth()}
+          rightPanelWidth={shell.rightPanelWidth()}
+          drawer={shell.drawer()}
+          onCloseDrawer={shell.closeDrawer}
+          leftPanel={
+            <Show when={shell.primaryVisible()}>
+              <aside tabIndex={-1}><input aria-label="Explorer filter" /></aside>
+            </Show>
+          }
+          rightPanel={
+            <Show when={shell.secondaryVisible()}>
+              <aside tabIndex={-1}>
+                <button type="button" onClick={() => store.toggleArea("SecondarySideBar")}>Close</button>
+              </aside>
+            </Show>
+          }
+          panelSize={store.panelCollapsed() ? "0px" : shell.panelSize()}
+          panelPosition={store.panelPosition()}
+          panelAlignment={store.panelAlignment()}
+          panelMaximized={store.panelExtent().maximized}
+          panel={
+            <WorkbenchPanelArea
+              store={store}
+              workAreaWidth={shell.state().workAreaWidthPx}
+              renderView={(viewId) => (
+                <JobsView
+                  snapshot={{ viewId, revision: 1, entries: [] }}
+                  sendJobCommand={() => { throw new Error("Unexpected job command"); }}
+                />
+              )}
+            />
+          }
+          activityBarPosition={store.activityBarPosition()}
+          activityBar={<WorkbenchActivityBar store={store} />}
+          canvas={
+            <WorkbenchEditorArea
+              store={store}
+              viewport={null}
+              renderTab={() => <EditorToolbar label="Drawing tools" tools={[]} />}
+            />
+          }
+          centeredLayout={store.preferences.values().centeredLayout}
+          zenMode={layout.zenMode()}
+          onExitZen={layout.exitZen}
+        />
+        <WorkbenchQuickPick store={store} />
+      </>
+    );
+  }
+  const dispose = render(() => (
+    <ThemeProvider persistAppearance={false}><Surface /></ThemeProvider>
+  ), document.getElementById("root")!);
+  let centeredWidth: number | undefined;
+  function centered(left: number, right: number) {
+    const editor = bounds(".workbench-editor-area");
+    if (centeredWidth === undefined) {
+      if (editor.width >= right - left) throw new Error("Web W12: no margin in a wide editor");
+      centeredWidth = editor.width;
+    }
+    near("W12 centered width", editor.width, Math.min(centeredWidth, right - left));
+    near("W12 balanced margins", editor.left - left, right - editor.right);
+  }
+  try {
+    invoke("workbench.action.positionPanelTop");
+    invoke("local.layout.align.Left");
+    invoke("local.layout.activity.Bottom");
+    const panel = bounds(".workbench-panel-area");
+    near("W08 top Panel", panel.top, 0);
+    near("W08 left alignment", panel.left, 0);
+    near("W08 secondary edge", panel.right, bounds(".app-right-panel-area").left);
+    near("W08 lower sash", bounds(".workbench-panel-sash").bottom, panel.bottom);
+    near("W09 bottom bar", bounds(".workbench-activity-bar").bottom, innerHeight);
+    near("W09 bottom bar height", bounds(".workbench-activity-bar").height, COMPACT_ACTIVITY_BAR_WIDTH_PX);
+    const project = document.querySelector<HTMLElement>('.workbench-activity-item[aria-label="Project"]')!;
+    project.focus();
+    await key("ArrowRight");
+    await key("Enter");
+    const selected = '.workbench-activity-item[aria-label="Changes"][aria-current="true"]';
+    for (const compact of [false, true]) {
+      if (compact) {
+        invoke("local.layout.compactRail");
+        near("W09 compact rail width", bounds(".workbench-activity-bar").width, COMPACT_ACTIVITY_BAR_WIDTH_PX);
+      }
+      const item = bounds(selected);
+      for (const child of ["badge", "indicator"]) {
+        const rect = bounds(`${selected} .workbench-activity-${child}`);
+        if (rect.left < item.left || rect.top < item.top || rect.right > item.right || rect.bottom > item.bottom) {
+          throw new Error(`Web W09: ${child} overflows ${compact ? "compact" : "bottom"} Activity Bar`);
+        }
+      }
+    }
+    await key("ArrowDown");
+    if (!project.matches(":focus-visible") || project.tabIndex !== 0 || project.ariaExpanded !== "false" ||
+      project.ariaCurrent !== null || document.querySelector<HTMLElement>(selected)?.tabIndex !== -1 ||
+      document.querySelectorAll(".workbench-activity-views button").length !== 2) {
+      throw new Error("Web W09: Down did not wrap focus to Project while keeping Changes selected");
+    }
+    const indicators = () => [...document.querySelectorAll(".workbench-activity-indicator")]
+      .filter((node) => node.checkVisibility({ visibilityProperty: true, opacityProperty: true }));
+    const color = document.createElement("span").style;
+    const ink = (role: string) => {
+      color.color = theme.resolveThemeColor(role) ?? "";
+      return color.color;
+    };
+    for (const preset of Object.values(VSCODE_BUILTIN_THEMES)) {
+      theme.setServerDefaultVSCodeTheme(JSON.stringify(preset));
+      const stripes = indicators();
+      if (stripes.length !== 1 || !stripes[0].closest(selected) ||
+        getComputedStyle(stripes[0]).backgroundColor !== ink("activityBar.activeBorder")) {
+        throw new Error(`Web W09 ${preset.label}: expected only Changes to have a selection stripe`);
+      }
+      const focus = getComputedStyle(project);
+      const contrast = preset.type === "hc" || preset.type === "hcLight";
+      const width = contrast ? 2 : 1;
+      if (focus.outlineStyle !== "solid" || focus.outlineWidth !== `${width}px` ||
+        focus.outlineOffset !== `-${3 + width}px` || focus.color !== ink("activityBar.inactiveForeground") ||
+        focus.outlineColor !== ink(contrast ? "contrastActiveBorder" : "focusBorder")) {
+        throw new Error(`Web W09 ${preset.label}: expected a distinct inset focus ring on Project`);
+      }
+    }
+    theme.setServerDefaultVSCodeTheme(null);
+    invoke("local.layout.activity.Bottom");
+    invoke("local.layout.centered");
+    centered(220, innerWidth - 220);
+    const filter = document.querySelector<HTMLInputElement>('[aria-label="Explorer filter"]')!;
+    filter.focus();
+    invoke("local.layout.zen");
+    centered(0, innerWidth);
+    near("W11 editor height", bounds(".workbench-editor-area").height, innerHeight);
+    await key("Escape");
+    if (document.activeElement !== filter) throw new Error("Web W11: lost Explorer focus on exit");
+    centered(220, innerWidth - 220);
+    store.setAreaCollapsed("PrimarySideBar", true);
+    if (indicators().length) throw new Error("Web W09: hidden primary side bar retained a selection stripe");
+    store.setAreaCollapsed("SecondarySideBar", true);
+    invoke("local.layout.quickInput.center");
+    invoke("workbench.action.showCommands");
+    store.navigateQuickPick("last");
+    for (const [width, height] of [[920, 640], [320, 280], [1365, 768]]) {
+      await viewport(width, height);
+      centered(0, width);
+      const picker = bounds(".workbench-quick-pick");
+      near("W10 horizontal center", picker.left + picker.width / 2, width / 2);
+      near("W10 vertical center", picker.top + picker.height / 2, height / 2);
+      const selected = bounds('.workbench-quick-pick-row[aria-selected="true"]');
+      if (picker.left < 0 || picker.top < 0 || picker.right > width || picker.bottom > height ||
+        selected.top < picker.top || selected.bottom > picker.bottom) {
+        throw new Error(`Web W10: picker or keyboard selection clipped at ${width}×${height}`);
+      }
+    }
+    await key("Escape");
+    invoke("local.layout.quickInput.top");
+    invoke("workbench.action.showCommands");
+    await painted();
+    const backdrop = document.querySelector(".workbench-quick-pick-backdrop")!;
+    near("W10 reset to top", bounds(".workbench-quick-pick").top,
+      Number.parseFloat(getComputedStyle(backdrop).paddingTop));
+    await key("Escape");
+    invoke("local.layout.centered");
+    near("W12 full editor width after toggle", bounds(".workbench-editor-area").width, innerWidth);
+
+    await viewport(320, 640);
+    store.openEditorTab({ id: "review", title: "Review", kind: "custom" });
+    for (const area of ["PrimarySideBar", "SecondarySideBar"] as const) {
+      store.activateEditorTab(store.activeEditorGroupId(), "viewer3d");
+      store.toggleArea(area);
+      const before = store.serializeLayout();
+      const drawer = document.querySelector<HTMLElement>(".app-side-drawer aside");
+      if (!drawer || document.activeElement !== drawer) {
+        throw new Error(`Web Quick Open: expected focus in ${area} drawer`);
+      }
+      store.quickOpen();
+      store.setQuickPickQuery("Review");
+      await key("Escape");
+      if (!drawer.isConnected || document.activeElement !== drawer ||
+        store.activeEditorGroup().activeTabId !== "viewer3d") {
+        throw new Error(`Web Quick Open: cancellation lost ${area} focus or changed editor`);
+      }
+      store.quickOpen();
+      store.setQuickPickQuery("Review");
+      await key("Enter");
+      if (document.querySelector(".app-side-drawer, .app-canvas-area[inert]") ||
+        !document.activeElement?.closest('[data-tab-id="review"]') ||
+        store.activeEditorGroup().activeTabId !== "review") {
+        throw new Error(`Web Quick Open: ${area} blocked focus on the accepted editor`);
+      }
+      if (store.serializeLayout() !== before) {
+        throw new Error(`Web Quick Open: temporary dismissal changed the saved ${area} layout`);
+      }
+    }
+
+    store.setTitleBarHeightDp(28);
+    store.setStatusBarHeightDp(28);
+    store.setGroupBreadcrumbs(store.activeEditorGroupId(), [{ id: "project", label: "Project" }]);
+    store.setActivityBarPosition("Side");
+    store.setPanelAlignment("FullWidth");
+    store.setPanelPosition("Bottom");
+    store.resizePanel(0.3);
+    const checkPanel = (height: number) => {
+      const panel = bounds(".workbench-panel-area");
+      const editor = bounds(".workbench-editor-body");
+      const jobs = bounds(".workbench-panel-content .workbench-view-empty");
+      const top = store.panelPosition() === "Top";
+      if (panel.height !== height || jobs.bottom > panel.bottom ||
+        (top ? panel.bottom !== bounds(".workbench-editor-tabs").top : panel.top !== editor.bottom)) {
+        throw new Error(`Web W08: expected a ${height}px panel flush with the editor, got ${panel.height}px`);
+      }
+      return editor.height;
+    };
+    const panelPreference = store.serializeLayout();
+    await viewport(1920, 1120);
+    for (const [zoom, height] of [[1.75, 394], [2, 450]] as const) {
+      store.preferences.set("zoom", zoom);
+      await painted();
+      checkPanel(height);
+    }
+    const enlargedSash = document.querySelector<HTMLElement>(".workbench-panel-sash")!;
+    enlargedSash.focus();
+    await key("ArrowDown");
+    if (enlargedSash.ariaValueNow !== "45" || store.serializeLayout() !== panelPreference) {
+      throw new Error("Web W08: shrinking at the zoom limit overwrote the saved panel size");
+    }
+    await key("ArrowUp", { shift: true });
+    checkPanel(460);
+    if (!store.restoreLayout(panelPreference)) throw new Error("Web W08: could not restore the panel preference");
+    store.preferences.reset("zoom");
+    await viewport(1600, 900);
+    checkPanel(253);
+    store.preferences.set("zoom", 1.5);
+    await painted();
+    checkPanel(246);
+    await viewport(900, 550);
+    if (checkPanel(140) < 180) throw new Error("Web W08: zoomed panel crowded the editor at laptop height");
+    await viewport(720, 480);
+    if (checkPanel(119) < 130) throw new Error("Web W08: zoomed panel crowded the editor at phone height");
+
+    store.resizePanel(0.57);
+    const saved = store.serializeLayout();
+    store.resizePanel(0);
+    checkPanel(108);
+    if (!store.restoreLayout(saved)) throw new Error("Web W08: panel layout did not restore");
+    checkPanel(132);
+    for (const command of ["Maximize Panel", "Restore Panel"]) {
+      const button = bounds(`.workbench-panel-header [aria-label="${command}"]`);
+      await click(button.x + button.width / 2, button.y + button.height / 2);
+      if (command === "Maximize Panel") near("W08 editor strip", bounds(".app-canvas-area").height, 78);
+    }
+    checkPanel(132);
+    await viewport(1600, 900);
+    checkPanel(465);
+    if (store.serializeLayout() !== saved) throw new Error("Web W08: fitting the panel mutated the saved size");
+
+    await viewport(720, 480);
+    const sash = document.querySelector<HTMLElement>(".workbench-panel-sash")!;
+    sash.focus();
+    await key("ArrowUp");
+    if (sash.ariaValueNow !== "33" || store.serializeLayout() !== saved) {
+      throw new Error("Web W08: sash at its limit lost the larger saved size or reported it as visible");
+    }
+    await key("ArrowDown", { shift: true });
+    checkPanel(128);
+    const box = bounds(".workbench-panel-sash");
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await mouse(x, y);
+    await mouse(x, y, "mousePressed");
+    await mouse(x, y + 9);
+    await mouse(x, y + 9, "mouseReleased");
+    checkPanel(119);
+
+    store.setPanelPosition("Top");
+    store.setActivityBarPosition("Bottom");
+    store.resizePanel(0.3);
+    await viewport(900, 550);
+    checkPanel(124);
+    sash.focus();
+    await key("ArrowDown");
+    checkPanel(142);
+    await key("Home");
+    checkPanel(108);
+    await key("End");
+    checkPanel(142);
+    await checkEditorTabEdges(store);
+    await checkEditorDocks(store);
+  } finally {
+    dispose();
+    await viewport(...initial);
+  }
+}

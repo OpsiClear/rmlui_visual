@@ -1,3 +1,4 @@
+export * from "./agent.ts";
 export * from "./blobCache.ts";
 export * from "./documentStore.ts";
 export * from "./generated/sceneTypes.ts";

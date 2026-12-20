@@ -1,4 +1,5 @@
 import { batch, createSignal } from "solid-js";
+import { CANONICAL_SCENE_TYPE_MAP, GUI_CONTROL_TYPES } from "./generated/sceneTypes.ts";
 import type {
   CollectionRow,
   CollectionSnapshot,
@@ -92,6 +93,19 @@ function propertyField(id: string, value: DocumentValueJson): PropertyField {
   }
 }
 
+export function sameMembers<T>(a: readonly T[], b: readonly T[]) {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+export type TimelineSelection = NonNullable<TimelineStateMessage["selection"]> & {
+  sequenceId: string;
+};
+
 export type DocumentStore = ReturnType<typeof createDocumentStore>;
 
 export function createDocumentStore(
@@ -119,9 +133,20 @@ export function createDocumentStore(
   const [timelineState, setTimelineState] = createSignal<
     TimelineStateMessage | null
   >(null);
+  const [timelineSelection, setTimelineSelection] = createSignal<TimelineSelection>();
   let hasServerSelection = false;
   const positions = () => hierarchy(roots(), objects());
   const preorder = () => positions().map(({ id }) => id);
+
+  function hasScene() {
+    if (!roots().length) return false;
+    const current = objects();
+    for (const id in current) {
+      const { type } = current[id];
+      if (Object.hasOwn(CANONICAL_SCENE_TYPE_MAP, type) && !GUI_CONTROL_TYPES.has(type)) return true;
+    }
+    return false;
+  }
 
   function setSelection(primary: string | null, ids?: readonly string[]) {
     batch(() => {
@@ -140,7 +165,9 @@ export function createDocumentStore(
         ? primary
         : unique.at(-1) ?? null;
       setSelectedObjectIdRaw(nextPrimary);
-      setSelectedObjectIds(unique);
+      if (!sameMembers(selectedObjectIds(), unique)) {
+        setSelectedObjectIds(unique);
+      }
     });
   }
 
@@ -156,7 +183,9 @@ export function createDocumentStore(
   ) {
     batch(() => {
       setRevision(nextRevision);
-      setRoots(nextRoots);
+      if (!sameMembers(roots(), nextRoots)) {
+        setRoots(nextRoots);
+      }
       setObjects(nextObjects);
       const validIds = selectedObjectIds().filter((id) =>
         Object.hasOwn(nextObjects, id)
@@ -178,8 +207,11 @@ export function createDocumentStore(
   function applySelection(msg: SelectionSnapshotMessage) {
     hasServerSelection = true;
     const current = objects();
-    const valid = msg.objects.filter((id) => Object.hasOwn(current, id));
-    const primary = msg.primary && Object.hasOwn(current, msg.primary)
+    const hasObjects = Object.keys(current).length > 0;
+    const valid = hasObjects
+      ? msg.objects.filter((id) => Object.hasOwn(current, id))
+      : msg.objects;
+    const primary = msg.primary && (!hasObjects || Object.hasOwn(current, msg.primary))
       ? msg.primary
       : valid.at(-1) ?? null;
     setSelection(primary, valid);
@@ -194,7 +226,22 @@ export function createDocumentStore(
   }
 
   function applyTimelineState(msg: TimelineStateMessage) {
-    setTimelineState(msg);
+    // Preserve identity on playback, not across A → B → A. A headless caller
+    // can receive both an echo and a peer's next pick between reads.
+    const previous = timelineSelection();
+    const next = msg.selection;
+    if (
+      (!previous && !next) ||
+      (next && previous?.sequenceId === msg.sequenceId &&
+        previous.primary === next.primary && sameMembers(previous.objects, next.objects))
+    ) {
+      setTimelineState(msg);
+      return;
+    }
+    batch(() => {
+      setTimelineSelection(next && { ...next, sequenceId: msg.sequenceId });
+      setTimelineState(msg);
+    });
   }
 
   function applyStreamFrame(msg: StreamFrameMessage) {
@@ -347,6 +394,8 @@ export function createDocumentStore(
     streamValues,
     evaluatedProperty,
     timelineState,
+    timelineSelection,
+    hasScene,
     preorder,
     applySnapshot,
     applyPatch,
@@ -364,6 +413,7 @@ export function createDocumentStore(
         setStreamSequence(0);
         setStreamValues({});
         setTimelineState(null);
+        setTimelineSelection(undefined);
         replace(0, [], {});
       });
     },

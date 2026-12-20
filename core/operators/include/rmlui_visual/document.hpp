@@ -90,6 +90,8 @@ struct Blob {
         std::vector<std::uint64_t> shape = {}, std::string mime = {});
     static Blob from_shared(std::shared_ptr<const std::vector<std::uint8_t>> bytes, BlobDType dtype = BlobDType::Bytes,
         std::vector<std::uint64_t> shape = {}, std::string mime = {});
+    static Blob from_shared_verified(std::shared_ptr<const std::vector<std::uint8_t>> bytes, std::string hash,
+        BlobDType dtype = BlobDType::Bytes, std::vector<std::uint64_t> shape = {}, std::string mime = {});
 
     std::size_t byte_size() const { return data ? data->size() : 0; }
     const std::uint8_t* bytes() const { return data && !data->empty() ? data->data() : nullptr; }

@@ -48,7 +48,14 @@ export function applyLayer1ViewMessage(
       return { ...state, dialog: dialog.open ? dialog : null };
     }
     case "Viewport2DStateMessage": {
-      const { type: _type, ...view } = msg;
+      const { type: _type, removed, ...view } = msg;
+      if (removed) {
+        return {
+          ...state,
+          viewport2d: without(state.viewport2d, view.viewId),
+          viewport2dInvalidations: without(state.viewport2dInvalidations, view.viewId),
+        };
+      }
       const previous = Object.hasOwn(state.viewport2d, view.viewId) ? state.viewport2d[view.viewId] : undefined;
       const floors = new Map(previous?.layers.map((layer) => [layer.id, layer.revision]));
       const pending = Object.hasOwn(state.viewport2dInvalidations, view.viewId)
@@ -74,7 +81,8 @@ export function applyLayer1ViewMessage(
       if (!view || !layer || revision < layer.revision) return state;
       const previous = Object.hasOwn(state.viewport2dInvalidations, viewId) ? state.viewport2dInvalidations[viewId] : {};
       const pending = Object.hasOwn(previous, layerId) ? previous[layerId] : undefined;
-      const fullLayer = !dirtyWorldBounds || pending?.fullLayer === true;
+      const nextRects = dirtyWorldBounds && !(pending?.fullLayer) ? [...(pending?.rects ?? []), dirtyWorldBounds] : [];
+      const fullLayer = !dirtyWorldBounds || pending?.fullLayer === true || nextRects.length > 64;
       return {
         ...state,
         viewport2d: {
@@ -88,7 +96,7 @@ export function applyLayer1ViewMessage(
             [layerId]: {
               revision,
               fullLayer,
-              rects: fullLayer || !dirtyWorldBounds ? [] : [...(pending?.rects ?? []), dirtyWorldBounds],
+              rects: fullLayer ? [] : nextRects,
             },
           },
         },

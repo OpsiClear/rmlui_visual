@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-namespace Rml { class ElementFormControl; }
+namespace Rml { class ElementFormControl; class StyleSheet; }
 
 namespace rmlui_visual {
 
@@ -35,6 +35,8 @@ class InspectorModule::PropertiesPane final : private Rml::EventListener {
     std::unique_ptr<EvaluatedView>& fallback_;
     RmlPanes panes_;
     Rml::Element* element_ = nullptr;
+    const Rml::StyleSheet* metrics_sheet_ = nullptr;
+    float metrics_density_ = 0, stack_width_ = 0;
     // The selection the form shows, and the IDs and enabled states of its fields, which a refresh keeps.
     Selection rendered_;
     std::string form_;
@@ -61,6 +63,7 @@ class InspectorModule::PropertiesPane final : private Rml::EventListener {
     const EvaluatedView& view() const;
     bool shows_view() const;
     void remember_view();
+    void update_metrics(float density);
     std::vector<PropertyField> fields(const Selection& selection) const;
     void rebuild();
     // Builds the form again for the same objects and gives the focus, an edit and the caret back to the control with

@@ -1,5 +1,6 @@
 #include "properties_pane.hpp"
 
+#include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/parameter_prompt.hpp>
 
 #include <RmlUi/Core/Context.h>
@@ -10,6 +11,7 @@
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace rmlui_visual {
@@ -17,7 +19,8 @@ namespace rmlui_visual {
 namespace {
 
 constexpr auto pane_id = "inspector.properties";
-constexpr auto empty_markup = "<div class=\"properties-empty\">Select an object to edit its properties.</div>";
+constexpr auto empty_markup =
+    "<div class=\"properties-empty\" role=\"status\">Select an object to edit its properties.</div>";
 
 // One input of the form: a whole field, or one component of a Vector field.
 struct Control {
@@ -72,7 +75,11 @@ std::string form_of(const std::vector<PropertyField>& fields) {
 
 void show_key(Rml::Element& button, PropertyKeyState state) {
     button.SetClass("property-animated", state == PropertyKeyState::Animated);
-    button.SetClass("property-keyed", state == PropertyKeyState::Keyed);
+    const bool keyed = state == PropertyKeyState::Keyed;
+    if (button.IsClassSet("property-keyed") != keyed) {
+        button.SetClass("property-keyed", keyed);
+        button.SetAttribute("aria-pressed", keyed ? "true" : "false");
+    }
 }
 
 // Puts the input's selection back after its text changed from before: a selection of the whole text, as select-all
@@ -97,8 +104,9 @@ std::uint64_t types_revision(const ModuleContext& context) { return context.type
 
 InspectorModule::PropertiesPane::PropertiesPane(ModuleContext& context, std::unique_ptr<EvaluatedView>& fallback)
         : context_(context), fallback_(fallback) {
-    element_ = panes_.create(pane_id, *context.content);
+    element_ = panes_.create(pane_id, *context.content, {}, PaneOverflow::Auto);
     if (!element_) return;
+    element_->SetClass("properties-pane", true);
     panes_.set_visible(pane_id, false);
     element_->AddEventListener("change", this, true);
     element_->AddEventListener("blur", this, true);
@@ -153,10 +161,42 @@ bool InspectorModule::PropertiesPane::take_view_moved() {
     return true;
 }
 
+void InspectorModule::PropertiesPane::update_metrics(float density) {
+    const auto* sheet = element_->GetStyleSheet();
+    if (metrics_density_ == density && metrics_sheet_ == sheet) return;
+
+    // Snap each repeatable box before layout, not its accumulated offset down a stack of axes.
+    const auto pixels = [&](const char* token) { return std::lround(design_metric(*element_, token) * density); };
+    const auto set = [&](const char* name, long value) { element_->SetProperty(name, std::to_string(value) + "px"); };
+    const auto row = pixels("--size-row");
+    const auto label = pixels("--line-tight");
+    const auto gutter = pixels("--space-4");
+    const auto inset = pixels("--space-2");
+    const auto edge = std::max(1L, pixels("--border-width"));
+    const auto focus = std::max(1L, pixels("--border-indicator"));
+    set("--property-row", row);
+    set("--property-label-height", label);
+    set("--property-gutter", gutter);
+    set("--property-inset", inset);
+    set("--property-gap", pixels("--space-1"));
+    set("--property-axis-width", pixels("--font-caption"));
+    set("--property-icon", pixels("--size-icon-s"));
+    set("--property-line", row - 2 * edge);
+    set("--property-focus-line", row - 2 * focus);
+    set("--property-focus-inset", inset + edge - focus);
+    // Keep all three axes together until each has less than five lines of width.
+    stack_width_ = static_cast<float>(2 * gutter + 15 * label);
+    metrics_sheet_ = sheet;
+    metrics_density_ = density;
+}
+
 void InspectorModule::PropertiesPane::place(const Rect& box) {
     if (!element_) return;
-    panes_.place(pane_id, box, context_.frame ? context_.frame->framebuffer_scale : 1.f);
+    const float framebuffer = context_.frame ? context_.frame->framebuffer_scale : 1.f;
+    panes_.place(pane_id, box, framebuffer);
     panes_.set_visible(pane_id, true);
+    update_metrics(context_.frame ? context_.frame->scale * framebuffer : 1.f);
+    element_->SetClass("properties-stacked", box.width * framebuffer < stack_width_);
     placed_ = true;
     const auto& selection = context_.selection;
     // A selection changed and changed back selects what the form shows, so the form and its draft stay.
@@ -187,7 +227,8 @@ void InspectorModule::PropertiesPane::rebuild() {
     const auto& selection = context_.selection;
     const auto shown_fields = fields(selection);
     updating_ = true;
-    element_->SetInnerRML(shown_fields.empty() ? std::string(empty_markup) : property_panel_markup(shown_fields));
+    element_->SetInnerRML(shown_fields.empty() ? std::string(empty_markup) :
+        property_panel_markup(shown_fields, PropertyPanelLabels::Explicit));
     shown_.clear();
     for (const auto& control : controls_of(shown_fields)) {
         if (auto* found = control_of(element_->GetElementById(control.id)))
@@ -205,7 +246,7 @@ void InspectorModule::PropertiesPane::refresh_values() {
     const auto shown_fields = fields(rendered_);
     // The objects stopped existing or the form changed shape, as when a key button appears or goes, so show the form
     // again from scratch. A form for the same objects keeps the focused control and its edit.
-    if (shown_fields.empty()) return rebuild();
+    if (shown_fields.empty() && !form_.empty()) return rebuild();
     if (form_of(shown_fields) != form_) return rebuild_keeping_focus();
     const auto* focused = element_->GetContext() ? element_->GetContext()->GetFocusElement() : nullptr;
     updating_ = true;

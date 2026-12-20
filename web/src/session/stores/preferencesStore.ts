@@ -1,11 +1,7 @@
-/**
- * Browser localStorage-based preferences store for UI state persistence.
- * Stores user preferences that should survive page refresh:
- * - Folder collapse/expand state (consumed by Folder.tsx)
- */
-import { createStore, produce } from "solid-js/store";
+/** Browser-persisted folder state exposed through the viewer context. */
+import { createStore, produce, reconcile } from "solid-js/store";
 
-const STORAGE_KEY = "viser_preferences";
+const STORAGE_KEY = "rmlui_visual.preferences";
 const STORAGE_VERSION = 1;
 
 export interface PreferencesState {
@@ -30,29 +26,42 @@ export interface PreferencesStore {
   actions: PreferencesActions;
 }
 
-const defaultState: PreferencesState = {
-  version: STORAGE_VERSION,
-  folderCollapsed: {},
-};
+function createDefaultState(): PreferencesState {
+  return {
+    version: STORAGE_VERSION,
+    folderCollapsed: {},
+  };
+}
 
 /** Load preferences from localStorage */
 function loadFromStorage(): PreferencesState {
   try {
     const stored = globalThis.localStorage?.getItem(STORAGE_KEY);
-    if (!stored) return { ...defaultState };
+    if (!stored) return createDefaultState();
 
-    const parsed = JSON.parse(stored) as PreferencesState;
-    // Version check - if stored version is old, use defaults
-    if (parsed.version !== STORAGE_VERSION) {
-      return { ...defaultState };
+    const parsed: unknown = JSON.parse(stored);
+    // Version check - if stored version is old or invalid, use defaults
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed) ||
+      (parsed as { version?: unknown }).version !== STORAGE_VERSION
+    ) {
+      return createDefaultState();
+    }
+    const rawFolders = (parsed as { folderCollapsed?: unknown }).folderCollapsed;
+    const folderCollapsed: { [uuid: string]: boolean } = {};
+    if (typeof rawFolders === "object" && rawFolders !== null && !Array.isArray(rawFolders)) {
+      for (const [k, v] of Object.entries(rawFolders)) {
+        if (typeof v === "boolean") folderCollapsed[k] = v;
+      }
     }
     return {
-      ...defaultState,
-      ...parsed,
       version: STORAGE_VERSION,
+      folderCollapsed,
     };
   } catch {
-    return { ...defaultState };
+    return createDefaultState();
   }
 }
 
@@ -106,7 +115,7 @@ export function createPreferencesStore(): PreferencesStore {
     },
 
     clearPreferences: () => {
-      setState({ ...defaultState });
+      setState(reconcile(createDefaultState()));
       try {
         globalThis.localStorage?.removeItem(STORAGE_KEY);
       } catch {

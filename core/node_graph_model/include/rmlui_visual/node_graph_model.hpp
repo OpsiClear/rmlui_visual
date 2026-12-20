@@ -1,0 +1,213 @@
+#pragma once
+
+#include <rmlui_visual/accessibility.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace rmlui_visual {
+
+using GraphColor = std::array<std::uint8_t, 4>;
+
+enum class GraphColorRole { Neutral, Accent, Blue, Indigo, Cyan, Teal, Green, Amber, Orange, Red, Purple, Pink };
+
+enum class NodeCardStyle {
+    WorkflowCard,
+    CompactPill,
+    DocumentCard,
+    PackageFolder,
+    SystemBox,
+    ActorFigure,
+    UseCaseOval,
+    Node3D,
+    ArtifactDoc,
+    Diamond,
+    Hexagon,
+    Frame,
+    TimingBand,
+    Lollipop,
+    StateBox,
+    PartBox,
+    LifelineBox
+};
+
+enum class NodeExecutionState { Idle, Running, Success, Warning, Error, Skipped };
+enum class GraphSeverity { Info, Warning, Error, Gap };
+enum class GraphPortSide { Left, Right, Top, Bottom };
+enum class GraphPortKind { Input, Output, Bidirectional };
+enum class GraphEdgeStyle { SmoothBezier, OrthogonalStep, Straight, TimelineStep };
+enum class GraphEdgeStroke { Solid, Dashed, Dotted };
+enum class GraphMarker { None, FilledArrow, OpenArrow, HollowTriangle, FilledDiamond, HollowDiamond, CirclePlus, Socket, Dot };
+enum class GraphGroupKind { Backdrop, Frame, Swimlane, Boundary, TimingLane };
+enum class GraphGuideKind { Lifeline, StateGuide, TimeTick, TimeAxis, ActivationBar, InitialNode, FinalNode, CommArrow };
+enum class GraphGridStyle { Dots, Lines, Cross, None };
+
+struct GraphPoint {
+    double x = 0, y = 0;
+};
+
+struct GraphPort {
+    std::string id;
+    std::string name;
+    GraphPortSide side = GraphPortSide::Left;
+    GraphPortKind kind = GraphPortKind::Input;
+    std::string type_tag;
+    GraphColorRole color_role = GraphColorRole::Blue;
+    std::optional<GraphColor> custom_color;
+    // Normalized offset [0, 1] along side when slot_count == 0; otherwise indexed slot position.
+    double offset = 0.5;
+    int slot_index = -1;
+    bool connected = false;
+    bool multi = false;
+};
+
+struct GraphRow {
+    // Section 0: summary/meta; 1: attributes/inputs; 2: operations/outputs.
+    int section = 1;
+    std::string key;
+    std::string value;
+    std::string badge;
+    GraphColorRole color_role = GraphColorRole::Neutral;
+};
+
+struct GraphNode {
+    std::string id;
+    std::string title;
+    std::string subtitle;
+    std::string header_tag;
+    std::string badge;
+    NodeCardStyle style = NodeCardStyle::WorkflowCard;
+    GraphColorRole color_role = GraphColorRole::Blue;
+    std::optional<GraphColor> custom_accent;
+    double x = 0, y = 0;
+    double width = 220, height = 112;
+    std::vector<GraphPort> ports;
+    std::vector<GraphRow> rows;
+    bool collapsed = false;
+    bool collapsible = false;
+    bool stacked = false;
+    NodeExecutionState execution_state = NodeExecutionState::Idle;
+    std::string callout_badge;
+    GraphSeverity callout_severity = GraphSeverity::Info;
+    std::string parent_group_id;
+    bool draggable = true;
+    bool dimmed = false;
+    bool highlighted = false;
+    std::string accessible_name;
+    // Tint the ordinary card surface with the resolved accent, not the selection.
+    bool tint_surface = false;
+};
+
+struct GraphEdge {
+    std::string id;
+    std::string src_node;
+    std::string src_port;
+    std::string dst_node;
+    std::string dst_port;
+    std::string label;
+    bool show_label = false;
+    GraphEdgeStyle style = GraphEdgeStyle::SmoothBezier;
+    GraphEdgeStroke stroke = GraphEdgeStroke::Solid;
+    GraphMarker head_marker = GraphMarker::FilledArrow;
+    GraphMarker tail_marker = GraphMarker::None;
+    GraphColorRole color_role = GraphColorRole::Neutral;
+    std::optional<GraphColor> custom_color;
+    unsigned weight = 1;
+    // When nonempty, overrides automatic port routing with explicit polyline or 4-point Bezier geometry.
+    std::vector<GraphPoint> waypoints;
+    bool highlighted = false;
+    bool dimmed = false;
+};
+
+struct GraphGroup {
+    std::string id;
+    std::string title;
+    std::string tag;
+    std::string parent_group_id;
+    GraphGroupKind kind = GraphGroupKind::Backdrop;
+    GraphColorRole color_role = GraphColorRole::Neutral;
+    double x = 0, y = 0;
+    double width = 0, height = 0;
+    double header_height = 40.0;
+    double padding = 24.0;
+    double expanded_width = 0.0;
+    double expanded_height = 0.0;
+    bool dashed_border = false;
+    bool draggable = true;
+    bool collapsible = true;
+    bool collapsed = false;
+    bool auto_fit = true;
+};
+
+struct GraphGuide {
+    GraphGuideKind kind = GraphGuideKind::Lifeline;
+    std::string label;
+    double x = 0, y = 0;
+    double x2 = 0, y2 = 0;
+    double width = 0, height = 0;
+    GraphColorRole color_role = GraphColorRole::Neutral;
+};
+
+struct GraphScene {
+    std::string title;
+    std::vector<GraphNode> nodes;
+    std::vector<GraphEdge> edges;
+    std::vector<GraphGroup> groups;
+    std::vector<GraphGuide> guides;
+    double width = 1200, height = 800;
+    double grid_spacing = 24.0;
+};
+
+// Geometry & routing utilities used by both GraphView and headless layout tests.
+GraphPoint port_world_position(const GraphNode& node, const GraphPort& port);
+GraphPoint node_anchor_position(const GraphNode& node, GraphPortSide side);
+std::array<GraphPoint, 4> route_smooth_bezier(GraphPoint a, GraphPortSide side_a, GraphPoint b, GraphPortSide side_b);
+GraphPoint cubic_bezier_point(const std::array<GraphPoint, 4>& curve, double t);
+GraphPoint cubic_bezier_tangent(const std::array<GraphPoint, 4>& curve, double t);
+Rect compute_graph_bounds(const GraphScene& scene);
+const GraphNode* find_graph_node(const GraphScene& scene, std::string_view id);
+const GraphPort* find_graph_port(const GraphNode& node, std::string_view port_id);
+const GraphGroup* find_graph_group(const GraphScene& scene, std::string_view id);
+GraphGroup* find_graph_group_mut(GraphScene& scene, std::string_view id);
+
+// Hierarchical group container operations (shared by interactive controller and layout tests).
+std::vector<std::string> group_descendant_nodes(const GraphScene& scene, std::string_view group_id);
+std::vector<std::string> group_descendant_groups(const GraphScene& scene, std::string_view group_id);
+bool is_group_hidden_by_ancestor(const GraphScene& scene, std::string_view group_id);
+bool is_node_hidden_by_collapsed_group(const GraphScene& scene, const GraphNode& node);
+std::string visible_endpoint_for_node(const GraphScene& scene, std::string_view node_id);
+void translate_group_subtree(GraphScene& scene, std::string_view group_id, double dx, double dy);
+void refit_group_bounds(GraphScene& scene, std::string_view group_id);
+void set_group_collapsed(GraphScene& scene, std::string_view group_id, bool collapsed);
+void assign_groups_by_containment(GraphScene& scene);
+
+enum class PortConnectResult {
+    Ok,
+    SameNode,
+    IncompatibleDirection,
+    IncompatibleType,
+    DuplicateEdge,
+    PortFull,
+    NotFound
+};
+
+// Headless n8n-style connector rules and scene graph mutation helpers.
+PortConnectResult can_connect_ports(const GraphScene& scene, std::string_view src_node, std::string_view src_port,
+                                    std::string_view dst_node, std::string_view dst_port,
+                                    bool allow_self_loop = false);
+std::optional<std::string> connect_ports(GraphScene& scene, std::string_view src_node, std::string_view src_port,
+                                         std::string_view dst_node, std::string_view dst_port,
+                                         std::string label = {}, bool replace_single_input = true);
+bool disconnect_edge(GraphScene& scene, std::string_view edge_id);
+void sync_port_connected_states(GraphScene& scene);
+std::vector<std::string> connected_edges_for_node(const GraphScene& scene, std::string_view node_id);
+
+// Built-in n8n / ComfyUI-style workflow fixture for SDK tests and stand-alone previews.
+GraphScene make_sample_workflow_graph();
+
+} // namespace rmlui_visual

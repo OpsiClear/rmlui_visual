@@ -12,20 +12,28 @@ void PreferencesEditor::open(Workbench& workbench, bool shortcuts, std::string n
     if (workbench.quick_pick_open()) return;
     active_ = true;
     shortcuts_ = shortcuts;
+    profiles_.clear();
     browse_query_.clear();
     browse();
     error_ = std::move(notice);
     workbench.open_quick_pick({"Settings", "No matching settings"});
+    session_ = workbench.quick_pick_session();
 }
 
 void PreferencesEditor::close(Workbench& workbench) {
-    if (active_) workbench.close_quick_pick();
+    if (active_ && workbench.quick_pick_open() && workbench.quick_pick_session() == session_)
+        workbench.close_quick_pick();
+    session_ = 0;
     active_ = false;
     recording_ = false;
+    managing_ = confirming_ = false;
 }
 
 void PreferencesEditor::browse() {
     selected_.clear();
+    managing_ = confirming_ = false;
+    command_.reset();
+    input_.clear();
     recording_ = false;
     draft_.clear();
     error_.clear();
@@ -38,10 +46,117 @@ void PreferencesEditor::record(std::string shortcut) {
     error_.clear();
 }
 
+void PreferencesEditor::configure_profiles(const PortablePreferences& data, const PreferenceFiles& files,
+        std::string local_only, bool show) {
+    profile_ = data.active;
+    profiles_.clear();
+    for (const auto& entry : data.profiles) profiles_.push_back(entry.first);
+    path_ = files.path().u8string();
+    problem_ = files.problem();
+    can_restore_ = files.can_restore();
+    local_only_ = std::move(local_only);
+    if (show) managing_ = true;
+}
+
+void PreferencesEditor::profile_rows(Workbench& workbench, const Translate& translate) {
+    using Action = PreferenceCommand;
+    const auto text = [&](std::string_view title) { return translate ? translate(title) : std::string(title); };
+    const auto add = [&](std::string id, std::string title, std::string detail = {}) {
+        items_.push_back({std::move(id), std::move(title), {}, {}, {}, std::move(detail), true, {}});
+    };
+    header_.controls.push_back({":back", text("Back"), 1});
+    header_.search = !confirming_;
+    if (confirming_) {
+        header_.message = text("Replace user profiles? Restore is available until you close the app.");
+        add(":cancel", text("Cancel"));
+        add(":confirm", text("Confirm"), input_);
+    } else if (command_) {
+        const auto action = *command_;
+        prompt_ = text(action == Action::Create ? "New profile name" : "Full path to a JSON file");
+        if (action == Action::Export) header_.message = text("Create a new JSON file. Existing files are never overwritten.");
+        if (action == Action::Connect)
+            header_.message = text("Use a local or synced JSON file for this session. Edits save automatically; Sync Now checks for changes.");
+        add(":continue", text("Continue"));
+        items_.back().keywords = workbench.quick_pick_query();
+    } else {
+        prompt_ = text("Profiles and Settings Sync");
+        header_.message = problem_.empty() ? text("Active profile") + ": " + profile_ : text(problem_);
+        if (!path_.empty()) {
+            add(":sync", text("Sync Now"), path_);
+            add(":disconnect", text("Stop Syncing"));
+        }
+        add(":connect", text("Choose Sync File"),
+            text("Use a local or synced JSON file for this session. Edits save automatically; Sync Now checks for changes."));
+        add(":export", text("Export Settings"), text("User settings and shortcuts only. Workspace and local-only settings stay here."));
+        add(":import", text("Import Settings"), local_only_);
+        if (can_restore_) add(":restore", text("Restore Previous Settings"));
+        add(":create", text("Create Profile"));
+        for (std::size_t i = 0; i < profiles_.size(); ++i) {
+            add(":profile/" + std::to_string(i), profiles_[i], text(profiles_[i] == profile_ ? "Active profile" : "Switch Profile"));
+            items_.back().category = text("Profile");
+        }
+    }
+}
+
+void PreferencesEditor::profile_result(Workbench& workbench, const Row& item, const ProfileEdit& perform) {
+    using Action = PreferenceCommand;
+    const auto& id = item.id;
+    const auto back = [&] {
+        command_.reset();
+        confirming_ = false;
+        input_.clear();
+        query_ = std::string{};
+        error_.clear();
+    };
+    if (id == ":cancel") { back(); return; }
+    if (id == ":continue") {
+        input_ = workbench.quick_pick_query();
+        if (input_.empty()) return;
+        error_.clear();
+        if (*command_ == Action::Connect || *command_ == Action::Import) {
+            confirming_ = true;
+            query_ = std::string{};
+            return;
+        }
+    } else if (id != ":confirm") {
+        back();
+        if (id == ":connect") command_ = Action::Connect;
+        else if (id == ":export") command_ = Action::Export;
+        else if (id == ":import") command_ = Action::Import;
+        else if (id == ":create") command_ = Action::Create;
+        else if (id == ":restore") { command_ = Action::Restore; confirming_ = true; }
+        else if (id == ":sync") command_ = Action::Sync;
+        else if (id == ":disconnect") command_ = Action::Disconnect;
+        else if (id.compare(0, 9, ":profile/") == 0) {
+            command_ = Action::Switch;
+            input_ = item.title;
+        }
+        if (!command_ || (*command_ != Action::Switch && *command_ != Action::Sync && *command_ != Action::Disconnect))
+            return;
+    }
+    try {
+        auto notice = perform(*command_, input_);
+        back();
+        if (!notice.empty()) error_ = std::move(notice);
+        else if (problem_.empty()) error_ = "Settings updated";
+    } catch (const std::exception& error) {
+        if (confirming_) {
+            if (*command_ == Action::Restore) back();
+            else { confirming_ = false; query_ = input_; }
+        } else if (*command_ != Action::Create && *command_ != Action::Export) back();
+        error_ = error.what();
+    }
+}
+
 float PreferencesEditor::present(Workbench& workbench, const Rect& bounds, const Settings& values,
         const Settings& keys, const Translate& translate, const Format& format, const ShortcutLabel& label,
         bool close_button) {
-    if (!active_ || !workbench.quick_pick_open()) return 0;
+    if (!active_) return 0;
+    if (!workbench.quick_pick_open() || workbench.quick_pick_session() != session_) {
+        active_ = recording_ = managing_ = confirming_ = false;
+        session_ = 0;
+        return 0;
+    }
     const auto text = [&](std::string_view title) { return translate ? translate(title) : std::string(title); };
     const auto caption = [&](std::string_view id, const SettingValue& value) {
         if (format) if (auto custom = format(id, value)) return std::move(*custom);
@@ -52,7 +167,22 @@ float PreferencesEditor::present(Workbench& workbench, const Rect& bounds, const
             return out.str();
         }
         const auto& choice = std::get<std::string>(value);
-        if (id == theme_setting) return text(choice == "dark" ? "Dark" : choice == "light" ? "Light" : "System");
+        if (id == theme_setting) {
+            if (choice == contract::theme_dark) return text("Dark");
+            if (choice == contract::theme_light) return text("Light");
+            if (choice == contract::theme_system) return text("System");
+            return text(builtin_color_theme(choice == contract::theme_hc_dark ?
+                BuiltinTheme::HighContrastDark : BuiltinTheme::HighContrastLight).label);
+        }
+        if (!shortcuts_) {
+            if (choice == "on") return text("On");
+            if (choice == "off") return text("Off");
+            if (choice == "normal") return text("Normal");
+            if (choice == "shrink") return text("Shrink");
+            if (choice == "compact") return text("Compact");
+            if (choice == "top") return text("Top");
+            if (choice == "center") return text("Center");
+        }
         return choice.empty() ? text("Unassigned") : choice;
     };
     const auto& model = shortcuts_ ? keys : values;
@@ -75,21 +205,34 @@ float PreferencesEditor::present(Workbench& workbench, const Rect& bounds, const
         auto effective = shortcuts_ && label ? caption(item.id, label(item.id)) : caption(item.id, model.value(item.id));
         std::string detail = current;
         if (!overridden) detail += " · " + text(user ? "Default value" : "Inherited value");
+        else detail += " · " + text("Modified");
         if (current != effective) detail += " · " + text("Effective value") + " " + effective;
         return std::pair{std::move(detail), std::move(effective)};
     };
-    if (!focused) {
+    if (managing_) profile_rows(workbench, translate);
+    else if (!focused) {
+        if (!profiles_.empty()) {
+            add(":profiles", text("Profiles and Settings Sync"), problem_.empty() ? text("Active profile") + ": " + profile_ : text(problem_));
+            items_.back().keywords = "create switch export import restore sync json portable profiles backup";
+        }
+        const auto search = query_ ? std::string_view(*query_) : workbench.quick_pick_query();
+        const bool filters = search.find('@') != std::string_view::npos;
         for (const auto& item : model.definitions()) {
             auto [detail, effective] = describe(item);
             add(item.id, text(item.title), std::move(detail));
             auto& row = items_.back();
             row.category = text(item.category);
             row.keywords = item.id + " " + item.keywords;
+            if (filters) {
+                row.keywords += " @id:" + item.id + " @category:" + item.category;
+                if (model.override_value(scope_, item.id)) row.keywords += " @modified";
+                if (item.id.compare(0, 10, "extension.") == 0) row.keywords += " @extension";
+            }
             if (shortcuts_ && effective != text("Unassigned")) row.shortcut = std::move(effective);
         }
     } else {
         header_.controls.push_back({":back", text("Back"), 1});
-        header_.message = text(focused->title) + " · " + describe(*focused).first;
+        header_.message = text(focused->title) + " · " + focused->id + " · " + describe(*focused).first;
         const auto* overridden = model.override_value(scope_, focused->id);
         if (recording_) {
             header_.message += " · " + text("Press the new key combination.") + " " +
@@ -108,7 +251,8 @@ float PreferencesEditor::present(Workbench& workbench, const Rect& bounds, const
                 };
                 if (focused->range) {
                     const auto [min, max] = *focused->range;
-                    const auto steps = static_cast<int>(std::clamp(std::ceil((max - min) * 4), 1., 80.));
+                    const double increment = focused->id == scale_setting ? contract::scale_step : .25;
+                    const auto steps = static_cast<int>(std::clamp(std::ceil((max - min) / increment), 1., 80.));
                     for (int step = 0; step <= steps; ++step) add_choice(min + (max - min) * step / steps);
                 } else for (const auto& choice : focused->choices) add_choice(choice);
             }
@@ -117,39 +261,68 @@ float PreferencesEditor::present(Workbench& workbench, const Rect& bounds, const
     }
     if (!error_.empty()) {
         if (!header_.message.empty()) header_.message += " · ";
-        header_.message += error_;
+        header_.message += text(error_);
     }
     rows_.clear();
     for (const auto& item : items_) rows_.push_back({item.id, item.title, item.category, item.shortcut,
-        item.enabled, item.keywords, {}, item.detail, focused ? items_.size() - rows_.size() : 0});
+        item.enabled, item.keywords, {}, item.detail, focused || managing_ ? items_.size() - rows_.size() : 0});
     auto query = std::exchange(query_, {});
     workbench.update_quick_pick({prompt_, empty}, header_, query ? std::optional<std::string_view>{*query} : std::nullopt);
     return workbench.place_quick_pick(rows_, bounds);
 }
 
 void PreferencesEditor::dispatch(Workbench& workbench, const Edit& edit) {
+    dispatch_profiles(workbench, edit, {});
+}
+
+void PreferencesEditor::dispatch_profiles(Workbench& workbench, const Edit& edit, const ProfileEdit& perform) {
     if (!active_) return;
-    const auto result = workbench.take_quick_pick_result(true);
+    if (!workbench.quick_pick_open() || workbench.quick_pick_session() != session_) {
+        active_ = recording_ = managing_ = confirming_ = false;
+        session_ = 0;
+        return;
+    }
+    const auto result = workbench.take_quick_pick_result(true, recording_);
     if (!result) return;
     const auto& id = result->id;
+    if (recording_ && id.empty()) {
+        recording_ = false;
+        draft_.clear();
+        error_.clear();
+        query_ = std::string{};
+        return;
+    }
     if (id.empty() || id == ":close") { close(workbench); return; }
     if (id == ":settings" || id == ":shortcuts") {
         const bool keys = id == ":shortcuts";
-        if (keys != shortcuts_) { shortcuts_ = keys; browse_query_.clear(); browse(); }
+        if (keys != shortcuts_ || managing_) { shortcuts_ = keys; browse_query_.clear(); browse(); }
         return;
     }
     if (id == ":user" || id == ":workspace") {
         const auto scope = id == ":user" ? SettingScope::User : SettingScope::Workspace;
-        if (scope != scope_) {
-            if (selected_.empty()) browse_query_ = workbench.quick_pick_query();
+        if (scope != scope_ || managing_) {
+            if (selected_.empty() && !managing_) browse_query_ = workbench.quick_pick_query();
             scope_ = scope;
             browse();
         }
         return;
     }
-    if (id == ":back") { browse(); return; }
+    if (id == ":back") {
+        const bool profiles = managing_ && command_.has_value();
+        browse();
+        if (profiles) { managing_ = true; query_ = std::string{}; }
+        return;
+    }
     const auto item = std::find_if(items_.begin(), items_.end(), [&](const auto& row) { return row.id == id && row.enabled; });
     if (item == items_.end()) return;
+    if (managing_) { profile_result(workbench, *item, perform); return; }
+    if (id == ":profiles" && perform) {
+        browse_query_ = workbench.quick_pick_query();
+        managing_ = true;
+        query_ = std::string{};
+        error_.clear();
+        return;
+    }
     if (selected_.empty()) {
         browse_query_ = workbench.quick_pick_query();
         selected_ = id;

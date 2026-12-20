@@ -10,10 +10,11 @@ class StatusBarView {
     StatusBarSnapshot snapshot_;
     Rect slot_;
     std::vector<Rml::Element*> elements_;
+    std::vector<float> widths_;
     std::vector<StatusInvocation> pending_;
     std::optional<StatusInvocation> pressed_;
-    float fitted_scale_ = 0;
-    bool blocked_ = false;
+    float fitted_scale_ = 0, placed_fb_scale_ = 0;
+    bool blocked_ = false, presented_ = false, hidden_ = false;
 
     void rebuild();
     void fit();
@@ -23,6 +24,7 @@ public:
     void attach(Rml::ElementDocument&, const Frame&);
     void validate(const StatusBarSnapshot&, Rect) const;
     void present(const StatusBarSnapshot&, Rect, const Frame&);
+    void invalidate_fit() { fitted_scale_ = 0; presented_ = false; }
     void set_blocked(bool);
     bool same_structure(const StatusBarSnapshot&) const;
     bool owns(const Rml::Element* element) const { return root_ && belongs_to(element, root_); }
@@ -48,7 +50,7 @@ inline constexpr char status_bar_stylesheet[] = R"rcss(
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--vscode-statusBar-foreground);
     display: flex; align-items: center; height: 100%; font-size: var(--font-small); line-height: var(--line-tight); }
 .workbench-status .status-text { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
-    white-space: nowrap; }
+    white-space: nowrap; pointer-events: none; }
 .workbench-status .icon { flex-shrink: 0; }
 .workbench-status .icon + .status-text, .workbench-status .status-text + .icon { margin-left: var(--space-1); }
 .workbench-status button { cursor: pointer; background-color: transparent; }
@@ -63,8 +65,8 @@ inline constexpr char status_bar_stylesheet[] = R"rcss(
     border-color: var(--vscode-statusBarItem-activeBackground); }
 /* High-contrast themes keep the hover fill on a pressed item, as VS Code's do. */
 body.contrast .workbench-status button:active { background-color: var(--vscode-statusBarItem-hoverBackground); }
-.workbench-status button:disabled { cursor: default; opacity: var(--opacity-disabled); background-color: transparent;
-    border-color: transparent; }
+.workbench-status button:disabled { cursor: default; opacity: 1; background-color: transparent;
+    border-color: transparent; color: var(--workbench-contrast-status-muted); }
 .keyboard-navigation .workbench-status button:focus { border-color: var(--vscode-statusBarItem-focusBorder); }
 body.contrast.keyboard-navigation .workbench-status button:focus { border-color: var(--vscode-contrastActiveBorder); }
 )rcss";

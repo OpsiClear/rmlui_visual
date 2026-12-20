@@ -5,12 +5,10 @@ import type {
   TimelineBindingRowSection,
   TimelineBindingSection,
   TimelineController,
-} from "./TimelineBar.tsx";
-import type {
   TimelineInterpolation,
   TimelineKeyframeValue,
-} from "./timelineValueEditor.ts";
-import type { DocumentStore } from "../../protocol/documentStore.ts";
+} from "../../session/timelineTypes.ts";
+import { type DocumentStore, sameMembers } from "../../protocol/documentStore.ts";
 import type {
   Layer1BridgeState,
   Layer1Sender,
@@ -19,6 +17,15 @@ import type {
   DocumentObjectJson,
   DocumentValueJson,
 } from "../../protocol/layer1Messages.ts";
+import { createLayer1Animation, timelineField } from "./layer1Animation.ts";
+import {
+  componentLabel,
+  type Graph,
+  insideClip,
+  projectAnimation,
+  readTracks,
+  type Track,
+} from "./layer1AnimationGraph.ts";
 
 export const FLICKS_PER_SECOND = 705_600_000;
 
@@ -40,71 +47,15 @@ export interface Layer1TimelineChannel {
   keys: Layer1TimelineKeyInfo[];
 }
 
-function readInt(value: DocumentValueJson | undefined): number | null {
-  if (typeof value === "number" && Number.isInteger(value)) return value;
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    if (value.$type === "time" && Number.isInteger(value.flicks)) {
-      return value.flicks;
-    }
-    if (value.$type === "int" && Number.isInteger(value.value)) {
-      return value.value;
-    }
-  }
-  return null;
-}
-
-function readNum(value: DocumentValueJson | undefined): number | null {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  return null;
-}
-
-function readString(value: DocumentValueJson | undefined): string {
-  return typeof value === "string" ? value : "";
-}
-
-function readRef(value: DocumentValueJson | undefined): string {
-  if (
-    value && typeof value === "object" && !Array.isArray(value) &&
-    value.$type === "ref"
-  ) {
-    return value.id;
-  }
-  return typeof value === "string" ? value : "";
-}
-
 export function formatLayer1ChannelLabel(
   property: string,
   component: string,
 ): string {
-  switch (component) {
-    case "translation.x":
-      return "Location X";
-    case "translation.y":
-      return "Location Y";
-    case "translation.z":
-      return "Location Z";
-    case "rotation_degrees.x":
-      return "Rotation X";
-    case "rotation_degrees.y":
-      return "Rotation Y";
-    case "rotation_degrees.z":
-      return "Rotation Z";
-    case "scale.x":
-      return "Scale X";
-    case "scale.y":
-      return "Scale Y";
-    case "scale.z":
-      return "Scale Z";
-    case "r":
-      return "Red";
-    case "g":
-      return "Green";
-    case "b":
-      return "Blue";
-    case "a":
-      return "Alpha";
-  }
-  return component ? `${property} · ${component}` : property;
+  if (!component) return property;
+  const label = componentLabel(component);
+  return label === component || label.length === 1
+    ? `${property} · ${component}`
+    : label;
 }
 
 function toWebInterpolation(
@@ -138,84 +89,48 @@ export function collectLayer1TimelineChannels(
   sequenceId: string,
   startFlicks: number,
 ): Layer1TimelineChannel[] {
-  if (!sequenceId || !Object.hasOwn(objects, sequenceId)) return [];
-  const sequence = objects[sequenceId];
+  return bindingChannels(readTracks(objects, sequenceId, true), startFlicks);
+}
+
+function bindingChannels(tracks: readonly Track[], startFlicks: number) {
   const channels: Layer1TimelineChannel[] = [];
-
-  for (const trackId of sequence.children) {
-    if (!Object.hasOwn(objects, trackId)) continue;
-    const track = objects[trackId];
-    if (track.type !== "track") continue;
-    const kind = readString(track.properties.kind);
-    if (kind && kind !== "animation") continue;
-    if (track.properties.mute === true) continue;
-
-    for (const clipId of track.children) {
-      if (!Object.hasOwn(objects, clipId)) continue;
-      const clip = objects[clipId];
-      if (clip.type !== "clip") continue;
-      const clipStart = readInt(clip.properties.start);
-      const clipDuration = readInt(clip.properties.duration);
-      if (clipStart === null || clipDuration === null || clipDuration <= 0) {
-        continue;
-      }
-      const clipOffset = readInt(clip.properties.offset) ?? 0;
-      const clipEnd = clipStart + clipDuration;
-
-      for (const channelId of clip.children) {
-        if (!Object.hasOwn(objects, channelId)) continue;
-        const channel = objects[channelId];
-        if (channel.type !== "channel") continue;
-        const targetId = readRef(channel.properties.target);
-        const property = readString(channel.properties.property);
-        const component = readString(channel.properties.component);
-        if (!targetId || !property) continue;
-
-        const targetObj = Object.hasOwn(objects, targetId)
-          ? objects[targetId]
-          : undefined;
-        const targetName = targetObj
-          ? readString(targetObj.properties.name)
-          : "";
-        const targetLabel = targetName || targetId;
+  for (const track of tracks) {
+    if (track.muted) continue;
+    for (const { clip, channels: source } of track.clips) {
+      for (const channel of source) {
         const keys: Layer1TimelineKeyInfo[] = [];
-
-        for (const keyId of channel.children) {
-          if (!Object.hasOwn(objects, keyId)) continue;
-          const keyObj = objects[keyId];
-          if (keyObj.type !== "key") continue;
-          const keyTime = readInt(keyObj.properties.time);
-          const value = readNum(keyObj.properties.value);
-          if (keyTime === null || value === null) continue;
-          const seqFlicks = keyTime - clipOffset + clipStart;
-          if (seqFlicks < clipStart || seqFlicks >= clipEnd) continue;
+        for (const key of channel.keys) {
+          if (!insideClip(clip, key.time)) continue;
           keys.push({
-            id: keyId,
-            seqFlicks,
-            timeSeconds: (seqFlicks - startFlicks) / FLICKS_PER_SECOND,
-            value,
-            interpolation: toWebInterpolation(
-              readString(keyObj.properties.interpolation),
-            ),
+            id: key.id,
+            seqFlicks: key.time,
+            timeSeconds: (key.time - startFlicks) / FLICKS_PER_SECOND,
+            value: key.value,
+            interpolation: toWebInterpolation(key.interpolation),
           });
         }
-
         keys.sort((a, b) => a.seqFlicks - b.seqFlicks);
         channels.push({
-          id: channelId,
-          targetId,
-          targetLabel,
-          property,
-          component,
-          label: formatLayer1ChannelLabel(property, component),
+          ...channel,
+          label: formatLayer1ChannelLabel(channel.property, channel.component),
           keys,
         });
       }
     }
   }
-
   return channels;
 }
+
+interface DocumentGraph {
+  objects: Record<string, DocumentObjectJson>;
+  roots: readonly string[];
+  sequenceId: string;
+  capable: boolean;
+  tracks: Track[];
+  animation?: Graph;
+}
+
+const empty: readonly never[] = [];
 
 const INTERPOLATION_OPTIONS: readonly TimelineInterpolation[] = [
   "step",
@@ -253,81 +168,187 @@ export function createLayer1TimelineController(
     return tl;
   };
 
-  const channels = (): Layer1TimelineChannel[] => {
-    const tl = activeState();
-    if (!tl) return [];
-    return collectLayer1TimelineChannels(
-      deps.documentStore.objects(),
-      tl.sequenceId,
-      tl.startFlicks,
-    );
+  // Document snapshots/patches replace the graph. Playback and selection
+  // messages replace only timeline state and must not rebuild the editor.
+  const sequence = timelineField(() => activeState()?.sequenceId);
+  const hasSelection = timelineField(() => !!activeState()?.selection);
+  const startFlicks = timelineField(() => activeState()?.startFlicks ?? 0);
+  let cached: DocumentGraph | undefined;
+  const graph = () => {
+    const sequenceId = sequence();
+    if (!sequenceId) {
+      cached = undefined;
+      return;
+    }
+    const objects = deps.documentStore.objects();
+    const roots = deps.documentStore.roots();
+    const capable = hasSelection();
+    if (
+      cached?.objects !== objects || cached.roots !== roots ||
+      cached.sequenceId !== sequenceId || cached.capable !== capable
+    ) {
+      const editable = capable && Object.hasOwn(objects, sequenceId) &&
+        objects[sequenceId].type === "sequence" && !objects[sequenceId].parent &&
+        roots.includes(sequenceId);
+      const tracks = readTracks(objects, sequenceId, !editable);
+      cached = {
+        objects,
+        roots,
+        sequenceId,
+        capable,
+        tracks,
+        animation: editable ? projectAnimation(objects, roots, tracks) : undefined,
+      };
+    }
+    return cached;
   };
 
-  const activeChannel = (): Layer1TimelineChannel | null => {
-    const list = channels();
-    if (list.length === 0) return null;
-    const explicit = selectedChannelId();
-    if (explicit !== null) {
-      const found = list.find((item) => item.id === explicit);
-      if (found) return found;
+  const animation = createLayer1Animation(
+    deps.documentStore,
+    deps.layer1Sender,
+    () => graph()?.animation,
+  );
+
+  let source: Track[] | undefined;
+  let start = 0;
+  let bindings: readonly Layer1TimelineChannel[] = empty;
+  let rows: TimelineBindingRowSection[] | undefined;
+  let sections: TimelineBindingSection[] | undefined;
+  let options: TimelineBindingOption[] | undefined;
+  const channels = () => {
+    const tracks = graph()?.tracks;
+    const from = startFlicks();
+    if (source !== tracks || from !== start) {
+      source = tracks;
+      start = from;
+      bindings = tracks ? bindingChannels(tracks, from) : empty;
+      rows = sections = options = undefined;
     }
-    const primary = deps.documentStore.selectedObjectId();
-    if (primary !== null) {
-      const forSelected = list.find((item) => item.targetId === primary);
-      if (forSelected) return forSelected;
-    }
-    return list[0];
+    return bindings;
   };
+
+  const activeChannel = timelineField((): Layer1TimelineChannel | null => {
+    const list = channels();
+    const explicit = selectedChannelId();
+    const primary = deps.documentStore.selectedObjectId();
+    let selected: Layer1TimelineChannel | undefined;
+    for (const channel of list) {
+      if (channel.id === explicit) return channel;
+      if (!selected && channel.targetId === primary) selected = channel;
+    }
+    return selected ?? list[0] ?? null;
+  });
 
   const keyAtPlayhead = (channel: Layer1TimelineChannel | null) => {
     const tl = activeState();
     if (!tl || !channel) return null;
-    return channel.keys.find((key) => key.seqFlicks === tl.timeFlicks) ?? null;
+    if (tl.selection && !animation.keyAtPlayhead(channel.id)) return null;
+    for (const key of channel.keys) {
+      if (key.seqFlicks === tl.timeFlicks) return key;
+      if (key.seqFlicks > tl.timeFlicks) break;
+    }
+    return null;
   };
 
+  const deletableKey = () => {
+    const channel = activeChannel();
+    const key = keyAtPlayhead(channel);
+    if (!key || !graph()?.animation) return key;
+    const explicit = selectedChannelId();
+    if (explicit !== null) return explicit === channel?.id ? key : null;
+    return animation.keyAtPlayhead()?.id === key.id ? key : null;
+  };
+
+  const edit = (id: string, params: Record<string, DocumentValueJson>) => {
+    const tl = activeState();
+    if (tl) {
+      deps.layer1Sender.invokeOperator(
+        id,
+        params,
+        tl.selection ? { view: "timeline", scope: tl.sequenceId } : undefined,
+      );
+    }
+  };
+
+  const keyProperty = (channel: Layer1TimelineChannel | null) => {
+    const tl = activeState();
+    if (!tl || !channel) return;
+    edit("animation.key_property", {
+      object: channel.targetId,
+      property: channel.property,
+      ...(channel.component ? { component: channel.component } : {}),
+      time: { $type: "time", flicks: tl.timeFlicks },
+    });
+  };
+  const keyBinding = (id: string) =>
+    keyProperty(channels().find((item) => item.id === id) ?? null);
+
+  let markerStart = 0;
+  let markerFlicks: readonly number[] = empty;
+  let markerSeconds: readonly number[] = empty;
+
   const controller: TimelineController = {
-    duration: () => {
-      const tl = activeState();
-      return tl ? tl.durationFlicks / FLICKS_PER_SECOND : 0;
+    get animation() {
+      return graph()?.animation ? animation : undefined;
     },
-    fps: () => {
+    duration: timelineField(() =>
+      (activeState()?.durationFlicks ?? 0) / FLICKS_PER_SECOND
+    ),
+    fps: timelineField(() => {
       const tl = activeState();
       return tl ? tl.rateNumerator / tl.rateDenominator : 24;
-    },
-    loop: () => activeState()?.loop ?? true,
+    }),
+    loop: timelineField(() => activeState()?.loop ?? true),
+    toggleLoop: () => deps.layer1Sender.timelineCommand("toggleLoop"),
     speed: () => 1,
-    visible: () => activeState() !== null,
+    visible: () => sequence() !== undefined,
     time: () => {
       const tl = activeState();
       return tl ? (tl.timeFlicks - tl.startFlicks) / FLICKS_PER_SECOND : 0;
     },
-    playing: () => activeState()?.playing ?? false,
+    playing: timelineField(() => activeState()?.playing ?? false),
     extrapolateTime: () => false,
-    markers: () => {
+    markers: timelineField(() => {
       const tl = activeState();
-      return tl
-        ? tl.keyTimesFlicks.map((f) => (f - tl.startFlicks) / FLICKS_PER_SECOND)
-        : [];
-    },
-    activeBindingLabel: () => {
+      if (!tl) {
+        markerFlicks = markerSeconds = empty;
+        return empty;
+      }
+      if (
+        markerStart !== tl.startFlicks ||
+        !sameMembers(markerFlicks, tl.keyTimesFlicks)
+      ) {
+        markerStart = tl.startFlicks;
+        markerSeconds = tl.keyTimesFlicks.map((f) =>
+          (f - markerStart) / FLICKS_PER_SECOND
+        );
+      }
+      markerFlicks = tl.keyTimesFlicks;
+      return markerSeconds;
+    }),
+    activeBindingLabel: timelineField(() => {
       const ch = activeChannel();
       return ch ? `${ch.targetLabel} · ${ch.label}` : null;
-    },
+    }),
     activeBindingValueType: () => (activeChannel() ? "float" : null),
     activeBindingEditorKind: () => (activeChannel() ? "number" : null),
     activeBindingValue: () => keyAtPlayhead(activeChannel())?.value ?? null,
     activeKeyframeInterpolation: () =>
       keyAtPlayhead(activeChannel())?.interpolation ?? null,
     activeKeyframeInterpolationOptions: () =>
-      keyAtPlayhead(activeChannel()) ? INTERPOLATION_OPTIONS : [],
-    bindingOptions: (): readonly TimelineBindingOption[] =>
-      channels().map((ch) => ({
+      keyAtPlayhead(activeChannel()) ? INTERPOLATION_OPTIONS : empty,
+    bindingOptions: () => {
+      const list = channels();
+      return options ??= list.map((ch) => ({
         id: ch.id,
         label: `${ch.targetLabel} · ${ch.label}`,
-      })),
-    bindingSections: (): readonly TimelineBindingSection[] => {
+      }));
+    },
+    bindingSections: () => {
+      const list = channels();
+      if (sections) return sections;
       const grouped = new Map<string, TimelineBindingSection>();
-      for (const ch of channels()) {
+      for (const ch of list) {
         let section = grouped.get(ch.targetId);
         if (!section) {
           section = { id: ch.targetId, label: ch.targetLabel, items: [] };
@@ -340,55 +361,65 @@ export function createLayer1TimelineController(
             selectable: true,
           });
       }
-      return Array.from(grouped.values());
+      return sections = Array.from(grouped.values());
     },
-    bindingRowSections: (): readonly TimelineBindingRowSection[] => {
-      const tl = activeState();
-      if (!tl) return [];
-      const currentChannel = activeChannel();
+    bindingRowSections: () => {
+      const list = channels();
+      if (rows) return rows;
       const grouped = new Map<string, TimelineBindingRowSection>();
-      for (const ch of channels()) {
+      for (const ch of list) {
         let section = grouped.get(ch.targetId);
         if (!section) {
           section = { id: ch.targetId, label: ch.targetLabel, items: [] };
           grouped.set(ch.targetId, section);
         }
-        const keyAtTime = ch.keys.find((k) => k.seqFlicks === tl.timeFlicks) ??
-          null;
-        const canPrev = ch.keys.some((k) => k.seqFlicks < tl.timeFlicks);
-        const canNext = ch.keys.some((k) => k.seqFlicks > tl.timeFlicks);
         const row: TimelineBindingRow = {
           id: ch.id,
           label: ch.label,
           selectable: true,
           rowKind: "binding",
-          selected: currentChannel?.id === ch.id,
+          get selected() {
+            return activeChannel() === ch;
+          },
           markers: ch.keys.map((k) => k.timeSeconds),
           markerCount: ch.keys.length,
-          hasKeyAtCurrentTime: keyAtTime !== null,
-          canJumpToPreviousKey: canPrev,
-          canJumpToNextKey: canNext,
+          get hasKeyAtCurrentTime() {
+            return keyAtPlayhead(ch) !== null;
+          },
+          get canJumpToPreviousKey() {
+            return ch.keys.length > 0 &&
+              ch.keys[0].seqFlicks < (activeState()?.timeFlicks ?? -Infinity);
+          },
+          get canJumpToNextKey() {
+            return ch.keys.length > 0 &&
+              ch.keys[ch.keys.length - 1].seqFlicks >
+                (activeState()?.timeFlicks ?? Infinity);
+          },
           canAddKey: true,
-          canOverwriteKey: keyAtTime !== null,
-          canDeleteKey: keyAtTime !== null,
+          get canOverwriteKey() {
+            return this.hasKeyAtCurrentTime;
+          },
+          get canDeleteKey() {
+            return this.hasKeyAtCurrentTime;
+          },
           statusText: `${ch.keys.length} key${ch.keys.length === 1 ? "" : "s"}`,
           createTargets: [],
           laneSegments: [],
         };
         (section.items as TimelineBindingRow[]).push(row);
       }
-      return Array.from(grouped.values());
+      return rows = Array.from(grouped.values());
     },
     selectedBindingOptionId: () => activeChannel()?.id ?? null,
     selectBindingOption: (id: string) => setSelectedChannelId(id),
     canAddKey: () => deps.documentStore.selectedObjectIds().length > 0,
     canOverwriteKey: () => keyAtPlayhead(activeChannel()) !== null,
-    canDeleteKey: () => keyAtPlayhead(activeChannel()) !== null,
+    canDeleteKey: () => deletableKey() !== null,
     canSetKeyframeValue: () => keyAtPlayhead(activeChannel()) !== null,
     setKeyframeValue: (value: TimelineKeyframeValue) => {
       const key = keyAtPlayhead(activeChannel());
       if (!key || typeof value !== "number" || !Number.isFinite(value)) return;
-      deps.layer1Sender.invokeOperator("key.set_value", {
+      edit("key.set_value", {
         key: key.id,
         value,
       });
@@ -396,51 +427,32 @@ export function createLayer1TimelineController(
     setKeyframeInterpolation: (interpolation: TimelineInterpolation) => {
       const key = keyAtPlayhead(activeChannel());
       if (!key) return;
-      deps.layer1Sender.invokeOperator("key.set_interpolation", {
+      edit("key.set_interpolation", {
         key: key.id,
         interpolation: toCppInterpolation(interpolation),
       });
     },
-    addBindingKey: (id: string) => {
-      const tl = activeState();
-      const ch = channels().find((item) => item.id === id);
-      if (!tl || !ch) return;
-      deps.layer1Sender.invokeOperator("animation.key_property", {
-        object: ch.targetId,
-        property: ch.property,
-        ...(ch.component ? { component: ch.component } : {}),
-        time: { $type: "time", flicks: tl.timeFlicks },
-      });
-    },
-    overwriteBindingKey: (id: string) => {
-      const tl = activeState();
-      const ch = channels().find((item) => item.id === id);
-      if (!tl || !ch) return;
-      deps.layer1Sender.invokeOperator("animation.key_property", {
-        object: ch.targetId,
-        property: ch.property,
-        ...(ch.component ? { component: ch.component } : {}),
-        time: { $type: "time", flicks: tl.timeFlicks },
-      });
+    addBindingKey: keyBinding,
+    overwriteBindingKey: keyBinding,
+    overwriteKey: () => {
+      const channel = activeChannel();
+      if (keyAtPlayhead(channel)) keyProperty(channel);
     },
     deleteBindingKey: (id: string) => {
       const ch = channels().find((item) => item.id === id) ?? null;
       const key = keyAtPlayhead(ch);
       if (!key) return;
-      deps.layer1Sender.invokeOperator("timeline.delete", { item: key.id });
+      edit("timeline.delete", { item: key.id });
     },
     deleteKey: () => {
-      const key = keyAtPlayhead(activeChannel());
-      if (!key) return;
-      deps.layer1Sender.invokeOperator("timeline.delete", { item: key.id });
+      const key = deletableKey();
+      if (key) edit("timeline.delete", { item: key.id });
     },
     jumpToPreviousBindingMarker: (id: string) => {
       const tl = activeState();
       const ch = channels().find((item) => item.id === id);
       if (!tl || !ch) return;
-      const prev = [...ch.keys].reverse().find((k) =>
-        k.seqFlicks < tl.timeFlicks
-      );
+      const prev = ch.keys.findLast((k) => k.seqFlicks < tl.timeFlicks);
       if (prev) {
         deps.layer1Sender.timelineCommand("seek", {
           timeFlicks: prev.seqFlicks,
@@ -479,9 +491,7 @@ export function createLayer1TimelineController(
       deps.layer1Sender.timelineCommand("previousKey"),
     jumpToNextMarker: () => deps.layer1Sender.timelineCommand("nextKey"),
     addKey: () => deps.layer1Sender.timelineCommand("keyTransform"),
-    setFps: () => {},
-    setSpeed: () => {},
   };
 
-  return () => (activeState() !== null ? controller : null);
+  return () => sequence() === undefined ? null : controller;
 }

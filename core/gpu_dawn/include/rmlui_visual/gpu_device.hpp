@@ -38,6 +38,9 @@ struct GpuFrame {
 class GpuDevice {
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    friend class GpuSurface;
+    friend class DawnBackend;
+    WGPUTextureView stencil_view();
 
 public:
     explicit GpuDevice(GpuDeviceOptions options = {});
@@ -64,6 +67,26 @@ public:
     std::vector<std::uint8_t> read_pixels(WGPUTexture texture, int x, int y, int width, int height);
     // Validation errors and device loss reported since the last call.
     std::vector<std::string> take_errors();
+};
+
+// Another presentation target on the same device, with the same frame format. Its frames are independent of
+// GpuDevice::frame(), including when both targets are offscreen. The device and any window outlive the surface.
+class GpuSurface {
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+    friend class DawnBackend;
+    WGPUTextureView stencil_view();
+
+public:
+    explicit GpuSurface(GpuDevice& gpu, GpuDeviceOptions options = {});
+    ~GpuSurface();
+    GpuSurface(const GpuSurface&) = delete;
+    GpuSurface& operator=(const GpuSurface&) = delete;
+
+    WGPUDevice device() const;
+    bool begin_frame(int width, int height, std::array<float, 4> clear = {0, 0, 0, 1});
+    const GpuFrame& frame() const;
+    void end_frame();
 };
 
 }

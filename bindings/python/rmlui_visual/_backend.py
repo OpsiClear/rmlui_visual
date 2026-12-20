@@ -6,19 +6,33 @@ from dataclasses import dataclass
 import hashlib
 import json
 import os
+from pathlib import Path
 import socket
 import ssl
 import struct
 import threading
 import time
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 import urllib.parse
 import urllib.request
+import uuid
+import weakref
 
 import msgpack
 import numpy as np
 
+from ._agent import (
+    AgentOptions,
+    AgentSnapshot,
+    AgentToolCallback,
+    AgentToolInfo,
+    AgentViewportCommand,
+    _execute_agent_tool,
+    _valid_agent_permissions,
+)
 from ._generated_contracts import (
+    MSG_AGENT_SNAPSHOT,
+    MSG_AGENT_TOOL,
     MSG_DIALOG_STATE,
     MSG_DOCUMENT_PATCH,
     MSG_DOCUMENT_SNAPSHOT,
@@ -28,6 +42,8 @@ from ._generated_contracts import (
     MSG_TABLE_SNAPSHOT,
     MSG_VIEWPORT2D_INVALIDATE,
     MSG_VIEWPORT2D_STATE,
+    MSG_WORKBENCH_AGENT_COMMAND,
+    MSG_WORKBENCH_AGENT_TOOL,
     MSG_WORKBENCH_OPERATOR_INVOKE,
     MSG_WORKBENCH_OPERATOR_RESULT,
     MSG_WORKBENCH_STREAM_OVERRIDE,
@@ -113,14 +129,193 @@ class EmbeddedBackend:
         static_dir: str = "",
         auth_token: str = "",
         serve: bool = False,
+        *,
+        agent: bool | AgentOptions = False,
+        share_agent: bool = False,
+        share_agent_tools: bool = False,
     ) -> None:
         from . import _native  # noqa: PLC0415
 
-        self._session = _native.NativeSession()
+        if (share_agent or share_agent_tools) and not serve:
+            raise ValueError("share_agent requires serve=True")
+        self._native_session = _native.NativeSession()
         self._tick_thread: threading.Thread | None = None
         self._stop_event = threading.Event()
+        self._agent_lock = threading.RLock()
+        self._agent_cv = threading.Condition()
+        self._agent_state: tuple[int, str] | None = None
+        self._agent_enabled = False
+        self._agent_tools: dict[object, AgentToolCallback] = {}
+        self._agent_tool_thread: int | None = None
+        if agent is True:
+            agent = AgentOptions()
+        if isinstance(agent, AgentOptions):
+            self.enable_agent(agent)
+        elif agent is not False:
+            raise TypeError("agent must be a bool or AgentOptions")
         if serve:
-            self.start_web(host=host, port=port, static_dir=static_dir, auth_token=auth_token)
+            self.start_web(
+                host=host, port=port, static_dir=static_dir, auth_token=auth_token,
+                share_agent=share_agent, share_agent_tools=share_agent_tools,
+            )
+
+    @property
+    def _session(self) -> Any:
+        if self._native_session is None:
+            raise RuntimeError("Session is closed")
+        return self._native_session
+
+    def _start_pump(self) -> None:
+        if self._tick_thread is not None and self._tick_thread.is_alive():
+            return
+        self._stop_event.clear()
+        stop = self._stop_event
+        backend = weakref.ref(self)
+
+        def _pump() -> None:
+            while not stop.wait(0.005):
+                owner = backend()
+                if owner is None:
+                    return
+                owner.tick()
+                del owner
+
+        self._tick_thread = threading.Thread(target=_pump, name="rmlui-session-tick", daemon=True)
+        self._tick_thread.start()
+
+    def _stop_pump(self) -> None:
+        self._stop_event.set()
+        if self._tick_thread is not None:
+            self._tick_thread.join()
+            self._tick_thread = None
+
+    def enable_agent(self, options: AgentOptions) -> None:
+        runtime = os.fspath(options.runtime)
+        if runtime and not Path(runtime).is_absolute():
+            raise ValueError("Assistant runtime must be an absolute path to main.mjs")
+        if not runtime and not os.environ.get("RMLUI_VISUAL_AGENT_RUNTIME"):
+            bundled = Path(__file__).resolve().with_name("agent_runtime") / "main.mjs"
+            if bundled.is_file():
+                runtime = str(bundled)
+        with self._agent_lock:
+            if self._agent_enabled:
+                raise RuntimeError("Assistant is already enabled")
+            self._session.enable_agent(
+                history=os.fspath(options.history), runtime=runtime,
+                tool_policy=options.tool_policy, dangerous_access=options.dangerous_access,
+                render_project=options.render_project,
+                viewport=options.viewport, render_overlays=options.render_overlays,
+            )
+            self._agent_enabled = True
+            self._publish_agent()
+        self._start_pump()
+
+    def agent_snapshot(
+        self, after: int | AgentSnapshot | None = None, timeout: float = 0.0,
+    ) -> AgentSnapshot | None:
+        revision = after["revision"] if isinstance(after, dict) else after
+        if self._agent_tool_thread == threading.get_ident():
+            if timeout > 0:
+                raise RuntimeError("Cannot wait for assistant updates inside a tool callback")
+            # A callback can inspect its own in-progress dispatch before it is published.
+            state = self._session.agent_snapshot(revision)
+        elif revision is None:
+            # A remote client may already have received this tick's broadcast.
+            with self._agent_lock:
+                state = self._agent_state
+        else:
+            with self._agent_cv:
+                if not self._agent_cv.wait_for(
+                    lambda: self._agent_state is None or self._agent_state[0] > revision, timeout,
+                ):
+                    return None
+                state = self._agent_state
+        return json.loads(state[1]) if state is not None else None
+
+    def _publish_agent(self) -> None:
+        # A zero-timeout reader must see committed revisions even while the next tick
+        # holds the session lock in a user callback. Decode only for readers, outside both locks.
+        state = None
+        if self._agent_enabled:
+            previous = self._agent_state
+            state = self._session.agent_snapshot(previous[0] if previous is not None else None)
+            if state is None:
+                return
+        with self._agent_cv:
+            self._agent_state = state
+            self._agent_cv.notify_all()
+
+    def agent_command(self, command: dict[str, Any]) -> None:
+        with self._agent_lock:
+            try:
+                self._session.agent_command(json.dumps(command, ensure_ascii=False, separators=(",", ":")))
+            finally:
+                # Rejecting a stale approval can itself consume a pending cancellation.
+                self._publish_agent()
+        if self._session.web_running():
+            self.tick()
+
+    def pending_viewport_command(self) -> AgentViewportCommand | None:
+        with self._agent_lock:
+            fields = self._session.pending_viewport_command() if self._agent_enabled else None
+        return AgentViewportCommand(*fields) if fields is not None else None
+
+    def viewport_command_result(self, call_id: str, payload: str, *, ok: bool) -> None:
+        with self._agent_lock:
+            self._session.viewport_command_result(call_id, ok, payload)
+            self._publish_agent()
+        if self._session.web_running():
+            self.tick()
+
+    def pending_project_render(self) -> str | None:
+        with self._agent_lock:
+            return self._session.pending_project_render() if self._agent_enabled else None
+
+    def project_render_overlays(self) -> bool:
+        with self._agent_lock:
+            return self._agent_enabled and self._session.project_render_overlays()
+
+    def project_render_result(self, call_id: str, payload: str, *, ok: bool) -> None:
+        with self._agent_lock:
+            self._session.project_render_result(call_id, ok, payload)
+            self._publish_agent()
+        if self._session.web_running():
+            self.tick()
+
+    def register_agent_tool(
+        self, name: str, description: str, schema: str, execute: AgentToolCallback, approval: bool,
+    ) -> Callable[[], None]:
+        # Keep user callbacks in Python's GC graph, not in a C++ closure that could own its own Server.
+        backend = weakref.ref(self)
+        key = object()
+
+        def invoke(arguments: str) -> tuple[bool, str]:
+            owner = backend()
+            if owner is None:
+                return False, "Tool is no longer registered"
+            owner._agent_tool_thread = threading.get_ident()
+            try:
+                return _execute_agent_tool(owner._agent_tools[key], arguments, approval)
+            finally:
+                owner._agent_tool_thread = None
+
+        with self._agent_lock:
+            self._session.register_agent_tool(name, description, schema, invoke, approval)
+            self._agent_tools[key] = execute
+            self._publish_agent()
+
+        def unregister() -> None:
+            owner = backend()
+            if owner is None:
+                return
+            with owner._agent_lock:
+                if key not in owner._agent_tools:
+                    return
+                owner._session.unregister_agent_tool(name)
+                del owner._agent_tools[key]
+                owner._publish_agent()
+
+        return unregister
 
     def start_web(
         self,
@@ -128,31 +323,48 @@ class EmbeddedBackend:
         port: int = 0,
         static_dir: str = "",
         auth_token: str = "",
+        *,
+        share_agent: bool = False,
+        share_agent_tools: bool = False,
     ) -> str:
-        self._session.start_web(host=host, port=port, static_dir=static_dir, auth_token=auth_token)
-        if self._tick_thread is None or not self._tick_thread.is_alive():
-            self._stop_event.clear()
-
-            def _pump() -> None:
-                while not self._stop_event.wait(0.005):
-                    try:
-                        self._session.tick()
-                    except Exception:
-                        break
-
-            self._tick_thread = threading.Thread(target=_pump, name="rmlui-session-tick", daemon=True)
-            self._tick_thread.start()
+        if type(share_agent_tools) is not bool:
+            raise TypeError("Expected a boolean for share_agent_tools")
+        if share_agent_tools and not share_agent:
+            raise ValueError("share_agent_tools requires share_agent=True")
+        if share_agent and not self._agent_enabled:
+            raise ValueError("Enable the assistant before sharing it")
+        if share_agent and not auth_token:
+            raise ValueError("Sharing the assistant requires auth_token")
+        with self._agent_lock:
+            self._session.start_web(
+                host=host, port=port, static_dir=static_dir, auth_token=auth_token,
+                share_agent=share_agent, share_agent_tools=share_agent_tools,
+            )
+            if self._agent_enabled:
+                self._publish_agent()
+        self._start_pump()
         return self.web_url()
 
     def stop_web(self) -> None:
-        self._stop_event.set()
-        if self._tick_thread is not None:
-            self._tick_thread.join(timeout=1.0)
-            self._tick_thread = None
-        self._session.stop_web()
+        if not self._agent_enabled:
+            self._stop_pump()
+        with self._agent_lock:
+            if self._agent_tool_thread is not None:
+                raise RuntimeError("Cannot stop the web bridge inside a tool callback")
+            self._session.stop_web()
+            if self._agent_enabled:
+                self._publish_agent()
 
     def close(self) -> None:
-        self.stop_web()
+        with self._agent_lock:
+            if self._agent_tool_thread is not None:
+                raise RuntimeError("Cannot close the session inside a tool callback")
+        self._stop_pump()
+        with self._agent_lock:
+            self._agent_enabled = False
+            self._native_session = None
+            self._agent_tools.clear()
+            self._publish_agent()
 
     def _encode_value(self, value: Any) -> Any:
         if isinstance(value, BlobData):
@@ -163,29 +375,29 @@ class EmbeddedBackend:
         encoded = {k: self._encode_value(v) for k, v in (params or {}).items()}
         result = dict(self._session.run_operator(operator_id, encoded))
         if self._session.web_running():
-            self._session.tick()
+            self.tick()
         return result
 
     def set_stream_override(self, object_id: str, property_name: str, value: Any) -> None:
         self._session.set_stream_override(object_id, property_name, self._encode_value(value))
         if self._session.web_running():
-            self._session.tick()
+            self.tick()
 
     def clear_stream_override(self, object_id: str, property_name: str) -> bool:
         cleared = bool(self._session.clear_stream_override(object_id, property_name))
         if self._session.web_running():
-            self._session.tick()
+            self.tick()
         return cleared
 
     def clear_stream_overrides(self, object_id: str) -> None:
         self._session.clear_stream_overrides(object_id)
         if self._session.web_running():
-            self._session.tick()
+            self.tick()
 
     def clear_all_stream_overrides(self) -> None:
         self._session.clear_all_stream_overrides()
         if self._session.web_running():
-            self._session.tick()
+            self.tick()
 
     def effective_property(self, object_id: str, property_name: str) -> Any:
         return self._session.effective_property(object_id, property_name)
@@ -214,13 +426,13 @@ class EmbeddedBackend:
     def undo(self) -> bool:
         ok = bool(self._session.undo())
         if self._session.web_running():
-            self._session.tick()
+            self.tick()
         return ok
 
     def redo(self) -> bool:
         ok = bool(self._session.redo())
         if self._session.web_running():
-            self._session.tick()
+            self.tick()
         return ok
 
     def can_undo(self) -> bool:
@@ -244,15 +456,21 @@ class EmbeddedBackend:
     def open_project(self, path: str) -> None:
         self._session.open_project(path)
         if self._session.web_running():
-            self._session.tick()
+            self.tick()
 
     def new_project(self) -> None:
         self._session.new_project()
         if self._session.web_running():
-            self._session.tick()
+            self.tick()
 
     def tick(self) -> bool:
-        return bool(self._session.tick())
+        with self._agent_lock:
+            if self._agent_tool_thread is not None:
+                return False  # A callback's scene edits must not recursively poll WebBridge.
+            active = bool(self._session.tick())
+            if active and self._agent_enabled:
+                self._publish_agent()
+            return active
 
     def web_port(self) -> int:
         return int(self._session.web_port())
@@ -311,7 +529,13 @@ class _WsClient:
 
     def _read_exact(self, n: int) -> bytes:
         while len(self._rx_buf) < n:
-            chunk = self._sock.recv(max(4096, n - len(self._rx_buf)))
+            try:
+                chunk = self._sock.recv(max(4096, n - len(self._rx_buf)))
+            except socket.timeout:
+                # The handshake timeout isn't an idle deadline for a long-running provider.
+                if self._closed:
+                    raise
+                continue
             if not chunk:
                 raise EOFError("WebSocket closed")
             self._rx_buf.extend(chunk)
@@ -386,9 +610,10 @@ class _WsClient:
             pass
         self._closed = True
         try:
-            self._sock.close()
+            self._sock.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
+        self._sock.close()
 
 
 def _wire_values_equal(a: Any, b: Any) -> bool:
@@ -401,6 +626,20 @@ def _wire_values_equal(a: Any, b: Any) -> bool:
     if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
         return len(a) == len(b) and all(_wire_values_equal(x, y) for x, y in zip(a, b))
     return a == b
+
+
+@dataclass
+class _RemoteTool:
+    execute: AgentToolCallback
+    approval: bool
+    state: str = "register"
+    error: str | None = None
+    call_id: str | None = None
+    registration_id: str | None = None
+
+
+def _remote_registration(tools: list[AgentToolInfo], name: str) -> str | None:
+    return next((tool["id"] for tool in tools if tool["name"] == name and tool["source"] == "remote"), None)
 
 
 class RemoteBackend:
@@ -433,20 +672,20 @@ class RemoteBackend:
         self._uploaded_hashes: set[str] = set()
         self._next_req_id = 0
         self._pending_results: dict[str, dict[str, Any]] = {}
+        self._agent_tools: dict[str, _RemoteTool] = {}
 
         self._ws = _WsClient(self._ws_url, timeout=timeout)
         self._reader = threading.Thread(target=self._read_loop, name="rmlui-ws-reader", daemon=True)
         self._reader.start()
 
         with self._cv:
-            deadline = time.monotonic() + timeout
-            while not self._has_snapshot and not self._stopped:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0 or not self._cv.wait(remaining):
-                    break
-            if not self._has_snapshot:
-                self.close()
-                raise TimeoutError("Timed out waiting for initial DocumentSnapshotMessage")
+            # Some hosts share an assistant and views without owning a Layer 1 document.
+            ready = self._cv.wait_for(
+                lambda: self._has_snapshot or self._agent is not None or self._stopped, timeout,
+            ) and not self._stopped
+        if not ready:
+            self.close()
+            raise TimeoutError("Timed out waiting for initial DocumentSnapshotMessage or AgentSnapshotMessage")
 
     def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
         headers = dict(extra or {})
@@ -496,19 +735,25 @@ class RemoteBackend:
                 if not isinstance(messages, list):
                     continue
                 with self._cv:
-                    if batch.get("replayBroadcast") is True:
+                    replay = batch.get("replayBroadcast") is True
+                    if replay:
                         self._reset_view_state()
                     for msg in messages:
-                        if isinstance(msg, dict):
+                        if isinstance(msg, dict) and not (replay and msg.get("type") == MSG_AGENT_TOOL):
                             self._apply_message(msg)
                     self._cv.notify_all()
         finally:
-            with self._cv:
-                self._stopped = True
-                self._reset_view_state()
-                self._cv.notify_all()
+            self._disconnect()
+
+    def _disconnect(self) -> None:
+        with self._cv:
+            self._stopped = True
+            self._agent_tools.clear()
+            self._reset_view_state()
+            self._cv.notify_all()
 
     def _reset_view_state(self) -> None:
+        self._agent: AgentSnapshot | None = None
         self._tables: dict[str, dict[str, Any]] = {}
         self._jobs: dict[str, dict[str, Any]] = {}
         self._dialog: dict[str, Any] | None = None
@@ -559,6 +804,19 @@ class RemoteBackend:
         elif mtype == MSG_STREAM_FRAME:
             self._stream_seq = int(msg.get("sequence", self._stream_seq))
             self._stream = dict(msg.get("overrides", {}))
+        elif mtype == MSG_AGENT_SNAPSHOT:
+            state = msg.get("state")
+            if not isinstance(state, dict):
+                return
+            revision = state.get("revision")
+            if type(revision) is not int or revision < 0:
+                return
+            if not isinstance(state.get("phase"), str) or not isinstance(state.get("status"), str):
+                return
+            if (self._agent is None or revision >= self._agent["revision"]) and _valid_agent_permissions(state):
+                self._agent = state
+        elif mtype == MSG_AGENT_TOOL:
+            self._apply_agent_tool(msg)
         elif mtype == MSG_WORKBENCH_OPERATOR_RESULT:
             req_id = msg.get("requestId")
             if req_id:
@@ -615,15 +873,173 @@ class RemoteBackend:
         elif mtype == MSG_DIALOG_STATE and isinstance(msg.get("open"), bool):
             self._dialog = {key: value for key, value in msg.items() if key != "type"} if msg["open"] else None
 
+    def agent_snapshot(
+        self, after: int | AgentSnapshot | None = None, timeout: float = 0.0,
+    ) -> AgentSnapshot | None:
+        with self._cv:
+            if self._agent is None:
+                return None
+            if after is not None:
+                revision = after["revision"] if isinstance(after, dict) else after
+
+                def changed() -> bool:
+                    state = self._agent
+                    if state is None or state["revision"] > revision:
+                        return True
+                    # A refused command can change only the status of this client.
+                    return isinstance(after, dict) and state["revision"] == revision and (
+                        state["phase"] != after["phase"] or state["status"] != after["status"]
+                    )
+
+                if not self._cv.wait_for(changed, timeout):
+                    return None
+            current = self._agent
+        return deepcopy(current)
+
+    def agent_command(self, command: dict[str, Any]) -> None:
+        with self._cv:
+            if self._stopped or self._agent is None or not self._token:
+                raise RuntimeError("Assistant is not shared by this server")
+        self._send_msg({"type": MSG_WORKBENCH_AGENT_COMMAND, "command": command})
+
+    def register_agent_tool(
+        self, name: str, description: str, schema: str, execute: AgentToolCallback, approval: bool,
+    ) -> Callable[[], None]:
+        key = uuid.uuid4().hex
+        tool = _RemoteTool(execute, approval)
+        with self._cv:
+            if self._stopped or self._agent is None or not self._token:
+                raise RuntimeError("Assistant is not shared by this server")
+            self._agent_tools[key] = tool
+        try:
+            self._request_agent_tool(key, tool, name=name, description=description, schema=schema, approval=approval)
+        except BaseException:
+            with self._cv:
+                self._agent_tools.pop(key, None)
+                abandoned = not self._stopped and tool.error is None
+            if abandoned:
+                # The host may already own this registration even if its acknowledgement was lost.
+                try:
+                    self._send_msg({"type": MSG_WORKBENCH_AGENT_TOOL, "op": "unregister", "id": key})
+                except OSError:
+                    self._ws.close()
+            raise
+        return lambda: self._unregister_agent_tool(key)
+
+    def _unregister_agent_tool(self, key: str) -> None:
+        with self._cv:
+            tool = self._agent_tools.get(key)
+            if tool is None or tool.state != "registered":
+                return
+            tool.state = "unregister"
+            tool.call_id = None
+        try:
+            self._request_agent_tool(key, tool)
+        except OSError:
+            # Only disconnect can guarantee host cleanup after a lost unregister or acknowledgement.
+            self.close()
+            raise
+        finally:
+            with self._cv:
+                self._agent_tools.pop(key, None)
+
+    def _request_agent_tool(self, key: str, tool: _RemoteTool, **fields: Any) -> None:
+        op = tool.state
+        with self._cv:
+            before = self._agent.get("tools") if self._agent is not None else None
+        prior = _remote_registration(before, fields["name"]) if before is not None and op == "register" else None
+
+        def complete() -> bool:
+            if self._stopped or tool.error is not None:
+                return True
+            if tool.state == op:
+                return False
+            # A direct acknowledgement can precede the catalog broadcast. Older hosts send only the former.
+            if before is None:
+                return True
+            if self._agent is None or "tools" not in self._agent:
+                return False
+            tools = self._agent["tools"]
+            if op == "unregister":
+                return all(entry["id"] != tool.registration_id for entry in tools)
+            current = _remote_registration(tools, fields["name"])
+            if current is None or current == prior:
+                return False
+            tool.registration_id = current
+            return True
+
+        self._send_msg({"type": MSG_WORKBENCH_AGENT_TOOL, "op": op, "id": key, **fields})
+        with self._cv:
+            if not self._cv.wait_for(complete, self._timeout):
+                raise TimeoutError(f"Timed out waiting for assistant tool {op}")
+            if self._stopped:
+                raise RuntimeError("Disconnected while waiting for an assistant tool acknowledgement")
+            if tool.error is not None:
+                raise RuntimeError(tool.error)
+
+    def _apply_agent_tool(self, msg: dict[str, Any]) -> None:
+        key = msg.get("id")
+        if not isinstance(key, str) or (tool := self._agent_tools.get(key)) is None:
+            return
+        op = msg.get("op")
+        if op in ("registered", "unregistered"):
+            if (tool.state, op) not in (("register", "registered"), ("unregister", "unregistered")):
+                return
+            ok, text = msg.get("ok"), msg.get("text")
+            if type(ok) is bool and isinstance(text, str):
+                tool.state = op
+                if not ok:
+                    tool.error = text or "Assistant tool request refused"
+            return
+        call_id = msg.get("callId")
+        if tool.state != "registered" or tool.error is not None or not isinstance(call_id, str) or not call_id:
+            return
+        if op == "cancel" and tool.call_id == call_id:
+            tool.call_id = None
+        elif op == "call" and tool.call_id is None:
+            tool.call_id = call_id
+            # A callback can itself wait for an operator acknowledgement on the reader.
+            threading.Thread(
+                target=self._run_agent_tool, args=(key, call_id, msg.get("arguments")),
+                name="rmlui-agent-tool", daemon=True,
+            ).start()
+
+    def _run_agent_tool(self, key: str, call_id: str, arguments: object) -> None:
+        with self._cv:
+            tool = self._agent_tools.get(key)
+            if tool is None or tool.call_id != call_id:
+                return
+            review = tool.approval or (
+                tool.registration_id is not None and self._agent is not None and any(
+                    entry["id"] == tool.registration_id and entry["effective"] == "ask"
+                    for entry in self._agent.get("tools", ())
+                )
+            )
+        ok, text = _execute_agent_tool(tool.execute, arguments, review)
+        with self._cv:
+            if self._agent_tools.get(key) is not tool or tool.call_id != call_id:
+                return
+            tool.call_id = None
+        try:
+            self._send_msg({
+                "type": MSG_WORKBENCH_AGENT_TOOL, "op": "result", "id": key,
+                "callId": call_id, "ok": ok, "text": text,
+            })
+        except OSError:
+            self._ws.close()
+
     def view_state(self) -> dict[str, Any]:
         with self._cv:
-            return deepcopy({
+            state: dict[str, Any] = {
                 "tables": self._tables,
                 "jobs": self._jobs,
                 "dialog": self._dialog,
                 "viewport2d": self._viewport2d,
                 "viewport2dInvalidations": self._viewport2d_invalidations,
-            })
+            }
+            if self._agent is not None:
+                state["agent"] = self._agent
+            return deepcopy(state)
 
     def _encode_wire_value(self, value: Any) -> Any:
         if isinstance(value, np.ndarray) or isinstance(value, (bytes, bytearray, memoryview)):
@@ -793,10 +1209,7 @@ class RemoteBackend:
         return self._http_base + "/"
 
     def close(self) -> None:
-        with self._cv:
-            self._stopped = True
-            self._reset_view_state()
-            self._cv.notify_all()
+        self._disconnect()
         self._ws.close()
         if self._reader.is_alive():
             self._reader.join(timeout=1.0)

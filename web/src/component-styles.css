@@ -5,41 +5,34 @@
  */
 
 :root {
-  --viser-spacing-xxs: 0.125rem;
-  --viser-spacing-xs: 0.25rem;
-  --viser-spacing-sm: 0.5rem;
-  --viser-spacing-md: 1rem;
-  --viser-spacing-lg: 1.5rem;
-  --viser-typography-fontFamily-mono: "JetBrains Mono", "Fira Code", "SF Mono", Consolas, monospace;
-  --viser-typography-fontSize-sm: 0.6875rem;
-  --viser-typography-fontSize-md: 0.75rem;
-  --viser-typography-fontWeight-normal: 400;
-  --viser-typography-fontWeight-medium: 500;
-  --viser-typography-lineHeight-normal: 1.35;
-  --viser-typography-lineHeight-relaxed: 1.5;
-  --viser-radius-xs: 0.125rem;
-  --viser-radius-sm: 0.25rem;
-  --viser-shadow-panel: 0.1em 0 1em 0 rgba(0, 0, 0, 0.1);
-  --viser-overlay-dark: rgba(0, 0, 0, 0.6);
-  --viser-overlay-medium: rgba(0, 0, 0, 0.4);
-  --viser-overlay-light: rgba(255, 255, 255, 0.1);
-  --viser-error-background: rgba(255, 0, 0, 0.1);
-  --viser-opacity-disabled: 0.5;
-  --viser-opacity-dimmed: 0.5;
-  --viser-opacity-subtle: 0.7;
-  --viser-zIndex-dropdown: 1000;
-  --viser-zIndex-modal: 2000;
-  --viser-zIndex-popover: 3000;
-  --viser-zIndex-notification: 9000;
-  --viser-component-toolbar-iconSize: 16px;
-  --viser-component-toolbar-buttonSize: 24px;
-  --viser-component-toolbar-buttonPadding: 4px;
-  --viser-component-input-height: 1.375rem;
-  --viser-component-input-fontSize: var(--viser-typography-fontSize-sm);
-  --viser-component-input-padding: 0 0.375rem;
-  --viser-component-checkbox-size: 13px;
-  --viser-component-playback-thumbSize: 12px;
-  --viser-component-typography-letterSpacingTight: -0.5px;
+  /* Keep legacy inline styles on the generated workbench scale. */
+  --rvis-spacing-xxs: var(--space-1);
+  --rvis-spacing-xs: var(--space-2);
+  --rvis-spacing-sm: var(--space-3);
+  --rvis-spacing-md: var(--space-4);
+  --rvis-spacing-lg: var(--space-6);
+  --rvis-typography-fontFamily-mono: "JetBrains Mono", "Fira Code", "SF Mono", Consolas, monospace;
+  --rvis-typography-fontSize-sm: var(--font-small);
+  --rvis-typography-fontSize-md: var(--font-body);
+  --rvis-typography-fontWeight-normal: 400;
+  --rvis-typography-lineHeight-relaxed: var(--line-body);
+  --rvis-radius-xs: var(--radius-s);
+  --rvis-radius-sm: var(--radius);
+  --rvis-shadow-panel: var(--vscode-shadow-lg);
+  --rvis-opacity-disabled: var(--opacity-disabled);
+  --rvis-opacity-dimmed: var(--opacity-description);
+  --rvis-zIndex-notification: 1500;
+  --rvis-zIndex-modal: 2000;
+  --rvis-zIndex-dropdown: 3000;
+  --rvis-zIndex-popover: 3500;
+  --rvis-component-toolbar-iconSize: var(--size-icon-s);
+  --rvis-component-toolbar-buttonSize: calc(var(--size-control) + var(--border-indicator));
+  --rvis-component-toolbar-buttonPadding: var(--space-2);
+  --rvis-component-input-height: var(--size-control);
+  --rvis-component-input-fontSize: var(--font-body);
+  --rvis-component-input-padding: 0 var(--space-icon);
+  --rvis-component-playback-thumbSize: var(--size-check);
+  --rvis-component-typography-letterSpacingTight: normal;
 }
 
 /* ================================================
@@ -52,14 +45,7 @@
   box-sizing: border-box;
 }
 
-input,
-textarea,
-select {
-  box-sizing: border-box;
-}
-
 button {
-  box-sizing: border-box;
   border: none;
   background: none;
   font: inherit;
@@ -73,97 +59,80 @@ button {
    ================================================ */
 
 .kobalte-select-trigger {
-  border-radius: var(--viser-radius-sm);
-  padding: 0 0.375rem;
-  letter-spacing: -0.3px;
-  min-height: var(--viser-component-input-height);
-  height: var(--viser-component-input-height);
-  width: 100%;
-  border: 1px solid var(--vscode-contrastBorder);
-  background: var(--vscode-input-background);
-  color: var(--vscode-input-foreground);
-  cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: var(--viser-typography-fontSize-sm);
+  width: 100%;
+  min-width: 0;
+  min-height: var(--size-control);
+  padding: var(--rvis-component-input-padding);
+  border: var(--border-width) solid var(--vscode-dropdown-border);
+  border-radius: var(--radius-s);
+  background: var(--vscode-dropdown-background);
+  color: var(--vscode-dropdown-foreground);
+  font-size: var(--font-body);
+  line-height: var(--line-control);
 }
 
-.kobalte-select-trigger:hover {
+.kobalte-select-trigger > span {
+  display: flex;
+  align-items: center;
+}
+
+.kobalte-select-trigger:is(:hover, [data-expanded]) {
   border-color: var(--vscode-focusBorder);
-}
-
-.kobalte-select-trigger:focus-visible {
-  outline: none;
-  border-color: var(--vscode-focusBorder);
-  box-shadow: 0 0 0 2px
-    color-mix(in srgb, var(--vscode-focusBorder) 20%, transparent);
-}
-
-.kobalte-select-trigger[data-disabled] {
-  opacity: var(--viser-opacity-disabled, 0.5);
-  cursor: not-allowed;
-  pointer-events: none;
 }
 
 .kobalte-select-content {
-  background-color: var(--vscode-dropdown-listBackground) !important;
-  color: var(--vscode-dropdown-foreground) !important;
-  border: 1px solid var(--vscode-contrastBorder);
-  border-radius: var(--viser-radius-sm);
-  max-height: 400px;
-  overflow: hidden;
-  z-index: var(--viser-zIndex-dropdown, 1000);
-  padding: 0;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  background-color: var(--vscode-dropdown-listBackground);
+  color: var(--vscode-dropdown-foreground);
+  border: var(--border-width) solid var(--vscode-dropdown-border);
+  border-radius: var(--radius-s);
+  box-shadow: var(--vscode-shadow-lg);
   min-width: var(--kb-popper-anchor-width);
-  opacity: 1 !important;
+  max-width: 100vw;
+  overflow: hidden;
 }
 
 .kobalte-select-content ul[role="listbox"],
-ul.viser-dropdown-listbox-reset {
-  margin: 0 !important;
-  padding: 0 !important;
-  padding-inline-start: 0 !important;
-  list-style: none !important;
-  max-height: 350px;
+ul.rvis-dropdown-listbox-reset {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: min(
+    var(--size-popup-max),
+    var(--kb-popper-content-available-height, 100dvh)
+  );
   overflow-y: auto;
+  overscroll-behavior: contain;
   outline: none;
-  box-sizing: border-box;
 }
 
-.kobalte-select-content li[role="option"],
-ul.viser-dropdown-listbox-reset > li,
-.viser-select-item {
+.rvis-select-item {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
-  padding: 2px 6px;
-  margin: 0;
-  min-height: var(--viser-component-input-height);
+  min-height: var(--size-row);
+  padding: 0 var(--space-icon);
   cursor: pointer;
-  border-radius: var(--viser-radius-xs);
-  font-size: var(--viser-typography-fontSize-sm);
-  background: transparent;
-  color: var(--vscode-dropdown-foreground);
-  transition: background-color 0.1s ease;
-  box-sizing: border-box;
+  font-size: var(--font-body);
+  line-height: var(--line-row);
 }
 
-.viser-select-item:hover,
-.viser-select-item[data-highlighted],
-.kobalte-select-content li[role="option"]:hover,
-.kobalte-select-content li[role="option"][data-highlighted] {
-  background-color: var(--vscode-list-hoverBackground) !important;
+.rvis-select-item:is(:hover, [data-highlighted]) {
+  background-color: var(--vscode-list-hoverBackground);
 }
 
-.viser-select-item[data-selected],
-.kobalte-select-content li[role="option"][data-selected] {
-  background-color: var(--vscode-list-activeSelectionBackground) !important;
-  color: var(--vscode-list-activeSelectionForeground) !important;
+.rvis-select-item[data-selected] {
+  background-color: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
 }
 
-.viser-select-item-label {
+.rvis-select-item[data-highlighted] {
+  outline: var(--border-width) solid var(--vscode-focusBorder);
+  outline-offset: calc(-1 * var(--border-width));
+}
+
+.rvis-select-item-label {
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -172,18 +141,15 @@ ul.viser-dropdown-listbox-reset > li,
   margin: 0;
 }
 
-.viser-select-item-indicator {
+.rvis-select-item-indicator {
   display: none;
   align-items: center;
   margin-left: auto;
-  padding-left: 8px;
-  color: var(--vscode-button-background);
+  padding-left: var(--space-3);
+  color: currentColor;
 }
 
-.viser-select-item[data-selected] .viser-select-item-indicator,
-.kobalte-select-content
-  li[role="option"][data-selected]
-  .viser-select-item-indicator {
+.rvis-select-item[data-selected] .rvis-select-item-indicator {
   display: flex;
 }
 
@@ -192,98 +158,76 @@ ul.viser-dropdown-listbox-reset > li,
    ================================================ */
 
 [data-kb-menu-content] {
-  z-index: var(--viser-zIndex-dropdown, 1000);
+  z-index: var(--rvis-zIndex-dropdown, 3000);
   position: relative;
-  min-width: max-content;
-  box-sizing: border-box;
-}
-
-[data-kb-menu-item] {
-  display: flex;
-  align-items: center;
-  padding: 0.3em 0.6em;
-  cursor: pointer;
-  border-radius: 2px;
-  font-size: var(--viser-typography-fontSize-sm);
-  outline: none;
-  background: transparent;
-  border: none;
-  width: 100%;
-  text-align: left;
-  transition: background-color 0.1s ease;
-  color: var(--vscode-menu-foreground);
-  box-sizing: border-box;
-}
-
-[data-kb-menu-item]:hover,
-[data-kb-menu-item][data-highlighted] {
-  background-color: var(--vscode-menu-selectionBackground);
-  color: var(--vscode-menu-selectionForeground);
-}
-
-[data-kb-menu-item][data-disabled] {
-  opacity: var(--viser-opacity-disabled, 0.5);
-  cursor: not-allowed;
-  pointer-events: none;
-}
-
-[data-kb-menu-item]:focus-visible {
-  background-color: var(--vscode-menu-selectionBackground);
-  color: var(--vscode-menu-selectionForeground);
-  outline: none;
+  max-height: min(
+    var(--size-popup-max),
+    var(--kb-popper-content-available-height, 100dvh)
+  );
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* ================================================
    KOBALTE PORTAL/Z-INDEX
    Aligned with the design-token z-index scale:
-     dropdown  1000  context menus, selects
-     modal     2000  dialogs (WorkbenchDialog, CodeEditorDialog)
-     popover   3000  popovers inside dialogs (color, date)
-     tooltip   9500  always topmost
+     notification 1500  toasts (below modals and menus)
+     modal        2000  dialogs (WorkbenchDialog, CodeEditorDialog)
+     dropdown     3000  context menus, selects
+     popover      3500  popovers above dialogs/menus (color, date)
+     tooltip      3502  always topmost
    ================================================ */
 
 /* Popper wrappers (tooltips rendered by Kobalte) — use popover layer so they
-   appear above dialogs but below our custom HoverTooltip (9500). */
+   appear above dialogs/menus but below our custom HoverTooltip (3502). */
 [data-kb-popper-content-wrapper] {
-  z-index: var(--viser-zIndex-popover, 3000) !important;
+  z-index: var(--rvis-zIndex-popover, 3500) !important;
 }
 
 /* Select listboxes — dropdown layer */
 [data-kb-select-content] {
-  z-index: var(--viser-zIndex-dropdown, 1000) !important;
+  z-index: var(--rvis-zIndex-dropdown, 3000) !important;
+}
+
+[data-kb-select-content-wrapper] {
+  z-index: var(--rvis-zIndex-popover, 3500) !important;
 }
 
 [data-kb-menu-content-wrapper],
-[data-kb-select-content-wrapper],
 [data-kb-dropdown-menu-content-wrapper] {
-  z-index: var(--viser-zIndex-dropdown, 1000) !important;
+  z-index: var(--rvis-zIndex-dropdown, 3000) !important;
   position: fixed !important;
 }
 
 /* Kobalte dialog overlays — modal layer */
 [data-kb-dialog-overlay],
 [data-kb-alert-dialog-overlay] {
-  z-index: var(--viser-zIndex-modal, 2000) !important;
+  z-index: var(--rvis-zIndex-modal, 2000) !important;
 }
 
 /* Kobalte popover content wrappers (color swatch, date picker) — popover layer */
 [data-kb-popover-content-wrapper] {
-  z-index: var(--viser-zIndex-popover, 3000) !important;
+  z-index: var(--rvis-zIndex-popover, 3500) !important;
 }
 
-/* Animation for dropdown opening */
-[data-kb-select-content][data-expanded] {
-  animation: kobalte-content-show 0.15s ease-out;
-}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-workbench-reduced-motion]) :is(
+    [data-kb-select-content][data-expanded],
+    [data-kb-menu-content][data-expanded],
+    .rvis-dialog-content
+  ) {
+    animation: kobalte-content-show 0.15s ease-out;
+  }
 
-[data-kb-menu-content][data-expanded] {
-  animation: kobalte-content-show 0.15s ease-out;
+  :root:not([data-workbench-reduced-motion]) .rvis-dialog-overlay {
+    animation: rvis-modal-fade-in 0.15s ease-out;
+  }
 }
 
 @keyframes kobalte-content-show {
   from {
     opacity: 0;
-    transform: translateY(-4px);
+    transform: translateY(calc(-1 * var(--space-2)));
   }
 
   to {
@@ -299,19 +243,14 @@ ul.viser-dropdown-listbox-reset > li,
 .vscode-menu-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 0.25em;
-  padding: 0.25em 0.5em;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  border-radius: 4px;
-  font-size: var(--viser-typography-fontSize-sm);
-  font-weight: 400;
+  gap: var(--space-2);
+  padding: 0 var(--space-menubar);
+  border-radius: var(--radius);
+  font-size: var(--font-body);
   color: var(--vscode-titleBar-activeForeground);
-  transition: background-color 0.05s ease;
   height: 100%;
-  min-height: 22px;
-  line-height: 1;
+  min-height: var(--size-control);
+  line-height: var(--line-control);
 }
 
 .vscode-menu-trigger:hover {
@@ -325,68 +264,53 @@ ul.viser-dropdown-listbox-reset > li,
   color: var(--vscode-menu-selectionForeground);
 }
 
-.vscode-menu-trigger:focus-visible {
-  outline: 2px solid var(--vscode-focusBorder);
-  outline-offset: -2px;
-}
-
-.vscode-menu-trigger:disabled {
-  opacity: var(--viser-opacity-disabled, 0.5);
-  cursor: not-allowed;
-  pointer-events: none;
-}
-
-/* VS Code-style menu items inside dropdowns */
-.vscode-menu-item {
+[data-kb-menu-item],
+.vscode-menu-item,
+.vscode-submenu-trigger {
   display: flex;
   align-items: center;
   width: 100%;
-  height: 22px;
-  padding: 0 26px 0 8px;
-  border: none;
-  background: transparent;
+  min-height: var(--size-menu-item);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-s);
   cursor: pointer;
-  font-size: var(--viser-typography-fontSize-sm);
-  font-family: inherit;
+  font-size: var(--font-body);
+  line-height: var(--line-menu-item);
   text-align: left;
-  color: var(--vscode-menu-foreground) !important;
-  transition: none;
-  gap: 4px;
-  outline: none;
-  box-sizing: border-box;
+  color: var(--vscode-menu-foreground);
+  gap: var(--space-2);
 }
 
-.vscode-menu-item:hover,
-.vscode-menu-item:focus-visible,
-.vscode-menu-item[data-highlighted] {
+:is([data-kb-menu-item], .vscode-menu-item, .vscode-submenu-trigger):is(:hover, :focus-visible, [data-highlighted]):not(:disabled, [data-disabled]) {
   background-color: var(--vscode-menu-selectionBackground);
-  color: var(--vscode-menu-selectionForeground) !important;
+  color: var(--vscode-menu-selectionForeground);
+  outline: var(--border-width) solid var(--vscode-menu-selectionBorder);
+  outline-offset: calc(-1 * var(--border-width));
 }
 
-.vscode-menu-item:disabled {
-  opacity: var(--viser-opacity-disabled, 0.5);
-  cursor: not-allowed;
+[data-kb-menu-item][data-disabled],
+.kobalte-select-trigger[data-disabled] {
+  opacity: var(--opacity-disabled);
   pointer-events: none;
 }
 
-.vscode-menu-item:disabled:hover {
-  background-color: transparent;
-  color: var(--vscode-menu-foreground) !important;
-}
-
-.vscode-menu-item-icon {
+.vscode-menu-item-icon,
+.vscode-menu-item-arrow {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: var(--size-icon-s);
+  height: var(--size-icon-s);
   flex-shrink: 0;
-  margin-right: 4px;
+}
+
+.vscode-menu-item-icon {
+  margin-right: var(--space-2);
 }
 
 .vscode-menu-item-icon svg {
-  width: 16px;
-  height: 16px;
+  width: var(--size-icon-s);
+  height: var(--size-icon-s);
   color: currentColor;
   background: transparent !important;
   border: none !important;
@@ -403,167 +327,88 @@ ul.viser-dropdown-listbox-reset > li,
 
 .vscode-menu-item-label {
   flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* VS Code menu separator */
 .vscode-menu-separator {
-  height: 1px;
-  margin: 4px 12px;
+  height: var(--border-width);
+  margin: var(--space-menu-separator) var(--space-4);
   background-color: var(--vscode-menu-separatorBackground);
 }
 
-/* Submenu arrow indicator */
 .vscode-menu-item-arrow {
   margin-left: auto;
-  width: 16px;
-  height: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
-/* VS Code-style dropdown menu content */
-.vscode-menu-content {
-  background-color: var(--vscode-menu-background) !important;
-  color: var(--vscode-menu-foreground) !important;
-  border: 1px solid var(--vscode-menu-border);
-  border-radius: 4px;
-  padding: 4px 0;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
-  min-width: 220px;
-  max-width: 600px;
-  width: auto;
-  box-sizing: border-box;
-  z-index: var(--viser-zIndex-dropdown, 1000) !important;
-}
-
-/* VS Code-style submenu trigger */
-.vscode-submenu-trigger {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  height: 22px;
-  padding: 0 8px;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  font-size: var(--viser-typography-fontSize-sm);
-  font-family: inherit;
-  text-align: left;
-  color: var(--vscode-menu-foreground) !important;
-  transition: none;
-  gap: 4px;
-  outline: none;
-  box-sizing: border-box;
-}
-
-.vscode-submenu-trigger:hover,
-.vscode-submenu-trigger:focus-visible,
-.vscode-submenu-trigger[data-highlighted] {
-  background-color: var(--vscode-menu-selectionBackground);
-  color: var(--vscode-menu-selectionForeground) !important;
-}
-
-.vscode-submenu-trigger:disabled {
-  opacity: var(--viser-opacity-disabled, 0.5);
-  cursor: not-allowed;
-  pointer-events: none;
-}
-
-/* VS Code-style submenu content */
+.vscode-menu-content,
 .vscode-submenu-content {
-  background-color: var(--vscode-menu-background) !important;
-  color: var(--vscode-menu-foreground) !important;
-  border: 1px solid var(--vscode-menu-border);
-  border-radius: 4px;
-  padding: 4px 0;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
-  min-width: 220px;
-  max-width: 600px;
-  width: auto;
-  box-sizing: border-box;
+  background-color: var(--vscode-menu-background);
+  color: var(--vscode-menu-foreground);
+  border: var(--border-width) solid var(--vscode-menu-border);
+  border-radius: var(--radius);
+  padding: var(--space-2);
+  box-shadow: var(--vscode-shadow-lg);
+  min-width: min(var(--size-menu-min), 100vw);
+  max-width: min(var(--size-quick-pick), 100vw);
+  z-index: var(--rvis-zIndex-dropdown);
+}
+
+.vscode-submenu-content {
   /* Submenus need one step above their parent menu */
-  z-index: calc(var(--viser-zIndex-dropdown, 1000) + 1) !important;
+  z-index: calc(var(--rvis-zIndex-dropdown, 3000) + 1) !important;
 }
 
 /* ================================================
    FORM ELEMENT STYLES
    ================================================ */
 
-input[type="text"],
-input[type="number"],
-input[type="email"],
-input[type="password"],
-input[type="search"],
-textarea,
-select {
+/* Low specificity lets each workbench view own its specialized controls. */
+:where(
+  input:is([type="text"], [type="number"], [type="email"], [type="password"], [type="search"], [type="url"]),
+  textarea,
+  select
+):where(:not([class*="workbench-"], [class*="wb-"])),
+.rvis-input-base {
+  min-width: 0;
+  min-height: var(--rvis-component-input-height);
+  padding: var(--rvis-component-input-padding);
   font-family: inherit;
-  font-size: var(--viser-typography-fontSize-sm);
-  background-color: var(--vscode-input-background);
+  font-size: var(--rvis-component-input-fontSize);
+  line-height: var(--line-control);
+  background: var(--vscode-input-background);
   color: var(--vscode-input-foreground);
-  border: 1px solid var(--vscode-input-border);
-  border-radius: var(--viser-radius-sm);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  border: var(--border-width) solid var(--vscode-input-border);
+  border-radius: var(--radius-s);
 }
 
-input[type="text"]:hover:not(:disabled),
-input[type="number"]:hover:not(:disabled),
-input[type="email"]:hover:not(:disabled),
-input[type="password"]:hover:not(:disabled),
-input[type="search"]:hover:not(:disabled),
-textarea:hover:not(:disabled),
-select:hover:not(:disabled) {
+:where(select:not([class*="workbench-"], [class*="wb-"])) {
+  background: var(--vscode-dropdown-background);
+  color: var(--vscode-dropdown-foreground);
+  border-color: var(--vscode-dropdown-border);
+}
+
+:where(input, textarea):where(:not([class*="workbench-"], [class*="wb-"]))::placeholder {
+  color: var(--vscode-input-placeholderForeground);
+  opacity: 1;
+}
+
+:where(input:not([type="checkbox"]), select, textarea):where(:not([class*="workbench-"], [class*="wb-"])):focus,
+.rvis-input-base:focus {
   border-color: var(--vscode-focusBorder);
 }
 
-input[type="text"]:focus,
-input[type="number"]:focus,
-input[type="email"]:focus,
-input[type="password"]:focus,
-input[type="search"]:focus,
-textarea:focus,
-select:focus {
-  outline: none;
-  border-color: var(--vscode-focusBorder);
-  box-shadow: 0 0 0 2px
-    color-mix(in srgb, var(--vscode-focusBorder) 20%, transparent);
-}
-
-input:disabled,
-textarea:disabled,
-select:disabled {
-  opacity: var(--viser-opacity-disabled, 0.5);
+:where(input:not([type="checkbox"]), textarea, select, button):where(:not([class*="workbench-"], [class*="wb-"], .vp2d-btn)):disabled {
+  opacity: var(--opacity-disabled);
   cursor: not-allowed;
-  background-color: var(--vscode-input-background);
 }
 
-/* Button base styles */
-button {
-  font-family: inherit;
-  cursor: pointer;
-  transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease,
-    opacity 0.15s ease;
+:where(button:not([class*="workbench-"], [class*="wb-"], .vp2d-btn)) {
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
-}
-
-button:disabled {
-  cursor: not-allowed;
-  opacity: var(--viser-opacity-disabled, 0.5);
-}
-
-button:hover:not(:disabled) {
-  filter: brightness(0.95);
-}
-
-button:active:not(:disabled) {
-  filter: brightness(0.9);
 }
 
 /* ================================================
@@ -611,45 +456,16 @@ input[type="number"] {
    ================================================ */
 
 :focus-visible {
-  outline: 2px solid var(--vscode-focusBorder);
-  outline-offset: 2px;
+  outline: var(--border-indicator) solid var(--vscode-focusBorder);
+  outline-offset: var(--border-width);
 }
 
-button:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible {
-  outline: 2px solid var(--vscode-focusBorder);
-  outline-offset: 2px;
+:is(.rvis-input-base, .kobalte-select-trigger, .rvis-toolbar-button, .vscode-menu-trigger):focus-visible {
+  outline-offset: calc(-1 * var(--border-width));
 }
 
-/* ================================================
-   DROPDOWN MENU CONTENT FIXES
-   ================================================ */
-
-/* Fix inputs inside dropdown menus */
-.vscode-menu-content input[type="number"],
-.vscode-menu-content input[type="text"] {
-  min-width: 4.5rem;
-  box-sizing: border-box;
-}
-
-/* Ensure components inside dropdown menus don't overflow */
-.vscode-menu-content > div {
-  overflow: visible;
-  box-sizing: border-box;
-}
-
-/* Ensure proper spacing for inputs in floating panels */
-[data-kb-popper-content] input[type="number"],
-[data-kb-popper-content] input[type="text"] {
-  box-sizing: border-box;
-}
-
-/* Fix menu item overflow issues */
-[data-kb-menu-content] {
-  overflow-x: visible;
-  overflow-y: auto;
+.vscode-menu-content input:is([type="number"], [type="text"]) {
+  min-width: min(100%, calc(var(--size-control) * 3));
 }
 
 /* ================================================
@@ -658,16 +474,16 @@ textarea:focus-visible {
 
 /* Toolbar button icons should fill container using centralized token */
 .toolbar-button-icon {
-  width: var(--viser-component-toolbar-iconSize);
-  height: var(--viser-component-toolbar-iconSize);
+  width: var(--rvis-component-toolbar-iconSize);
+  height: var(--rvis-component-toolbar-iconSize);
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .toolbar-button-icon svg {
-  width: var(--viser-component-toolbar-iconSize);
-  height: var(--viser-component-toolbar-iconSize);
+  width: var(--rvis-component-toolbar-iconSize);
+  height: var(--rvis-component-toolbar-iconSize);
   color: currentColor;
   display: block;
 }
@@ -682,134 +498,121 @@ textarea:focus-visible {
 }
 
 /* ================================================
-   VISER DIALOG STYLES
-   Follows compound component pattern like FloatingPanel
+   WORKBENCH DIALOG
    ================================================ */
 
-.viser-dialog-overlay {
+.rvis-dialog-overlay {
   position: fixed;
   inset: 0;
-  background-color: var(--viser-overlay-dark);
-  /* modal layer: above panels/dropdowns, below notifications and tooltips */
-  z-index: var(--viser-zIndex-modal, 2000);
   display: flex;
   align-items: center;
   justify-content: center;
-  animation: viser-modal-fade-in 0.15s ease-out;
+  padding: min(var(--space-5), 3vmin);
+  background: color-mix(in srgb, var(--vscode-editor-background) 55%, transparent);
+  z-index: var(--rvis-zIndex-modal);
 }
 
-.viser-dialog-content {
-  background-color: var(--vscode-editor-background);
-  color: var(--vscode-editor-foreground);
-  border-radius: var(--viser-radius-sm);
-  box-shadow: var(--viser-shadow-panel);
-  animation: kobalte-content-show 0.15s ease-out;
-  max-height: 90vh;
-  overflow: hidden;
+.rvis-dialog-content {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  width: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  background: var(--vscode-editorWidget-background);
+  color: var(--vscode-editorWidget-foreground);
+  border: var(--border-width) solid var(--vscode-editorWidget-border);
+  border-radius: var(--radius-l);
+  box-shadow: var(--vscode-shadow-xl);
+  font-size: var(--font-body);
+  line-height: var(--line-body);
+  overflow-wrap: anywhere;
 }
 
-.viser-dialog-content-sm {
-  max-width: 400px;
-  width: 90%;
-}
+.rvis-dialog-content-sm { max-width: calc(400px * var(--workbench-zoom, 1)); }
+.rvis-dialog-content-md { max-width: calc(500px * var(--workbench-zoom, 1)); }
+.rvis-dialog-content-lg { max-width: calc(700px * var(--workbench-zoom, 1)); }
 
-.viser-dialog-content-md {
-  max-width: 500px;
-  width: 90%;
-}
-
-.viser-dialog-content-lg {
-  max-width: 700px;
-  width: 90%;
-}
-
-/* Header - matches FloatingPanel.Handle pattern */
-.viser-dialog-header {
+.rvis-dialog-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  height: 2.75em;
-  padding: 0 var(--viser-spacing-md);
-  line-height: var(--viser-typography-lineHeight-normal);
-  font-weight: var(--viser-typography-fontWeight-normal);
+  min-height: var(--size-header);
+  gap: var(--space-3);
+  padding: 0 var(--space-3) 0 var(--space-4);
   user-select: none;
   flex-shrink: 0;
 }
 
-.viser-dialog-title {
+.rvis-dialog-title {
   margin: 0;
-  font-size: var(--viser-typography-fontSize-sm);
-  font-weight: var(--viser-typography-fontWeight-medium);
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
+  font-size: var(--font-body);
+  font-weight: 600;
 }
 
-.viser-dialog-close-button {
-  background: transparent;
-  border: none;
-  color: var(--vscode-editor-foreground);
-  cursor: pointer;
-  padding: var(--viser-spacing-xs);
-  border-radius: var(--viser-radius-xs);
-  font-size: 1.25rem;
-  line-height: 1;
-  display: flex;
+.rvis-dialog-close-button {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.5em;
-  height: 1.5em;
-  transition: background-color 0.15s ease;
+  flex-shrink: 0;
+  width: var(--size-control);
+  height: var(--size-control);
+  border-radius: var(--radius);
+  font-size: var(--font-glyph-m);
+  line-height: 1;
 }
 
-.viser-dialog-close-button:hover {
+.rvis-dialog-close-button:hover {
   background-color: var(--vscode-toolbar-hoverBackground);
 }
 
-/* Separator - matches FloatingPanel border pattern */
-.viser-dialog-separator {
-  border-top: 1px solid var(--vscode-editorWidget-border);
-  margin: 0 0.75rem;
+.rvis-dialog-separator {
+  border-top: var(--border-width) solid var(--vscode-editorWidget-border);
 }
 
-/* Body - scrollable content area */
-.viser-dialog-body {
-  color: var(--vscode-foreground);
-  padding: var(--viser-spacing-md) var(--viser-spacing-md);
+.rvis-dialog-body {
+  padding: var(--space-4);
   overflow: auto;
-  flex: 1;
+  overscroll-behavior: contain;
+  scroll-padding: var(--space-3);
+  flex: 1 1 auto;
   min-height: 0;
 }
 
-/* Footer - action buttons area */
-.viser-dialog-footer {
+.rvis-dialog-footer {
   display: flex;
-  gap: var(--viser-spacing-sm);
-  justify-content: flex-end;
-  padding: var(--viser-spacing-sm) var(--viser-spacing-md)
-    var(--viser-spacing-md);
+  flex-wrap: wrap;
   flex-shrink: 0;
+  max-height: 35dvh;
+  overflow: auto;
+  gap: var(--space-3);
+  justify-content: flex-end;
+  padding: var(--space-3) var(--space-4) var(--space-4);
 }
 
-/* Hint - subtle description text */
-.viser-dialog-hint {
-  font-size: var(--viser-typography-fontSize-sm);
-  padding: var(--viser-spacing-sm) var(--viser-spacing-md)
-    var(--viser-spacing-md);
-  opacity: var(--viser-opacity-subtle);
+.rvis-dialog-hint,
+.rvis-setting-hint,
+.rvis-theme-count,
+.rvis-theme-author {
+  color: var(--vscode-descriptionForeground);
+  font-size: var(--font-small);
+  line-height: var(--line-tight);
 }
 
-.viser-dialog-hint a {
+.rvis-dialog-hint {
+  padding-top: var(--space-2);
+}
+
+.rvis-dialog-hint a {
   text-decoration: underline;
   color: var(--vscode-textLink-foreground);
 }
 
-.viser-dialog-hint a:hover {
+.rvis-dialog-hint a:hover {
   color: var(--vscode-textLink-activeForeground);
 }
 
-@keyframes viser-modal-fade-in {
+@keyframes rvis-modal-fade-in {
   from {
     opacity: 0;
   }
@@ -828,241 +631,528 @@ textarea:focus-visible {
   }
 }
 
-/* Pulse animation for loading/attention states */
-@keyframes pulse {
-  0%, 100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.5;
-  }
-}
-
-/* Slide in animation for notifications */
-@keyframes slideIn {
-  from {
-    transform: translateX(100%);
-    opacity: 0;
-  }
-  to {
-    transform: translateX(0);
-    opacity: 1;
-  }
-}
-
-/* =================================================
-   RESPONSIVE / MOBILE STYLES
-   Breakpoint: 768px — must match MOBILE_LAYOUT_BREAKPOINT_PX in layout/responsiveLayout.ts
-   ================================================= */
-
-/* Desktop (768px and up) - hide mobile UI */
-@media (min-width: 768px) {
-  .show-mobile {
-    display: none !important;
-  }
-}
-
-/* Mobile (below 768px) - show mobile UI, hide desktop UI */
-@media (max-width: 767px) {
-  .hidden-mobile {
-    display: none !important;
-  }
-
-  .show-mobile {
-    display: flex !important;
-  }
-}
-
 /* =================================================
    SHARED CONTROL CHROME
    ================================================= */
 
-.viser-button-base {
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
+.rvis-button-base,
+.rvis-theme-import input::file-selector-button {
+  max-width: 100%;
+  min-height: var(--size-control);
+  padding: 0 var(--space-3);
+  border: var(--border-width) solid var(--vscode-button-border);
+  border-radius: var(--radius-s);
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+  font: inherit;
+  line-height: var(--line-control);
+  white-space: normal;
+  cursor: pointer;
 }
 
-.viser-button-base:hover {
+.rvis-button-base:hover:not(:disabled),
+.rvis-theme-import input:not(:disabled):hover::file-selector-button {
   background-color: var(--vscode-button-hoverBackground);
 }
 
-.viser-button-base:active {
-  opacity: 0.85;
+.rvis-button-secondary {
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  border-color: var(--vscode-button-secondaryBorder);
 }
 
-.viser-button-base:focus-visible {
-  outline: 2px solid var(--vscode-focusBorder);
-  outline-offset: 2px;
+.rvis-button-secondary:hover:not(:disabled) {
+  background-color: var(--vscode-button-secondaryHoverBackground);
 }
 
-.viser-button-base:focus {
-  outline: none;
-}
-
-.viser-input-base::placeholder {
-  color: var(--vscode-input-placeholderForeground);
-}
-
-.viser-input-base:focus-visible {
-  outline: 2px solid var(--vscode-focusBorder);
-  outline-offset: 2px;
-}
-
-.viser-input-base:focus {
-  outline: none;
-}
-
-.viser-input-base:disabled {
-  opacity: var(--viser-opacity-disabled);
-  cursor: not-allowed;
-  color: var(--vscode-disabledForeground);
-  background-color: var(--vscode-input-background);
-}
-
-.viser-input-base:disabled:focus-visible {
-  outline: none;
-}
-
-.viser-interactive-base:focus-visible {
-  outline: 2px solid var(--vscode-focusBorder);
-  outline-offset: 2px;
-}
-
-.viser-interactive-base:focus {
-  outline: none;
-}
-
-.viser-button-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: stretch;
-  width: 100%;
-  min-width: 0;
-  gap: 1px;
-  background-color: var(--vscode-editorWidget-border);
-  border: 1px solid var(--vscode-editorWidget-border);
-  border-radius: var(--viser-radius-sm);
-  overflow: hidden;
-  box-sizing: border-box;
-}
-
-.viser-button-group-item:hover:not(:disabled) {
-  background-color: var(--vscode-list-hoverBackground);
-}
-
-.viser-toolbar-button {
-  width: var(--viser-component-toolbar-buttonSize);
-  height: var(--viser-component-toolbar-buttonSize);
+.rvis-toolbar-button {
+  width: var(--rvis-component-toolbar-buttonSize);
+  height: var(--rvis-component-toolbar-buttonSize);
   background-color: transparent;
-  padding: var(--viser-component-toolbar-buttonPadding);
+  padding: var(--rvis-component-toolbar-buttonPadding);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--viser-radius-sm);
-  transition: background-color 0.15s ease;
+  border-radius: var(--rvis-radius-sm);
 }
 
-.viser-toolbar-button:hover:not(:disabled):not([data-active]) {
+.rvis-toolbar-button:hover:not(:disabled):not([data-active]) {
   background-color: var(--vscode-toolbar-hoverBackground);
 }
 
-.viser-toolbar-button[data-active] {
+.rvis-toolbar-button[data-active] {
   background-color: var(--vscode-toolbar-activeBackground);
 }
 
-.viser-toolbar-button:disabled {
-  opacity: var(--viser-opacity-disabled);
-  cursor: not-allowed;
+/* Help and settings */
+
+.rvis-dialog-body:has(> .rvis-help-sections) {
+  display: flex;
+  padding: 0;
+  overflow: hidden;
 }
 
-.viser-toolbar-button:focus-visible {
-  outline: 1px solid var(--vscode-focusBorder);
-  outline-offset: -1px;
+.rvis-help-sections {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  outline-offset: calc(-1 * var(--border-indicator));
 }
 
-.viser-theme-card {
-  border: 2px solid transparent;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+.rvis-help-sections section + section,
+.rvis-settings-section:not(:first-child) {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: var(--border-width) solid var(--vscode-editorWidget-border);
 }
 
-.viser-theme-card:hover:not([data-selected]) {
+.rvis-help-sections h3,
+.rvis-settings-section h3 {
+  margin: 0;
+  font-size: var(--font-body);
+  font-weight: 600;
+}
+
+.rvis-help-sections dl {
+  display: grid;
+  grid-template-columns: minmax(0, 36%) minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  align-items: baseline;
+  margin: var(--space-3) 0 0;
+}
+
+.rvis-help-sections dd {
+  margin: 0;
+}
+
+.rvis-help-sections dt {
+  font-size: var(--font-small);
+}
+
+.rvis-help-sections kbd {
+  display: inline-block;
+  max-width: 100%;
+  white-space: normal;
+  font-size: var(--font-small);
+  line-height: var(--line-tight);
+}
+
+.rvis-settings-section,
+.rvis-setting-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+.rvis-setting-field {
+  gap: var(--space-2);
+}
+
+label.rvis-setting-check:has(> input[type="checkbox"]) {
+  display: grid;
+  grid-template-columns: var(--line-body) minmax(0, 1fr);
+  row-gap: var(--space-1);
+}
+
+.rvis-setting-check .rvis-setting-hint {
+  grid-column: 2;
+}
+
+/* Theme catalog and import */
+
+.rvis-theme-browser {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* Keep search and tabs still as the result count changes. */
+.rvis-theme-browser:has(.rvis-theme-grid) {
+  height: var(--size-quick-pick);
+}
+
+.workbench-panel-tabs.rvis-theme-tabs {
+  --tab-surface: var(--vscode-editorWidget-background);
+  flex-shrink: 0;
+  padding-inline: calc(var(--space-4) - var(--space-tab-inset));
+}
+
+.rvis-theme-status,
+.rvis-theme-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.rvis-theme-status {
+  margin-bottom: var(--space-4);
+}
+
+.rvis-theme-status > div,
+.rvis-theme-filters .rvis-input-base {
+  flex: 1 1 var(--size-menu-min);
+}
+
+.rvis-theme-status strong {
+  font-weight: 600;
+}
+
+.rvis-theme-choices {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  gap: var(--space-1);
+  border: none;
+}
+
+.rvis-theme-choices label {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.rvis-theme-choices input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.rvis-theme-choices span {
+  display: flex;
+  align-items: center;
+  min-height: var(--size-control);
+  padding: 0 var(--space-3);
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-s);
+  font-size: var(--font-small);
+  line-height: var(--line-control);
+}
+
+.rvis-theme-choices label:hover span {
+  background: var(--vscode-toolbar-hoverBackground);
+}
+
+.rvis-theme-choices input:checked + span {
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
   border-color: var(--vscode-focusBorder);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  font-weight: 600;
 }
 
-.viser-theme-card[data-selected] {
-  border-color: var(--vscode-button-background);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+.rvis-theme-choices input:focus-visible + span {
+  outline: var(--border-indicator) solid var(--vscode-focusBorder);
+  outline-offset: var(--border-width);
 }
 
-.viser-theme-card:focus-visible {
-  outline: 2px solid var(--vscode-focusBorder);
-  outline-offset: 2px;
+.rvis-theme-count {
+  margin: var(--space-3) 0 var(--space-2);
+}
+
+.rvis-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--size-menu-min)), 1fr));
+  gap: var(--space-3);
+}
+
+.rvis-theme-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: var(--border-width) solid var(--vscode-editorWidget-border);
+  border-radius: var(--radius);
+  text-align: left;
+  white-space: normal;
+  background: var(--vscode-editor-background);
+  color: var(--vscode-editor-foreground);
+}
+
+.rvis-theme-card:hover:not([aria-disabled="true"]) {
+  border-color: var(--vscode-focusBorder);
+}
+
+.rvis-theme-card[aria-disabled="true"] {
+  cursor: progress;
+}
+
+.rvis-theme-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  height: var(--size-rail);
+  border-left: var(--space-4) solid;
+  border-bottom: var(--border-width) solid;
+  font-family: var(--rvis-typography-fontFamily-mono);
+  font-size: var(--font-glyph-m);
+}
+
+.rvis-theme-sample,
+.rvis-theme-sample::before,
+.rvis-theme-sample::after {
+  display: block;
+  height: var(--space-chip-y);
+  border-radius: var(--radius-indicator);
+  background: currentColor;
+}
+
+.rvis-theme-sample {
+  width: var(--size-rail);
+  background: var(--preview-accent);
+}
+
+.rvis-theme-sample::before,
+.rvis-theme-sample::after {
+  content: "";
+  width: 70%;
+  transform: translateY(calc(-1 * var(--space-icon)));
+}
+
+.rvis-theme-sample::after {
+  width: 45%;
+  transform: translateY(var(--space-chip-y));
+}
+
+.rvis-theme-name {
+  margin: var(--space-icon) var(--space-3) var(--space-1);
+  font-weight: 600;
+}
+
+.rvis-theme-author {
+  margin: auto var(--space-3) var(--space-icon);
+}
+
+.rvis-theme-import,
+.rvis-theme-import form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+.rvis-theme-import .rvis-button-base {
+  justify-self: end;
+}
+
+.rvis-theme-import textarea {
+  padding: var(--space-icon);
+  resize: vertical;
+  font-family: var(--rvis-typography-fontFamily-mono);
+  line-height: var(--line-body);
+}
+
+.rvis-theme-import input[type="file"] {
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+}
+
+.rvis-theme-import input::file-selector-button {
+  margin-right: var(--space-3);
+}
+
+.rvis-theme-message {
+  flex: none;
+  max-height: 25dvh;
+  overflow: auto;
+  padding: var(--space-3) var(--space-4);
+  border-top: var(--border-width) solid var(--vscode-editorWidget-border);
+}
+
+.rvis-theme-message[role="alert"] {
+  color: var(--vscode-errorForeground);
+  border-color: var(--vscode-inputValidation-errorBorder);
+}
+
+:root:is(.contrast, .hc-black, .hc-light) :is(
+  .rvis-input-base,
+  .rvis-theme-card,
+  .rvis-button-base,
+  .kobalte-select-trigger,
+  .kobalte-select-content
+) {
+  border-color: var(--vscode-contrastBorder);
+}
+
+:root:is(.contrast, .hc-black, .hc-light) .rvis-select-item[data-selected] {
+  color: var(--vscode-dropdown-foreground);
+  outline: var(--border-width) solid var(--vscode-contrastActiveBorder);
+  outline-offset: calc(-1 * var(--border-width));
+}
+
+:root:is(.contrast, .hc-black, .hc-light) :is(
+  [data-kb-menu-item], .vscode-menu-item, .vscode-submenu-trigger
+):is(:hover, :focus-visible, [data-highlighted]) {
+  color: var(--vscode-menu-foreground);
+}
+
+:root:is(.contrast, .hc-black, .hc-light) .rvis-dialog-content :is(
+  button:hover:not(:disabled, .workbench-panel-tab), .rvis-theme-choices label:hover span
+) {
+  outline: var(--border-width) dashed var(--vscode-contrastActiveBorder);
+  outline-offset: calc(-1 * var(--border-width));
+}
+
+:root:is(.contrast, .hc-black, .hc-light) .rvis-dialog-content :is(
+  button:where(:focus-visible, [data-workbench-focus="keyboard"]):not(.workbench-panel-tab, [data-workbench-focus="pointer"]),
+  input:not([type="checkbox"]):focus-visible, textarea:focus-visible, .rvis-theme-choices input:focus-visible + span
+) {
+  outline: var(--border-indicator) solid var(--vscode-contrastActiveBorder);
+}
+
+:root:is(.contrast, .hc-black, .hc-light) .rvis-dialog-content :disabled:not([type="radio"], [type="checkbox"]) {
+  opacity: 1;
+  color: var(--vscode-disabledForeground);
+}
+
+
+.gui-controls {
+  padding-block: var(--space-2);
+}
+.gui-folder {
+  margin-bottom: var(--space-1);
+}
+.gui-folder-header.workbench-section-header {
+  padding-inline: var(--space-3);
+  border-bottom: var(--border-width) solid var(--vscode-sideBarSectionHeader-border);
+  text-align: start;
+  text-transform: none;
+}
+.gui-controls :is(.gui-folder-header, .workbench-view-action) .workbench-icon-label,
+.gui-controls :is(.gui-folder-header, .workbench-view-action) .workbench-icon-label > span:not(.workbench-icon) {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gui-folder-header:hover {
+  background-color: var(--vscode-list-hoverBackground);
+}
+.gui-folder-body {
+  padding-block: var(--space-1);
+  padding-inline-start: var(--space-3);
+}
+/* Keep two indentation steps; deeper groups share the same control column. */
+.gui-folder-body .gui-folder-body .gui-folder-body {
+  padding-inline-start: 0;
+}
+.gui-controls .workbench-property-row > .workbench-view-action {
+  width: 100%;
+}
+.gui-controls .workbench-property-row > .workbench-property-label,
+.gui-controls .workbench-property-row > label:not(.workbench-property-controls) > .workbench-property-label {
+  margin-bottom: var(--space-1);
+}
+.gui-file-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.gui-file-row .workbench-property-input {
+  flex: 1 1 calc(3 * var(--size-control));
+}
+.gui-data-control:disabled :is(.gui-range-readouts, .gui-channel-title) {
+  color: var(--workbench-contrast-property-disabled);
+}
+.gui-data-control:disabled .gui-range-track,
+.gui-scatter[aria-disabled="true"] {
+  opacity: var(--opacity-disabled);
+  cursor: default;
+}
+.gui-markdown {
+  line-height: var(--line-body);
+  overflow-wrap: anywhere;
+}
+.gui-media,
+.gui-histogram,
+.gui-scatter {
+  display: block;
+  width: 100%;
+  object-fit: contain;
+  border-radius: var(--radius-s);
+  border: var(--border-width) solid var(--vscode-panel-border);
+  background-color: var(--vscode-editor-background);
+}
+.gui-caption {
+  margin-top: var(--space-1);
+  color: var(--workbench-contrast-property-label);
+  font-size: var(--font-caption);
+  line-height: var(--line-tight);
+  overflow-wrap: anywhere;
+}
+.gui-controls [role="alert"] {
+  color: var(--vscode-errorForeground);
 }
 .gui-data-control {
   min-width: 0;
   margin: 0;
-  padding: var(--space-2);
-  border: var(--border-width) solid var(--vscode-panel-border);
-  border-radius: var(--radius-s);
-  color: var(--vscode-foreground);
-  font-size: var(--font-small);
+  padding: 0;
+  border: 0;
+  overflow-wrap: anywhere;
 }
-
-.gui-data-control legend, .gui-data-control figcaption { font-weight: 600; }
-.gui-data-control:disabled { opacity: var(--opacity-disabled); }
-
-.gui-data-field, .gui-file-row, .gui-channel-title, .gui-scatter-scale {
+.gui-data-control legend,
+.gui-data-control figcaption,
+.gui-data-field {
+  max-width: 100%;
+  padding: 0;
+  margin-bottom: var(--space-1);
+  font-size: var(--font-small);
+  line-height: var(--line-tight);
+  color: var(--workbench-contrast-property-label);
+}
+.gui-data-field, .gui-channel-title, .gui-scatter-scale {
   display: flex;
   align-items: center;
   gap: var(--space-2);
 }
-
-.gui-data-field { justify-content: space-between; }
-.gui-data-field input { flex: 1; max-width: 66%; }
-
-.gui-data-control input:not([type="checkbox"]):not([type="range"]), .gui-file-row button {
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  background: var(--vscode-input-background);
-  color: var(--vscode-input-foreground);
-  border: var(--border-width) solid var(--vscode-input-border);
-  border-radius: var(--radius-s);
-  padding: var(--space-1) var(--space-2);
+.gui-data-field {
+  justify-content: space-between;
+  margin-block: var(--space-1) 0;
+  flex-wrap: wrap;
 }
-
+.gui-data-field input {
+  flex: 1;
+  max-width: 66%;
+  font-size: var(--font-body);
+}
 .gui-file-row button {
-  width: auto;
-  background: var(--vscode-button-background);
-  color: var(--vscode-button-foreground);
+  flex: none;
+  margin-inline-start: auto;
 }
 
 .gui-histogram {
   display: flex;
   align-items: end;
   height: var(--size-control);
-  background: var(--vscode-editor-background);
 }
 .gui-histogram span { flex: 1; background: var(--vscode-charts-blue); }
 
 .gui-range-track {
   position: relative;
-  height: var(--size-check);
+  height: var(--size-input);
   margin-block: var(--space-2);
 }
 .gui-range-rail {
   position: absolute;
   inset-inline: calc(var(--size-check) / 2);
   top: 50%;
-  height: var(--space-1);
+  height: var(--space-2);
   transform: translateY(-50%);
   border-radius: var(--radius-s);
   background: linear-gradient(to right,
-    var(--vscode-input-background) var(--gui-range-min),
-    var(--vscode-focusBorder) var(--gui-range-min) var(--gui-range-max),
-    var(--vscode-input-background) var(--gui-range-max));
+    var(--workbench-contrast-property-secondary) var(--gui-range-min),
+    var(--workbench-contrast-property-focus) var(--gui-range-min) var(--gui-range-max),
+    var(--workbench-contrast-property-secondary) var(--gui-range-max));
 }
 .gui-range-track input {
   appearance: none;
@@ -1073,34 +1163,42 @@ textarea:focus-visible {
   background: transparent;
   pointer-events: none;
 }
-.gui-range-track input:focus, .gui-range-track input.gui-range-active { z-index: 1; }
+.gui-range-track input.gui-range-top { z-index: 2; }
+.gui-range-track input:focus, .gui-range-track input.gui-range-active { z-index: 3; }
 .gui-range-track input::-webkit-slider-thumb {
   appearance: none;
   width: var(--size-check);
-  height: var(--size-check);
-  border-radius: 50%;
-  background: var(--vscode-button-background);
+  height: var(--size-icon-l);
+  border-radius: var(--radius-s);
+  background: var(--workbench-contrast-property-thumb);
   border: var(--border-width) solid var(--vscode-button-foreground);
   pointer-events: auto;
   cursor: ew-resize;
 }
 .gui-range-track input::-moz-range-thumb {
   width: var(--size-check);
-  height: var(--size-check);
-  border-radius: 50%;
-  background: var(--vscode-button-background);
+  height: var(--size-icon-l);
+  border-radius: var(--radius-s);
+  background: var(--workbench-contrast-property-thumb);
   border: var(--border-width) solid var(--vscode-button-foreground);
   pointer-events: auto;
   cursor: ew-resize;
 }
-.gui-range-readouts { display: flex; justify-content: space-between; }
+.gui-range-track input:focus-visible {
+  outline: var(--border-indicator) solid var(--workbench-contrast-property-focus);
+  outline-offset: calc(-1 * var(--border-indicator));
+}
+.gui-range-readouts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-1);
+  font-size: var(--font-small);
+  font-variant-numeric: tabular-nums;
+}
 
 .gui-scatter {
-  display: block;
-  width: 100%;
   margin-block: var(--space-1);
-  background: var(--vscode-editor-background);
-  border: var(--border-width) solid var(--vscode-panel-border);
   touch-action: none;
 }
 .gui-scatter circle {
@@ -1113,7 +1211,7 @@ textarea:focus-visible {
   vector-effect: non-scaling-stroke;
 }
 .gui-scatter .gui-scatter-marquee {
-  fill: var(--vscode-editor-selectionBackground);
+  fill: color-mix(in srgb, var(--vscode-focusBorder) 20%, transparent);
   stroke: var(--vscode-focusBorder);
   stroke-width: var(--border-width);
   vector-effect: non-scaling-stroke;
@@ -1126,10 +1224,15 @@ textarea:focus-visible {
 }
 
 .gui-channel + .gui-channel { margin-top: var(--space-2); }
-.gui-channel-title { margin-bottom: var(--space-1); }
-.gui-channel-swatch {
-  width: var(--size-check);
-  height: var(--size-check);
-  border: var(--border-width) solid var(--vscode-panel-border);
+.gui-channel-title .workbench-property-swatch {
+  margin: 0;
 }
-.gui-channel-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-1); }
+.gui-channel-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--size-control) * 3)), 1fr));
+  gap: var(--space-2);
+}
+.gui-channel-fields label {
+  min-width: 0;
+  text-transform: capitalize;
+}

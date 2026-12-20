@@ -131,7 +131,35 @@
     {
       "type": "Viewport2DInvalidateMessage", "viewId": "map", "layerId": "base", "revision": 2,
       "dirtyWorldBounds": { "minX": 0, "minY": 0, "maxX": 256, "maxY": 256 }
-    }
+    },
+    {
+      "type": "ActionStateSnapshotMessage",
+      "states": {
+        "workbench.action.togglePanel": { "visible": true, "enabled": true, "checked": false }
+      }
+    },
+    {
+      "type": "ContextKeysSnapshotMessage",
+      "keys": { "panelVisible": true, "activeTool": "select" }
+    },
+    {
+      "type": "AgentSnapshotMessage",
+      "state": {
+        "revision": 7, "conversation": "chat-1", "provider": "compatible", "model": "local",
+        "phase": "approval", "status": "Waiting for approval", "account": "", "connected": true, "canUndo": false,
+        "models": ["local"],
+        "conversations": [{ "id": "chat-1", "title": "Inspect the scene" }],
+        "messages": [{ "role": "user", "text": "Summarize the document", "images": 0 }],
+        "approval": { "id": "call-1", "name": "document_summary", "arguments": "{}" },
+        "providers": [
+          { "id": "codex", "label": "Codex", "login": true },
+          { "id": "antigravity", "label": "Antigravity", "login": true },
+          { "id": "pi", "label": "Pi", "login": true },
+          { "id": "compatible", "label": "Compatible", "login": false }
+        ]
+      }
+    },
+    { "type": "AgentToolMessage", "op": "registered", "id": "tool-1", "ok": true, "text": "" }
   ],
   "outbound": [
     { "type": "WorkbenchActionInvokeMessage", "id": "workbench.action.togglePanel" },
@@ -143,6 +171,12 @@
     { "type": "WorkbenchSelectionUpdateMessage", "primary": "cube-1", "objects": ["cube-1"] },
     { "type": "WorkbenchTimelineCommandMessage", "command": "seek", "timeFlicks": 141120000 },
     { "type": "WorkbenchStreamOverrideMessage", "object": "cube-1", "property": "size", "value": 4.0 },
+    { "type": "WorkbenchAgentCommandMessage", "command": { "op": "approve", "approval": "call-1" } },
+    {
+      "type": "WorkbenchAgentToolMessage", "op": "register", "id": "tool-1",
+      "name": "count_layers", "description": "Count visible layers.",
+      "schema": "{\"type\":\"object\",\"properties\":{}}", "approval": true
+    },
     { "type": "WorkbenchTableInteractionMessage", "viewId": "metrics", "rowId": "row-1", "shift": true },
     { "type": "WorkbenchJobCommandMessage", "viewId": "tasks", "jobId": "build", "command": "cancel" },
     { "type": "WorkbenchDialogResponseMessage", "dialogId": "save", "actionId": "apply", "selectedPath": "output.dat" },

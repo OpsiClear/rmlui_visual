@@ -12,6 +12,7 @@ namespace rmlui_visual {
 namespace {
 
 constexpr std::uint32_t max_image_dim = 8192;
+constexpr std::uint64_t max_image_pixels = 16u * 1024u * 1024u;
 constexpr std::size_t max_idat_bytes = 64u * 1024u * 1024u;
 
 std::uint16_t read_be16(const std::uint8_t* p) {
@@ -594,7 +595,7 @@ struct JpegComponent {
     std::uint8_t tq = 0;
     std::uint8_t td = 0;
     std::uint8_t ta = 0;
-    int dc_pred = 0;
+    std::int64_t dc_pred = 0;
 };
 
 } // namespace
@@ -627,7 +628,8 @@ DecodedImage decode_png_rgba8(const std::uint8_t* data, std::size_t size) {
             const std::uint8_t compression = chunk[10];
             const std::uint8_t filter = chunk[11];
             interlace = chunk[12];
-            if (width == 0 || height == 0 || width > max_image_dim || height > max_image_dim) return img;
+            if (width == 0 || height == 0 || width > max_image_dim || height > max_image_dim ||
+                    static_cast<std::uint64_t>(width) * height > max_image_pixels) return img;
             if (!valid_png_depth(color_type, bit_depth) || compression != 0 || filter != 0 || interlace > 1) return img;
             seen_ihdr = true;
             continue;
@@ -636,6 +638,7 @@ DecodedImage decode_png_rgba8(const std::uint8_t* data, std::size_t size) {
             if (len % 3 != 0 || len > 768) return img;
             plte.assign(chunk, chunk + len);
         } else if (std::memcmp(ctype, "tRNS", 4) == 0) {
+            if (len > 256) return img;
             trns.assign(chunk, chunk + len);
         } else if (std::memcmp(ctype, "IDAT", 4) == 0) {
             if (idat.size() + len > max_idat_bytes) return img;
@@ -770,7 +773,8 @@ DecodedImage decode_jpeg_rgba8(const std::uint8_t* data, std::size_t size) {
             height = read_be16(seg + 1);
             width = read_be16(seg + 3);
             num_comps = seg[5];
-            if (precision != 8 || width == 0 || height == 0 || width > max_image_dim || height > max_image_dim) {
+            if (precision != 8 || width == 0 || height == 0 || width > max_image_dim || height > max_image_dim ||
+                    static_cast<std::uint64_t>(width) * height > max_image_pixels) {
                 return img;
             }
             if ((num_comps != 1 && num_comps != 3) || slen != static_cast<std::size_t>(6 + num_comps * 3)) return img;
@@ -863,7 +867,8 @@ DecodedImage decode_jpeg_rgba8(const std::uint8_t* data, std::size_t size) {
                     const int dc_diff = br.receive_extend(dc_sym, ok);
                     if (!ok) return img;
                     comps[c].dc_pred += dc_diff;
-                    coeff[0] = static_cast<float>(comps[c].dc_pred * quant[comps[c].tq][0]);
+                    coeff[0] = static_cast<float>(
+                        static_cast<double>(comps[c].dc_pred) * static_cast<double>(quant[comps[c].tq][0]));
 
                     for (int k = 1; k < 64; ++k) {
                         std::uint8_t rs = 0;

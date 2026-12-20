@@ -1,4 +1,5 @@
 #include "scene_renderer_impl.hpp"
+#include "viewport_stats.hpp"
 
 #include <algorithm>
 #include <array>
@@ -8,6 +9,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,6 +21,11 @@ using namespace viewport_detail;
 SceneRenderer::Impl::Impl(GpuDevice& gpu, const EvaluatedView& scene, const Selection& selected, const std::array<double, 4>& clear)
     : device(gpu.device()), queue(gpu.queue()), view(&scene), worlds(std::make_unique<WorldMatrices>(scene)),
     selection(selected), clear_color(clear), active_clear_color(clear) {
+    wgpu::Limits limits{};
+    if (device.GetLimits(&limits) == wgpu::Status::Success) {
+        if (limits.maxTextureDimension2D > 0) max_texture_dim_2d = limits.maxTextureDimension2D;
+        if (limits.maxBufferSize > 0) max_buffer_size = limits.maxBufferSize;
+    }
     {
         wgpu::BindGroupLayoutEntry entry;
         entry.binding = 0;
@@ -111,6 +118,7 @@ void SceneRenderer::Impl::clear_texture_cache() {
         if (tex.texture) tex.texture.Destroy();
     }
     texture_cache.clear();
+    texture_cache_bytes = 0;
 }
 
 void SceneRenderer::Impl::create_object_uniform_buffer(std::size_t slots) {
@@ -180,11 +188,88 @@ void SceneRenderer::set_stream_overrides(const StreamOverrides* overrides, std::
 
 void SceneRenderer::set_clear_color(const std::array<double, 4>& color) { impl_->clear_color = color; }
 
-void SceneRenderer::render(WGPUTexture target, const ViewportCamera& camera, int width, int height) {
-    auto& impl = *impl_;
-    if (!target || width <= 0 || height <= 0) return;
-    impl.collect(camera, width, height);
+void SceneRenderer::Impl::prepare_controls(const ViewControls& controls, const std::array<float, 16>& projection) {
+    if (!controls.grid && !controls.axes && !controls.orbit_origin() && controls.lines.empty() &&
+            controls.faces.empty()) return;
+    ObjectUniforms u{};
+    std::copy(projection.begin(), projection.end(), u.clip);
+    std::fill_n(u.color, 4, 1.f);
+    editor_offset = push_uniforms(u);
+    if (controls.grid && !grid.vertices) {
+        Aabb bounds;
+        constexpr float light = 136.f / 255, dark = 68.f / 255;
+        const auto lines = build_grid_lines(20, 20, "xz", {dark, dark, dark, .4f}, 1,
+            {light, light, light, .4f}, 20, bounds);
+        grid = upload_cpu_lines(lines, bounds);
+    }
+    if (controls.orbit_origin()) {
+        if (!orbit_grid.vertices) {
+            Aabb bounds;
+            const auto lines = build_grid_lines(20, 20, "xz", {1, .8f, 1, .5f}, 1,
+                {1, 170.f / 255, 1, .5f}, 20, bounds);
+            orbit_grid = upload_cpu_lines(lines, bounds);
+        }
+        // Translate only this guide, leaving the world grid and the handles in world coordinates.
+        const auto& p = controls.frame.pivot;
+        for (int i = 0; i < 4; ++i)
+            u.clip[12 + i] = static_cast<float>(projection[i] * p.x + projection[4 + i] * p.y +
+                projection[8 + i] * p.z + projection[12 + i]);
+        orbit_offset = push_uniforms(u);
+    }
+    if (controls.axes && !axes.vertices) {
+        const LineVertex vertices[] = {
+            {{0, 0, 0}, {1, 0, 0, 1}}, {{1, 0, 0}, {1, .8f, 0, 1}},
+            {{0, 0, 0}, {0, 1, 0, 1}}, {{0, 1, 0}, {.8f, 1, 0, 1}},
+            {{0, 0, 0}, {0, 0, 1, 1}}, {{0, 0, 1}, {0, .8f, 1, 1}},
+        };
+        axes.vertices = upload_buffer(device, queue, wgpu::BufferUsage::Vertex, vertices, sizeof(vertices));
+        axes.vertex_count = std::size(vertices);
+    }
+    const auto lines = controls.lines.size() * sizeof(LineVertex);
+    const auto faces = controls.faces.size() * sizeof(LineVertex);
+    if (!lines && !faces) return;
+    if (!handles || handles.GetSize() < lines + faces)
+        handles = upload_buffer(device, queue, wgpu::BufferUsage::Vertex, nullptr, lines + faces);
+    if (lines) queue.WriteBuffer(handles, 0, controls.lines.data(), lines);
+    if (faces) queue.WriteBuffer(handles, lines, controls.faces.data(), faces);
+}
 
+void SceneRenderer::render(WGPUTexture target, const ViewportCamera& camera, int width, int height) {
+    render_editor(target, camera, width, height, nullptr);
+}
+
+void SceneRenderer::render_editor(WGPUTexture target, const ViewportCamera& camera, int width, int height,
+        ViewControls* controls, ViewportStats* stats) {
+    if (!target || width <= 0 || height <= 0) return;
+    if (stats) stats->begin_frame();
+    impl_->collect(camera, width, height, Impl::Pass::Display, controls);
+    draw(target, width, height, controls, stats);
+    ++impl_->frames;
+    if (stats) stats->submitted();
+}
+
+std::vector<std::uint8_t> SceneRenderer::capture(GpuDevice& gpu, ViewportView& view, bool include_selection) {
+    const int width = view.texture_width(), height = view.texture_height();
+    if (width <= 0 || height <= 0)
+        throw std::invalid_argument("Scene capture requires positive dimensions");
+    // Unlike document layers, editor overlays vary between split views.
+    if (!view.grid_visible() && !view.axes_visible() && view.tool() == ViewportTool::Select &&
+            !impl_->labels_drawn && (include_selection || !impl_->selection_drawn))
+        return gpu.read_pixels(view.texture(), 0, 0, width, height);
+
+    wgpu::TextureDescriptor descriptor;
+    descriptor.label = "Scene capture";
+    descriptor.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::CopySrc;
+    descriptor.size = {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 1};
+    descriptor.format = wgpu::TextureFormat::RGBA8Unorm;
+    const auto target = impl_->device.CreateTexture(&descriptor);
+    impl_->collect(view.camera(), width, height, include_selection ? Impl::Pass::Capture : Impl::Pass::CleanCapture);
+    draw(target.Get(), width, height);
+    return gpu.read_pixels(target.Get(), 0, 0, width, height);
+}
+
+void SceneRenderer::draw(WGPUTexture target, int width, int height, const ViewControls* controls, ViewportStats* stats) {
+    auto& impl = *impl_;
     wgpu::RenderPassColorAttachment color;
     color.view = wgpu::Texture(target).CreateView();
     color.loadOp = wgpu::LoadOp::Clear;
@@ -207,15 +292,31 @@ void SceneRenderer::render(WGPUTexture target, const ViewportCamera& camera, int
     const auto pass = encoder.BeginRenderPass(&descriptor);
     pass.SetBindGroup(0, impl.scene_group);
 
+    const auto draw_mesh = [&](const Impl::MeshDrawCmd& cmd) {
+        pass.SetBindGroup(1, impl.object_group, 1, &cmd.uniform_offset);
+        pass.SetVertexBuffer(0, cmd.vertices);
+        pass.SetIndexBuffer(cmd.indices, wgpu::IndexFormat::Uint32);
+        pass.DrawIndexed(cmd.index_count);
+        if (stats) stats->triangles(cmd.vertices.Get(), cmd.index_count / 3);
+    };
+    const auto draw_quads = [&](const auto& quads, const wgpu::RenderPipeline& pipeline) {
+        if (quads.empty()) return;
+        pass.SetPipeline(pipeline);
+        pass.SetVertexBuffer(0, impl.textured_quad_buffer);
+        for (const auto& cmd : quads) {
+            pass.SetBindGroup(1, impl.object_group, 1, &cmd.uniform_offset);
+            pass.SetBindGroup(2, cmd.texture_group);
+            pass.Draw(6);
+            if (stats) stats->triangles(impl.textured_quad_buffer.Get(), 2, cmd.texture_group.Get());
+        }
+    };
+
     // 1. Opaque meshes
     for (const auto& cmd : impl.opaque_meshes) {
         if (!cmd.vertices || !cmd.indices || cmd.index_count == 0) continue;
         if (cmd.double_sided) pass.SetPipeline(impl.pipelines.mesh_double_opaque);
         else pass.SetPipeline(cmd.mirrored ? impl.pipelines.mesh_cw : impl.pipelines.mesh_ccw);
-        pass.SetBindGroup(1, impl.object_group, 1, &cmd.uniform_offset);
-        pass.SetVertexBuffer(0, cmd.vertices);
-        pass.SetIndexBuffer(cmd.indices, wgpu::IndexFormat::Uint32);
-        pass.DrawIndexed(cmd.index_count);
+        draw_mesh(cmd);
     }
 
     // 2. Colored lines
@@ -226,6 +327,7 @@ void SceneRenderer::render(WGPUTexture target, const ViewportCamera& camera, int
             pass.SetBindGroup(1, impl.object_group, 1, &cmd.uniform_offset);
             pass.SetVertexBuffer(0, cmd.vertices);
             pass.Draw(cmd.vertex_count);
+            if (stats) stats->lines(cmd.vertices.Get(), cmd.vertex_count / 2);
         }
     }
 
@@ -238,29 +340,19 @@ void SceneRenderer::render(WGPUTexture target, const ViewportCamera& camera, int
             pass.SetBindGroup(1, impl.object_group, 1, &cmd.uniform_offset);
             pass.SetVertexBuffer(1, cmd.instances);
             pass.Draw(6, cmd.instance_count);
+            if (stats) stats->points(cmd.instances.Get(), cmd.instance_count);
         }
     }
 
     // 4. Depth-tested textured quads (image, frustum image, depth-tested labels)
-    if (!impl.depth_quads.empty()) {
-        pass.SetPipeline(impl.pipelines.quad_depth);
-        pass.SetVertexBuffer(0, impl.textured_quad_buffer);
-        for (const auto& cmd : impl.depth_quads) {
-            pass.SetBindGroup(1, impl.object_group, 1, &cmd.uniform_offset);
-            pass.SetBindGroup(2, cmd.texture_group);
-            pass.Draw(6);
-        }
-    }
+    draw_quads(impl.depth_quads, impl.pipelines.quad_depth);
 
     // 5. Alpha-blended meshes (sorted back-to-front)
     if (!impl.alpha_meshes.empty()) {
         pass.SetPipeline(impl.pipelines.mesh_double_alpha);
         for (const auto& cmd : impl.alpha_meshes) {
             if (!cmd.vertices || !cmd.indices || cmd.index_count == 0) continue;
-            pass.SetBindGroup(1, impl.object_group, 1, &cmd.uniform_offset);
-            pass.SetVertexBuffer(0, cmd.vertices);
-            pass.SetIndexBuffer(cmd.indices, wgpu::IndexFormat::Uint32);
-            pass.DrawIndexed(cmd.index_count);
+            draw_mesh(cmd);
         }
     }
 
@@ -271,24 +363,52 @@ void SceneRenderer::render(WGPUTexture target, const ViewportCamera& camera, int
         pass.SetBindGroup(1, impl.object_group, 1, &zero_offset);
         pass.SetVertexBuffer(0, impl.billboard_quad_buffer);
         pass.SetVertexBuffer(1, impl.splat_instance_buffer);
-        pass.Draw(6, static_cast<std::uint32_t>(impl.sorted_splats.size()));
+        const auto instances = static_cast<std::uint32_t>(impl.sorted_splats.size());
+        pass.Draw(6, instances);
+        if (stats) stats->points(impl.splat_instance_buffer.Get(), instances);
+    }
+
+    if (controls && (controls->grid || controls->axes || controls->orbit_origin())) {
+        pass.SetPipeline(impl.pipelines.guide);
+        const auto render = [&](const GpuLineSet& guide) {
+            pass.SetVertexBuffer(0, guide.vertices);
+            pass.Draw(4, guide.vertex_count / 2);
+            if (stats) stats->triangles(guide.vertices.Get(), guide.vertex_count);
+        };
+        if (controls->grid || controls->axes) {
+            pass.SetBindGroup(1, impl.object_group, 1, &impl.editor_offset);
+            if (controls->grid) render(impl.grid);
+            if (controls->axes) render(impl.axes);
+        }
+        if (controls->orbit_origin()) {
+            pass.SetBindGroup(1, impl.object_group, 1, &impl.orbit_offset);
+            render(impl.orbit_grid);
+        }
     }
 
     // 7. Overlay labels (depth_test: false)
-    if (!impl.overlay_quads.empty()) {
-        pass.SetPipeline(impl.pipelines.quad_nodepth);
-        pass.SetVertexBuffer(0, impl.textured_quad_buffer);
-        for (const auto& cmd : impl.overlay_quads) {
-            pass.SetBindGroup(1, impl.object_group, 1, &cmd.uniform_offset);
-            pass.SetBindGroup(2, cmd.texture_group);
-            pass.Draw(6);
+    draw_quads(impl.overlay_quads, impl.pipelines.quad_nodepth);
+
+    if (controls && (!controls->lines.empty() || !controls->faces.empty())) {
+        pass.SetBindGroup(1, impl.object_group, 1, &impl.editor_offset);
+        pass.SetVertexBuffer(0, impl.handles);
+        const auto lines = static_cast<std::uint32_t>(controls->lines.size());
+        if (!controls->faces.empty()) {
+            pass.SetPipeline(impl.pipelines.handle_face);
+            const auto faces = static_cast<std::uint32_t>(controls->faces.size());
+            pass.Draw(faces, 1, lines);
+            if (stats) stats->triangles(impl.handles.Get(), faces / 3);
+        }
+        if (lines) {
+            pass.SetPipeline(impl.pipelines.handle_line);
+            pass.Draw(4, lines / 2);
+            if (stats) stats->triangles(impl.handles.Get(), lines);
         }
     }
 
     pass.End();
     const auto commands = encoder.Finish();
     impl.queue.Submit(1, &commands);
-    ++impl.frames;
 }
 
 std::uint64_t SceneRenderer::render_count() const { return impl_->frames; }

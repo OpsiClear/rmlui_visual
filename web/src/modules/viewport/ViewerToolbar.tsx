@@ -1,253 +1,135 @@
-/**
- * ViewerToolbar — Floating vertical toolbar on the 3D canvas.
- */
-
-import * as THREE from "three";
-import {
-  type Component,
-  createEffect,
-  onCleanup,
-  onMount,
-  Show,
-} from "solid-js";
-import { useThree } from "./three/useThree.ts";
+import { type Component, createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
+import { useViewer } from "../../session/ViewerContext.tsx";
+import { onEditorWindow } from "../../workbench/editorDocuments.ts";
 import HoverTooltip from "../../workbench/ui/HoverTooltip.tsx";
-import {
-  useViewer,
-  useViewerViewportMutable,
-} from "../../session/ViewerContext.tsx";
+import type { ViewLayout } from "../../workbench/viewLayout.ts";
+import { useThree } from "./three/useThree.ts";
+import { mountViewportGuide } from "./viewportGuides.ts";
+import { useViewportTools } from "./viewportTools.ts";
 
-function saveCanvasAsPng(canvas: HTMLCanvasElement | null | undefined) {
-  if (!canvas) return;
-  const supportsFileSystemAccess = "showSaveFilePicker" in window &&
-    (() => {
+function downloadCanvasBlob(canvas: HTMLCanvasElement, doc: Document) {
+  canvas.toBlob((blob) => {
+    if (!blob) return;
+    const link = doc.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "render.png";
+    doc.body.append(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(link.href);
+  });
+}
+
+async function saveCanvasAsPng(canvas: HTMLCanvasElement) {
+  const doc = canvas.ownerDocument;
+  const view = doc.defaultView!;
+  if (view === view.top && "showSaveFilePicker" in view) {
+    try {
+      const { promise, resolve } = Promise.withResolvers<Blob | null>();
+      canvas.toBlob(resolve);
+      const [handle, blob] = await Promise.all([
+        view.showSaveFilePicker({
+          suggestedName: "render.png",
+          types: [{ accept: { "image/png": [".png"] } }],
+        }),
+        promise,
+      ]);
+      if (!blob) return;
+      const writer = await handle.createWritable();
       try {
-        return globalThis.self === globalThis.top;
-      } catch {
-        return false;
+        await writer.write(blob);
+        await writer.close();
+      } catch (writeError) {
+        await writer.abort().catch(() => {});
+        throw writeError;
       }
-    })();
-
-  if (supportsFileSystemAccess) {
-    const fileHandlePromise = showSaveFilePicker({
-      suggestedName: "render.png",
-      types: [{ accept: { "image/png": [".png"] } }],
-    });
-    canvas.toBlob(async (blob) => {
-      if (!blob) return;
-      const handle = await fileHandlePromise;
-      const w = await handle.createWritable();
-      await w.write(blob);
-      await w.close();
-    });
+    } catch (error) {
+      if (error instanceof view.DOMException && error.name === "AbortError") return;
+      if (
+        error instanceof view.DOMException &&
+        (error.name === "SecurityError" || error.name === "NotAllowedError")
+      ) {
+        downloadCanvasBlob(canvas, doc);
+        return;
+      }
+      console.error("[ViewportToolbar] Failed to save canvas PNG:", error);
+    }
   } else {
-    canvas.toBlob((blob) => {
-      if (!blob) return;
-      const href = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = href;
-      a.download = "render.png";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(href);
-    });
+    downloadCanvasBlob(canvas, doc);
   }
 }
 
-const TOOLBAR_STYLE = {
-  position: "absolute",
-  top: "var(--viser-spacing-sm, 8px)",
-  left: "var(--viser-spacing-sm, 8px)",
-  "z-index": "200",
-  display: "flex",
-  "flex-direction": "column",
-  gap: "var(--viser-spacing-xxs, 2px)",
-  padding: "var(--viser-spacing-xs, 4px)",
-  color:
-    "var(--vscode-editorWidget-foreground, var(--vscode-editor-foreground))",
-  "background-color":
-    "var(--vscode-editorWidget-background, var(--vscode-editor-background))",
-  border:
-    "1px solid var(--vscode-editorWidget-border, var(--vscode-editorWidget-foreground))",
-  "border-radius": "var(--viser-radius-sm, 6px)",
-  "pointer-events": "auto",
-  "backdrop-filter": "blur(8px)",
-} as const;
-
-interface ToolbarButtonProps {
-  icon: string;
-  tooltip: string;
-  active: () => boolean;
-  onClick: () => void;
-  toggle?: boolean;
-}
-
-const ToolbarButton: Component<ToolbarButtonProps> = (props) => {
-  return (
-    <HoverTooltip text={props.tooltip} popup>
-      <button
-        type="button"
-        class="viser-toolbar-button"
-        data-active={props.active() || undefined}
-        aria-label={props.tooltip}
-        aria-pressed={props.toggle ? props.active() : undefined}
-        onClick={props.onClick}
-        style={{ color: "inherit" }}
-      >
-        <WorkbenchIcon name={props.icon} size="md" />
-      </button>
-    </HoverTooltip>
-  );
-};
-
-export const ViewerToolbar: Component = () => {
+export const ViewerToolbar: Component<{ timelineLayout?: ViewLayout }> = (props) => {
   const viewer = useViewer();
-  const viewport = useViewerViewportMutable();
-
-  const showGrid = () => viewer.showGrid();
-  const showAxes = () => viewer.showAxes();
-  const showStats = () => viewer.devSettingsStore.state.showStats;
-  const showCrosshair = () => viewer.showOrbitOriginTool();
-  const showTimelineToggle = () =>
-    viewer.timelineOverlayController() !== null &&
-    viewer.timelineOverlayController()!.visible();
-  const timelinePanelOpen = () => viewer.timelinePanelOpen();
-
+  const store = viewer.workbenchStore;
+  const canvas = useThree().gl.domElement;
+  const groups = useViewportTools(viewer, () => props.timelineLayout, () => {
+    void saveCanvasAsPng(canvas);
+  });
+  // A detached canvas has no workbench toolbar in its window.
+  const [floating, setFloating] = createSignal(false);
+  onCleanup(onEditorWindow(canvas, (view) => {
+    setFloating(view !== window);
+    return () => setFloating(false);
+  }));
   return (
-    <div
-      style={TOOLBAR_STYLE}
-      data-viewer-toolbar
-      onClick={(e) => e.stopPropagation()}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      <ToolbarButton
-        icon="layers"
-        tooltip="Toggle Grid"
-        active={showGrid}
-        onClick={() => viewer.setShowGrid((v) => !v)}
-        toggle
-      />
-      <ToolbarButton
-        icon="hub"
-        tooltip="Toggle Axes"
-        active={showAxes}
-        onClick={() => viewer.setShowAxes((v) => !v)}
-        toggle
-      />
-      <ToolbarButton
-        icon="scatter_plot"
-        tooltip="Toggle Stats"
-        active={showStats}
-        onClick={() => viewer.devSettingsStore.actions.setShowStats(!showStats())}
-        toggle
-      />
-      <ToolbarButton
-        icon="donut_large"
-        tooltip="Toggle Crosshair"
-        active={showCrosshair}
-        onClick={() => viewer.setShowOrbitOriginTool((v) => !v)}
-        toggle
-      />
-      <ToolbarButton
-        icon="image"
-        tooltip="Save Image"
-        active={() => false}
-        onClick={() => saveCanvasAsPng(viewport.canvas)}
-      />
-      <Show when={showTimelineToggle()}>
-        <ToolbarButton
-          icon="history"
-          tooltip="Toggle Timeline"
-          active={timelinePanelOpen}
-          onClick={() => viewer.setTimelinePanelOpen((open) => !open)}
-          toggle
-        />
-      </Show>
-      <ToolbarButton
-        icon="restart_alt"
-        tooltip="Reset View"
-        active={() => false}
-        onClick={() => viewport.resetCameraView?.()}
-      />
-
-      <Show when={viewer.layer1SessionActive()}>
-        <div
-          style={{
-            height: "1px",
-            margin: "var(--viser-spacing-xxs, 2px) var(--viser-spacing-xs, 4px)",
-            "background-color":
-              "var(--vscode-editorWidget-border, rgba(255,255,255,0.1))",
-          }}
-        />
-        <ToolbarButton
-          icon="arrow_selector_tool"
-          tooltip="Move (W)"
-          active={() => viewer.layer1GizmoMode() === "translate"}
-          onClick={() => viewer.setLayer1GizmoMode("translate")}
-          toggle
-        />
-        <ToolbarButton
-          icon="3d_rotation"
-          tooltip="Rotate (E)"
-          active={() => viewer.layer1GizmoMode() === "rotate"}
-          onClick={() => viewer.setLayer1GizmoMode("rotate")}
-          toggle
-        />
-        <ToolbarButton
-          icon="fit_screen"
-          tooltip="Scale (R)"
-          active={() => viewer.layer1GizmoMode() === "scale"}
-          onClick={() => viewer.setLayer1GizmoMode("scale")}
-          toggle
-        />
-      </Show>
-    </div>
+    <Show when={!store.editorToolbar() || floating()}>
+      <div
+        class="rvis-viewport3d-tools"
+        role="group"
+        aria-label="3D viewport tools"
+        data-viewer-toolbar
+        onClick={(event) => event.stopPropagation()}
+        onPointerDown={(event) => event.stopPropagation()}
+      >
+        <For each={groups}>{(group) => (
+          <Show when={group.visible?.() ?? true}>
+            <div
+              classList={{ "rvis-viewport3d-transform": group.tools[0].choice }}
+              role="group"
+              aria-label={group.label}
+            >
+              <For each={group.tools}>{(tool) => {
+                const shortcut = () => store.preferences.shortcut(tool.id);
+                return (
+                  <Show when={tool.visible?.() ?? true}>
+                    <HoverTooltip text={shortcut() ? `${tool.title} (${shortcut()})` : tool.title} popup>
+                      <button
+                        type="button"
+                        class="workbench-icon-button"
+                        classList={{ selected: tool.checked?.() }}
+                        aria-label={tool.title}
+                        aria-keyshortcuts={shortcut()?.replace("Ctrl+", "Control+")}
+                        aria-pressed={tool.checked?.()}
+                        disabled={tool.enabled?.() === false}
+                        onClick={() => store.invokeAction(tool.id)}
+                      >
+                        <WorkbenchIcon name={tool.icon} />
+                        <Show when={tool.showLabel}>
+                          <span class="rvis-viewport3d-label">{tool.title}</span>
+                        </Show>
+                      </button>
+                    </HoverTooltip>
+                  </Show>
+                );
+              }}</For>
+            </div>
+          </Show>
+        )}</For>
+      </div>
+    </Show>
   );
 };
 
 export const ViewerHelpers: Component = () => {
   const viewer = useViewer();
-  const three = useThree();
-
-  let gridHelper: THREE.GridHelper | null = null;
-  let axesHelper: THREE.AxesHelper | null = null;
-
-  onMount(() => {
-    const scene = three.scene;
-    if (!scene) return;
-
-    gridHelper = new THREE.GridHelper(20, 20, 0x888888, 0x444444);
-    gridHelper.material.transparent = true;
-    (gridHelper.material as THREE.Material).opacity = 0.4;
-    (gridHelper.material as THREE.Material).depthWrite = false;
-
-    axesHelper = new THREE.AxesHelper(1.0);
-
-    scene.add(gridHelper);
-    scene.add(axesHelper);
-
-    createEffect(() => {
-      if (gridHelper) gridHelper.visible = viewer.showGrid();
-    });
-    createEffect(() => {
-      if (axesHelper) axesHelper.visible = viewer.showAxes();
-    });
-
-    onCleanup(() => {
-      if (gridHelper) {
-        scene.remove(gridHelper);
-        gridHelper.geometry.dispose();
-        (gridHelper.material as THREE.Material).dispose();
-      }
-      if (axesHelper) {
-        scene.remove(axesHelper);
-        axesHelper.geometry.dispose();
-        (axesHelper.material as THREE.Material).dispose();
-      }
-    });
+  const { scene } = useThree();
+  createEffect(() => {
+    if (viewer.showGrid()) onCleanup(mountViewportGuide(scene, "grid"));
   });
-
+  createEffect(() => {
+    if (viewer.showAxes()) onCleanup(mountViewportGuide(scene, "axes"));
+  });
   return null;
 };

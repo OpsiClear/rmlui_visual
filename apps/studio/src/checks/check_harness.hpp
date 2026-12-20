@@ -69,7 +69,7 @@ using Position = std::array<int, 2>;
 inline constexpr int check_width = 1200, check_height = 800;
 inline constexpr std::array<const char*, 8> palette_actions{"edit.undo", "edit.redo", add_object_operator,
     delete_object_operator, set_parent_operator, clear_parent_operator, select_all_action, clear_selection_action};
-inline constexpr auto unsaved_marker = "● ";
+inline constexpr auto unsaved_marker = "• ";
 
 struct LentView {
     Studio& studio;
@@ -184,6 +184,7 @@ void run_from_palette(Studio& studio, const char32_t* title);
 void answer(Studio& studio, const char32_t* text);
 std::string editor_tab(const Studio& studio, std::string_view view);
 void context_click(Studio& studio, const Rect& bounds);
+std::string missing_quick_pick_row(std::string_view id);
 void choose(Studio& studio, const char* id);
 std::vector<std::uint8_t> shown_pixels(Studio& studio, const ViewportView& view);
 void with_unmounted_content(Studio& studio, const std::function<void()>& run);
@@ -235,6 +236,7 @@ bool same_document(const Document& a, const Document& b);
 
 // Domain check suites.
 void check_title_bar(Studio& studio);
+void check_ui_navigation(Studio& studio);
 void check_menus(Studio& studio, GLFWwindow* window);
 void check_theme(Studio& studio);
 void check_anchor_after_undo(Studio& studio);

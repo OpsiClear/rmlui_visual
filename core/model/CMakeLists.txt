@@ -23,6 +23,7 @@ add_library(rmlui_visual_model STATIC
   src/editor_tabs.cpp
   src/grid.cpp
   src/icon_names.cpp
+  src/layout_state.cpp
   src/polygon2d.cpp
   src/property_field.cpp
   src/quick_pick.cpp
@@ -35,7 +36,9 @@ add_library(rmlui_visual_model STATIC
   src/title_bar.cpp
   src/view_header.cpp
   src/viewport2d_model.cpp
+  src/viewport2d_overlay.cpp
   src/views.cpp
+  src/visible_containers_tracker.cpp
   src/vscode_builtin_themes.cpp
   src/vscode_color_registry.cpp
   src/workbench_layout.cpp

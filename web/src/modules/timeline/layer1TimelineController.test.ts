@@ -95,11 +95,15 @@ Deno.test("createLayer1TimelineController reflects Layer 1 timeline state and di
       assertEquals(active.time(), 0.5);
       assertEquals(active.playing(), true);
       assertEquals(active.loop(), false);
+      assertEquals(active.setFps, undefined);
+      assertEquals(active.setSpeed, undefined);
+      assertEquals(active.toggleRecordArmed, undefined);
       assertEquals(active.markers?.(), [0, 1]);
       assertEquals(active.canAddKey?.(), true);
 
       active.play();
       active.pause();
+      active.toggleLoop?.();
       active.seek(1.25);
       active.seek(-5);
       active.seek(99);
@@ -112,6 +116,7 @@ Deno.test("createLayer1TimelineController reflects Layer 1 timeline state and di
       assertEquals(outgoing, [
         { type: "WorkbenchTimelineCommandMessage", command: "play" },
         { type: "WorkbenchTimelineCommandMessage", command: "pause" },
+        { type: "WorkbenchTimelineCommandMessage", command: "toggleLoop" },
         {
           type: "WorkbenchTimelineCommandMessage",
           command: "seek",
@@ -315,6 +320,7 @@ Deno.test("createLayer1TimelineController projects channel lanes and edits keyfr
       active.selectBindingOption?.("ch-x");
       active.setKeyframeValue?.(9.5);
       active.setKeyframeInterpolation?.("step");
+      active.overwriteKey?.();
       active.addBindingKey?.("ch-y");
       active.deleteBindingKey?.("ch-x");
       active.jumpToNextBindingMarker?.("ch-x");
@@ -329,6 +335,16 @@ Deno.test("createLayer1TimelineController projects channel lanes and edits keyfr
           type: "WorkbenchOperatorInvokeMessage",
           id: "key.set_interpolation",
           params: { key: "k-1", interpolation: "constant" },
+        },
+        {
+          type: "WorkbenchOperatorInvokeMessage",
+          id: "animation.key_property",
+          params: {
+            object: "cube-1",
+            property: "transform",
+            component: "translation.x",
+            time: { $type: "time", flicks: startFlicks },
+          },
         },
         {
           type: "WorkbenchOperatorInvokeMessage",

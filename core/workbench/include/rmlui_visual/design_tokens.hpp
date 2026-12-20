@@ -1,13 +1,21 @@
 #pragma once
 
+#include <rmlui_visual/appearance_contract.hpp>
 #include <rmlui_visual/color_theme.hpp>
 
 #include <string>
 #include <string_view>
 
-namespace Rml { class Element; }
+namespace Rml { class Context; class Element; }
 
 namespace rmlui_visual {
+
+// Per workbench, in logical units. DPI and whole-window zoom belong to Frame::scale, not to these metrics.
+struct WorkbenchAppearance {
+    bool compact = std::string_view(contract::density_default) == "compact";
+    float text_size = static_cast<float>(contract::text_size_default);
+    bool reduced_motion = contract::reduced_motion_default;
+};
 
 // The workbench's visual vocabulary as RCSS custom properties on body: spacing, control sizes, type and shape, then one
 // --vscode-<id> variable for each registered color ID, with "." replaced by "-". An ID with no color is #00000000, or
@@ -19,6 +27,11 @@ namespace rmlui_visual {
 // the active theme followed by the icon rule; put it first in a host content document too, so that module panes there
 // use the same tokens and icons.
 std::string design_tokens_stylesheet(const ResolvedColors& colors, ColorThemeType type, bool layers = true);
+std::string design_tokens_stylesheet(const ResolvedColors& colors, ColorThemeType type, bool layers,
+    const WorkbenchAppearance& appearance);
+
+// Apply the same scrolling policy to a host's content contexts as to the workbench and Quick Pick.
+void set_reduced_motion(Rml::Context& context, bool reduced);
 
 // RmlUi recomputes dp lengths after a density change only for properties
 // written in dp. A value substituted from var() keeps the previous ratio.

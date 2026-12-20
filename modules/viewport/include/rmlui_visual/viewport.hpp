@@ -26,13 +26,18 @@ class DawnBackend;
 class GpuDevice;
 class SceneRenderer;
 
+enum class ViewportTool { Select, Translate, Rotate, Scale };
+
 // Orbit camera state for one view. Camera state is view state: never in the Document, never undoable.
 struct ViewportCamera {
     Vec3 target;
     double yaw_degrees = 30, pitch_degrees = 25, distance = 8, fov_y_degrees = 50;
     void orbit(double yaw_delta, double pitch_delta);  // degrees; pitch is clamped to [-89, 89]
     void pan(double right, double up);                 // world units along the view plane
+    // Move the scene right/down at target depth. Use the same pixel units for deltas and positive view height.
+    void pan_pixels(double x, double y, double height);
     void zoom(double steps);                           // distance *= 0.9^steps, clamped to [0.5, 500]
+    void zoom_by(double factor);                       // positive magnification, with the same distance limits
     Vec3 eye() const;                                  // target + distance * (cos p sin y, sin p, cos p cos y)
     // Column-major view-projection: right-handed, Y up, WebGPU depth [0, 1], near 0.1, far 1000.
     std::array<float, 16> view_projection(double aspect) const;
@@ -86,9 +91,12 @@ struct ViewportPointer {
 //   arrow keys orbit by 15 degrees;
 //   + and - zoom by one step;
 //   Ctrl+drag reports an object drag; Escape, with or without Ctrl, or a lost focus cancels it.
+//   In ViewportModule, W/E/R select translation, rotation and scale handles for the visible primary object.
+//   Escape cancels a handle drag first, then returns to Select. Tools and guides belong to this view only.
 // Drags move the scene with the pointer, and arrow keys move the camera. The keys need keyboard focus, which the
 // view takes when it is clicked or focus() gives it. An armed box disarms when the view loses focus.
 class ViewportView {
+    friend class ViewportModule;
     struct Impl;
     std::shared_ptr<Impl> impl_;
 
@@ -119,11 +127,16 @@ public:
     void invalidate();
     // Whether place() would render: never rendered, resized, camera changed, or invalidated.
     bool needs_render() const;
+    // Unique across views and renders, or zero before the first render. A split tab can reuse a closed tab's ID.
+    std::uint64_t render_revision() const;
     // Whether the view shows: placed since it was mounted, and not hidden since.
     bool shown() const;
     // Gives the surface keyboard focus now, or at the next place() when the view is not mounted yet.
     void focus();
     ViewportCamera& camera();
+    ViewportTool tool() const;
+    bool grid_visible() const;
+    bool axes_visible() const;
     Rml::Element* element() const;
     // The texture the last place() rendered, or null before the first one.
     WGPUTexture texture() const;
@@ -165,6 +178,8 @@ inline constexpr auto viewport_view = "viewport";
 // non-spatial member stays put, a selected non-spatial ancestor carries nothing, and the plane goes through the primary
 // when it is spatial, or else through the last spatial member in selection order. Without a spatial member the drag
 // moves nothing and reports nothing.
+// A handle drag edits just the primary through the same commits, auto-keying and cancellation. Translation and
+// rotation use world axes; scale uses the object's local axes. Grid and axes start off and are not scene objects.
 // Clicks and boxes in a view change the selection:
 //   a click on an object selects it, Ctrl+click toggles it and Shift+click adds it;
 //   a click on empty space without a modifier clears the selection;
@@ -208,6 +223,8 @@ class ViewportModule final : public Module {
     std::unique_ptr<SceneRenderer> renderer_;
     // The first view, then its copies in creation order.
     std::vector<View> views_;
+    std::function<bool(std::string_view)> use_default_shortcut_;
+    std::size_t registered_actions_ = 0;
     // The view whose drag is in progress, the drag's gesture serial in that view, and the serial its commits share,
     // which is unique in the process, so a drag never merges with an older one from any view.
     ViewportView* drag_view_ = nullptr;
@@ -216,6 +233,7 @@ class ViewportModule final : public Module {
     // The view's time when the drag began, and the offset of its last move, which a tick sends again at a new time.
     Time drag_time_;
     Vec3 drag_offset_;
+    ViewportTool drag_tool_ = ViewportTool::Select;
     // For a drag of a driven object, a copy of the document as it stood when the drag began and a view of it bound to
     // the lent view's providers, which give each move its base at the view's time. The view goes first.
     std::unique_ptr<Document> drag_document_;
@@ -237,7 +255,11 @@ class ViewportModule final : public Module {
     ViewportView& add_view(std::string id, const ViewportCamera& camera);
     std::optional<std::string> duplicate(ViewportView& source);
     void close(const ViewportView& view);
-    void drag_object(ViewportView& view, const Vec3& offset, std::int64_t gesture, bool finished);
+    void install_tools(ViewportView& view);
+    void register_actions(ActionRegistry& actions);
+    void unregister_actions(ActionRegistry& actions);
+    void drag_object(ViewportView& view, const Vec3& offset, std::int64_t gesture, bool finished,
+        ViewportTool tool = ViewportTool::Select);
     // Sends the drag's poses for the offset at the view's time now, and ends the drag when finished.
     void move_objects(ViewportView& view, const Vec3& offset, bool finished);
     void cancel_drag(ViewportView& view, std::int64_t gesture);
@@ -245,6 +267,8 @@ class ViewportModule final : public Module {
 
 public:
     ViewportModule();
+    // A host with remappable shortcuts can suppress a default tool key after rebinding it.
+    explicit ViewportModule(std::function<bool(std::string_view)> use_default_shortcut);
     ~ViewportModule() override;
     std::string_view id() const override;
     void attach(ModuleContext& context) override;
@@ -258,6 +282,12 @@ public:
     bool tick(ModuleContext& context) override;
     // The first view, or null.
     ViewportView* view();
+    // Includes split views. The pointer remains valid until the view is closed or the module detaches.
+    ViewportView* find_view(std::string_view id);
+    // Read a current, shown view on the GPU thread after tick and placement. Returns RGBA8, top row first,
+    // at the view's texture dimensions. Omits text labels, guides, handles and workbench UI, optionally also the tint.
+    // Throws std::invalid_argument for a missing, hidden or stale view.
+    std::vector<std::uint8_t> capture(std::string_view id, bool include_selection = true);
     // The next refused or failed Ctrl+drag commit or copy, once, in the order they happened, as
     // InspectorModule::take_refusal() gives its own: one per call, each with a reason for the user and the caught
     // exception's message in error for the host's log. A drag whose commit was refused or threw ends there.

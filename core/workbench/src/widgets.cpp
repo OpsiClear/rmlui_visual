@@ -46,6 +46,8 @@ void SashController::set_sashes(std::string_view mount, std::vector<SashDescript
 bool SashController::handle_pointer(float x, float y, bool down, bool up, bool cancel, bool blocked) {
     if (blocked || cancel) {
         const bool was_active = active_.has_value();
+        if (was_active && active_->moved)
+            pending_.push_back({active_->id, -active_->total_delta, false, true});
         active_.reset();
         hovered_.clear();
         return was_active;
@@ -56,8 +58,10 @@ bool SashController::handle_pointer(float x, float y, bool down, bool up, bool c
         if (std::isfinite(pos)) {
             const float delta = pos - active_->last_pos;
             if (std::abs(delta) > 0.01f) {
-                pending_.push_back({active_->id, delta, false});
+                pending_.push_back({active_->id, delta, false, false});
                 active_->last_pos = pos;
+                active_->total_delta += delta;
+                active_->moved = true;
             }
         }
         if (up) active_.reset();

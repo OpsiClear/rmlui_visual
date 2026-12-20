@@ -31,6 +31,11 @@ public:
     Rml::Element* create(std::string id, Rml::Element& parent, std::string_view markup = {},
         PaneOverflow overflow = PaneOverflow::Clip);
 
+    // Keep editors adjacent in keyboard traversal, even across independently managed panes. The
+    // editor ID is available as data-editor on the div. Moving it retains its owner and children.
+    Rml::Element* create_editor(std::string_view id, Rml::Element& parent);
+    static void reparent_editor(Rml::Element& pane, Rml::Element& parent, Rml::Element* before = nullptr);
+
     // Bounds use logical coordinates relative to the CSS positioning container.
     // The framebuffer scale converts the bounds to the active context's pixels.
     bool place(std::string_view id, Rect bounds, float framebuffer_scale = 1.f);

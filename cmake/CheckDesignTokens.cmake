@@ -1,11 +1,12 @@
 # Fails when an embedded stylesheet or a markup source holds a literal color, a literal dp length or a .light
 # override, or reads a --color-* role token instead of a --vscode-* color.
 # Usage: cmake -DROOT=<repo> -P CheckDesignTokens.cmake
+cmake_minimum_required(VERSION 3.22)
 if(NOT ROOT)
   message(FATAL_ERROR "Pass -DROOT=<repository root>")
 endif()
 
-set(sheets
+set(required_sheets
   core/workbench/src/default_stylesheet.hpp
   core/workbench/src/status_bar_view.hpp
   core/workbench/src/title_bar_stylesheet.hpp
@@ -22,6 +23,13 @@ set(patterns
   "[0-9]dp([^0-9a-zA-Z_]|$)"
   "(^|[\n,{}])[ \t]*\\.light")
 
+# Views can embed sheets in platform-specific sources and public headers too.
+file(GLOB_RECURSE sheets RELATIVE "${ROOT}"
+  "${ROOT}/apps/studio/src/*" "${ROOT}/core/workbench/*" "${ROOT}/modules/viewport2d/*")
+list(FILTER sheets INCLUDE REGEX "[.](c|cc|cpp|cxx|mm|h|hh|hpp|hxx|inl|ipp|inc)$")
+list(APPEND sheets ${required_sheets})
+list(REMOVE_DUPLICATES sheets)
+set(pixel_length [[[0-9]+([.][0-9]+)?px([^0-9A-Za-z_-]|$)]])
 foreach(sheet IN LISTS sheets)
   file(READ "${ROOT}/${sheet}" rest)
   set(blocks 0)
@@ -46,12 +54,15 @@ foreach(sheet IN LISTS sheets)
         message(SEND_ERROR "${sheet}: literal in embedded RCSS: ${hit}")
       endif()
     endforeach()
+    if(sheet MATCHES "^(core/workbench|modules/viewport2d)/" AND block MATCHES "${pixel_length}")
+      message(SEND_ERROR "${sheet}: literal pixel length in embedded RCSS: ${CMAKE_MATCH_0}")
+    endif()
     string(REGEX MATCH "var\\(--color-[0-9a-zA-Z_-]*" hit "${block}")
     if(hit)
       message(SEND_ERROR "${sheet}: role token in embedded RCSS, read a --vscode-* color instead: ${hit}")
     endif()
   endwhile()
-  if(blocks EQUAL 0)
+  if(blocks EQUAL 0 AND sheet IN_LIST required_sheets)
     message(SEND_ERROR "${sheet}: no R\"rcss( block found")
   endif()
 endforeach()
@@ -71,6 +82,7 @@ if(NOT timeline_sources)
   message(SEND_ERROR "modules/timeline: no sources found")
 endif()
 set(markup_sources ${canvas_sources} ${timeline_sources}
+  core/workbench/src/agent_pane.cpp
   core/workbench/src/collection_view.cpp
   core/workbench/src/context_menu.cpp
   core/workbench/src/dialog_overlay.cpp
@@ -84,7 +96,7 @@ set(markup_patterns ${patterns} "\"dp[\";]")
 foreach(source IN LISTS markup_sources)
   file(READ "${ROOT}/${source}" text)
   if(source MATCHES "^modules/viewport2d/")
-    string(REGEX MATCH [[[0-9]+([.][0-9]+)?px([^0-9A-Za-z_-]|$)]] hit "${text}")
+    string(REGEX MATCH "${pixel_length}" hit "${text}")
     if(hit)
       message(SEND_ERROR "${source}: literal pixel length in viewport chrome: ${hit}")
     endif()

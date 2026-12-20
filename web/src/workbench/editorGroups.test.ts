@@ -4,17 +4,22 @@ import {
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   activateEditorTab,
+  closeEditorGroup,
   closeEditorTab,
   countEditorGroups,
   createInitialEditorGroups,
   listEditorGroups,
+  moveEditorTab,
   openEditorTab,
+  pinEditorTabs,
+  resetEditorGroups,
   resizeEditorSplit,
   setActiveEditorGroup,
   setGroupBreadcrumbs,
   setPrimaryViewportEnabled,
   shouldShowEditorTabBar,
   splitEditorGroup,
+  updateEditorTab,
 } from "./editorGroups.ts";
 import type { EditorTabItem } from "./types.ts";
 
@@ -110,4 +115,81 @@ Deno.test("editor group resize and breadcrumbs update only their targets", () =>
   assertEquals(updated.activeGroupId, "group-0");
   assertEquals(listEditorGroups(updated)[0].breadcrumbs, breadcrumbs);
   assertStrictEquals(listEditorGroups(updated)[1], listEditorGroups(tree)[1]);
+
+  // closeEditorGroup removes empty split group, refuses root leaf or non-closable viewer3d.
+  assertStrictEquals(
+    closeEditorGroup(createInitialEditorGroups(), "group-0").root.kind,
+    "leaf",
+  );
+  assertStrictEquals(closeEditorGroup(tree, "group-0"), tree);
+  const closedGroup = closeEditorGroup(tree, "group-1");
+  assertEquals(countEditorGroups(closedGroup), 1);
+  assertEquals(closedGroup.activeGroupId, "group-0");
+});
+
+Deno.test("a preview replaces only its group's reusable slot; joins retain all documents", () => {
+  const empty = setPrimaryViewportEnabled(createInitialEditorGroups(), false);
+  const preview = (id: string): EditorTabItem => ({ ...other, id, preview: true });
+  let state = openEditorTab(openEditorTab(empty, preview("first")), tab);
+  const left = state.activeGroupId;
+  state = splitEditorGroup(state, left, "horizontal");
+  const right = state.activeGroupId;
+  state = openEditorTab(state, preview("right"));
+  state = openEditorTab(state, preview("second"), left);
+  assertEquals(listEditorGroups(state).map((group) => group.tabs.map((item) => item.id)), [
+    ["second", tab.id], ["right"],
+  ]);
+  const merged = resetEditorGroups(state);
+  const [joined] = listEditorGroups(openEditorTab(merged, preview("third")));
+  assertEquals(joined.tabs.map((item) => item.id), ["third", tab.id, "right"]);
+  assertEquals(joined.tabs.filter((item) => item.preview).map((item) => item.id), ["third"]);
+  assertEquals(listEditorGroups(state)[1].tabs[0].preview, true);
+  const moved = moveEditorTab(state, right, "right", { groupId: left });
+  const [destination] = listEditorGroups(openEditorTab(moved, preview("new")));
+  assertEquals(destination.tabs.map((item) => item.id), ["new", tab.id, "right"]);
+});
+
+Deno.test("dirty, pinned, fixed and split documents cannot be demoted by stale preview metadata", () => {
+  const empty = setPrimaryViewportEnabled(createInitialEditorGroups(), false);
+  const groupId = empty.activeGroupId;
+  const preview = { ...other, preview: true };
+  const replacement = { ...tab, preview: true };
+  for (const status of [
+    { dirty: true }, { pinned: true }, { closable: false }, { split: "horizontal" as const },
+  ]) {
+    const guarded = openEditorTab(empty, { ...preview, ...status });
+    const [group] = listEditorGroups(openEditorTab(guarded, replacement));
+    assertEquals(group.tabs.map((item) => item.id), [other.id, tab.id]);
+    assertEquals(group.tabs[0].preview, false);
+  }
+  let state = openEditorTab(empty, preview);
+  state = updateEditorTab(state, groupId, { ...preview, dirty: true });
+  state = updateEditorTab(state, groupId, { ...preview, dirty: false });
+  state = openEditorTab(state, replacement);
+  assertEquals(listEditorGroups(state)[0].tabs.map((item) => item.id), [other.id, tab.id]);
+  state = pinEditorTabs(state, groupId, tab.id, true);
+  state = pinEditorTabs(state, groupId, tab.id, false);
+  state = openEditorTab(state, { ...preview, id: "last" });
+  assertEquals(listEditorGroups(state)[0].tabs.map((item) => item.id), [tab.id, other.id, "last"]);
+});
+
+Deno.test("range selection shrinks around its anchor and repairs itself when a selected editor disappears", () => {
+  const initial = createInitialEditorGroups();
+  const id = initial.activeGroupId;
+  let state = openEditorTab(openEditorTab(initial, tab), other);
+  state = activateEditorTab(state, id, "viewer3d", "range");
+  assertEquals(listEditorGroups(state)[0].selectedTabIds, ["viewer3d", tab.id, other.id]);
+  state = activateEditorTab(state, id, tab.id, "range");
+  assertEquals(listEditorGroups(state)[0].selectedTabIds, [tab.id, other.id]);
+  state = activateEditorTab(state, id, "viewer3d", "toggle");
+  state = setPrimaryViewportEnabled(state, false);
+  const [group] = listEditorGroups(state);
+  assertEquals(group.selectedTabIds, [tab.id, other.id]);
+  assertEquals(group.activeTabId, tab.id);
+  assertEquals(group.selectionAnchorId, tab.id);
+  state = closeEditorTab(state, id, tab.id, "unregister");
+  const [remaining] = listEditorGroups(state);
+  assertEquals(remaining.activeTabId, other.id);
+  assertEquals(remaining.selectedTabIds, undefined);
+  assertEquals(remaining.selectionAnchorId, undefined);
 });

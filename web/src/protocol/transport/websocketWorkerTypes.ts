@@ -12,8 +12,8 @@ export type WsWorkerOutgoing =
   | ({ type: "connected" } & WorkerConnectionInfo)
   | {
     type: "closed";
-    versionMismatch?: boolean;
-    clientVersion?: string;
+    closeCode?: number;
     closeReason?: string;
   }
-  | { type: "message_batch"; messages: unknown[] };
+  | { type: "message_batch"; messages: unknown[] }
+  | { type: "send_failed" };

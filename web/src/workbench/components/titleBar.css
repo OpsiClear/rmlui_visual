@@ -1,0 +1,207 @@
+.workbench-titlebar-left .workbench-titlebar-slot.workbench-custom-toolbar {
+  /* Menu titles take their natural width before commands share the remaining space. */
+  flex: 1 0 0;
+  min-width: calc(var(--size-control) + 3 * var(--space-2) + var(--border-width));
+  overflow: hidden;
+}
+.workbench-custom-toolbar > .workbench-toolbar-commands {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: clip;
+}
+.workbench-toolbar-command-list {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  gap: var(--space-2);
+}
+.workbench-toolbar-commands:has(.workbench-toolbar-command-list:empty) {
+  display: none;
+}
+.workbench-toolbar-overflow {
+  visibility: hidden;
+}
+.workbench-editor-command-bar.workbench-titlebar-slot {
+  box-sizing: border-box;
+  flex: none;
+  height: calc(var(--size-control) + 2 * var(--space-2));
+  padding-inline-start: calc(var(--space-2) - var(--workbench-dock-start, 0px));
+  padding-inline-end: calc(var(--space-2) - var(--workbench-dock-end, 0px));
+  overflow: clip;
+  font-size: var(--font-small);
+  background-color: var(--vscode-sideBar-background);
+}
+.workbench-editor-command-bar[hidden] {
+  display: none;
+}
+.workbench-editor-command-bar.workbench-custom-toolbar,
+.workbench-editor-command-bar .workbench-toolbar-command-list {
+  gap: var(--space-1);
+}
+.workbench-editor-command-bar .workbench-titlebar-text-action {
+  width: auto;
+  max-width: var(--size-editor-tab);
+  padding-inline: var(--space-icon);
+}
+.workbench-editor-command-bar .workbench-icon-button:enabled:is(:hover, :active, .selected) {
+  color: var(--vscode-foreground);
+}
+.workbench-editor-command-bar .workbench-icon-button:enabled:active {
+  background-color: var(--vscode-toolbar-activeBackground);
+}
+:root:is(.contrast, .hc-black, .hc-light) .workbench-editor-command-bar {
+  outline: var(--border-width) solid var(--vscode-contrastBorder);
+  outline-offset: calc(-1 * var(--border-width));
+}
+.workbench-titlebar--editor-toolbar .workbench-titlebar-right {
+  gap: 0;
+}
+.workbench-titlebar--editor-toolbar .workbench-titlebar-right .workbench-icon-button {
+  border-radius: var(--radius-l);
+}
+.workbench-titlebar--editor-toolbar .workbench-titlebar-right .workbench-header-actions + .workbench-titlebar-slot::before {
+  content: none;
+}
+@supports (width: round(nearest, 100%, 1%)) {
+  /* Only the shared workspace edge snaps. The menu and layout buttons
+     center above the divider, the command center on the full strip. */
+  .app-shell--editor-toolbar .workbench-titlebar--editor-toolbar:not(.workbench-titlebar--compact, .workbench-titlebar--menu-controls) {
+    --titlebar-height: var(--workbench-titlebar-height, var(--workbench-header-size, var(--size-header)));
+    --size-control: var(--chrome-control);
+    --workbench-border-width: var(--chrome-rule);
+    height: round(nearest, var(--titlebar-height), var(--chrome-pixel));
+    flex-basis: round(nearest, var(--titlebar-height), var(--chrome-pixel));
+    border-bottom-width: var(--chrome-rule);
+
+    & :is(.workbench-titlebar-left, .workbench-titlebar-end) {
+      align-self: flex-start;
+      height: calc(var(--titlebar-height) - var(--chrome-rule));
+    }
+    & .workbench-titlebar-center {
+      --titlebar-pixel: var(--chrome-pixel);
+    }
+    /* Preserve the nearest flex pitch before stacking from the right.
+       Truncating each button also loses half a unit on each centering pass. */
+    & .workbench-titlebar-right {
+      --size-control: round(nearest, var(--chrome-control), var(--chrome-unit));
+    }
+    /* A half-pixel logo inset must not move the start of the menu. */
+    & .workbench-titlebar-app-icon {
+      box-sizing: border-box;
+      justify-content: flex-start;
+      padding-inline-start: round(nearest, (var(--titlebar-height) - var(--size-icon-s)) / 2, var(--chrome-pixel));
+    }
+    & :is(.workbench-menubar-trigger, .workbench-command-center) {
+      border-width: var(--chrome-rule);
+    }
+    /* The inline label starts at the search button's content edge.
+       Reserve a complete line and align both icon sizes to its center. */
+    & .workbench-quick-open {
+      --search-line: round(up, var(--line-body), var(--chrome-pixel));
+      align-items: flex-start;
+      line-height: var(--search-line);
+    }
+    & .workbench-quick-open .workbench-icon--search {
+      margin-block-start: calc((var(--search-line) + var(--size-icon-s)) / 2 - var(--size-icon-search));
+    }
+  }
+  .app-shell--editor-toolbar .workbench-editor-command-bar {
+    --size-control: round(up, var(--chrome-control), var(--chrome-unit));
+    height: round(nearest, var(--chrome-control) + 2 * var(--space-2), var(--chrome-pixel));
+    &, & .workbench-toolbar-command-list {
+      gap: round(up, var(--space-1), var(--chrome-unit));
+    }
+  }
+}
+.workbench-titlebar:focus-visible {
+  outline: var(--border-width) solid var(--vscode-focusBorder);
+  outline-offset: calc(-1 * var(--border-width));
+}
+.workbench-titlebar-right .workbench-titlebar-slot:empty {
+  display: none;
+}
+.workbench-titlebar .workbench-titlebar-right .workbench-view-toggle {
+  --dock-target: min(var(--titlebar-height), var(--workbench-control-size, var(--size-control)));
+  width: var(--dock-target);
+  height: var(--dock-target);
+  margin-inline: var(--space-3);
+  /* Center over the full title strip, including its bottom divider. */
+  margin-block-start: var(--border-width);
+  border-radius: var(--radius-l);
+}
+.workbench-titlebar--compact .workbench-titlebar-right .workbench-view-toggle {
+  margin-inline: var(--space-2);
+}
+/* Use the icon ink directly: fading the masked button composites its edges twice. */
+:root:not(.contrast, .hc-black, .hc-light) .workbench-view-toggle[aria-pressed="false"]:enabled:not(
+  :hover, [data-workbench-focus="keyboard"], :focus-visible:where(:not([data-workbench-focus="pointer"]))
+) {
+  opacity: 1;
+  color: var(--vscode-icon-foreground);
+}
+.workbench-titlebar .workbench-view-toggle.selected {
+  background-color: transparent;
+}
+.workbench-view-toggle:enabled:is(:active, .selected:hover) {
+  background-color: var(--vscode-toolbar-activeBackground);
+}
+:is(.workbench-dock-toggle, .workbench-view-toggle) {
+  position: relative;
+}
+:is(.workbench-dock-toggle, .workbench-view-toggle)[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  bottom: var(--workbench-border-width, var(--border-width));
+  width: var(--size-swatch);
+  height: var(--border-indicator);
+  background-color: currentColor;
+  pointer-events: none;
+}
+:root:is(.contrast, .hc-black, .hc-light) .workbench-titlebar :is(.workbench-dock-toggle, .workbench-view-toggle):enabled {
+  opacity: 1;
+}
+@media (forced-colors: active) {
+  :is(.workbench-dock-toggle, .workbench-view-toggle)[aria-pressed="true"]::after {
+    forced-color-adjust: none;
+    background-color: Highlight;
+  }
+}
+.workbench-panel-icon-top {
+  transform: rotate(180deg);
+}
+.workbench-titlebar--menu-controls:not(.workbench-titlebar--compact) .workbench-menubar {
+  margin-inline-start: var(--space-2);
+  /* The native menu occupies the full strip, including the title divider. */
+  margin-block-start: var(--border-width);
+}
+/* Native menu entries advance in whole pixels. Keep the combined inset
+   stable even when the border itself has to snap to a pixel edge. */
+.workbench-titlebar--menu-controls .workbench-menubar-entry {
+  width: calc-size(max-content, round(up, size, calc(var(--border-width) / max(1, var(--workbench-zoom, 1)))));
+}
+.workbench-titlebar--menu-controls:not(.workbench-titlebar--compact) .workbench-menubar-entry .workbench-menubar-trigger {
+  --menu-rule: var(--workbench-border-width, var(--border-width));
+  border-width: var(--menu-rule);
+  padding-inline: calc(var(--space-menubar) + var(--border-width) - var(--menu-rule));
+}
+/* The inline search symbol shares the lower edge of a regular title icon.
+   The split command center aligns it to the button instead. */
+.workbench-titlebar:not(.workbench-titlebar--compact, .workbench-titlebar--menu-controls) .workbench-quick-open .workbench-icon--search {
+  margin-block-start: calc(var(--size-icon-s) - var(--size-icon-search));
+}
+.workbench-titlebar--menu-controls:not(.workbench-titlebar--compact) .workbench-quick-open .workbench-icon--search {
+  align-self: flex-end;
+}
+.workbench-titlebar--menu-controls .workbench-quick-open .workbench-icon-label {
+  padding-block-start: calc(var(--size-header) - var(--workbench-sidebar-header-height, var(--size-header)));
+}
+.workbench-titlebar--menu-controls .workbench-command-palette {
+  border-inline-width: var(--workbench-border-width, var(--border-width));
+  padding-inline-start: var(--space-1);
+  border-inline-start-color: var(--vscode-commandCenter-border);
+  border-radius: 0;
+  background-color: var(--vscode-commandCenter-activeBackground);
+}
+.workbench-titlebar--menu-controls .workbench-command-palette:hover {
+  background-color: var(--vscode-toolbar-hoverBackground);
+}

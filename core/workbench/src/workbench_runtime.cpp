@@ -41,11 +41,18 @@ void validate_options(const Options& options) {
         if (control.required_since == 0 ||
             (options.document && control.required_since > options.document->latest_schema))
             throw std::invalid_argument("Invalid schema version for workbench control: " + control.id);
+        const bool utility_toggle = control.section == Section::Utility && control.toolbar.role == ToolbarRole::Toggle &&
+            control.toolbar.unchecked_icon.empty();
+        if (control.section != Section::Toolbar && control.toolbar.role != ToolbarRole::Legacy && !utility_toggle)
+            throw std::invalid_argument("Toolbar role outside the toolbar: " + control.id);
+        control.toolbar.validate();
     }
     for (const auto& control : options.controls) glyph_markup(control.glyph);
     if (options.build_icon &&
         (!valid_id(options.icon_element) || options.icon_element.find('-') == std::string::npos))
         throw std::invalid_argument("A workbench icon element needs a hyphenated tag name");
+    if (options.build_icon && options.icon_element == "rv-symbol")
+        throw std::invalid_argument("The workbench reserves the rv-symbol element");
 }
 
 std::string read_resource(const std::filesystem::path& path) {
@@ -67,8 +74,6 @@ std::string default_markup(const Options& options) {
     markup += "><div id=\"activity\" class=\"activity\"><div id=\"activity-views\" class=\"activity-views\">";
     auto button = [&](const Control& control) {
         markup += "<button id=\"" + control.id + "\"" + (glyph_is_icon(control.glyph) ? " class=\"has-icon\"" : "") + ">";
-        if (control.section == Section::Activity || control.section == Section::Utility)
-            markup += "<span class=\"active-indicator\" aria-hidden=\"true\" />";
         if (options.build_icon && control.glyph.empty())
             markup += "<" + options.icon_element + " class=\"control-icon\" name=\"" +
                 control.id + "\" />";
@@ -105,8 +110,8 @@ std::string default_markup(const Options& options) {
 // The workbench's style element. The theme sheet goes first, so a host stylesheet can redefine any of its variables.
 std::string workbench_style(const std::string& theme_sheet, const std::string& css) {
     return "<style>" + theme_sheet + icon_stylesheet + title_bar_stylesheet + view_header_stylesheet +
-        collection_stylesheet + status_bar_stylesheet + workbench_views_stylesheet + css + contrast_stylesheet +
-        "</style>";
+        collection_stylesheet + status_bar_stylesheet + workbench_views_stylesheet + css + activity_stylesheet +
+        contrast_stylesheet + "</style>";
 }
 
 // The WCAG relative luminance of an opaque 0xRRGGBB color.
@@ -132,6 +137,7 @@ constexpr SystemColor system_colors[] = {
     {&ContrastColors::window, "input.background"},
     {&ContrastColors::text, "foreground"}, {&ContrastColors::text, "editor.foreground"},
     {&ContrastColors::text, "sideBar.foreground"}, {&ContrastColors::text, "activityBar.foreground"},
+    {&ContrastColors::text, "activityBar.inactiveForeground"},
     {&ContrastColors::text, "statusBar.foreground"}, {&ContrastColors::text, "titleBar.activeForeground"},
     {&ContrastColors::text, "input.foreground"}, {&ContrastColors::text, "contrastBorder"},
     {&ContrastColors::highlight, "focusBorder"}, {&ContrastColors::highlight, "contrastActiveBorder"},
@@ -168,10 +174,12 @@ ActiveTheme active_theme(const ColorTheme* host, const ColorCustomizations& cust
 WorkbenchSystem::WorkbenchSystem(GLFWwindow* window, std::function<void(std::string_view)> log)
     : SystemInterface_GLFW(window), window_(window),
       horizontal_resize_(window ? glfwCreateStandardCursor(GLFW_HRESIZE_CURSOR) : nullptr),
+      vertical_resize_(window ? glfwCreateStandardCursor(GLFW_VRESIZE_CURSOR) : nullptr),
       log_(std::move(log)) {}
 
 WorkbenchSystem::~WorkbenchSystem() {
     if (horizontal_resize_) glfwDestroyCursor(horizontal_resize_);
+    if (vertical_resize_) glfwDestroyCursor(vertical_resize_);
 }
 
 void WorkbenchSystem::ActivateKeyboard(Rml::Vector2f position, float line_height) {
@@ -181,7 +189,10 @@ void WorkbenchSystem::ActivateKeyboard(Rml::Vector2f position, float line_height
 void WorkbenchSystem::DeactivateKeyboard() { caret.reset(); }
 
 void WorkbenchSystem::SetMouseCursor(const Rml::String& name) {
-    if (name == "ew-resize" && horizontal_resize_) glfwSetCursor(window_, horizontal_resize_);
+    if ((name == "ew-resize" || name == "col-resize") && horizontal_resize_)
+        glfwSetCursor(window_, horizontal_resize_);
+    else if ((name == "ns-resize" || name == "row-resize") && vertical_resize_)
+        glfwSetCursor(window_, vertical_resize_);
     else SystemInterface_GLFW::SetMouseCursor(name);
 }
 
@@ -235,17 +246,40 @@ IconElement::IconElement(const std::string& tag, const IconBuilder& build, const
 
 void IconElement::OnRender() {
     const auto size = GetBox().GetSize(Rml::BoxArea::Content);
-    const auto color = GetProperty<Rml::Colourb>("color");
+    const auto& computed = GetComputedValues();
+    auto color = computed.color();
+    const bool symbol = GetTagName() == "rv-symbol";
+    // Resolve a translucent surface against its actual RCSS backing before
+    // applying mask coverage. Rounding premultiplied ink first loses a bit.
+    if (symbol && color.alpha < 255 && HasAttribute("data-opaque-fill")) {
+        for (auto* parent = GetParentNode(); parent; parent = parent->GetParentNode()) {
+            const auto paper = parent->GetComputedValues().background_color();
+            if (!paper.alpha) continue;
+            if (paper.alpha == 255) {
+                const auto blend = [a = color.alpha](int ink, int base) {
+                    return static_cast<Rml::byte>((ink * a + base * (255 - a) + 127) / 255);
+                };
+                color = {blend(color.red, paper.red), blend(color.green, paper.green), blend(color.blue, paper.blue)};
+            }
+            break;
+        }
+    }
+    color.alpha = static_cast<Rml::byte>(std::lround(color.alpha * computed.opacity()));
+    if (symbol && !color.alpha) return;
     const auto name = GetAttribute<Rml::String>("name", "");
-    if (!cached_ || size != size_ || color != color_ || name != name_ || revision_ != cached_revision_) {
+    if (!cached_ || size != size_ || name != name_ || revision_ != cached_revision_ || color != color_) {
         build_geometry(size, color, name);
         size_ = size;
-        color_ = color;
         name_ = name;
+        color_ = color;
         cached_revision_ = revision_;
         cached_ = true;
     }
-    if (geometry_) geometry_.Render(GetAbsoluteOffset(), texture_);
+    if (geometry_) {
+        auto offset = GetAbsoluteOffset();
+        if (symbol) offset = offset.Round();
+        geometry_.Render(offset, texture_);
+    }
 }
 
 IconInstancer::IconInstancer(const IconBuilder& build, const std::uint64_t& revision)
@@ -257,9 +291,51 @@ Rml::ElementPtr IconInstancer::InstanceElement(Rml::Element*, const Rml::String&
 
 void IconInstancer::ReleaseElement(Rml::Element* element) { delete element; }
 
-void apply_state(Rml::Element* button, const State& old, const ControlState& state, bool force) {
+void prepare_toolbar_button(Rml::Element& button, const ToolbarPresentation& toolbar) {
+    auto* group = button.GetParentNode();
+    if (group->IsClassSet("toolbar-group") && !child_with_class(group, "toolbar-section-mark")) {
+        auto mark = button.GetOwnerDocument()->CreateElement("span");
+        mark->SetClass("toolbar-section-mark", true);
+        mark->SetAttribute("aria-hidden", true);
+        group->InsertBefore(std::move(mark), group->GetFirstChild());
+    }
+    if (toolbar.role == ToolbarRole::Choice || toolbar.role == ToolbarRole::Legacy) {
+        auto tile = button.GetOwnerDocument()->CreateElement("rv-symbol");
+        tile->SetClass("toolbar-selection", true);
+        tile->SetAttribute("name", "toolbar_selection");
+        tile->SetAttribute("aria-hidden", true);
+        tile->SetAttribute("data-opaque-fill", true);
+        button.AppendChild(std::move(tile));
+    }
+    if (toolbar.role == ToolbarRole::Choice) {
+        button.SetClass("toolbar-choice", true);
+        button.SetAttribute("data-choice-group", toolbar.group);
+    }
+    if (toolbar.role != ToolbarRole::Toggle) return;
+    button.SetClass("toolbar-toggle", true);
+    auto mark = button.GetOwnerDocument()->CreateElement("span");
+    mark->SetAttribute("aria-hidden", true);
+    if (toolbar.unchecked_icon.empty()) {
+        mark->SetClass("toolbar-toggle-check", true);
+        mark->SetInnerRML(glyph_markup("$(check)"));
+    } else {
+        auto* icon = child_with_class(&button, "icon");
+        if (!icon) throw std::runtime_error("Toggle with uncheckedIcon needs an icon: " + button.GetId());
+        icon->SetClass("toolbar-checked-icon", true);
+        mark->SetClass("toolbar-unchecked-icon", true);
+        mark->SetInnerRML(glyph_markup("$(" + toolbar.unchecked_icon + ")"));
+    }
+    button.AppendChild(std::move(mark));
+}
+
+void apply_state(Rml::Element* button, const State& old, const ControlState& state, bool force, ToolbarRole role) {
     if (!button) return;
-    if (force || old.selected != state.selected) button->SetClass("selected", state.selected);
+    if (force || old.selected != state.selected) {
+        button->SetClass("selected", state.selected && role != ToolbarRole::Toggle);
+        if (role == ToolbarRole::Toggle) button->SetClass("checked", state.selected);
+        if (role == ToolbarRole::Choice || role == ToolbarRole::Toggle)
+            button->SetAttribute("aria-pressed", state.selected);
+    }
     if (force || old.enabled != state.enabled) {
         button->SetPseudoClass("disabled", !state.enabled);
         if (state.enabled) {
@@ -274,11 +350,32 @@ void apply_state(Rml::Element* button, const State& old, const ControlState& sta
         if (state.visible) button->RemoveProperty("display");
         else button->SetProperty("display", "none");
     }
+    if (old.help != state.help || (force && !state.help.empty())) {
+        if (state.help.empty()) button->RemoveAttribute("data-help");
+        else button->SetAttribute("data-help", std::string(state.help));
+    }
     if (force || old.label != state.label) {
         const std::string label(state.label);
         button->SetAttribute("aria-label", label);
         button->SetAttribute("title", label);
     }
+}
+
+void apply_activity_role(Rml::Element& button, bool selected, std::optional<bool> expanded) {
+    if (expanded) {
+        button.SetAttribute("role", "button");
+        button.RemoveAttribute("aria-selected");
+        button.SetAttribute("aria-expanded", *expanded ? "true" : "false");
+    } else {
+        button.SetAttribute("role", "tab");
+        button.RemoveAttribute("aria-expanded");
+        button.SetAttribute("aria-selected", selected ? "true" : "false");
+    }
+}
+
+void apply_activity_item(Rml::Element* button, const ActivityItem& item, bool blocked) {
+    apply_state(button, {}, {item.title, !blocked, item.selected, true}, true);
+    apply_activity_role(*button, item.selected, item.expanded);
 }
 
 bool same_rect(const Rect& a, const Rect& b) {
@@ -303,7 +400,7 @@ std::vector<Rml::Element*> render_activity(Rml::Element* root, const std::vector
         if (existing == root || (existing && !belongs_to(existing, root)))
             throw std::invalid_argument("Activity ID conflicts with a workspace element: " + item.id);
         markup += "<button id=\"" + item.id + "\"" + (glyph_is_icon(item.glyph) ? " class=\"has-icon\"" : "") +
-            "><span class=\"active-indicator\" /><span class=\"focus-ring\" />";
+            "><span class=\"active-indicator\" aria-hidden=\"true\" />";
         if (options.build_icon && item.glyph.empty())
             markup += "<" + options.icon_element + " class=\"control-icon\" name=\"" + item.id + "\" />";
         else markup += glyph_markup(item.glyph);
@@ -312,7 +409,7 @@ std::vector<Rml::Element*> render_activity(Rml::Element* root, const std::vector
             if (item.badge_alert) markup += " alert";
             markup += "\" aria-hidden=\"true\">" + escaped(item.badge) + "</span>";
         }
-        markup += "</button>";
+        markup += "<span class=\"focus-ring\" aria-hidden=\"true\" /></button>";
     }
     root->SetInnerRML(markup);
     std::vector<Rml::Element*> buttons;

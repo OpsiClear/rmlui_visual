@@ -1,3 +1,4 @@
+import { isViewport2DOverviewSourcePixelLimit } from "../../protocol/layer1Messages.ts";
 import type {
   Viewport2DCamera,
   Viewport2DLayerSpec,
@@ -47,31 +48,42 @@ export function nonempty(bounds: WorldBounds): boolean {
   return bounds.minX < bounds.maxX && bounds.minY < bounds.maxY;
 }
 
+function visitRemainder(box: WorldBounds, covered: WorldBounds, visit: (part: WorldBounds) => void) {
+  if (box.minY < covered.minY) visit({ ...box, maxY: covered.minY });
+  if (box.maxY > covered.maxY) visit({ ...box, minY: covered.maxY });
+  if (box.minX < covered.minX) visit({ ...covered, minX: box.minX, maxX: covered.minX });
+  if (box.maxX > covered.maxX) visit({ ...covered, minX: covered.maxX, maxX: box.maxX });
+}
+
 export function visitParents(
   layer: Viewport2DLayerSpec,
   bounds: WorldBounds,
   levels: readonly number[],
   visit: (parent: TileCoord, covering: WorldBounds) => boolean,
+  uncovered?: (part: WorldBounds) => void,
 ): boolean {
+  if (!nonempty(bounds)) return false;
+  if (!levels.length) {
+    uncovered?.(bounds);
+    return false;
+  }
   // Declared scales need not nest. Draw coarser tiles only over uncovered regions.
-  let remaining = [bounds], used = false;
+  const remaining = [bounds];
+  let used = false;
   for (const level of levels) {
     for (const coord of coordsIn(layer, bounds, level)) {
       const area = tileBounds(layer, coord);
-      remaining = remaining.flatMap((box) => {
-        const covered = intersect(box, area);
-        if (!nonempty(covered) || !visit(coord, covered)) return [box];
+      for (let i = remaining.length - 1; i >= 0; i--) {
+        const box = remaining[i], covered = intersect(box, area);
+        if (!nonempty(covered) || !visit(coord, covered)) continue;
         used = true;
-        return [
-          { ...box, maxY: covered.minY },
-          { ...box, minY: covered.maxY },
-          { ...covered, minX: box.minX, maxX: covered.minX },
-          { ...covered, minX: covered.maxX, maxX: box.maxX },
-        ].filter(nonempty);
-      });
+        remaining.splice(i, 1);
+        visitRemainder(box, covered, (part) => remaining.push(part));
+      }
       if (!remaining.length) return true;
     }
   }
+  if (uncovered) for (const box of remaining) uncovered(box);
   return used;
 }
 
@@ -99,12 +111,73 @@ function chooseLevel(layer: Viewport2DLayerSpec, target: number) {
   return level;
 }
 
+export interface OverviewPlan {
+  width: number;
+  height: number;
+  sourceWidth: number;
+  sourceHeight: number;
+  bounds: WorldBounds;
+  level: number;
+}
+
+export function overviewSource(layer: Viewport2DLayerSpec, maxBytes: number) {
+  const { overviewSourcePixelLimit = 4 * 1024 * 1024 } = layer;
+  if (!isViewport2DOverviewSourcePixelLimit(overviewSourcePixelLimit) || maxBytes < 4) return;
+  if (![layer.width, layer.height, layer.tileSize, layer.pixelSize].every(positive)) return;
+  const bounds = {
+    minX: 0, minY: 0,
+    maxX: layer.width * layer.pixelSize,
+    maxY: layer.height * layer.pixelSize,
+  };
+  if (!positive(bounds.maxX) || !positive(bounds.maxY)) return;
+  return { bounds, maxPixels: Math.min(overviewSourcePixelLimit, maxBytes / 4), maxTiles: 128 };
+}
+
+// Initial coverage may use a level smaller than the navigator's sampling target.
+export function planOverview(
+  layer: Viewport2DLayerSpec,
+  maxSide: number,
+  maxBytes: number,
+  coarsest = false,
+): OverviewPlan | undefined {
+  const source = overviewSource(layer, maxBytes);
+  if (!source) return;
+  const width = Math.max(1, Math.floor(Math.min(layer.width, 250, 150 * layer.width / layer.height)));
+  const height = Math.max(1, Math.floor(Math.min(layer.height, 150, 250 * layer.height / layer.width)));
+  const level = chooseLevel(layer, coarsest ? Infinity : Math.min(layer.width / width, layer.height / height));
+  if (level < 0) return;
+  const scale = levelScale(layer, level);
+  const sourceWidth = Math.ceil(layer.width / scale);
+  const sourceHeight = Math.ceil(layer.height / scale);
+  if (
+    !positive(sourceWidth) || !positive(sourceHeight) ||
+    (!coarsest && (sourceWidth < width || sourceHeight < height)) ||
+    sourceWidth > maxSide || sourceHeight > maxSide ||
+    sourceWidth * sourceHeight > source.maxPixels ||
+    Math.ceil(sourceWidth / layer.tileSize) * Math.ceil(sourceHeight / layer.tileSize) > source.maxTiles
+  ) return;
+  return {
+    width: Math.min(width, sourceWidth), height: Math.min(height, sourceHeight),
+    sourceWidth, sourceHeight, bounds: source.bounds, level,
+  };
+}
+
+// At the slide edge use the same integer source dimensions as planOverview.
+// Dividing scaled world coordinates can round an exact tile count upward.
+function lastTile(layer: Viewport2DLayerSpec, pixels: number, edge: number, scale: number, span: number) {
+  const count = edge === pixels * layer.pixelSize
+    ? Math.ceil(Math.ceil(pixels / scale) / layer.tileSize)
+    : Math.ceil(edge / span);
+  return Math.min(maxTile, count - 1);
+}
+
 export function planPyramidTiles(
   camera: Viewport2DCamera,
   layer: Viewport2DLayerSpec,
   width: number,
   height: number,
   dpr = 1,
+  unplanned?: (part: WorldBounds) => void,
 ): PlannedTile[] {
   dpr = Math.fround(dpr);
   if (
@@ -149,8 +222,8 @@ export function planPyramidTiles(
     return [
       Math.floor(bounds.minX / span),
       Math.floor(bounds.minY / span),
-      Math.min(maxTile, Math.ceil(bounds.maxX / span) - 1),
-      Math.min(maxTile, Math.ceil(bounds.maxY / span) - 1),
+      lastTile(layer, layer.width, bounds.maxX, scale, span),
+      lastTile(layer, layer.height, bounds.maxY, scale, span),
     ] as const;
   };
   const count = ([x, y, right, bottom]: readonly number[]) =>
@@ -178,6 +251,15 @@ export function planPyramidTiles(
     lastX = firstX + columns - 1;
     lastY = firstY + rows - 1;
   }
+  if (unplanned && positive(span)) {
+    // The bounded, centre-first plan can cover less than the visible slide.
+    const planned = intersect(bounds, {
+      minX: firstX * span, minY: firstY * span,
+      maxX: (lastX + 1) * span, maxY: (lastY + 1) * span,
+    });
+    if (nonempty(planned)) visitRemainder(bounds, planned, unplanned);
+    else unplanned(bounds);
+  }
   const result: PlannedTile[] = [];
   for (let ty = firstY; ty <= lastY; ty++) {
     for (let tx = firstX; tx <= lastX; tx++) {
@@ -197,12 +279,13 @@ export function* coordsIn(
   bounds: WorldBounds,
   level: number,
 ): Iterable<TileCoord> {
-  const span = layer.tileSize * layer.pixelSize * levelScale(layer, level);
+  const scale = levelScale(layer, level);
+  const span = layer.tileSize * layer.pixelSize * scale;
   if (!positive(span)) return;
   const firstX = Math.floor(bounds.minX / span),
     firstY = Math.floor(bounds.minY / span);
-  const lastX = Math.min(maxTile, Math.ceil(bounds.maxX / span) - 1);
-  const lastY = Math.min(maxTile, Math.ceil(bounds.maxY / span) - 1);
+  const lastX = lastTile(layer, layer.width, bounds.maxX, scale, span);
+  const lastY = lastTile(layer, layer.height, bounds.maxY, scale, span);
   for (let ty = firstY; ty <= lastY; ty++) {
     for (let tx = firstX; tx <= lastX; tx++) yield { level, tx, ty };
   }

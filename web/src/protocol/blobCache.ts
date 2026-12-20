@@ -104,6 +104,8 @@ export function createBlobCache(options: BlobCacheOptions): BlobCache {
   const cache = new Map<string, Uint8Array>();
   const inflight = new Map<string, Promise<Uint8Array>>();
   let cachedBytes = 0;
+  let generation = 0;
+  let abortController = new AbortController();
 
   function authHeaders(extra?: Record<string, string>): Record<string, string> {
     const headers: Record<string, string> = { ...extra };
@@ -148,10 +150,13 @@ export function createBlobCache(options: BlobCacheOptions): BlobCache {
     const pending = inflight.get(hash);
     if (pending) return pending;
 
+    const reqGen = generation;
+    const signal = abortController.signal;
     const task = (async () => {
       const response = await fetchImpl(`${baseUrl}/blobs/${hash}`, {
         method: "GET",
         headers: authHeaders(),
+        signal,
       });
       if (!response.ok) {
         throw new Error(
@@ -159,10 +164,10 @@ export function createBlobCache(options: BlobCacheOptions): BlobCache {
         );
       }
       const bytes = new Uint8Array(await response.arrayBuffer());
-      insert(hash, bytes);
+      if (reqGen === generation) insert(hash, bytes);
       return bytes;
     })().finally(() => {
-      inflight.delete(hash);
+      if (inflight.get(hash) === task) inflight.delete(hash);
     });
 
     inflight.set(hash, task);
@@ -183,6 +188,7 @@ export function createBlobCache(options: BlobCacheOptions): BlobCache {
     const payload = new Uint8Array(view.byteLength);
     payload.set(view);
 
+    const reqGen = generation;
     const response = await fetchImpl(`${baseUrl}/blobs`, {
       method: "POST",
       headers: authHeaders({ "Content-Type": "application/octet-stream" }),
@@ -201,7 +207,7 @@ export function createBlobCache(options: BlobCacheOptions): BlobCache {
     ) {
       throw new Error("Invalid blob upload response");
     }
-    insert(result.hash, payload);
+    if (reqGen === generation) insert(result.hash, payload);
     return { hash: result.hash, byteSize: result.byteSize };
   }
 
@@ -216,6 +222,10 @@ export function createBlobCache(options: BlobCacheOptions): BlobCache {
       return cachedBytes;
     },
     clear(): void {
+      generation++;
+      abortController.abort();
+      abortController = new AbortController();
+      inflight.clear();
       cache.clear();
       cachedBytes = 0;
     },

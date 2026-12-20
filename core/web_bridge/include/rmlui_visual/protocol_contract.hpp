@@ -26,6 +26,10 @@ inline constexpr std::string_view msg_jobs_snapshot = "JobsSnapshotMessage";
 inline constexpr std::string_view msg_dialog_state = "DialogStateMessage";
 inline constexpr std::string_view msg_viewport2d_state = "Viewport2DStateMessage";
 inline constexpr std::string_view msg_viewport2d_invalidate = "Viewport2DInvalidateMessage";
+inline constexpr std::string_view msg_action_state_snapshot = "ActionStateSnapshotMessage";
+inline constexpr std::string_view msg_context_keys_snapshot = "ContextKeysSnapshotMessage";
+inline constexpr std::string_view msg_agent_snapshot = "AgentSnapshotMessage";
+inline constexpr std::string_view msg_agent_tool = "AgentToolMessage";
 
 inline constexpr std::string_view msg_workbench_action_invoke = "WorkbenchActionInvokeMessage";
 inline constexpr std::string_view msg_workbench_operator_invoke = "WorkbenchOperatorInvokeMessage";
@@ -36,30 +40,34 @@ inline constexpr std::string_view msg_workbench_collection_interaction = "Workbe
 inline constexpr std::string_view msg_workbench_selection_update = "WorkbenchSelectionUpdateMessage";
 inline constexpr std::string_view msg_workbench_timeline_command = "WorkbenchTimelineCommandMessage";
 inline constexpr std::string_view msg_workbench_stream_override = "WorkbenchStreamOverrideMessage";
+inline constexpr std::string_view msg_workbench_agent_command = "WorkbenchAgentCommandMessage";
+inline constexpr std::string_view msg_workbench_agent_tool = "WorkbenchAgentToolMessage";
 inline constexpr std::string_view msg_workbench_table_interaction = "WorkbenchTableInteractionMessage";
 inline constexpr std::string_view msg_workbench_job_command = "WorkbenchJobCommandMessage";
 inline constexpr std::string_view msg_workbench_dialog_response = "WorkbenchDialogResponseMessage";
 inline constexpr std::string_view msg_workbench_viewport2d_command = "WorkbenchViewport2DCommandMessage";
 
-inline constexpr std::array<std::string_view, 18> inbound_message_types = {
+inline constexpr std::array<std::string_view, 22> inbound_message_types = {
     "WorkbenchConfigMessage", "ThemeTokensMessage", "LayoutSnapshotMessage", "DocumentSnapshotMessage",
     "DocumentPatchMessage", "CollectionSnapshotMessage", "PropertyPanelMessage", "SelectionSnapshotMessage",
     "TimelineStateMessage", "EvaluatedValuesMessage", "StatusBarSnapshotMessage", "StreamFrameMessage",
     "WorkbenchOperatorResultMessage", "TableSnapshotMessage", "JobsSnapshotMessage", "DialogStateMessage",
-    "Viewport2DStateMessage", "Viewport2DInvalidateMessage",
+    "Viewport2DStateMessage", "Viewport2DInvalidateMessage", "ActionStateSnapshotMessage", "ContextKeysSnapshotMessage",
+    "AgentSnapshotMessage", "AgentToolMessage",
 };
 
-inline constexpr std::array<std::string_view, 13> outbound_message_types = {
+inline constexpr std::array<std::string_view, 15> outbound_message_types = {
     "WorkbenchActionInvokeMessage", "WorkbenchOperatorInvokeMessage", "WorkbenchLayoutUpdateMessage", "WorkbenchUndoRedoMessage",
     "WorkbenchPropertyChangeMessage", "WorkbenchCollectionInteractionMessage", "WorkbenchSelectionUpdateMessage", "WorkbenchTimelineCommandMessage",
-    "WorkbenchStreamOverrideMessage", "WorkbenchTableInteractionMessage", "WorkbenchJobCommandMessage", "WorkbenchDialogResponseMessage",
-    "WorkbenchViewport2DCommandMessage",
+    "WorkbenchStreamOverrideMessage", "WorkbenchAgentCommandMessage", "WorkbenchAgentToolMessage", "WorkbenchTableInteractionMessage",
+    "WorkbenchJobCommandMessage", "WorkbenchDialogResponseMessage", "WorkbenchViewport2DCommandMessage",
 };
 
-inline constexpr std::array<std::string_view, 12> timeline_commands = {
+inline constexpr std::array<std::string_view, 14> timeline_commands = {
     "play", "pause", "stop", "toggleLoop",
     "seek", "step", "first", "last",
     "nextKey", "previousKey", "keyTransform", "keyColor",
+    "chooseSequence", "selectItems",
 };
 
 inline constexpr std::array<std::string_view, 11> blob_dtypes = {

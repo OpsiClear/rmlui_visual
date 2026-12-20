@@ -1,0 +1,881 @@
+#include <rmlui_visual/node_graph.hpp>
+
+#include "canvas_harness.hpp"
+#include "check.hpp"
+
+#include <RmlUi/Core/Input.h>
+
+#include <algorithm>
+#include <cmath>
+
+namespace {
+
+using namespace rmlui_visual;
+
+void prepare_body(CanvasHarness& h, NodeGraphView& view) {
+    h.body().SetProperty("display", "block");
+    h.body().SetProperty("width", "100%");
+    h.body().SetProperty("height", "100%");
+    view.canvas().element()->SetProperty("width", "100%");
+    view.canvas().element()->SetProperty("height", "100%");
+}
+
+void render_workflow_dark_and_light_zero_drops() {
+    CanvasHarness h(1.0f, 1024, 680);
+    NodeGraphView view(h.body(), "workflow");
+    prepare_body(h, view);
+
+    GraphScene scene = make_sample_workflow_graph();
+    GraphNode actor;
+    actor.id = "uml:actor";
+    actor.title = "Reviewer";
+    actor.style = NodeCardStyle::ActorFigure;
+    actor.color_role = GraphColorRole::Teal;
+    actor.x = 76;
+    actor.y = 430;
+    actor.width = 110;
+    actor.height = 100;
+    scene.nodes.push_back(std::move(actor));
+
+    GraphNode state;
+    state.id = "uml:state";
+    state.title = "Ready";
+    state.style = NodeCardStyle::StateBox;
+    state.color_role = GraphColorRole::Amber;
+    state.x = 240;
+    state.y = 430;
+    state.width = 140;
+    state.height = 76;
+    scene.nodes.push_back(std::move(state));
+
+    view.set_scene(std::move(scene));
+    view.set_theme(h.workbench(), false);
+    h.frame();
+    view.fit_view();
+    view.update();
+    h.frame();
+
+    const CanvasStats st_dark = view.stats();
+    check(st_dark.items_built > 0u && st_dark.dropped_items == 0u && st_dark.visible_tiles > 0u,
+          "Dark workflow scene rendered items cleanly");
+
+    h.set_theme(BuiltinTheme::Light2026);
+    view.set_theme(h.workbench(), true);
+    h.frame();
+    view.update();
+    h.frame();
+    check(view.stats().dropped_items == 0u, "Light workflow scene rendered without dropped items");
+    check(h.log.empty(), "NodeGraphView logged no RmlUi errors across Dark and Light themes");
+}
+
+void uniform_zoom_lod_transitions_and_selection() {
+    CanvasHarness h(1.0f, 1024, 680);
+    NodeGraphView view(h.body(), "zoom_lod");
+    prepare_body(h, view);
+
+    view.set_scene(make_sample_workflow_graph());
+    view.set_theme(h.workbench(), false);
+    h.frame();
+
+    view.set_selection({"node:ksampler"});
+    const auto check_lod = [&](double scale, GraphZoomLod expected) {
+        view.reset_zoom();
+        view.zoom_by(scale);
+        check(view.zoom_lod() == expected, "Zoom crossed a disclosure boundary at the wrong scale");
+        check(std::abs(view.view().scale_x - view.view().scale_y) < 1e-6, "2D zoom keeps uniform X/Y scale");
+        check(view.selection().size() == 1u && view.selection().front() == "node:ksampler",
+              "Changing detail preserves the selected stage");
+    };
+    check_lod(0.3499, GraphZoomLod::Micro);
+    check_lod(0.35, GraphZoomLod::Overview);
+    check_lod(0.6499, GraphZoomLod::Overview);
+    check_lod(0.65, GraphZoomLod::Standard);
+    check_lod(0.8999, GraphZoomLod::Standard);
+    check_lod(0.90, GraphZoomLod::Detail);
+    check(view.focus_edge("edge:model"), "Focusing an edge moves viewport cleanly");
+    check(h.log.empty(), "Zoom/LOD transitions logged no RmlUi errors");
+}
+
+void sequence_disclosure_uses_projected_height() {
+    CanvasHarness h(1.0f, 640, 400);
+    NodeGraphOptions options;
+    options.grid_style = GraphGridStyle::None;
+    options.show_shadows = false;
+    NodeGraphView view(h.body(), "lifeline", options);
+    prepare_body(h, view);
+    h.frame();
+
+    GraphScene scene;
+    GraphNode n;
+    n.id = "stage";
+    n.style = NodeCardStyle::LifelineBox;
+    n.title = "decode_png";
+    n.subtitle = "CPU: 2 ms";
+    n.header_tag = "stage";
+    n.x = 100;
+    n.y = 120;
+    n.width = 240;
+    n.height = 56;
+    scene.nodes.push_back(n);
+    view.set_scene(scene);
+    view.set_theme(h.workbench());
+    view.set_selection({n.id});
+    const auto project = [&](double scale) {
+        view.canvas().set_view({{0, 0}, scale, scale});
+        view.update();
+        h.frame();
+    };
+
+    // Keep the header in one tile so a generated run is a single visible line.
+    project(0.55);
+    check(view.stats().strings_generated == 1, "Compact lifeline should show only its name");
+    const auto p = view.view().to_view({n.x + n.width - 24.0, n.y});
+    const int x = static_cast<int>(p.x);
+    const int y = static_cast<int>(p.y);
+    const auto fill = h.pixel(x, y + 5);
+    for (int row = 5; row < static_cast<int>(n.height * 0.55) - 5; ++row) {
+        check(h.pixel(x, y + row) == fill, "An interior rule or empty band crosses the compact lifeline title");
+    }
+    const auto selected = h.pixels();
+    scene.nodes.front().dimmed = true;
+    view.set_scene(scene);
+    view.set_selection({n.id});
+    h.frame();
+    check(selected == h.pixels(), "A dimmed stage must regain full title contrast when selected");
+
+    project(0.81);
+    check(view.stats().strings_generated == 1, "Summary does not squeeze two lines into a short header");
+    view.zoom_by(0.83 / 0.81);
+    h.frame();
+    check(view.stats().strings_generated == 2, "A subtitle becomes visible inside the same zoom tier when it fits");
+    project(1.0);
+    check(view.stats().strings_generated == 2, "The subtitle takes priority over the stage tag");
+    project(1.24);
+    check(view.stats().strings_generated == 3, "Zooming in restores the tag once three lines fit");
+    check(view.scene().nodes.front().height == n.height &&
+              view.selection().size() == 1 && view.selection().front() == n.id,
+          "Disclosure neither relayouts nor deselects the lifeline");
+
+    scene.nodes.front().title = "decode_png_with_alpha";
+    scene.nodes.front().subtitle.clear();
+    scene.nodes.front().badge = "42";
+    scene.nodes.front().width = 130;
+    scene.nodes.front().height = 120;
+    view.set_scene(scene);
+    project(1.0);
+    check(view.stats().strings_generated == 1, "An elided name takes priority over both tag and badge");
+}
+
+void silhouette_hides_unreadable_labels_and_chrome() {
+    CanvasHarness h(1.0f, 640, 400);
+    NodeGraphView view(h.body(), "small_cards");
+    prepare_body(h, view);
+    h.frame();
+    GraphScene scene;
+    GraphGroup group;
+    group.id = "batch";
+    group.title = "Batch";
+    group.x = 48;
+    group.y = 48;
+    group.width = 360;
+    group.height = 240;
+    group.auto_fit = false;
+    scene.groups.push_back(group);
+    GraphNode n;
+    n.id = "layer";
+    n.parent_group_id = group.id;
+    n.style = NodeCardStyle::SystemBox;
+    n.x = 100;
+    n.y = 124;
+    n.width = 148;
+    n.height = 96;
+    n.title = "decode_png";
+    n.subtitle = "Throughput";
+    n.header_tag = "process";
+    n.badge = "cached";
+    n.callout_badge = "warning";
+    n.callout_severity = GraphSeverity::Warning;
+    n.execution_state = NodeExecutionState::Warning;
+    scene.nodes.push_back(n);
+    view.canvas().set_view({{0, 0}, 0.26, 0.26});
+    view.set_scene(scene);
+    h.frame();
+    check(view.stats().strings_generated == 0, "Tiny cards must not show fragments, badges or group metadata");
+    check(view.canvas().hit(view.view().to_view({174, 172})).has_value(), "A silhouette remains selectable");
+    scene.nodes.front().title = "i\xCC\x81i\xCC\x81i\xCC\x81WWWWWWWW";
+    view.set_scene(scene);
+    h.frame();
+    check(view.stats().strings_generated == 0, "Combining marks do not count toward a readable prefix");
+    scene.nodes.front().title = "decode_png_with_alpha";
+    scene.nodes.front().width = 300;
+    view.set_scene(scene);
+    h.frame();
+    check(view.stats().strings_generated == 1, "A wide silhouette keeps an elided name without any metadata");
+    scene.nodes.front().width = n.width;
+    scene.nodes.front().title = "OK";
+    view.set_scene(scene);
+    h.frame();
+    check(view.stats().strings_generated == 1, "A short unelided title can remain on a large enough silhouette");
+    view.canvas().set_view({{0, 0}, 0.55, 0.55});
+    view.update();
+    h.frame();
+    check(view.stats().strings_generated == 2, "At compact zoom only the card and group titles are visible");
+}
+
+void minimap_yields_to_fit_selection_and_charts() {
+    CanvasHarness h(1.0f, 800, 560);
+    NodeGraphView view(h.body(), "overview");
+    prepare_body(h, view);
+    h.frame();
+    GraphScene scene;
+    for (int i = 0; i < 6; ++i) {
+        GraphNode n;
+        n.id = "stage:" + std::to_string(i);
+        n.title = n.id;
+        n.x = i == 4 ? 650 : 200 * i;
+        n.y = i == 4 ? 430 : 40;
+        n.width = 128;
+        n.height = 76;
+        scene.nodes.push_back(n);
+    }
+    const auto has_map = [&] {
+        AccessibilityFrame frame;
+        view.canvas().describe_accessibility(frame, "host", 1.0f);
+        return std::any_of(frame.controls.begin(), frame.controls.end(), [](const AccessibleControl& control) {
+            return control.name == "Diagram Minimap";
+        });
+    };
+    view.set_scene(scene);
+    h.frame();
+    const CanvasPoint grab{716.0, 467.0};
+    const auto overlay = view.canvas().hit(grab);
+    check(has_map() && overlay, "Clipped scenes expose an interactive overview");
+    view.set_selection({"stage:4"});
+    h.frame();
+    const auto hit = view.canvas().hit(grab);
+    check(!has_map() && hit && hit != overlay, "The selected card replaces the overlapping minimap hit target");
+    view.set_selection({});
+    h.frame();
+    check(has_map(), "Clearing the selection restores navigation on the clipped graph");
+    view.fit_view();
+    h.frame();
+    check(!has_map() && !view.canvas().item_bounds(*overlay), "Fit removes both the map and its target");
+    const auto fit = view.view();
+    h.context().ProcessMouseMove(static_cast<int>(grab.x), static_cast<int>(grab.y), 0);
+    h.context().ProcessMouseButtonDown(0, 0);
+    h.context().ProcessMouseButtonUp(0, 0);
+    view.update();
+    check(view.view().origin.x == fit.origin.x && view.view().origin.y == fit.origin.y,
+          "Clicking the old overview location cannot pan the fitted diagram");
+    auto pan = fit;
+    pan.pan(160, 0);
+    view.canvas().set_view(pan);
+    view.update();
+    h.frame();
+    check(has_map(), "Panning a fitted scene out of view restores the overview without a zoom");
+    view.fit_view();
+    h.frame();
+    check(!has_map(), "Refitting at unchanged scale clears the overlay");
+    scene.guides.push_back({GraphGuideKind::ActivationBar, "", 700, 450, 0, 0, 56, 14, GraphColorRole::Blue});
+    view.canvas().set_view({});
+    view.set_scene(std::move(scene));
+    h.frame();
+    check(!has_map(), "A clipped chart's data marks take precedence over the overview");
+}
+
+void graph_tints_and_activations_keep_their_roles() {
+    CanvasHarness h(1.0f, 640, 400);
+    NodeGraphOptions options;
+    options.grid_style = GraphGridStyle::None;
+    NodeGraphView view(h.body(), "chart_ink", options);
+    prepare_body(h, view);
+    h.frame();
+
+    GraphScene scene;
+    GraphNode node;
+    node.id = "plain";
+    node.style = NodeCardStyle::SystemBox;
+    node.color_role = GraphColorRole::Blue;
+    node.x = 20;
+    node.y = 30;
+    node.width = 140;
+    node.height = 52;
+    scene.nodes.push_back(node);
+    node.id = "tinted";
+    node.x = 200;
+    node.tint_surface = true;
+    scene.nodes.push_back(node);
+    scene.guides = {
+        {GraphGuideKind::ActivationBar, "", 20, 130, 0, 0, 140, 24},
+        {GraphGuideKind::ActivationBar, "", 200, 130, 0, 0, 140, 24, GraphColorRole::Blue},
+        {GraphGuideKind::ActivationBar, "", 380, 130, 0, 0, 140, 24, GraphColorRole::Green},
+    };
+    view.set_scene(std::move(scene));
+    for (const auto theme : {BuiltinTheme::Dark2026, BuiltinTheme::Light2026}) {
+        h.set_theme(theme);
+        view.set_theme(h.workbench(), theme == BuiltinTheme::Light2026);
+        h.frame();
+        check(h.pixel(70, 60) != h.pixel(250, 60), "Opt-in tint distinguishes layer cards from plain cards");
+        const auto neutral = h.pixel(70, 140);
+        const auto blue = h.pixel(250, 140);
+        const auto green = h.pixel(430, 140);
+        check(neutral != blue && neutral != green && blue != green,
+              "Role-colored intervals must remain distinct from neutral sequence activations and each other");
+    }
+}
+
+void dense_edges_keep_direction_at_fit() {
+    CanvasHarness h(1.0f, 640, 400);
+    NodeGraphOptions options;
+    options.grid_style = GraphGridStyle::None;
+    NodeGraphView view(h.body(), "dense_routes", options);
+    prepare_body(h, view);
+    h.frame();
+    GraphScene scene;
+    GraphNode source;
+    source.id = "source";
+    source.x = 40;
+    source.y = 40;
+    source.width = 80;
+    source.height = 720;
+    GraphNode sink = source;
+    sink.id = "sink";
+    sink.x = 620;
+    scene.nodes = {source, sink};
+    for (int i = 0; i < 25; ++i) {
+        GraphEdge edge;
+        edge.id = std::to_string(i);
+        edge.src_node = source.id;
+        edge.dst_node = sink.id;
+        edge.style = GraphEdgeStyle::Straight;
+        edge.color_role = GraphColorRole::Blue;
+        const double y = 60.0 + i * 28.0;
+        edge.waypoints = {{120.0, y}, {620.0, y}};
+        scene.edges.push_back(std::move(edge));
+    }
+    view.canvas().set_view({{0, 0}, 0.5, 0.5});
+    view.set_scene(std::move(scene));
+    h.frame();
+    const auto bg = h.pixel(304, 35);
+    const auto wing = h.pixel(304, 31);
+    const auto shaft = h.pixel(200, 30);
+    check(std::abs(wing[2] - bg[2]) > 36 && std::abs(shaft[2] - bg[2]) > 36,
+          "Dense edges keep a contrasting shaft and a visible arrow wing below 55% zoom");
+}
+
+void focused_edges_survive_weight_filter() {
+    CanvasHarness h(1.0f, 1024, 680);
+    NodeGraphOptions options;
+    options.min_edge_weight = 2;
+    NodeGraphView view(h.body(), "focused_edges", options);
+    prepare_body(h, view);
+    view.set_scene(make_sample_workflow_graph());
+    h.frame();
+    check(!view.edge_visible("edge:model") && !view.edge_visible("edge:vae"),
+          "Low-weight edges are hidden without focus");
+    view.set_selection({"node:ksampler"});
+    h.frame();
+    check(view.edge_visible("edge:model") && view.edge_visible("edge:latent") && !view.edge_visible("edge:vae"),
+          "Selecting a node reveals incoming and outgoing edges but not unrelated links");
+    view.set_selection({});
+    h.frame();
+    check(!view.edge_visible("edge:model"), "Clearing focus removes the previously visible link");
+    options.min_edge_weight = 1;
+    view.set_options(options);
+    h.frame();
+    check(view.edge_visible("edge:model") && view.edge_visible("edge:vae"),
+          "Relaxing the weight filter restores the links without a selection");
+}
+
+void drag_node_updates_position_and_emits_event() {
+    CanvasHarness h(1.0f, 1024, 680);
+    NodeGraphOptions opts;
+    opts.snap_to_grid = false;
+    NodeGraphView view(h.body(), "drag", opts);
+    prepare_body(h, view);
+
+    view.set_scene(make_sample_workflow_graph());
+    view.set_theme(h.workbench(), false);
+    h.frame();
+    check(view.focus_node("node:ckpt", 1.0), "Focus checkpoint node before dragging");
+    h.frame();
+
+    const GraphNode* before = find_graph_node(view.scene(), "node:ckpt");
+    check(before != nullptr, "Checkpoint node exists");
+    const double start_x = before->x;
+    const double start_y = before->y;
+    const CanvasPoint hit_view = view.view().to_view({start_x + 40.0, start_y + 20.0});
+    const auto top = view.canvas().element()->GetAbsoluteOffset(Rml::BoxArea::Content);
+
+    // RmlUi begins Drag on the move past drag slop and emits Drag on subsequent moves.
+    h.context().ProcessMouseMove(static_cast<int>(std::lround(top.x + hit_view.x)),
+                                 static_cast<int>(std::lround(top.y + hit_view.y)), 0);
+    h.context().ProcessMouseButtonDown(0, 0);
+    h.context().ProcessMouseMove(static_cast<int>(std::lround(top.x + hit_view.x + 12.0)),
+                                 static_cast<int>(std::lround(top.y + hit_view.y)), 0);
+    h.context().ProcessMouseMove(static_cast<int>(std::lround(top.x + hit_view.x + 60.0)),
+                                 static_cast<int>(std::lround(top.y + hit_view.y + 36.0)), 0);
+    h.context().ProcessMouseButtonUp(0, 0);
+    view.update();
+    h.frame();
+
+    const GraphNode* after = find_graph_node(view.scene(), "node:ckpt");
+    if (!(after != nullptr && std::abs(after->x - (start_x + 60.0)) < 2.0 &&
+          std::abs(after->y - (start_y + 36.0)) < 2.0)) {
+        const auto hit_check = view.canvas().hit(hit_view);
+        throw std::runtime_error(
+            "Drag failed: start=(" + std::to_string(start_x) + "," + std::to_string(start_y) + ") after=(" +
+            std::to_string(after ? after->x : -1.0) + "," + std::to_string(after ? after->y : -1.0) + ") vs=(" +
+            std::to_string(view.view_size().x) + "," + std::to_string(view.view_size().y) + ") top=(" +
+            std::to_string(top.x) + "," + std::to_string(top.y) + ") hv=(" + std::to_string(hit_view.x) + "," +
+            std::to_string(hit_view.y) + ") hit=" + (hit_check ? *hit_check : "<none>") +
+            " built=" + std::to_string(view.stats().items_built));
+    }
+
+    bool saw_moved = false;
+    for (const auto& ev : view.take_events()) {
+        if (ev.type == NodeGraphEventType::NodeMoved && ev.node_id == "node:ckpt") {
+            saw_moved = true;
+        }
+    }
+    check(saw_moved, "Dragging a node emits NodeMoved event");
+    check(h.log.empty(), "Node drag logged no RmlUi errors");
+}
+
+void port_wire_connect_drop_and_disconnect() {
+    CanvasHarness h(1.0f, 1024, 680);
+    NodeGraphOptions opts;
+    opts.allow_port_connect = true;
+    opts.auto_mutate_connections = true;
+    NodeGraphView view(h.body(), "wire", opts);
+    prepare_body(h, view);
+
+    GraphScene scene = make_sample_workflow_graph();
+    // Disconnect cls:PipelineRunner -> node:ksampler(in_latent) so node:ksampler(in_latent) is free and connectable.
+    disconnect_edge(scene, "edge:dep");
+    const std::size_t initial_edges = scene.edges.size();
+    view.set_scene(std::move(scene));
+    view.set_theme(h.workbench(), false);
+    h.frame();
+    view.reset_zoom();
+    h.frame();
+
+    const GraphNode* src_node = find_graph_node(view.scene(), "cls:PipelineRunner");
+    const GraphNode* dst_node = find_graph_node(view.scene(), "node:ksampler");
+    check(src_node != nullptr && dst_node != nullptr, "Connector test nodes exist");
+    const GraphPoint src_pt = port_world_position(*src_node, *find_graph_port(*src_node, "exec"));
+    const GraphPoint dst_pt = port_world_position(*dst_node, *find_graph_port(*dst_node, "in_latent"));
+    const CanvasPoint v_src = view.view().to_view({src_pt.x, src_pt.y});
+    const CanvasPoint v_dst = view.view().to_view({dst_pt.x, dst_pt.y});
+    const auto top = view.canvas().element()->GetAbsoluteOffset(Rml::BoxArea::Content);
+
+    // 1. Drag wire from Output port to compatible Input port -> EdgeConnected + edge added.
+    h.context().ProcessMouseMove(static_cast<int>(std::lround(top.x + v_src.x)),
+                                 static_cast<int>(std::lround(top.y + v_src.y)), 0);
+    h.context().ProcessMouseButtonDown(0, 0);
+    h.context().ProcessMouseMove(static_cast<int>(std::lround(top.x + v_src.x + 20.0)),
+                                 static_cast<int>(std::lround(top.y + v_src.y)), 0);
+    h.context().ProcessMouseMove(static_cast<int>(std::lround(top.x + v_dst.x)),
+                                 static_cast<int>(std::lround(top.y + v_dst.y)), 0);
+    h.context().ProcessMouseButtonUp(0, 0);
+    view.update();
+    h.frame();
+
+    check(view.scene().edges.size() == initial_edges + 1u, "Wire drop added a new edge");
+    std::string created_id;
+    for (const auto& ev : view.take_events()) {
+        if (ev.type == NodeGraphEventType::EdgeConnected) {
+            created_id = ev.edge_id;
+        }
+    }
+    check(!created_id.empty(), "Wire drop emitted EdgeConnected with created edge ID");
+
+    // 2. Drag wire from decode output port to empty canvas -> WireDroppedOnCanvas.
+    const GraphNode* dec = find_graph_node(view.scene(), "node:decode");
+    const GraphPoint dec_out = port_world_position(*dec, *find_graph_port(*dec, "image"));
+    const CanvasPoint v_dec = view.view().to_view({dec_out.x, dec_out.y});
+    h.context().ProcessMouseMove(static_cast<int>(std::lround(top.x + v_dec.x)),
+                                 static_cast<int>(std::lround(top.y + v_dec.y)), 0);
+    h.context().ProcessMouseButtonDown(0, 0);
+    h.context().ProcessMouseMove(static_cast<int>(std::lround(top.x + v_dec.x + 15.0)),
+                                 static_cast<int>(std::lround(top.y + v_dec.y)), 0);
+    h.context().ProcessMouseMove(static_cast<int>(std::lround(top.x + v_dec.x + 80.0)),
+                                 static_cast<int>(std::lround(top.y + v_dec.y + 40.0)), 0);
+    h.context().ProcessMouseButtonUp(0, 0);
+    view.update();
+    h.frame();
+
+    bool saw_drop_canvas = false;
+    for (const auto& ev : view.take_events()) {
+        if (ev.type == NodeGraphEventType::WireDroppedOnCanvas && ev.node_id == "node:decode" &&
+            ev.port_id == "image") {
+            saw_drop_canvas = true;
+        }
+    }
+    check(saw_drop_canvas, "Dropping a wire on empty canvas emits WireDroppedOnCanvas");
+
+    // 3. Select the newly connected edge and press Delete -> EdgeDisconnected + edge removed.
+    view.set_selection({created_id});
+    view.canvas().element()->Focus();
+    h.context().ProcessKeyDown(Rml::Input::KI_DELETE, 0);
+    h.context().ProcessKeyUp(Rml::Input::KI_DELETE, 0);
+    view.update();
+    h.frame();
+    check(view.scene().edges.size() == initial_edges, "Delete key removes selected edge");
+    bool saw_disconn = false;
+    for (const auto& ev : view.take_events()) {
+        if (ev.type == NodeGraphEventType::EdgeDisconnected && ev.edge_id == created_id) {
+            saw_disconn = true;
+        }
+    }
+    check(saw_disconn, "Delete key emits EdgeDisconnected");
+    check(h.log.empty(), "Port connector flow logged no RmlUi errors");
+}
+
+void zoom_scaled_text_zero_fallbacks_and_deferred_fit() {
+    CanvasHarness h(1.0f, 1024, 680);
+    NodeGraphView view(h.body(), "zoom_text");
+    prepare_body(h, view);
+    view.set_scene(make_sample_workflow_graph());
+    view.set_theme(h.workbench(), false);
+    // Call fit_view BEFORE initial layout so deferred auto-fit runs once Canvas gets real size.
+    view.fit_view(36.0);
+    h.frame();
+    view.update();
+    h.frame();
+
+    const CanvasView after_fit = view.view();
+    check(after_fit.scale_x > 0.25 && after_fit.scale_x < 1.15, "Deferred fit_view centered workflow graph");
+    check(view.stats().text_size_fallbacks == 0u, "Fit zoom incurred zero text_size_fallbacks");
+
+    // Visit every regular and bold slot without exceeding the canvas face budget.
+    for (const double target : {0.25, 0.48, 0.68, 0.92, 1.26, 1.61, 2.01}) {
+        const double ratio = target / std::max(0.1, view.view().scale_x);
+        view.zoom_by(ratio);
+        view.update();
+        h.frame();
+        check(view.stats().text_size_fallbacks == 0u, "Zoom sweep incurred zero text_size_fallbacks");
+    }
+    check(h.log.empty(), "Zoom text sweep logged no RmlUi errors");
+}
+
+void drag_node_keeps_static_waypoint_edges_connected() {
+    CanvasHarness h(1.0f, 1024, 680);
+    NodeGraphOptions opts;
+    opts.snap_to_grid = false;
+    NodeGraphView view(h.body(), "drag_waypoints", opts);
+    prepare_body(h, view);
+
+    GraphScene scene;
+    GraphNode a;
+    a.id = "n:a";
+    a.title = "Node A";
+    a.x = 100;
+    a.y = 120;
+    a.width = 160;
+    a.height = 80;
+    GraphNode b;
+    b.id = "n:b";
+    b.title = "Node B";
+    b.x = 380;
+    b.y = 120;
+    b.width = 160;
+    b.height = 80;
+    GraphEdge e;
+    e.id = "e:ab";
+    e.src_node = "n:a";
+    e.dst_node = "n:b";
+    e.waypoints = {{260, 160}, {320, 160}, {320, 160}, {380, 160}};
+    scene.nodes = {a, b};
+    scene.edges = {e};
+
+    view.set_scene(std::move(scene));
+    view.set_theme(h.workbench(), false);
+    h.frame();
+    view.reset_zoom();
+    h.frame();
+
+    const CanvasPoint hit_view = view.view().to_view({150.0, 140.0});
+    const auto top = view.canvas().element()->GetAbsoluteOffset(Rml::BoxArea::Content);
+    h.context().ProcessMouseMove(static_cast<int>(std::lround(top.x + hit_view.x)),
+                                 static_cast<int>(std::lround(top.y + hit_view.y)), 0);
+    h.context().ProcessMouseButtonDown(0, 0);
+    h.context().ProcessMouseMove(static_cast<int>(std::lround(top.x + hit_view.x + 16.0)),
+                                 static_cast<int>(std::lround(top.y + hit_view.y)), 0);
+    h.context().ProcessMouseMove(static_cast<int>(std::lround(top.x + hit_view.x + 40.0)),
+                                 static_cast<int>(std::lround(top.y + hit_view.y + 80.0)), 0);
+    h.context().ProcessMouseButtonUp(0, 0);
+    view.update();
+    h.frame();
+
+    const GraphEdge& moved_e = view.scene().edges.front();
+    check(moved_e.waypoints.empty(), "Dragging a node clears stale static waypoints on incident edges");
+    check(h.log.empty(), "Dragging node with waypoints logged no RmlUi errors");
+}
+
+void obstacle_avoiding_route_and_anchor_spreading() {
+    CanvasHarness h(1.0f, 1024, 680);
+    NodeGraphView view(h.body(), "detour_spread");
+    prepare_body(h, view);
+
+    // 1. Sample workflow: edge:vae (node:ckpt -> node:decode) detours cleanly around node:ksampler.
+    const GraphScene wf = make_sample_workflow_graph();
+    const GraphNode* ksampler = find_graph_node(wf, "node:ksampler");
+    check(ksampler != nullptr, "KSampler obstacle exists");
+    view.set_scene(wf);
+    view.set_theme(h.workbench(), false);
+    h.frame();
+    check(view.focus_edge("edge:vae", 1.0), "Focus edge:vae succeeds");
+    h.frame();
+    const CanvasView v_vae = view.view();
+    const CanvasPoint vs = view.view_size();
+    const double mid_x = v_vae.origin.x + 0.5 * (vs.x / v_vae.scale_x);
+    const double mid_y = v_vae.origin.y + 0.5 * (vs.y / v_vae.scale_y);
+    const bool inside_ksampler = (mid_x > ksampler->x && mid_x < ksampler->x + ksampler->width &&
+                                  mid_y > ksampler->y && mid_y < ksampler->y + ksampler->height);
+    check(!inside_ksampler, "Obstacle-avoiding route keeps edge:vae midpoint outside KSampler bounds");
+
+    // 2. Parallel portless edges spread cleanly across distinct perimeter anchors.
+    GraphScene spread;
+    GraphNode top_n;
+    top_n.id = "n:top";
+    top_n.title = "Top";
+    top_n.x = 120;
+    top_n.y = 60;
+    top_n.width = 240;
+    top_n.height = 90;
+    GraphNode bot_n;
+    bot_n.id = "n:bot";
+    bot_n.title = "Bottom";
+    bot_n.x = 120;
+    bot_n.y = 300;
+    bot_n.width = 240;
+    bot_n.height = 90;
+    spread.nodes = {top_n, bot_n};
+    for (int i = 1; i <= 3; ++i) {
+        GraphEdge e;
+        e.id = "e:" + std::to_string(i);
+        e.src_node = "n:top";
+        e.dst_node = "n:bot";
+        spread.edges.push_back(std::move(e));
+    }
+    view.set_scene(std::move(spread));
+    h.frame();
+    check(view.focus_edge("e:1", 1.0), "Focus e:1 succeeds");
+    const double ox1 = view.view().origin.x;
+    check(view.focus_edge("e:3", 1.0), "Focus e:3 succeeds");
+    const double ox3 = view.view().origin.x;
+    check(std::abs(ox3 - ox1) > 40.0, "Parallel portless edges spread across node perimeter");
+    check(view.stats().dropped_items == 0u && view.stats().text_size_fallbacks == 0u,
+          "Obstacle detour and anchor spreading render with zero drops/fallbacks");
+    check(h.log.empty(), "Obstacle/spreading test logged no RmlUi errors");
+}
+
+void canvas_text_align_center_right_zero_fallbacks() {
+    CanvasHarness h(1.0f, 800, 600);
+    h.body().SetProperty("display", "block");
+    h.body().SetProperty("width", "100%");
+    h.body().SetProperty("height", "100%");
+    Canvas c(h.body(), "align_canvas");
+    c.element()->SetProperty("width", "100%");
+    c.element()->SetProperty("height", "100%");
+
+    auto items = std::make_shared<std::vector<CanvasItem>>();
+    const CanvasTextAlign aligns[] = {CanvasTextAlign::Left, CanvasTextAlign::Center, CanvasTextAlign::Right};
+    for (int i = 0; i < 3; ++i) {
+        CanvasItem it;
+        it.id = "t" + std::to_string(i);
+        it.shape = CanvasShape::Text;
+        it.points = {{40.0, 40.0 + i * 36.0}, {240.0, 64.0 + i * 36.0}};
+        it.size_dp = 12.0f;
+        it.text = "Aligned Sample";
+        it.text_align = aligns[i];
+        it.hit_testable = false;
+        it.style.fill_rgba = Color{230, 234, 240, 255};
+        items->push_back(std::move(it));
+    }
+    c.set_layer("text", 1, items);
+    h.frame();
+    const CanvasStats st = c.stats();
+    check(st.strings_generated == 3u && st.dropped_items == 0u && st.text_size_fallbacks == 0u,
+          "Centered and right-aligned canvas text renders cleanly without fallbacks");
+    check(h.log.empty(), "Canvas text align test logged no RmlUi errors");
+}
+
+void viewport_resize_preserves_world_center_and_paints_canvas_bg() {
+    CanvasHarness h(1.0f, 1000, 680);
+    NodeGraphView view(h.body(), "resize_center");
+    view.canvas().element()->SetProperty("height", "100%");
+    h.body().SetProperty("display", "block");
+    h.body().SetProperty("width", "1000dp");
+    h.body().SetProperty("height", "100%");
+    view.canvas().element()->SetProperty("width", "100%");
+
+    view.set_scene(make_sample_workflow_graph());
+    view.set_theme(h.workbench(), true);
+    view.fit_view(36.0);
+    h.frame();
+    view.update();
+    h.frame();
+
+    const CanvasView before_v = view.view();
+    const CanvasPoint before_vs = view.view_size();
+    const double before_cx = before_v.origin.x + 0.5 * (before_vs.x / before_v.scale_x);
+    const double before_cy = before_v.origin.y + 0.5 * (before_vs.y / before_v.scale_y);
+
+    h.body().SetProperty("width", "700dp");
+    h.frame();
+    view.update();
+    h.frame();
+
+    const CanvasView after_v = view.view();
+    const CanvasPoint after_vs = view.view_size();
+    const double after_cx = after_v.origin.x + 0.5 * (after_vs.x / after_v.scale_x);
+    const double after_cy = after_v.origin.y + 0.5 * (after_vs.y / after_v.scale_y);
+    check(std::abs(after_cx - before_cx) < 1.0 && std::abs(after_cy - before_cy) < 1.0,
+          "Viewport resize keeps world center pinned cleanly");
+
+    // Empty scene with GraphGridStyle::None still paints and draws the recessed backdrop rect on grid layer.
+    view.set_scene(GraphScene{});
+    view.set_grid_style(GraphGridStyle::None);
+    h.frame();
+    check(view.stats().items_built >= 1u && view.stats().draws >= 1u && view.stats().dropped_items == 0u,
+          "Recessed canvas backdrop draws even with empty scene and GraphGridStyle::None");
+    check(h.log.empty(), "Viewport resize test logged no RmlUi errors");
+}
+
+void node_graph_auto_refits_on_resize_and_paints_grid_after_unhide() {
+    CanvasHarness h(1.0f, 1024, 680);
+    NodeGraphView view(h.body(), "split_unhide");
+    prepare_body(h, view);
+    h.body().SetProperty("display", "none");
+
+    view.set_scene(make_sample_workflow_graph());
+    view.set_theme(h.workbench(), false);
+    view.fit_view(36.0);
+    h.frame();
+    view.update();
+    h.frame();
+
+    // Reveal pane (simulating opening or splitting a previously hidden canvas pane), update layout, then render.
+    h.body().RemoveProperty("display");
+    h.context().Update();
+    view.update();
+    h.frame();
+
+    const CanvasStats shown_st = view.stats();
+    check(shown_st.items_built > 0u && shown_st.draws > 0u && shown_st.visible_tiles > 0u &&
+              shown_st.dropped_items == 0u,
+          "Revealing previously hidden NodeGraphView renders grid and nodes immediately");
+    const double initial_scale = view.view().scale_x;
+
+    // Shrink height (simulating Split Down) -> auto-fit scales diagram cleanly inside half-height pane.
+    h.body().SetProperty("height", "280dp");
+    h.context().Update();
+    view.update();
+    h.frame();
+    check(view.view().scale_x < initial_scale && view.stats().dropped_items == 0u,
+          "Auto-fitted NodeGraphView rescales to keep graph visible inside shrunk split pane");
+    check(h.log.empty(), "Unhide & split-resize test logged no RmlUi errors");
+}
+
+void group_drag_collapse_undo_redo_and_minimap() {
+    CanvasHarness h(1.0f, 1024, 680);
+    NodeGraphOptions opts;
+    opts.snap_to_grid = false;
+    NodeGraphView view(h.body(), "hier_group", opts);
+    prepare_body(h, view);
+
+    GraphScene scene = make_sample_workflow_graph();
+    // Ensure >= 6 nodes so minimap renders too.
+    GraphNode extra;
+    extra.id = "node:save";
+    extra.parent_group_id = "grp:pipeline";
+    extra.title = "Save Output";
+    extra.style = NodeCardStyle::SystemBox;
+    extra.color_role = GraphColorRole::Green;
+    extra.x = 1148;
+    extra.y = 320;
+    extra.width = 230;
+    extra.height = 72;
+    scene.nodes.push_back(std::move(extra));
+
+    view.set_scene(std::move(scene));
+    view.set_theme(h.workbench(), false);
+    h.frame();
+    view.reset_zoom();
+    h.frame();
+
+    const GraphGroup* g0 = find_graph_group(view.scene(), "grp:pipeline");
+    const GraphNode* n0 = find_graph_node(view.scene(), "node:ckpt");
+    check(g0 != nullptr && n0 != nullptr, "Group and child node exist");
+    const double g0x = g0->x;
+    const double n0x = n0->x;
+    const CanvasPoint g_hit = view.view().to_view({g0->x + g0->width * 0.5, g0->y + 18.0});
+    const auto top = view.canvas().element()->GetAbsoluteOffset(Rml::BoxArea::Content);
+
+    h.context().ProcessMouseMove(static_cast<int>(std::lround(top.x + g_hit.x)),
+                                 static_cast<int>(std::lround(top.y + g_hit.y)), 0);
+    h.context().ProcessMouseButtonDown(0, 0);
+    h.context().ProcessMouseMove(static_cast<int>(std::lround(top.x + g_hit.x + 14.0)),
+                                 static_cast<int>(std::lround(top.y + g_hit.y)), 0);
+    h.context().ProcessMouseMove(static_cast<int>(std::lround(top.x + g_hit.x + 80.0)),
+                                 static_cast<int>(std::lround(top.y + g_hit.y + 40.0)), 0);
+    h.context().ProcessMouseButtonUp(0, 0);
+    view.update();
+    h.frame();
+
+    const GraphGroup* g1 = find_graph_group(view.scene(), "grp:pipeline");
+    const GraphNode* n1 = find_graph_node(view.scene(), "node:ckpt");
+    check(std::abs((g1->x - g0x) - 80.0) < 2.5 && std::abs((n1->x - n0x) - 80.0) < 2.5,
+          "Dragging group header translates group and child nodes together");
+    check(view.can_undo(), "Committed group drag pushes undo state");
+    check(view.undo(), "Undo reverts group drag");
+    check(std::abs(find_graph_group(view.scene(), "grp:pipeline")->x - g0x) < 1.0 && view.can_redo(),
+          "Undo restores original group coordinates and enables redo");
+    check(view.redo(), "Redo re-applies group drag");
+    check(std::abs((find_graph_group(view.scene(), "grp:pipeline")->x - g0x) - 80.0) < 2.5,
+          "Redo moves group forward again");
+
+    view.toggle_group_collapsed("grp:pipeline");
+    h.frame();
+    check(find_graph_group(view.scene(), "grp:pipeline")->collapsed &&
+              view.stats().dropped_items == 0u && view.stats().text_size_fallbacks == 0u,
+          "Group collapse renders cleanly with zero font fallbacks or dropped items");
+    view.toggle_group_collapsed("grp:pipeline");
+    view.toggle_node_collapsed("node:ksampler");
+    h.frame();
+    check(find_graph_node(view.scene(), "node:ksampler")->collapsed &&
+              view.stats().dropped_items == 0u,
+          "Node collapse toggle updates height cleanly");
+    view.reset_layout();
+    h.frame();
+    check(std::abs(find_graph_group(view.scene(), "grp:pipeline")->x - g0x) < 1.0 &&
+              !find_graph_group(view.scene(), "grp:pipeline")->collapsed,
+          "reset_layout restores initial scene state");
+    check(h.log.empty(), "Hierarchical group/undo/minimap test logged no RmlUi errors");
+}
+
+} // namespace
+
+int main() {
+    return run_cases("node_graph_test.cpp", {
+        {"render_workflow_dark_and_light_zero_drops", render_workflow_dark_and_light_zero_drops},
+        {"uniform_zoom_lod_transitions_and_selection", uniform_zoom_lod_transitions_and_selection},
+        {"sequence_disclosure_uses_projected_height", sequence_disclosure_uses_projected_height},
+        {"silhouette_hides_unreadable_labels_and_chrome", silhouette_hides_unreadable_labels_and_chrome},
+        {"minimap_yields_to_fit_selection_and_charts", minimap_yields_to_fit_selection_and_charts},
+        {"graph_tints_and_activations_keep_their_roles", graph_tints_and_activations_keep_their_roles},
+        {"dense_edges_keep_direction_at_fit", dense_edges_keep_direction_at_fit},
+        {"focused_edges_survive_weight_filter", focused_edges_survive_weight_filter},
+        {"drag_node_updates_position_and_emits_event", drag_node_updates_position_and_emits_event},
+        {"port_wire_connect_drop_and_disconnect", port_wire_connect_drop_and_disconnect},
+        {"zoom_scaled_text_zero_fallbacks_and_deferred_fit", zoom_scaled_text_zero_fallbacks_and_deferred_fit},
+        {"drag_node_keeps_static_waypoint_edges_connected", drag_node_keeps_static_waypoint_edges_connected},
+        {"obstacle_avoiding_route_and_anchor_spreading", obstacle_avoiding_route_and_anchor_spreading},
+        {"canvas_text_align_center_right_zero_fallbacks", canvas_text_align_center_right_zero_fallbacks},
+        {"viewport_resize_preserves_world_center_and_paints_canvas_bg", viewport_resize_preserves_world_center_and_paints_canvas_bg},
+        {"node_graph_auto_refits_on_resize_and_paints_grid_after_unhide", node_graph_auto_refits_on_resize_and_paints_grid_after_unhide},
+        {"group_drag_collapse_undo_redo_and_minimap", group_drag_collapse_undo_redo_and_minimap},
+    });
+}

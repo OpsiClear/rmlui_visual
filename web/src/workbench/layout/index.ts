@@ -1,5 +1,5 @@
 /**
- * Layout module - CSS Grid-based layout system for viser client.
+ * Layout module - CSS Grid-based layout system for workbench client.
  */
 
 export { default as AppShell } from "./AppShell.tsx";

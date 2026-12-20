@@ -16,18 +16,20 @@ void TableModel::set_columns(std::vector<TableColumn> columns) {
 }
 
 void TableModel::set_rows(std::vector<TableRow> rows) {
-    std::unordered_set<std::string> ids;
+    row_ids_.clear();
+    row_ids_.reserve(rows.size());
     rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const TableRow& row) {
-        return row.id.empty() || !ids.insert(row.id).second;
+        return row.id.empty() || !row_ids_.insert(row.id).second;
     }), rows.end());
     selected_ids_.erase(std::remove_if(selected_ids_.begin(), selected_ids_.end(), [&](const std::string& id) {
-        return !ids.count(id);
+        return !row_ids_.count(id);
     }), selected_ids_.end());
+    std::unordered_set<std::string> selected_set(selected_ids_.begin(), selected_ids_.end());
     for (const auto& row : rows) {
-        if (row.selected && !is_selected(row.id)) selected_ids_.push_back(row.id);
+        if (row.selected && selected_set.insert(row.id).second) selected_ids_.push_back(row.id);
     }
-    if (!is_selected(primary_id_)) primary_id_ = selected_ids_.empty() ? std::string{} : selected_ids_.front();
-    if (!ids.count(anchor_id_)) anchor_id_ = primary_id_;
+    if (!selected_set.count(primary_id_)) primary_id_ = selected_ids_.empty() ? std::string{} : selected_ids_.front();
+    if (!row_ids_.count(anchor_id_)) anchor_id_ = primary_id_;
     rows_ = std::move(rows);
     rebuild_order();
 }
@@ -86,6 +88,25 @@ void TableModel::rebuild_order() {
             return rows_[a].id < rows_[b].id;
         });
     }
+    ++revision_;
+}
+
+void TableModel::set_selection(const std::vector<std::string>& ids, std::string_view primary) {
+    if (ids.empty() || rows_.empty()) return clear_selection();
+    if (primary == primary_id_ && primary == anchor_id_ && ids == selected_ids_) return;
+
+    std::vector<std::string> selected;
+    std::unordered_set<std::string_view> included;
+    selected.reserve(std::min(ids.size(), rows_.size()));
+    for (const auto& id : ids) {
+        if (row_ids_.count(id) && included.insert(id).second) selected.push_back(id);
+    }
+    if (selected.empty()) return clear_selection();
+    if (!included.count(primary)) primary = selected.back();
+    if (primary == primary_id_ && primary == anchor_id_ && selected == selected_ids_) return;
+    primary_id_ = primary;
+    anchor_id_ = primary_id_;
+    selected_ids_ = std::move(selected);
     ++revision_;
 }
 

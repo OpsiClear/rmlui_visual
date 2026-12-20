@@ -1,154 +1,731 @@
-.wb-table {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
+.wb-table,
+.wb-jobs {
+  min-width: 0;
   min-height: 0;
+  color: var(--vscode-foreground);
+  font-size: var(--font-body);
+  font-weight: normal;
+  line-height: var(--line-body);
 }
 
-.wb-table > input, .wb-dialog-input {
-  margin: var(--space-2);
-  padding: var(--space-1) var(--space-2);
+.wb-table-count,
+.wb-table-text,
+.wb-table-row .workbench-collection-badge,
+.wb-job-heading strong,
+.wb-job-detail > span:first-child,
+.wb-dialog-form .rvis-dialog-title,
+.wb-context-menu-item .workbench-icon-label > span:not(.workbench-icon) {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wb-table-filter,
+.wb-dialog-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: var(--size-control);
+  padding: 0 var(--space-icon);
+  font: inherit;
+  line-height: var(--line-control);
   color: var(--vscode-input-foreground);
-  background: var(--vscode-input-background);
-  border: var(--border-width) solid var(--vscode-input-border);
+  background-color: var(--vscode-input-background);
+  border: var(--border-width) solid var(--workbench-contrast-input-border);
   border-radius: var(--radius-s);
 }
 
-.wb-table-viewport {
+.wb-table-filter::placeholder,
+.wb-dialog-input::placeholder {
+  color: var(--workbench-contrast-placeholder);
+}
+
+.wb-table-filter:focus,
+.wb-dialog-input:focus {
+  border-color: var(--vscode-focusBorder);
+}
+
+.wb-table-filter:focus-visible,
+.wb-dialog-input:focus-visible,
+.wb-table-viewport:focus-visible:not([aria-activedescendant]),
+.wb-table-sort:focus-visible,
+.wb-view-action:focus-visible,
+.wb-job-action:focus-visible,
+.wb-dialog-form:focus-visible,
+.wb-context-menu:focus-visible {
+  outline: var(--border-width) solid var(--vscode-focusBorder);
+  outline-offset: calc(var(--border-width) * -1);
+}
+
+.wb-table {
+  position: relative;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  height: 100%;
+  overflow: hidden;
+}
+
+.wb-table:has(.wb-table-actions, .wb-table-summary) {
+  grid-template-rows: auto minmax(calc(2 * var(--size-row) + var(--border-width) + var(--size-scrollbar)), 1fr);
+  overflow: auto;
+  overscroll-behavior: contain;
+
+  & .wb-table-viewport {
+    overscroll-behavior-y: auto;
+    scroll-padding-top: calc(var(--size-row) + var(--border-width));
+  }
+
+  /* The row pitch already includes the top and bottom focus edges. */
+  & .wb-table-body,
+  & .wb-table-row > div {
+    border-block: 0;
+  }
+
+  & .wb-table-row {
+    border-block: var(--border-width) solid transparent;
+    background-clip: padding-box;
+  }
+
+  .workbench-panel-area & {
+    --table-inactive-selection: var(--workbench-contrast-table-inactive-selection);
+  }
+
+  & .wb-table-wrap .wb-table-count {
+    overflow: visible;
+  }
+
+  & .wb-table-wrap .wb-table-count[data-workbench-text-run="label"] {
+    block-size: 1lh;
+  }
+}
+
+.wb-table-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: center;
+  gap: var(--space-2);
+  min-height: var(--size-header);
+  padding-inline: var(--space-3);
+}
+
+.wb-table-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  flex: none;
+  min-width: 0;
+  max-width: 100%;
+  height: var(--size-control);
+  margin: 0;
+  padding: 0 var(--space-icon);
+  border: 0;
+  border-block: var(--border-indicator) solid transparent;
+  border-radius: 0;
+  outline: none;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.wb-table-action .workbench-icon-label,
+.wb-table-action .workbench-icon-label > span:not(.workbench-icon) {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wb-table-action[aria-pressed="false"] {
+  color: var(--vscode-descriptionForeground);
+}
+
+.wb-table-action[aria-pressed="true"] {
+  border-bottom-color: var(--vscode-panelTitle-activeBorder);
+}
+
+.wb-table-action:not([aria-pressed]):first-child,
+.wb-table-action[aria-pressed] + .wb-table-action:not([aria-pressed]) {
+  margin-inline-start: auto;
+}
+
+.wb-table-action:enabled:hover {
+  background-color: var(--vscode-toolbar-hoverBackground);
+}
+
+.wb-table-action:disabled {
+  color: var(--workbench-contrast-muted);
+  opacity: 1;
+  cursor: default;
+}
+
+.wb-table-action:where(:focus-visible, [data-workbench-focus="keyboard"]):not([data-workbench-focus="pointer"]) {
+  outline: var(--border-width) solid var(--vscode-focusBorder);
+  outline-offset: calc(-1 * var(--border-width));
+}
+
+.wb-table-summary {
+  box-sizing: content-box;
+  padding: 0 var(--space-3) var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.wb-table-summary[data-workbench-text-run="label"] {
+  block-size: 1lh;
+}
+
+.wb-table-toolbar {
+  display: flex;
+  align-items: center;
+  height: var(--size-header);
+  padding-inline: var(--space-3);
+}
+
+.wb-table-toolbar.wb-table-wrap {
+  flex-wrap: wrap;
+  box-sizing: border-box;
+  height: auto;
+  min-height: var(--size-header);
+  padding-block: var(--space-2);
+}
+
+.wb-table-search {
+  position: relative;
   flex: 1;
+  min-width: 60%;
+}
+
+.wb-table-wrap .wb-table-search {
+  min-width: min(100%, var(--size-command-center-min));
+}
+
+.wb-table-search > .workbench-icon {
+  position: absolute;
+  inset-inline-start: var(--space-icon);
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--workbench-contrast-placeholder);
+  pointer-events: none;
+}
+
+.wb-table-filter {
+  border-radius: var(--radius);
+  padding-inline-start: calc(var(--space-icon) + var(--size-icon-s) + var(--space-2));
+  padding-inline-end: var(--size-control);
+}
+
+.wb-table-filter:placeholder-shown {
+  padding-inline-end: var(--space-2);
+}
+
+.wb-table-search > .workbench-icon-button {
+  position: absolute;
+  top: var(--border-width);
+  inset-inline-end: var(--border-width);
+  width: var(--line-control);
+  height: var(--line-control);
+  border-radius: var(--radius-s);
+  color: var(--vscode-input-foreground);
+}
+
+.wb-table-pan,
+.wb-table-count {
+  margin-inline-start: var(--space-3);
+  font-size: var(--font-small);
+  color: var(--vscode-descriptionForeground);
+}
+
+.wb-table-pan {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+
+.wb-table-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-table-wrap .wb-table-count {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.wb-table-viewport {
+  grid-area: 2 / 1;
   min-height: 0;
   overflow: auto;
   overflow-anchor: none;
+  overscroll-behavior: contain;
+  scroll-padding-top: calc(var(--size-row) + 2 * var(--border-width));
+}
+
+.wb-table-viewport:focus[aria-activedescendant] {
+  outline: none;
+}
+
+.wb-table-body {
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 100%;
+  border: var(--border-width) solid transparent;
 }
 
 .wb-table-line {
   display: grid;
+  grid-template-columns: var(--wb-table-columns);
+  grid-template-rows: minmax(0, 1fr);
+  box-sizing: border-box;
   width: max-content;
   min-width: 100%;
   height: var(--size-row);
-  align-items: stretch;
-  font-size: var(--font-small);
+  line-height: var(--line-row);
 }
 
 .wb-table-header {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--vscode-sideBar-background);
-  box-shadow: inset 0 calc(-1 * var(--border-width)) var(--vscode-panel-border);
+  box-sizing: content-box;
+  min-width: calc(100% - 2 * var(--border-width));
+  padding-inline: var(--border-width);
+  color: var(--vscode-descriptionForeground);
+  background-color: var(--vscode-sideBar-background);
+  border-bottom: var(--border-width) solid var(--vscode-panel-border);
 }
 
-.wb-table-header button, .wb-table-row > div {
+.wb-table-header > div {
+  min-width: 0;
+}
+
+/* Align the shaped run inside the cell rather than shrinking the scrollport
+   to a browser-specific preferred text width. */
+.wb-table-text {
+  flex: 1 1 auto;
+}
+
+.wb-table-sort,
+.wb-table-row > div {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  min-width: 0;
   width: 100%;
   height: 100%;
-  box-sizing: border-box;
-  padding-inline: var(--space-2);
+  padding: 0 var(--space-icon);
+  border: var(--border-width) solid transparent;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  line-height: var(--size-row);
 }
 
-.wb-table-header button, .wb-context-menu button {
+.wb-table-sort {
+  margin: 0;
   background: transparent;
   color: inherit;
-  border: 0;
+  font: inherit;
+  border-top: 0;
+  padding-block-start: var(--border-width);
+  border-inline-end-color: var(--vscode-panel-border);
   text-align: start;
 }
 
-.wb-table-row:hover,
-.wb-table-header button:hover,
-.wb-context-menu button:hover,
-.wb-context-menu button:focus-visible {
-  background: var(--vscode-list-hoverBackground);
+.wb-table-sort:enabled,
+.wb-table-row {
+  user-select: none;
+  cursor: pointer;
 }
 
-.wb-table-row.wb-table-selected {
-  background: var(--vscode-list-activeSelectionBackground);
-  color: var(--vscode-list-activeSelectionForeground);
+.wb-table-row:hover,
+.wb-table-sort:enabled:hover {
+  background-color: var(--vscode-list-hoverBackground);
+  color: var(--vscode-list-hoverForeground);
+}
+
+.wb-table-header [aria-sort] {
+  color: var(--vscode-foreground);
 }
 
 .wb-table-numeric {
+  justify-content: flex-end;
   text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-table-row .workbench-collection-badge {
+  box-sizing: border-box;
+  max-width: 50%;
+  margin-inline-start: 0;
+}
+
+.wb-table-row.wb-table-selected {
+  background-color: var(--table-inactive-selection, var(--vscode-list-inactiveSelectionBackground));
+  color: var(--vscode-list-inactiveSelectionForeground);
+}
+
+.wb-table-viewport:focus .wb-table-current:not(.wb-table-selected) {
+  background-color: var(--vscode-list-focusBackground);
+}
+
+.wb-table-viewport:focus .wb-table-selected {
+  background-color: var(--workbench-contrast-table-selection, var(--vscode-list-activeSelectionBackground));
+  color: var(--vscode-list-activeSelectionForeground);
+}
+
+.wb-table-viewport:focus .wb-table-current {
+  outline: var(--border-width) solid var(--vscode-list-focusOutline);
+  outline-offset: calc(var(--border-width) * -1);
+}
+
+.wb-table-viewport:focus .wb-table-current.wb-table-selected {
+  outline-color: var(--workbench-contrast-selection);
+}
+
+.wb-table-empty {
+  position: absolute;
+  grid-area: 2 / 1;
+  inset: calc(var(--size-row) + var(--border-width)) 0 0;
+  flex-flow: row wrap;
+  align-content: flex-start;
+  align-items: center;
+  overflow: auto;
+}
+
+.wb-table:has(.wb-table-pan) .wb-table-empty {
+  bottom: var(--size-scrollbar);
+}
+
+/* Share one track with the keyboard target. Only the action intercepts clicks;
+   the dock scrolls only if the wrapped guidance itself needs more room. */
+.wb-table-guided {
+  grid-template-rows: minmax(100%, auto);
+  overflow: auto;
+}
+
+.wb-table-guided .wb-table-viewport,
+.wb-table-guided .wb-table-empty {
+  grid-area: 1 / 1;
+}
+
+.wb-table-guided .wb-table-header,
+.wb-table-guided .wb-table-body {
+  display: none;
+}
+
+.wb-table-guided .wb-table-empty {
+  position: static;
+  align-self: start;
+  flex-flow: row wrap;
+  align-items: center;
+  row-gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  overflow: visible;
+  pointer-events: none;
+}
+
+.wb-table-guided .workbench-view-action {
+  pointer-events: auto;
+}
+
+.workbench-view-empty--guide .workbench-view-action {
+  font-variation-settings: inherit;
+}
+
+.workbench-panel-content .workbench-view-content:has(> .workbench-view-empty--guide),
+.app-workspace-area--inset-sidebars .workbench-panel-content .wb-table-guided {
+  container: panel-guide / size;
+}
+
+/* The tab strip can leave less than two padded rows. Let narrow panels
+   wrap into the view's existing scroll area instead of shrinking the action. */
+@container panel-guide (height < 4lh) {
+  .workbench-panel-content .workbench-view-content .workbench-view-empty.workbench-view-empty--guide {
+    flex: none;
+    flex-flow: row wrap;
+    align-items: center;
+    min-height: min(100%, var(--size-header));
+    padding-block: 0;
+    row-gap: var(--space-2);
+  }
+
+  .workbench-panel-content .workbench-view-content .workbench-view-empty--guide > span:is([role="status"], [role="alert"]) {
+    align-self: center;
+    padding-block: 0;
+  }
+
+  .workbench-panel-content .workbench-view-content .workbench-view-empty--guide > button.workbench-view-action {
+    margin-block: 0;
+  }
 }
 
 .wb-jobs {
-  list-style: none;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  height: 100%;
   margin: 0;
-  padding: var(--space-2);
-  display: grid;
-  gap: var(--space-2);
+  padding: var(--space-3);
+  list-style: none;
+  overflow: auto;
 }
 
 .wb-job {
+  flex: none;
   display: grid;
-  gap: var(--space-1);
-  padding: var(--space-2);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: var(--space-3);
   border: var(--border-width) solid var(--vscode-panel-border);
+  border-radius: var(--radius);
 }
 
-.wb-job-heading {
+.wb-job-heading,
+.wb-job-detail {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-2);
 }
 
+.wb-job-heading {
+  min-height: var(--size-row);
+  flex-wrap: wrap;
+}
+
+.wb-job-heading strong {
+  flex: 1 1 var(--size-control);
+  font-weight: normal;
+}
+
+.wb-job-detail {
+  justify-content: space-between;
+  font-size: var(--font-small);
+  line-height: var(--line-tight);
+  color: var(--vscode-descriptionForeground);
+}
+
+.wb-job-detail > span + span {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
 .wb-job-progress {
-  height: var(--space-1);
-  background: var(--vscode-input-background);
+  box-sizing: border-box;
+  height: var(--space-2);
+  border-radius: var(--radius-s);
+  overflow: hidden;
+  background-color: var(--vscode-input-background);
 }
 
 .wb-job-progress > div {
   height: 100%;
-  background: var(--vscode-progressBar-background);
+  border-radius: var(--radius-s);
+  background-color: var(--vscode-progressBar-background);
 }
 
-.wb-job-error, .wb-view-destructive {
+.wb-job[data-state="Completed"] .workbench-icon {
+  color: var(--vscode-charts-green);
+}
+
+.wb-job[data-state="Cancelled"] .workbench-icon {
+  color: var(--vscode-descriptionForeground);
+}
+
+.wb-job[data-state="Failed"] .workbench-icon,
+.wb-job-error,
+.wb-dialog-error {
   color: var(--vscode-errorForeground);
 }
-.wb-dialog-message {
+
+.wb-job-error {
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
+  user-select: text;
 }
 
-.wb-view-action, .wb-job-heading button {
-  padding: var(--space-1) var(--space-3);
-  border: var(--border-width) solid var(--vscode-panel-border);
+.wb-job-action,
+.wb-view-action {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--size-control);
+  max-width: 100%;
+  padding: 0 var(--space-3);
+  border: var(--border-width) solid var(--workbench-contrast-button-border);
   border-radius: var(--radius-s);
-  background: var(--vscode-button-secondaryBackground);
+  background-color: var(--vscode-button-secondaryBackground);
   color: var(--vscode-button-secondaryForeground);
+  font: inherit;
+  line-height: var(--line-control);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.wb-job-action {
+  margin-inline-start: auto;
+  border-radius: var(--radius);
+}
+
+.wb-job-action:enabled:not([aria-disabled="true"]):hover,
+.wb-view-action:enabled:hover {
+  background-color: var(--vscode-button-secondaryHoverBackground);
 }
 
 .wb-view-primary {
-  background: var(--vscode-button-background);
+  border-color: var(--vscode-button-border);
+  background-color: var(--vscode-button-background);
   color: var(--vscode-button-foreground);
 }
 
-.wb-view-action.wb-view-destructive {
+.wb-view-primary:enabled:hover {
+  background-color: var(--vscode-button-hoverBackground);
+}
+
+.wb-job-action:enabled:not([aria-disabled="true"]):active,
+.wb-view-action:enabled:active {
+  background-color: var(--vscode-foreground);
+  color: var(--vscode-editor-background);
+}
+
+/* Precomposited corners need the surface behind the view. Without shell frames,
+   ordinary CSS borders and backgrounds still paint the whole control. */
+@media screen and (forced-colors: none) {
+  :root:not(.contrast, .hc-black, .hc-light) {
+    --table-filter-frame: var(--wb-frame-editor-filter);
+    --job-frame: var(--wb-frame-editor-job);
+    --job-action-frame: var(--wb-frame-editor-job-action);
+    --job-hover-frame: var(--wb-frame-editor-job-hover);
+    --job-track-frame: var(--wb-frame-editor-job-track);
+    --job-fill-frame: var(--wb-frame-editor-job-fill);
+    --job-full-frame: var(--wb-frame-editor-job-full);
+
+    .workbench-sidebar {
+      --table-filter-frame: var(--wb-frame-sideBar-filter);
+      --job-frame: var(--wb-frame-sideBar-job);
+      --job-action-frame: var(--wb-frame-sideBar-job-action);
+      --job-hover-frame: var(--wb-frame-sideBar-job-hover);
+      --job-track-frame: var(--wb-frame-sideBar-job-track);
+      --job-fill-frame: var(--wb-frame-sideBar-job-fill);
+      --job-full-frame: var(--wb-frame-sideBar-job-full);
+    }
+    .workbench-panel-area {
+      --table-filter-frame: var(--wb-frame-panel-filter);
+      --job-frame: var(--wb-frame-panel-job);
+      --job-action-frame: var(--wb-frame-panel-job-action);
+      --job-hover-frame: var(--wb-frame-panel-job-hover);
+      --job-track-frame: var(--wb-frame-panel-job-track);
+      --job-fill-frame: var(--wb-frame-panel-job-fill);
+      --job-full-frame: var(--wb-frame-panel-job-full);
+    }
+    .wb-table-filter:not(:focus) {
+      border-image: var(--table-filter-frame, none);
+    }
+    .wb-job {
+      border-image: var(--job-frame, none);
+    }
+    .wb-job-action:enabled:not([aria-disabled="true"], :focus, :active) {
+      border-image: var(--job-action-frame, none);
+      &:hover {
+        border-image: var(--job-hover-frame, none);
+      }
+    }
+    .wb-job-progress {
+      /* The fill already covers the shared cap. Clipping again attenuates it twice. */
+      overflow: visible;
+      border-image: var(--job-track-frame, none);
+      & > div {
+        border-image: var(--job-fill-frame, none);
+      }
+      & > .wb-job-filled {
+        border-image: var(--job-full-frame, none);
+      }
+    }
+  }
+}
+
+.wb-view-destructive {
   border-color: var(--vscode-errorForeground);
 }
 
-.wb-context-menu {
-  position: fixed;
-  z-index: 1000;
-  display: grid;
-  min-width: min(100vw, calc(var(--size-control) * 3));
-  max-width: 100vw;
-  max-height: 100vh;
+.wb-job-action:disabled,
+.wb-job-action[aria-disabled="true"],
+.wb-view-action:disabled {
+  cursor: default;
+  opacity: 1;
+  color: var(--workbench-contrast-muted);
+  background-color: transparent;
+  border-color: var(--vscode-panel-border);
+}
+
+.rvis-dialog-content:has(> .wb-dialog-form) {
+  max-width: var(--size-popup-max);
+  max-height: 85vh;
+  max-height: 85dvh;
+}
+
+.wb-dialog-form {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
   overflow: auto;
-  box-sizing: border-box;
-  padding: var(--space-1);
-  background: var(--vscode-menu-background);
-  color: var(--vscode-menu-foreground);
-  border: var(--border-width) solid var(--vscode-menu-border);
-  border-radius: var(--radius-s);
 }
 
-.wb-context-menu button {
-  min-height: var(--size-row);
-  padding: var(--space-1) var(--space-2);
+.wb-dialog-form .rvis-dialog-body {
+  min-height: calc(var(--size-control) + 2 * var(--space-4));
 }
 
-.wb-context-menu button:disabled {
-  opacity: var(--opacity-disabled);
+.wb-dialog-message {
+  margin: 0;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.wb-dialog-message:not(:empty) + .wb-dialog-input {
+  margin-top: var(--space-3);
+}
+
+.wb-dialog-form .rvis-dialog-footer {
+  flex-shrink: 0;
+  max-height: 35dvh;
+  overflow: auto;
+  padding-top: 0;
+}
+
+.wb-dialog-error {
+  display: flex;
+  flex: 0 0 100%;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.wb-context-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--rvis-zIndex-dropdown);
+}
+
+.workbench-menu.wb-context-menu {
+  position: absolute;
+  width: max-content;
+  min-width: min(100%, var(--size-menu-min));
+  max-width: min(100%, var(--size-popup-max));
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.wb-context-menu .wb-context-menu-item {
+  min-width: 0;
+  padding-inline: var(--space-3);
+  overflow: hidden;
+}
+
+.wb-context-menu-item .workbench-icon-label {
+  min-width: 0;
+  max-width: 100%;
 }

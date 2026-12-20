@@ -15,6 +15,7 @@ undo
 redo
 folder
 folder_open
+folder_copy
 description
 extension
 account_tree
@@ -80,6 +81,8 @@ pentagon
 polyline
 scatter_plot
 shape_line
+brush
+straighten
 donut_large
 image
 format_shapes

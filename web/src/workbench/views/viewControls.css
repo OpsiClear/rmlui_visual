@@ -1,0 +1,992 @@
+.workbench-view-empty {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  color: var(--vscode-descriptionForeground);
+  font-size: var(--font-body);
+  line-height: var(--line-body);
+  overflow-wrap: anywhere;
+}
+.workbench-sidebar .workbench-view-empty--compact {
+  padding-inline: var(--space-3);
+  color: var(--vscode-sideBar-foreground);
+}
+.app-shell--editor-toolbar .workbench-sidebar .workbench-view-empty--compact > [role="status"] {
+  border: var(--workbench-border-width, var(--border-width)) solid transparent;
+  color: var(--vscode-foreground);
+}
+.workbench-panel-area .workbench-view-empty--compact {
+  flex: none;
+  flex-flow: row wrap;
+  align-items: center;
+  padding-block: var(--space-icon);
+  row-gap: var(--space-2);
+}
+.workbench-view-empty [role="alert"] {
+  color: var(--vscode-errorForeground);
+}
+.workbench-view-empty[aria-busy="true"] > [role="status"],
+.workbench-view-empty[aria-busy] > [role="alert"] {
+  border-inline-start: var(--border-indicator) solid currentColor;
+  padding-inline-start: var(--space-3);
+}
+.workbench-view-empty[aria-busy="true"] > [role="status"] {
+  border-inline-start-color: var(--workbench-contrast-property-thumb);
+  cursor: progress;
+}
+.workbench-view-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  min-height: var(--size-control);
+  padding: 0 var(--space-3);
+  color: var(--vscode-button-foreground);
+  background-color: var(--vscode-button-background);
+  border: var(--border-width) solid var(--vscode-button-border);
+  border-radius: var(--radius-s);
+  font: inherit;
+  line-height: var(--line-control);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.workbench-view-empty > .workbench-view-action {
+  border-radius: var(--radius);
+}
+.workbench-timeline-panel > .workbench-view-empty--compact {
+  padding-block: var(--space-3);
+  line-height: var(--line-control);
+  & > .workbench-view-action {
+    --action-frame: none;
+    --action-hover-frame: none;
+    border-radius: 0;
+    background-clip: padding-box;
+    &:enabled:not(:hover) {
+      border-color: var(--vscode-contrastBorder);
+    }
+  }
+}
+.workbench-view-action .workbench-icon-label {
+  gap: var(--space-2);
+  min-width: 0;
+}
+.workbench-view-action:hover:not(:disabled) {
+  background-color: var(--vscode-button-hoverBackground);
+  border-color: var(--vscode-contrastActiveBorder);
+}
+.workbench-panel-area .workbench-view-empty:not(.workbench-view-empty--compact)
+  > .workbench-view-action:enabled:not(.workbench-view-action--secondary) {
+  --action-frame: var(--wb-frame-panel-outline);
+  --action-hover-frame: var(--wb-frame-panel-outline-hover);
+  color: var(--vscode-foreground);
+  background-color: var(--vscode-panel-background);
+  border-color: var(--workbench-contrast-panel-action-border);
+  &:hover {
+    background-color: var(--vscode-toolbar-hoverBackground);
+  }
+}
+.workbench-view-action:disabled,
+.workbench-panel-area .workbench-view-empty > .workbench-view-action:disabled {
+  opacity: 1;
+  color: var(--workbench-contrast-muted);
+  background-color: transparent;
+  border-color: var(--vscode-panel-border);
+  cursor: default;
+}
+.workbench-view-action--secondary {
+  --action-edge: var(--workbench-border-width, var(--border-width));
+  padding-inline: calc(var(--space-3) - var(--action-edge));
+  color: var(--vscode-button-secondaryForeground);
+  background-color: var(--vscode-button-secondaryBackground);
+  border: var(--action-edge) solid var(--vscode-button-secondaryBorder);
+}
+@media (forced-colors: none) {
+  :root:not(.contrast, .hc-black, .hc-light) .workbench-view-action--secondary {
+    --action-edge: 0px;
+  }
+}
+.workbench-view-action--secondary:hover:not(:disabled) {
+  background-color: var(--vscode-button-secondaryHoverBackground);
+}
+
+.workbench-property-panel,
+.workbench-log-view {
+  box-sizing: border-box;
+  min-width: 0;
+  font-size: var(--font-body);
+}
+.workbench-property-row {
+  min-width: 0;
+  padding: var(--space-2) var(--space-4);
+}
+.workbench-property-label {
+  font-size: var(--font-small);
+}
+.workbench-property-label,
+.workbench-property-axis {
+  display: block;
+  color: var(--workbench-contrast-property-label);
+  line-height: var(--line-tight);
+}
+.workbench-property-label,
+.workbench-property-axis,
+.workbench-property-label .workbench-icon-label > span:not(.workbench-icon) {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.workbench-property-readout {
+  display: grid;
+  margin: 0;
+  gap: var(--space-1);
+}
+.workbench-property-readout dd {
+  min-width: 0;
+  margin: 0;
+  line-height: var(--line-tight);
+  color: var(--inspector-foreground, var(--vscode-foreground));
+  font-variant-numeric: tabular-nums;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.workbench-property-controls {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: var(--property-row, var(--size-row));
+}
+.workbench-property-controls--vector {
+  --key-width: 0px;
+  --axis-gap: var(--space-2);
+  --third: calc((100% - 2 * var(--axis-gap)) / 3);
+  --column-min: calc(3 * var(--size-control) + var(--key-width));
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(var(--third), var(--column-min))), 1fr));
+  gap: var(--space-2) var(--axis-gap);
+}
+.workbench-property-controls--vector:has(.workbench-property-key) {
+  --key-width: var(--property-row, var(--size-row));
+}
+/* Keep XYZ triples together, including the three rows of a transform. */
+.workbench-property-controls--vector:has(> .workbench-property-component:nth-child(3n):last-child) {
+  container: property-axes / inline-size;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  line-height: var(--property-label-height, var(--line-tight));
+}
+.workbench-property-component {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--key-width);
+  align-items: center;
+  min-width: 0;
+}
+.workbench-property-axis {
+  grid-column: 1 / -1;
+  font-size: var(--font-caption);
+}
+/* Stack all three axes together rather than wrapping just the last one. */
+@container property-axes (width < 15lh) {
+  .workbench-property-component {
+    grid-column: 1 / -1;
+    grid-template-columns: fit-content(30%) minmax(0, 1fr) var(--key-width);
+  }
+  .workbench-property-axis {
+    grid-column: 1;
+    min-width: var(--font-caption);
+    padding-inline-end: var(--space-2);
+  }
+}
+/* Only the object inspector puts each axis beside its edit and key.
+   Forms and document controls keep full-width captions until they stack. */
+.workbench-property-panel--object:not(.app-workspace-area--inset-sidebars *) .workbench-property-controls--vector {
+  --axis-gap: var(--space-1);
+  .workbench-property-component {
+    grid-template-columns: fit-content(30%) minmax(0, 1fr) auto;
+  }
+  .workbench-property-axis {
+    grid-column: 1;
+    min-width: var(--font-caption);
+    padding-inline-end: 0;
+    margin-inline-end: var(--axis-gap);
+  }
+}
+
+/* Snap the original row metric once, before repeating it in a stacked vector. */
+@supports (width: round(nearest, 100%, 1%)) {
+  .workbench-property-panel--object:not(.app-workspace-area--inset-sidebars *) {
+    --property-pixel: var(--workbench-device-pixel, calc(var(--border-width) / max(1, var(--workbench-zoom, 1))));
+    --property-row: round(nearest, var(--workbench-row-height, var(--size-row)), var(--property-pixel));
+    --property-label-height: round(nearest, var(--line-tight), var(--property-pixel));
+    --property-inset: round(nearest, var(--space-2), var(--property-pixel));
+    --property-icon: round(nearest, var(--size-icon-s), var(--property-pixel));
+    --property-edge: max(var(--property-pixel),
+      round(nearest, var(--border-width) * min(1, var(--workbench-zoom, 1)), var(--property-pixel)));
+
+    .workbench-property-row {
+      padding: var(--property-inset) round(nearest, var(--space-4), var(--property-pixel));
+    }
+    .workbench-property-label {
+      line-height: var(--property-label-height);
+    }
+    .workbench-property-controls--vector {
+      --axis-gap: round(nearest, var(--space-1), var(--property-pixel));
+      row-gap: var(--property-inset);
+      .workbench-property-axis {
+        min-width: round(nearest, var(--font-caption), var(--property-pixel));
+        line-height: var(--property-row);
+      }
+    }
+    input.workbench-property-input {
+      height: var(--property-row);
+      border-width: var(--property-edge);
+      padding-inline: var(--property-inset);
+      line-height: calc(var(--property-row) - 2 * var(--property-edge));
+    }
+    .workbench-property-key {
+      width: var(--property-row);
+      height: var(--property-row);
+      border-width: var(--property-edge);
+    }
+    .workbench-property-swatch, .workbench-property-key > .workbench-icon {
+      width: var(--property-icon);
+      height: var(--property-icon);
+    }
+    .workbench-property-swatch {
+      margin-inline-end: var(--property-inset);
+      border-width: var(--property-edge);
+    }
+  }
+}
+
+.workbench-collection-chooser,
+.workbench-gallery-filter,
+.workbench-property-input,
+.workbench-property-select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  border: var(--border-width) solid var(--workbench-contrast-property-border);
+  font: inherit;
+}
+.workbench-gallery-filter,
+.workbench-property-input {
+  color: var(--vscode-input-foreground);
+  background-color: var(--vscode-input-background);
+}
+.workbench-collection-chooser,
+.workbench-property-select {
+  color: var(--vscode-dropdown-foreground);
+  background-color: var(--vscode-dropdown-background);
+  cursor: pointer;
+}
+.workbench-collection-chooser,
+.workbench-gallery-filter {
+  flex: none;
+  height: var(--size-input);
+  padding: 0 calc(var(--space-3) - var(--border-width));
+  border-radius: var(--radius);
+}
+.workbench-collection-chooser {
+  display: flex;
+  align-items: center;
+}
+.workbench-gallery .workbench-collection-chooser {
+  /* Keep both text insets independent of fractional border widths, even when the name is ellipsized. */
+  --choice-edge: var(--workbench-border-width, var(--border-width));
+  --choice-padding: calc(var(--space-3) - var(--choice-edge));
+  border-inline-width: var(--choice-edge);
+  text-align: start;
+}
+.workbench-property-input,
+.workbench-property-select {
+  display: block;
+  height: var(--size-row);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-s);
+  line-height: var(--line-row);
+}
+:is(.workbench-gallery-filter, input.workbench-property-input):placeholder-shown,
+:is(.workbench-gallery-filter, input.workbench-property-input)::placeholder {
+  text-overflow: ellipsis;
+}
+:is(.workbench-gallery-filter, input.workbench-property-input):placeholder-shown::-webkit-search-cancel-button {
+  display: none;
+}
+.workbench-gallery-filter::placeholder,
+.workbench-property-input::placeholder {
+  color: var(--workbench-contrast-placeholder);
+  opacity: 1;
+}
+.workbench-property-input[type="number"] {
+  appearance: textfield;
+  font-variant-numeric: tabular-nums;
+}
+.workbench-property-input::-webkit-inner-spin-button,
+.workbench-property-input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+.workbench-inspector {
+  --property-label-width: calc(4 * var(--size-input));
+  --property-editor-width: calc(9 * var(--size-input));
+  container: inspector / inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  box-sizing: border-box;
+  min-width: 0;
+  gap: var(--space-2);
+  color: var(--vscode-foreground);
+  font-size: var(--font-body);
+  line-height: var(--line-tight);
+  overflow-wrap: anywhere;
+}
+/* The outer surface owns the gutter, including when it also hosts a chooser or actions. */
+.workbench-inspector:not(.workbench-inspector--embedded) {
+  padding: 0 var(--space-3) var(--space-3);
+}
+.workbench-gallery-editor,
+.workbench-gallery-form,
+.workbench-inspector--stacked {
+  gap: var(--space-3);
+}
+.workbench-inspector .workbench-property-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0;
+}
+.workbench-inspector--stacked .workbench-property-row {
+  gap: var(--space-1);
+}
+.workbench-inspector .workbench-property-readout {
+  align-items: start;
+}
+.workbench-inspector--stacked textarea.workbench-property-input {
+  min-height: calc(2 * var(--size-row));
+  resize: vertical;
+}
+.workbench-property-controls > .workbench-text-transfer {
+  flex: 1;
+  min-width: 0;
+}
+.workbench-text-transfer textarea.workbench-property-input {
+  min-height: calc(4 * var(--size-row));
+  resize: vertical;
+}
+.workbench-inspector .workbench-property-label {
+  font-size: inherit;
+}
+.app-workspace-area--inset-sidebars .workbench-inspector .workbench-property-label {
+  color: var(--workbench-contrast-property-secondary);
+}
+.workbench-inspector :is(.workbench-property-select, .workbench-property-input) {
+  height: var(--size-input);
+  padding-inline: calc(var(--space-3) - var(--border-width));
+  border-radius: var(--radius);
+}
+.workbench-gallery-filter:focus,
+.workbench-collection-chooser:focus-visible,
+.workbench-inspector :is(input, select, textarea):where(:not([type="checkbox"])):focus-visible,
+.workbench-inspector-slider input:focus-visible,
+.workbench-inspector-section summary:focus-visible {
+  outline: var(--border-indicator) solid var(--workbench-contrast-property-focus);
+  outline-offset: calc(-1 * var(--border-indicator));
+}
+
+.workbench-property-panel.workbench-inspector .workbench-property-row:has(
+  .workbench-property-histogram, .workbench-property-image, .workbench-text-transfer
+) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.workbench-property-row:has(.workbench-property-histogram, .workbench-property-image) .workbench-property-controls {
+  display: block;
+  min-height: 0;
+}
+.workbench-property-image {
+  display: block;
+  max-inline-size: 100%;
+  block-size: auto;
+}
+.workbench-property-histogram {
+  position: relative;
+  color: var(--workbench-contrast-placeholder);
+  font-size: var(--font-caption);
+  line-height: var(--line-badge);
+}
+.workbench-property-histogram[aria-busy="true"] {
+  min-block-size: calc(2 * var(--size-input));
+}
+.workbench-property-histogram svg {
+  display: block;
+  width: 100%;
+  height: calc(2 * var(--size-input));
+  background-color: var(--vscode-input-background);
+  fill: var(--workbench-contrast-property-thumb);
+}
+.workbench-property-histogram i {
+  position: absolute;
+  inset-block: 0;
+  left: calc((100% - var(--border-indicator)) * var(--point));
+  width: var(--border-indicator);
+  background-color: var(--vscode-input-foreground);
+  pointer-events: none;
+}
+
+/* The real control spans both tracks; the chevron never intercepts a click. */
+.workbench-inspector-choice {
+  --choice-size: var(--size-row);
+  --choice-padding: var(--space-2);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--choice-size);
+  min-width: 0;
+  flex: none;
+}
+.workbench-property-controls > .workbench-inspector-choice {
+  flex: 1;
+}
+:is(.workbench-inspector, .workbench-gallery, .workbench-collection-task) .workbench-inspector-choice {
+  --choice-size: var(--size-input);
+  --choice-padding: calc(var(--space-3) - var(--border-width));
+}
+.workbench-inspector-choice > :is(.workbench-collection-chooser, .workbench-property-select) {
+  grid-area: 1 / 1 / 2 / -1;
+  height: var(--choice-size);
+  padding-inline: var(--choice-padding) calc(var(--choice-size) + var(--choice-padding));
+  appearance: none;
+  text-overflow: ellipsis;
+}
+.workbench-inspector-choice > .workbench-icon {
+  grid-area: 1 / 2;
+  place-self: center;
+  pointer-events: none;
+  color: var(--inspector-secondary, var(--vscode-dropdown-foreground));
+}
+.workbench-inspector-choice > :enabled:is(:hover, :open, [aria-expanded="true"]) {
+  background-color: var(--inspector-control-hover, var(--vscode-toolbar-hoverBackground));
+}
+.workbench-inspector-choice > :enabled:is(:hover, :open, :focus-visible, [aria-expanded="true"]) + .workbench-icon {
+  color: var(--vscode-dropdown-foreground);
+}
+.workbench-inspector-choice > :disabled + .workbench-icon {
+  color: var(--workbench-contrast-property-disabled);
+}
+
+.workbench-inspector-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--size-input);
+}
+.workbench-inspector-heading > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+/* Reserve a minimum caption alongside text actions. For fixed-size icons,
+   wrap the caption in the remaining space instead of detaching the icons. */
+.workbench-inspector-heading > .workbench-collection-heading:first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.workbench-property-section .workbench-inspector-heading:has(> .workbench-view-action)
+  > .workbench-collection-heading:first-child {
+  flex-basis: min(100%, 12ch);
+  min-width: min(100%, 12ch);
+}
+.workbench-gallery .workbench-inspector-heading > .workbench-view-action,
+.workbench-property-section .workbench-inspector-heading > .workbench-view-action,
+.workbench-inspector-commands > .workbench-view-action {
+  min-width: 0;
+  white-space: normal;
+}
+.workbench-inspector-heading > .workbench-inspector-choice:first-child {
+  min-width: min(100%, calc(var(--choice-size) + 2 * var(--space-3) + 2ch));
+}
+.workbench-inspector-action.workbench-icon-button {
+  width: var(--size-input);
+  height: var(--size-input);
+}
+/* Inset inspector actions use the theme's disabled ink without a second toolbar fade. */
+@media (forced-colors: none) {
+  .app-workspace-area--inset-sidebars .workbench-inspector-action.workbench-icon-button:disabled {
+    --opacity-disabled: 1;
+    color: var(--vscode-disabledForeground);
+  }
+}
+.workbench-inspector-action.workbench-icon-button:enabled:hover {
+  background-color: var(--inspector-control-hover, var(--vscode-toolbar-hoverBackground));
+  color: var(--inspector-foreground, var(--vscode-foreground));
+}
+.workbench-inspector-action.workbench-icon-button:enabled.selected {
+  background-color: var(--vscode-menu-selectionBackground);
+  color: var(--vscode-menu-selectionForeground);
+}
+.workbench-inspector-action.workbench-icon-button:enabled:active {
+  background-color: var(--vscode-toolbar-activeBackground);
+  color: var(--inspector-foreground, var(--vscode-foreground));
+}
+.workbench-inspector-action.workbench-view-action {
+  min-height: var(--size-input);
+  border-radius: var(--radius);
+}
+
+/* Outside the panel, groups share one vertical flow and only its first heading is flush. */
+.workbench-property-group {
+  display: contents;
+}
+.workbench-property-section:not(:first-child),
+.workbench-property-group:not(:first-child) > .workbench-property-section:first-child {
+  margin-block-start: var(--space-2);
+}
+:where(.workbench-property-panel, .workbench-property-group:first-child)
+  > .workbench-property-section:first-child .workbench-collection-heading {
+  align-self: flex-start;
+  line-height: var(--line-tight);
+}
+.app-workbench-panel-area .workbench-property-panel.workbench-inspector:not(.workbench-inspector--embedded) {
+  max-inline-size: calc(20 * var(--size-input));
+  padding-inline: var(--space-5);
+  gap: var(--space-3);
+}
+.app-workbench-panel-area .workbench-property-section:not(:first-child) {
+  padding-block-start: var(--space-3);
+  border-block-start: var(--border-width) solid var(--vscode-panel-border);
+}
+.app-workbench-panel-area .workbench-property-section .workbench-collection-heading {
+  align-self: center;
+}
+/* Reserve the label track and a full editor before starting another column. */
+.app-workbench-panel-area .workbench-property-panel.workbench-inspector:has(> .workbench-property-group) {
+  --form-column: calc(var(--property-label-width) + var(--space-2) + var(--property-editor-width));
+  display: grid;
+  max-inline-size: none;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--form-column)), 1fr));
+  gap: var(--space-5) var(--space-6);
+  padding-block-start: var(--space-2);
+  align-items: start;
+}
+.app-workbench-panel-area .workbench-property-group {
+  container: inspector / inline-size;
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  gap: var(--space-2);
+}
+.app-workbench-panel-area .workbench-property-group > .workbench-property-section:first-child {
+  margin-block-start: 0;
+}
+.app-workbench-panel-area .workbench-property-group > .workbench-property-section:not(:first-child) {
+  margin-block-start: var(--space-1);
+  padding-block-start: var(--space-2);
+}
+.app-workbench-panel-area .workbench-property-group:only-child {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-5);
+}
+.app-workbench-panel-area .workbench-property-group:only-child > * {
+  flex: 1 1 min(100%, var(--form-column));
+  min-inline-size: 0;
+}
+.app-workbench-panel-area .workbench-property-group:only-child > .workbench-property-section {
+  flex-basis: 100%;
+}
+.workbench-inspector .workbench-property-controls:only-child {
+  grid-column: 1 / -1;
+}
+.workbench-inspector .workbench-property-swatch {
+  width: var(--size-input);
+  height: var(--size-input);
+  border-radius: var(--radius);
+}
+.app-workbench-panel-area .workbench-inspector:not(.workbench-inspector--stacked) .workbench-property-controls:has(
+  > .workbench-property-swatch, > .workbench-property-input[type="number"]
+) {
+  max-inline-size: var(--property-editor-width);
+}
+
+.workbench-inspector-caption {
+  margin-block-start: var(--space-2);
+  font-size: var(--font-caption);
+  color: var(--workbench-contrast-placeholder);
+  line-height: var(--line-badge);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.workbench-inspector,
+.workbench-inspector-slider {
+  --slider-number-width: calc(2 * var(--size-input));
+  --slider-gap: var(--space-3);
+}
+/* Wrap the label before the range and number. The two flex bases reproduce
+   the inspector columns when all three controls fit, including at zoom. */
+.workbench-inspector:not(.workbench-inspector--stacked) .workbench-property-row:has(.workbench-inspector-slider) {
+  --label-track: min(40%, var(--property-label-width));
+  display: flex;
+  flex-wrap: wrap;
+  & > .workbench-property-label {
+    flex: 1 1 var(--label-track);
+  }
+  & > .workbench-property-controls {
+    flex: 1 1 calc(100% - var(--label-track) - var(--space-2));
+    min-width: min(100%, calc(2 * var(--slider-number-width) + var(--slider-gap) + var(--slider-key, 0px)));
+  }
+  & > .workbench-property-controls:has(.workbench-property-key) {
+    --slider-key: var(--size-row);
+  }
+}
+.workbench-inspector-slider {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--slider-gap);
+  min-width: 0;
+}
+.workbench-inspector-slider > input {
+  min-width: 0;
+  margin: 0;
+}
+.workbench-inspector-slider .workbench-property-input {
+  flex: 0 1 var(--slider-number-width);
+  height: var(--size-input);
+  padding-inline: var(--space-2);
+  text-align: center;
+}
+.workbench-inspector-slider input[type="range"] {
+  box-sizing: border-box;
+  flex: 1 1 var(--slider-number-width);
+  height: var(--size-input);
+  width: 100%;
+  cursor: ew-resize;
+}
+@media (forced-colors: none) {
+  .workbench-inspector-slider input[type="range"] {
+    /* ImGui leaves a fixed two logical pixels of travel inset even when the UI zooms. */
+    --grab-inset: calc(var(--radius-s) / var(--workbench-zoom, 1));
+    --grab-height: calc(var(--size-input) - 2 * var(--grab-inset));
+    --grab-color: var(--workbench-contrast-property-thumb);
+    appearance: none;
+    padding: 0 var(--grab-inset);
+    color: var(--workbench-contrast-property-secondary);
+    /* A solid rail avoids gradient dithering while the whole input remains a hit target. */
+    border: 0;
+    border-block: calc((var(--size-input) - var(--space-2)) / 2) solid transparent;
+    background: currentColor padding-box;
+  }
+  .workbench-inspector-slider input[type="range"]:enabled:hover {
+    --grab-color: var(--workbench-contrast-property-focus);
+  }
+  .workbench-inspector-slider input::-webkit-slider-thumb {
+    appearance: none;
+    width: var(--size-check);
+    height: var(--grab-height);
+    border-radius: 0;
+    background-color: var(--grab-color);
+  }
+  .workbench-inspector-slider input::-moz-range-thumb {
+    width: var(--size-check);
+    height: var(--grab-height);
+    border: none;
+    border-radius: 0;
+    background-color: var(--grab-color);
+  }
+  .workbench-inspector-slider input::-moz-range-track {
+    background: transparent;
+  }
+}
+.workbench-inspector-slider input[type="range"]:disabled {
+  --grab-color: var(--workbench-contrast-property-disabled);
+  color: var(--workbench-contrast-property-disabled);
+  cursor: default;
+}
+
+.workbench-collection-inspector > .workbench-collection-heading {
+  line-height: var(--size-input);
+}
+.workbench-collection-inspector-list > .workbench-list {
+  max-height: calc(8 * var(--line-row) + var(--space-4));
+  color: inherit;
+}
+.workbench-collection-inspector-list .workbench-view-empty {
+  --workbench-inset-em: initial;
+  box-sizing: border-box;
+  font: var(--workbench-list-font, var(--font-body)) / var(--line-body) var(--workbench-list-family, var(--workbench-font-family));
+  min-height: calc(2 * var(--line-row) + var(--space-4));
+  padding: var(--space-1) var(--space-tab-inset);
+  color: inherit;
+}
+.workbench-inspector-commands {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.workbench-inspector-section summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--size-icon-l);
+  list-style: none;
+  cursor: pointer;
+  font-weight: 600;
+}
+.workbench-inspector-section summary::-webkit-details-marker {
+  display: none;
+}
+.workbench-inspector-section summary:hover {
+  background-color: var(--inspector-control-hover, var(--vscode-list-hoverBackground));
+}
+.workbench-inspector-section summary > .workbench-icon {
+  margin-inline: var(--space-3) calc(2 * var(--space-3));
+}
+.workbench-inspector-section .workbench-inspector-commands {
+  padding-block: var(--space-2);
+}
+@container inspector (width >= 24ch) {
+  .workbench-inspector:not(.workbench-inspector--stacked) .workbench-property-row {
+    grid-template-columns: min(40%, var(--property-label-width)) minmax(0, 1fr);
+  }
+}
+
+label:has(> input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: max(var(--size-control), var(--size-icon-l));
+  gap: var(--space-3);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+label:has(> input[type="checkbox"]:disabled),
+label:has(> input[type="checkbox"]:disabled) > .workbench-property-label {
+  cursor: default;
+  color: var(--workbench-contrast-muted);
+}
+input[type="checkbox"] {
+  box-sizing: border-box;
+  flex: none;
+  width: var(--line-body);
+  height: var(--line-body);
+  margin: 0;
+  cursor: pointer;
+}
+input[type="checkbox"]:disabled {
+  cursor: default;
+}
+input[type="checkbox"][data-workbench-focus="pointer"] {
+  outline: none;
+}
+input[type="checkbox"]:where(:focus-visible, [data-workbench-focus="keyboard"]):not([data-workbench-focus="pointer"]) {
+  outline: var(--border-indicator) solid var(--workbench-contrast-property-focus);
+  outline-offset: var(--border-width);
+}
+/* Keep the platform checkbox, including its mixed state, in forced colors. */
+@media (forced-colors: none) {
+  input[type="checkbox"] {
+    appearance: none;
+    padding: 0;
+    border: var(--border-width) solid var(--workbench-contrast-checkbox-border);
+    border-radius: var(--radius-s);
+    background-color: var(--vscode-checkbox-background);
+  }
+  input[type="checkbox"]:enabled:hover {
+    border-color: var(--workbench-contrast-property-focus);
+  }
+  input[type="checkbox"]:is(:checked, :indeterminate) {
+    background-color: var(--vscode-button-background);
+    border-color: var(--vscode-button-background);
+    color: var(--workbench-contrast-checkbox-mark);
+  }
+  input[type="checkbox"]:enabled:is(:checked, :indeterminate):hover {
+    background-color: var(--vscode-button-hoverBackground);
+    border-color: var(--vscode-button-hoverBackground);
+    color: var(--workbench-contrast-checkbox-hover-mark);
+  }
+  input[type="checkbox"]:disabled {
+    border-color: var(--workbench-contrast-property-disabled);
+    border-style: dashed;
+  }
+  input[type="checkbox"]:disabled:is(:checked, :indeterminate) {
+    background-color: var(--workbench-contrast-property-disabled);
+    color: var(--vscode-input-background);
+  }
+  input[type="checkbox"]:is(:checked, :indeterminate)::before {
+    content: "";
+    display: block;
+    width: 100%;
+    height: 100%;
+    background-color: currentColor;
+    clip-path: polygon(8% 51%, 19% 40%, 40% 61%, 81% 20%, 92% 31%, 40% 83%);
+  }
+  input[type="checkbox"]:indeterminate::before {
+    clip-path: inset(42% 16%);
+  }
+}
+
+.workbench-property-swatch {
+  display: block;
+  box-sizing: border-box;
+  flex: none;
+  width: var(--size-icon-s);
+  height: var(--size-icon-s);
+  margin-inline-end: var(--space-2);
+  border: var(--border-width) solid var(--vscode-input-border);
+  outline: var(--border-width) solid var(--vscode-contrastBorder);
+  outline-offset: calc(-1 * var(--border-width));
+  border-radius: var(--radius-s);
+}
+.workbench-property-swatch input {
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.workbench-property-swatch:has(:disabled) {
+  opacity: var(--opacity-disabled);
+}
+.workbench-property-key {
+  width: var(--size-row);
+  height: var(--size-row);
+  margin-inline-start: auto;
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-s);
+}
+.workbench-property-key:hover:not(:disabled) {
+  border-color: var(--vscode-contrastActiveBorder);
+}
+.workbench-property-key.keyed {
+  color: var(--vscode-charts-yellow);
+  border-color: var(--vscode-contrastBorder);
+}
+.workbench-property-key.animated {
+  color: var(--vscode-charts-green);
+}
+
+:is(.workbench-property-input, .workbench-property-select, .workbench-collection-chooser):disabled {
+  opacity: 1;
+  color: var(--workbench-contrast-property-disabled);
+  border-style: dashed;
+  cursor: default;
+}
+.workbench-property-input[readonly] {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--inspector-foreground, var(--vscode-foreground));
+  user-select: text;
+}
+:root:is(.contrast, .hc-black, .hc-light) .workbench-view-action:disabled {
+  border-color: var(--vscode-contrastBorder);
+}
+.workbench-view-action:where(:focus-visible, [data-workbench-focus="keyboard"]):not([data-workbench-focus="pointer"]),
+.workbench-view-empty :focus-visible:not(.workbench-view-action) {
+  outline: var(--border-width) solid var(--vscode-focusBorder);
+  outline-offset: calc(var(--border-width) * -1);
+}
+.workbench-property-input:focus,
+.workbench-property-select:focus,
+.workbench-property-swatch:focus-within {
+  outline: var(--border-indicator) solid var(--workbench-contrast-property-focus);
+  outline-offset: calc(var(--border-indicator) * -1);
+}
+.workbench-property-input[aria-invalid="true"] {
+  border-color: var(--vscode-errorForeground);
+}
+.workbench-property-error {
+  display: block;
+  order: 1;
+  flex: 0 0 100%;
+  grid-column: 1 / -1;
+  min-width: 0;
+  color: var(--vscode-errorForeground);
+  font-size: var(--font-small);
+  line-height: var(--line-tight);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.workbench-property-controls:has(> .workbench-property-error) {
+  flex-wrap: wrap;
+}
+.workbench-property-controls:has(> .workbench-property-error) > .workbench-property-input {
+  flex: 1;
+}
+
+/* Only flat panel surfaces have a known color behind the antialiased edge.
+   The CSS background remains the real fill for text and icon compositing. */
+@media screen and (forced-colors: none) {
+  :root:not(.contrast, .hc-black, .hc-light) {
+    .workbench-sidebar {
+      --action-frame: var(--wb-frame-sideBar-action);
+      --action-hover-frame: var(--wb-frame-sideBar-action-hover);
+      --secondary-frame: var(--wb-frame-sideBar-secondary);
+      --hover-frame: var(--wb-frame-sideBar-hover);
+      --field-frame: var(--wb-frame-sideBar-field);
+      --property-frame: var(--wb-frame-sideBar-property);
+      --choice-frame: var(--wb-frame-sideBar-choice);
+      --choice-hover-frame: var(--wb-frame-sideBar-choice-hover);
+    }
+    .workbench-panel-area {
+      --action-frame: var(--wb-frame-panel-action);
+      --action-hover-frame: var(--wb-frame-panel-action-hover);
+      --secondary-frame: var(--wb-frame-panel-secondary);
+      --hover-frame: var(--wb-frame-panel-hover);
+      --field-frame: var(--wb-frame-panel-field);
+      --property-frame: var(--wb-frame-panel-property);
+      --choice-frame: var(--wb-frame-panel-choice);
+      --choice-hover-frame: var(--wb-frame-panel-choice-hover);
+    }
+    :is(.workbench-view-empty > .workbench-view-action, .workbench-inspector-action.workbench-view-action):enabled {
+      border-image: var(--action-frame, none);
+      &:hover {
+        border-image: var(--action-hover-frame, none);
+      }
+      &.workbench-view-action--secondary {
+        border-image: var(--secondary-frame, none);
+        &:hover {
+          border-image: var(--hover-frame, none);
+        }
+      }
+    }
+    .workbench-gallery-filter:enabled,
+    .workbench-inspector .workbench-property-input:enabled:not([aria-invalid="true"], [readonly]) {
+      border-image: var(--field-frame, none);
+    }
+    .workbench-property-panel:not(.workbench-inspector)
+      .workbench-property-input:enabled:not(:focus, [aria-invalid="true"], [readonly]) {
+      border-image: var(--property-frame, none);
+    }
+    .workbench-property-panel:not(.workbench-inspector) .workbench-property-swatch {
+      border-image: var(--wb-frame-swatch, none);
+    }
+    .workbench-collection-chooser:enabled,
+    .workbench-inspector .workbench-property-select:enabled {
+      border-image: var(--choice-frame, none);
+    }
+    .workbench-inspector-choice > :enabled:is(:hover, :open, [aria-expanded="true"]) {
+      border-image: none;
+    }
+    .app-workspace-area--inset-sidebars .workbench-inspector-choice > :enabled:is(:hover, :open, [aria-expanded="true"]) {
+      border-image: var(--choice-hover-frame, none);
+    }
+  }
+}
+
+.workbench-log-view > .workbench-view-empty {
+  padding: 0;
+}
+.workbench-log-view {
+  padding: var(--space-3);
+  font-family: monospace;
+  line-height: var(--line-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

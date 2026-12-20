@@ -2,7 +2,10 @@
 
 #include <rmlui_visual/polygon2d.hpp>
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -71,6 +74,11 @@ struct Viewport2DLayerSpec {
     double outline_width_px = 1.0;
     std::string tile_url_template;
     std::uint64_t revision = 1;
+    // Overview source pixels before downsampling: 1 to 67108864, default 4194304.
+    std::optional<std::uint64_t> overview_source_pixel_limit = std::nullopt;
+    // Full-layer RGBA8 web preview and navigator (level/x/y = 0, same plane and revision).
+    // Leave empty to use a bounded pyramid mosaic when available.
+    std::string overview_tile_url_template{};
 };
 
 enum class Viewport2DTool { Select, Rect, Ellipse, Polygon, Polyline, Points, Brush, VertexEdit, Measure };
@@ -89,8 +97,48 @@ struct Viewport2DVectorItem {
     Rgba8 fill{0, 0, 0, 0}, stroke{255, 255, 255, 255};
     Rgba8 selected_fill{255, 200, 0, 64}, selected_stroke{255, 220, 0, 255};
     float stroke_px = 1.5f, radius_px = 4.0f;
-    bool selected = false, hit_testable = true;
+    bool selected = false, hit_testable = true, editable = true;
+    // Opt in to displaying the item's literal label at this world-space point.
+    std::optional<Point2D> label_anchor{};
 };
+
+struct Viewport2DLabelBox {
+    double x, y, width, height;
+};
+
+// One pass per view in priority order (selected first, stable within each group).
+// Anchors and returned clipping boxes are in logical pixels from the view's top left.
+class Viewport2DLabelLayout {
+public:
+    static constexpr std::size_t max_labels = 128;
+
+    Viewport2DLabelLayout(double width, double height, double line_height, double dpr = 1);
+    std::optional<Viewport2DLabelBox> place(Point2D screen_anchor);
+    bool full() const { return count_ == origins_px_.size(); }
+
+private:
+    double width_, height_, dpr_;
+    double box_width_ = 0, box_height_ = 0, gap_ = 0;
+    double pitch_x_px_ = 0, pitch_y_px_ = 0;
+    std::array<Point2D, max_labels> origins_px_;
+    std::size_t count_ = 0;
+};
+
+struct Viewport2DRuler {
+    std::string label;
+    double pixels = 0;
+};
+
+struct Viewport2DScale {
+    double x, y;
+    std::string unit;
+
+    std::string distance(Point2D delta) const;
+    std::string pixel_size(double world_per_pixel = 1) const;
+    Viewport2DRuler ruler(double view_width, double zoom, double rotation_deg = 0) const;
+};
+
+std::string viewport2d_zoom_percent(double zoom);
 
 struct Viewport2DState {
     std::string view_id;
@@ -101,6 +149,18 @@ struct Viewport2DState {
     double units_per_world = 1.0;
     std::vector<Viewport2DLayerSpec> layers;
     std::vector<Viewport2DVectorItem> vectors;
+    bool report_size = false; // Request web resize commands in CSS pixels.
+    bool read_only = false;
+    std::string empty_message;
+    std::string fit_layer_id; // Fit this layer to each viewport until a manual camera takes over.
+    bool modified = false;
+    // Physical spacing along each world axis. Older clients receive scalar pixels for non-square spacing.
+    std::optional<Point2D> microns_per_world{};
+    std::string source_scale_caption{}; // Host-provided acquisition scale, never a zoom factor.
+    // Opt in from the first publication. Change only for host overrides, not echoes of client navigation.
+    std::optional<std::uint32_t> camera_epoch{};
+
+    Viewport2DScale scale() const;
 };
 
 struct PlannedTile2D {

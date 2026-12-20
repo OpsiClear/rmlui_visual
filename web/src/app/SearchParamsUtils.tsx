@@ -1,32 +1,40 @@
-/** Utilities for interacting with the URL search parameters.
- *
- * This lets us specify the websocket server + port from the URL. */
+import { getDefaultServerFromUrl, searchParamKey } from "./viewerBootState.ts";
 
-export const searchParamKey = "websocket";
+function serverOverride(server: string, page: URL): string | null {
+  const defaultServer = getDefaultServerFromUrl(page.href);
+  if (server === defaultServer) return null;
 
-export function syncSearchParamServer(server: string) {
-  const searchParams = new URLSearchParams(globalThis.location.search);
-  // No need to update the URL bar if the websocket port matches the HTTP port.
-  // So if we navigate to http://localhost:8081, this should by default connect to ws://localhost:8081.
-  const isDefaultServer = globalThis.location.host.includes(
-    server.replace("ws://", "").replace("/", ""),
-  ) ||
-    globalThis.location.host.includes(
-      server.replace("wss://", "").replace("/", ""),
-    );
-  if (isDefaultServer && searchParams.has(searchParamKey)) {
-    searchParams.delete(searchParamKey);
-  } else if (!isDefaultServer) {
-    searchParams.set(searchParamKey, server);
+  if (!URL.canParse(server, page)) return null;
+  const endpoint = new URL(server, page);
+  const defaultHref = new URL(defaultServer).href;
+  if (endpoint.href === defaultHref) return null;
+
+  // Credentials entered in the connection settings belong to this session.
+  if (endpoint.searchParams.has("token") || endpoint.username || endpoint.password) {
+    endpoint.searchParams.delete("token");
+    endpoint.username = "";
+    endpoint.password = "";
+    return endpoint.href === defaultHref ? null : endpoint.href;
   }
-  globalThis.history.replaceState(
-    null,
-    "Viser",
-    // We could use URLSearchParams.toString() to build this string, but that
-    // would escape it. We're going to just not escape the string. :)
-    searchParams.size === 0 ? globalThis.location.href.split("?")[0] : "?" +
-      Array.from(searchParams.entries())
-        .map(([k, v]) => `${k}=${v}`)
-        .join("&"),
-  );
+  return server;
+}
+
+export function syncSearchParamServer(
+  server: string,
+  location: Pick<Location, "href"> = globalThis.location,
+  history: Pick<History, "state" | "replaceState"> = globalThis.history,
+) {
+  const page = new URL(location.href);
+  const current = page.searchParams.get(searchParamKey);
+  // An explicit websocket parameter also selects websocket boot over config.
+  if (current === server) return;
+
+  const override = serverOverride(server, page);
+  if (override === current) return;
+  if (override === null) {
+    page.searchParams.delete(searchParamKey);
+  } else {
+    page.searchParams.set(searchParamKey, override);
+  }
+  history.replaceState(history.state, "", page);
 }

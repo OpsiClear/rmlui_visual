@@ -488,6 +488,7 @@ struct Notes {
     }
 
     Frame appearance(Frame frame) const {
+        frame.appearance.text_size = ui_text_scale(settings);
         if (settings.override_value(SettingScope::Workspace, scale_setting) ||
                 settings.override_value(SettingScope::User, scale_setting))
             frame.scale = static_cast<float>(std::get<double>(settings.value(scale_setting)));
@@ -518,25 +519,20 @@ struct Notes {
         title.app_icon = "$(description)";
         title.labels = {"Find draft", "Search", "Command Palette", "Commands"};
         title.menus = menu_bar;
-        WorkbenchInsets insets{workbench.place_title_bar(title),
-            sidebar_mode && layout.activity_bar_position() == ActivityBarPosition::Side ? workbench.rail_width() : 0,
-            status_height * frame.scale};
-
-        workbench.set_activity_position(layout.activity_bar_position(), layout.sidebar_position());
-        if (sidebar_mode && layout.activity_bar_position() == ActivityBarPosition::Side) {
+        WorkbenchInsets insets{workbench.place_title_bar(title), 0, status_height * frame.scale};
+        const auto position = layout.activity_bar_position();
+        workbench.set_activity_position(position, layout.sidebar_position());
+        const bool strip = sidebar_mode && (position == ActivityBarPosition::Side || position == ActivityBarPosition::Bottom);
+        drafts.set_activity_strip(strip);
+        if (strip) {
             workbench.set_activity(activity.present(extensions.activity_destinations()));
             insets.activity_width = workbench.rail_width();
-        } else {
-            workbench.set_activity({});
-            insets.activity_width = 0.f;
-        }
+            insets.activity_height = workbench.rail_height();
+        } else workbench.set_activity({});
         auto geometry = WorkbenchLayout::compose(viewport, insets, layout, frame.scale,
             sidebar_mode, sidebar_mode, true, 62);
         last_geometry = geometry;
-        if (sidebar_mode && layout.activity_bar_position() == ActivityBarPosition::Side)
-            workbench.place_rail(geometry.activity_bar);
-        else
-            workbench.place_rail(geometry.activity_bar.x, geometry.activity_bar.y, 0);
+        workbench.place_rail(strip ? geometry.activity_bar : Rect{});
 
         editor_tools = actions.capture_actions(editor_title_actions, extensions.action_context(editor_action_view));
         std::vector<ViewHeaderItem> editor_actions;
@@ -553,7 +549,6 @@ struct Notes {
         for (const auto& [group_index, column] : group_rects) {
             active_group_set.insert(group_index);
             max_mounted_groups = std::max(max_mounted_groups, group_index + 1);
-            editor_drops.push_back({editor_header_mount(group_index), column, true});
             std::vector<EditorTab> tabs;
             if (column.width > 0) for (const auto& id : editors.group(group_index).tabs)
                 if (const auto* note = find_draft(id))
@@ -584,6 +579,7 @@ struct Notes {
                 workbench.hide_breadcrumbs(body_mount);
             }
             const auto editor_body = workbench_view_body(column, top_offset);
+            editor_drops.push_back({editor_header_mount(group_index), editor_body, true});
             if (editor_body.width <= 0 || editor_body.height <= 0) {
                 workbench.hide_collection(body_mount);
                 continue;
@@ -602,7 +598,7 @@ struct Notes {
         workbench.place_sashes("workbench-regions", region_sashes);
         workbench.place_sashes("editor-grid", editor_sashes);
         if (std::exchange(focus_draft_tab, false) && !workbench.quick_pick_open())
-            workbench.focus_control(draft_control(editors.focused(), active_draft()));
+            workbench.focus_control(draft_control(editors.focused(), active_draft()), workbench.focus_origin());
 
         struct Destination { ViewArea area; ViewHeader& header; Rect box; std::string_view mount; };
         std::array destinations{
@@ -691,8 +687,8 @@ struct Notes {
             outline_check.key(), true, true, failed}}});
         if (!moved_view_focus.empty()) {
             const auto view = std::exchange(moved_view_focus, {});
-            if (!controller.focus_stack_view(workbench, view))
-                workbench.focus_view_tab(view);
+            if (!controller.focus_stack_view(workbench, view, workbench.focus_origin()))
+                workbench.focus_view_tab(view, workbench.focus_origin());
         }
     }
 
@@ -912,16 +908,18 @@ struct Notes {
                 if (m == gesture.target_mount) target_idx = g;
             }
             if (!source_idx || editors.location(gesture.tab) != *source_idx) continue;
-            if (gesture.anchor.empty() && gesture.target_mount.empty()) {
+            if (gesture.select_only) {
+                focus_draft_tab = editors.open(gesture.tab);
+            } else if (gesture.anchor.empty() && gesture.target_mount.empty()) {
                 tab_action = std::pair{*source_idx, gesture.tab};
-                workbench.focus_control(draft_control(*source_idx, gesture.tab));
+                workbench.focus_control(draft_control(*source_idx, gesture.tab), workbench.focus_origin());
                 next_picker = Picker::TabActions;
             } else if (gesture.split_direction && target_idx) {
-                editors.split_with_tab(gesture.tab, *target_idx, *gesture.split_direction);
+                focus_draft_tab = editors.split_with_tab(gesture.tab, *target_idx, *gesture.split_direction);
             } else if (target_idx && *target_idx != *source_idx) {
-                editors.move_tab(gesture.tab, *target_idx, gesture.anchor, gesture.after);
-            } else if (!gesture.anchor.empty()) {
-                editors.reorder(gesture.tab, gesture.anchor, gesture.after);
+                focus_draft_tab = editors.move_tab(gesture.tab, *target_idx, gesture.anchor, gesture.after);
+            } else if (!gesture.anchor.empty() && editors.reorder(gesture.tab, gesture.anchor, gesture.after)) {
+                focus_draft_tab = editors.open(gesture.tab);
             }
         }
         controller.dispatch_stacks(workbench);
@@ -1121,6 +1119,17 @@ void verify_settings(Workbench& workbench, const std::filesystem::path& packages
     choose(theme_setting);
     choose(":reset");
     check(notes.appearance(frame).light, "Reset did not inherit the user choice");
+    choose(":user");
+    type(U"text size");
+    choose(text_size_setting);
+    choose(":value/3");
+    check(notes.appearance(frame).appearance.text_size == 1.2f && notes.appearance(frame).scale == frame.scale,
+        "Choosing larger UI text changed interface scale or failed to update the frame");
+    choose(":workspace");
+    choose(text_size_setting);
+    choose(":value/0");
+    check(notes.appearance(frame).appearance.text_size == .9f,
+        "The workspace UI text size did not override the user choice");
 
     choose(":shortcuts");
     type(U"New note");
@@ -1167,6 +1176,13 @@ void verify_settings(Workbench& workbench, const std::filesystem::path& packages
         std::get<std::string>(reopened.settings.value(theme_setting)) == "light" &&
         reopened.shortcut_label("notes.new") == "Ctrl+Shift+Y",
         "The independent consumer failed to round-trip the settings and bindings");
+    check(reopened.appearance(frame).appearance.text_size == .9f &&
+        reopened.settings.reset(SettingScope::Workspace, text_size_setting) &&
+        reopened.appearance(frame).appearance.text_size == 1.2f &&
+        !reopened.settings.set(SettingScope::User, text_size_setting, std::string("140%")) &&
+        reopened.settings.reset(SettingScope::User, text_size_setting) &&
+        reopened.appearance(frame).appearance.text_size == 1.f,
+        "UI text size did not round-trip, reject unsupported sizes or reset to inherited and default values");
     check(!reopened.settings.restore(SettingScope::User, "settings-v1 bad input") &&
         std::get<std::string>(reopened.settings.value(theme_setting)) == "light", "A rejected load altered user preferences");
     std::cout << "Independent Notes shared settings and shortcuts passed search, layers, reset, recording, conflicts, modal focus and restore\n";
@@ -1201,11 +1217,11 @@ void verify_editor_actions(Workbench& workbench) {
     const auto button = workbench.bounds(add);
     check(inside(button, strip), "New note lies outside the tab strip");
     const auto last_close = workbench.bounds(draft_control(0, "draft-3", Action::EditorClose));
-    check(strip.height == 35 * wide.scale && button.width == 22 * wide.scale && button.height == 22 * wide.scale &&
+    const auto first_tab = workbench.bounds(draft_control(0, "draft-1", Action::View));
+    check(strip.height == first_tab.height && button.width == 22 * wide.scale && button.height == 22 * wide.scale &&
         button.x >= last_close.x + last_close.width &&
         std::abs(strip.x + strip.width - button.x - button.width - 8 * wide.scale) <= .5f,
-        "New note is not a 22 px button 8 px from the end of the 35 px strip, after its tabs");
-    const auto first_tab = workbench.bounds(draft_control(0, "draft-1", Action::View));
+        "New note is not a 22 px button 8 px from the end of the tab row, after its tabs");
     const auto first_close = workbench.bounds(draft_control(0, "draft-1", Action::EditorClose));
     check(first_tab.width > 0 && first_close.x + first_close.width - first_tab.x == 120 * wide.scale &&
         first_close.width == 28 * wide.scale, "A short editor tab is not 120 wide with a 28 wide close slot");
@@ -1559,14 +1575,13 @@ void verify(Workbench& workbench, Notes& notes) {
     check(tab.width > 50, "The rendered outline tab clipped its label");
     std::array<unsigned char, 4> pixel{};
     glReadPixels(static_cast<int>(tab.x + 4), 599-static_cast<int>(tab.y + 4), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.data());
-    // A selected panel tab draws no fill, as VS Code's do: the header's panel.background shows through, and a
-    // panelTitle.activeBorder underline marks the tab.
+    // The selected tab's accent blends directly over the panel, even when the tab has keyboard focus.
     check(close_to(pixel.data(), rgb_of(active_color(workbench, "panel.background"))),
         "The selected Notes tab drew a fill");
-    glReadPixels(static_cast<int>(tab.x + tab.width / 2), 599 - static_cast<int>(tab.y + tab.height - 3), 1, 1, GL_RGBA,
+    glReadPixels(static_cast<int>(tab.x + tab.width / 2), 599 - static_cast<int>(tab.y + tab.height - 2), 1, 1, GL_RGBA,
         GL_UNSIGNED_BYTE, pixel.data());
-    check(close_to(pixel.data(), rgb_of(active_color(workbench, "panelTitle.activeBorder"))),
-        "The selected Notes tab has no panelTitle.activeBorder underline");
+    check(close_to(pixel.data(), drawn_over(active_color(workbench, "panelTitle.activeBorder"),
+        rgb_of(active_color(workbench, "panel.background")))), "The selected Notes tab has no accent underline");
     frame.width = 350;
     frame.height = 300;
     frame.scale = 2;
@@ -1844,20 +1859,20 @@ void verify_sidebars(Workbench& workbench) {
     click("notes.writing");
     check(notes.layout.selected(primary) == "notes.outline" && workbench.bounds(outline).height > 0,
         "The Activity destination did not restore the primary view");
+    check(workbench.bounds("notes.library").width == 0, "The secondary Library appeared on the primary rail");
     notes.layout.close("notes.archive");
-    present();
-    click("notes.library");
-    check(notes.layout.selected(secondary) == "notes.archive" && notes.layout.visible("notes.archive"),
-        "The Activity destination did not reopen its closed view");
     notes.layout.move_container("notes.library", primary, 0);
     present();
     check(workbench.bounds("notes.library").y < workbench.bounds("notes.writing").y &&
         workbench.bounds(archive).height == 0, "Moving the Library did not update the rail and its old mount");
+    click("notes.library");
+    check(notes.layout.selected(primary) == "notes.archive" && notes.layout.visible("notes.archive"),
+        "The moved Activity destination did not reopen its closed view");
     notes.layout = contributions();
     check(notes.layout.restore(workspace), "A portable layout did not restore into a fresh Notes contribution set");
     present();
     check(notes.layout.selected(primary) == "notes.outline" && notes.layout.selected(secondary) == "notes.archive" &&
-        workbench.bounds("notes.writing").y < workbench.bounds("notes.library").y &&
+        workbench.bounds("notes.writing").width > 0 && workbench.bounds("notes.library").width == 0 &&
         workbench.focus_view_header("primary") && workbench.reload() && workbench.focused_control() == outline,
         "Restore or reload lost the mounted Notes view, rail order or exact focus");
     std::cout << "Independent Notes Activity contributions and two sidebar mounts passed pointer, keyboard, close, placement, restore and reload\n";
@@ -2990,6 +3005,32 @@ void verify_extension_lifecycle(Workbench& workbench, const std::filesystem::pat
     choose(":close");
     std::cout << "Notes passed searchable package details, duplicate titles, incompatibility, stale request refusal, install, upgrade, rollback, removal and reinstall\n";
 
+    const auto catalog = fixture / "catalog";
+    fs::create_directory(catalog);
+    auto offered = manifest;
+    offered.replace(version, std::string_view("\"apiVersion\": 7").size(), "\"apiVersion\": 7, \"version\": \"3.0.0\"");
+    write_manifest(catalog / "new.rvis.json", offered);
+    notes.extension_manager.set_catalogs({{catalog, "Approved"}});
+    check(notes.actions.invoke("notes.extensions"), "Open the catalog in Notes");
+    notes.dispatch(workbench);
+    refresh();
+    choose(":updates");
+    workbench.input_quick_pick({{}, U"Inspect current document"});
+    refresh();
+    const auto& offers = notes.extension_manager.rows();
+    check(offers.size() == 1 && workbench.quick_pick_bounds(offers.front().id).height > 0,
+        "Searching the update catalog by a command did not find its package");
+    const std::string offer(offers.front().id);
+    choose(offer);
+    check(workbench.quick_pick_bounds(":commands", QuickPickPart::Reason).height > 0 &&
+        notes.extension_manager.header().message.find("3.0.0") != std::string::npos && current().version == "2.0.0",
+        "Previewing an update either hid its contributions or installed it without a decision");
+    choose(":acquire/" + offer);
+    check(current().version == "3.0.0" && current().rollback_version == "2.0.0" &&
+        notes.extension_manager.header().message.find("Updated") != std::string::npos,
+        "The catalog did not update the owned package or report the result");
+    choose(":close");
+
     const auto provider_manifest = directory / (std::string(draft_index_id) + ".rvis.json");
     if (!fs::is_regular_file(provider_manifest)) return;
     const auto native = fixture / "native";
@@ -3075,19 +3116,20 @@ void verify_widget_management(Workbench& workbench) {
     check(notes.last_geometry.primary_sidebar.width > primary_before + 30.f,
         "Dragging sash.primary did not widen the primary sidebar");
 
-    // 2. Activity Bar container drag-and-drop reorders/moves containers
+    // 2. Drag the primary destination onto the secondary dock itself.
     const auto writing_btn = workbench.bounds("notes.writing");
-    const auto library_btn = workbench.bounds("notes.library");
-    check(writing_btn.width > 0 && library_btn.width > 0, "Activity buttons missing for drag test");
-    workbench.input({writing_btn.x + writing_btn.width * 0.5f, writing_btn.y + writing_btn.height * 0.5f, 0, true}, &notes.layout);
-    workbench.input({library_btn.x + library_btn.width * 0.5f, library_btn.y + library_btn.height * 0.5f}, &notes.layout);
+    const auto library = notes.last_geometry.secondary_sidebar;
+    check(writing_btn.width > 0 && library.width > 0, "Missing primary button or secondary drop target");
+    const float dock_x = library.x + library.width * .5f, dock_y = library.y + library.height * .5f;
+    workbench.input({writing_btn.x + writing_btn.width * .5f, writing_btn.y + writing_btn.height * .5f, 0, true}, &notes.layout);
+    workbench.input({dock_x, dock_y}, &notes.layout);
     check(workbench.view_drag_active() && workbench.view_drop_indicator().width > 0,
         "Activity Bar container drag did not show drop indicator");
-    workbench.input({library_btn.x + library_btn.width * 0.5f, library_btn.y + library_btn.height * 0.5f, 0, false, true}, &notes.layout);
+    workbench.input({dock_x, dock_y, 0, false, true}, &notes.layout);
     notes.dispatch(workbench);
     present();
-    check(notes.layout.container_area("notes.writing") == secondary,
-        "Dragging Writing onto Library did not move Writing to Secondary Side Bar");
+    check(notes.layout.container_area("notes.writing") == secondary && workbench.bounds("notes.writing").width == 0,
+        "Dragging Writing to the secondary side bar did not remove its primary destination");
 
     // 3. Whole-region layout options (PanelPosition::Right, ActivityBarPosition::Top, SideBarPosition::Right) & v4 persistence
     check(notes.layout.move_container("notes.writing", primary), "Could not return Writing to primary sidebar");
@@ -3172,7 +3214,7 @@ void verify_widget_management(Workbench& workbench) {
     notes.dispatch(workbench);
     check(!notes.show_outline_overlay, "Overlay dismiss button did not close overlay");
 
-    // `workbench.panel.align.left` is gated on `panelPosition == 'bottom'`
+    // Only a horizontal Panel has alignment choices.
     check(!notes.actions.status("workbench.panel.align.left").visible, "ContextKey when clause did not hide bottom alignment when panel is right");
     check(notes.actions.invoke("workbench.panel.position.bottom") && notes.actions.status("workbench.panel.align.left").visible,
         "Switching panel back to bottom did not re-enable alignment action");
@@ -3181,7 +3223,7 @@ void verify_widget_management(Workbench& workbench) {
 }
 
 void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify_only,
-        const std::filesystem::path& extension_dir) {
+        const std::filesystem::path& extension_dir, std::vector<ExtensionManager::Catalog> catalogs) {
     // RmlUi messages that the check's workbench logs outside document loading. The check expects none.
     std::vector<std::string> logged;
     Options options;
@@ -3190,6 +3232,7 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
     if (verify_only) options.log = [&logged](std::string_view message) { logged.emplace_back(message); };
     Workbench workbench(window, std::move(options));
     Notes notes(verify_only ? std::filesystem::path{} : extension_dir);
+    if (!verify_only) notes.extension_manager.set_catalogs(std::move(catalogs));
     if (verify_only) {
         verify(workbench, notes); verify_collection(workbench, notes); verify_quick_pick(workbench, notes);
         verify_command_center(workbench);
@@ -3319,8 +3362,10 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
             }
             if (!notes.controller.input_stacks(workbench, input, resize, false))
                 workbench.input(input, &notes.layout);
-            if (!input.cancel_view_drag && !workbench.view_drag_active() && !workbench.sash_active())
+            if (!notes.pending_shortcut.empty() && !input.cancel_view_drag && !workbench.view_drag_active() && !workbench.sash_active()) {
+                workbench.set_focus_origin(FocusOrigin::Keyboard);
                 notes.dispatch_shortcut(workbench, notes.pending_shortcut);
+            }
         }
         notes.pending_shortcut.clear();
         notes.characters.clear();
@@ -3346,16 +3391,19 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
 int main(int argc, char** argv) {
     bool verify_only = false;
     std::filesystem::path extension_dir;
+    std::vector<rmlui_visual::ExtensionManager::Catalog> catalogs{{std::filesystem::u8path(WORKBENCH_NOTES_CATALOG), "Notes"}};
     bool valid = argc >= 2;
     for (int i = 2; i < argc && valid; ++i) {
         const std::string_view argument = argv[i];
         if (argument == "--check" && !verify_only) verify_only = true;
         else if (argument == "--extensions" && extension_dir.empty() && i+1 < argc)
             extension_dir = std::filesystem::absolute(std::filesystem::u8path(argv[++i]));
+        else if (argument == "--extension-catalog" && i+1 < argc)
+            catalogs.push_back({std::filesystem::absolute(std::filesystem::u8path(argv[++i])), "Catalog"});
         else valid = false;
     }
     if (!valid) {
-        std::cerr << "Usage: workbench_notes font-file [--extensions directory] [--check]\n";
+        std::cerr << "Usage: workbench_notes font-file [--extensions directory] [--extension-catalog directory] [--check]\n";
         return 2;
     }
     draft_index_binary = executable_path(argv[0]).parent_path() / WORKBENCH_NOTES_DRAFT_INDEX;
@@ -3377,7 +3425,7 @@ int main(int argc, char** argv) {
             std::ifstream stream(argv[1], std::ios::binary);
             const std::vector<unsigned char> font{std::istreambuf_iterator<char>(stream), {}};
             check(!font.empty(), "Font input is empty");
-            run(window, font, verify_only, extension_dir);
+            run(window, font, verify_only, extension_dir, std::move(catalogs));
             status = 0;
         } catch (const std::exception& error) {
             std::cerr << error.what() << '\n';

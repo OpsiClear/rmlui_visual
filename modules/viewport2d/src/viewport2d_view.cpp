@@ -1,21 +1,23 @@
 #include <rmlui_visual/viewport2d.hpp>
 
 #include <rmlui_visual/dawn_backend.hpp>
+#include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/media_widgets.hpp>
 #include <rmlui_visual/rml_panes.hpp>
 
 #include "viewport2d_vectors.hpp"
 
+#include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/ElementInstancer.h>
 #include <RmlUi/Core/ElementText.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/Input.h>
+#include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
 #include <cmath>
-#include <sstream>
 #include <utility>
 
 namespace rmlui_visual {
@@ -46,6 +48,17 @@ private:
 
 std::string px(double size) { return std::to_string(size) + "px"; }
 
+void style_readout(Rml::Element& element) {
+    element.SetProperty("color", "var(--vscode-editorWidget-foreground)");
+    element.SetProperty("background-color", "var(--vscode-editorWidget-background)");
+    element.SetProperty("pointer-events", "none");
+}
+
+void set_inline(Rml::Element& element, Rml::PropertyId id, const Rml::Property& value) {
+    const auto* current = element.GetLocalProperty(id);
+    if (!current || current->source || *current != value) element.SetProperty(id, value);
+}
+
 bool modifier(const Rml::Event& event, const char* key) { return event.GetParameter<int>(key, 0) != 0; }
 
 bool path_tool(Viewport2DTool tool) {
@@ -70,12 +83,23 @@ struct Viewport2DView::Impl final : Rml::EventListener, std::enable_shared_from_
     DawnBackend* backend = nullptr;
     Viewport2DRenderer* renderer = nullptr;
     RmlPanes panes;
-    Rml::ObserverPtr<Rml::Element> surface, document, bar, marquee;
-    Rml::ObserverPtr<Rml::Element> scale_text;
+    Rml::ObserverPtr<Rml::Element> surface, document, bar, bar_line, marquee;
+    Rml::ObserverPtr<Rml::Element> readout, scale_text, empty_text, measure_text, zoom_text, calibration_text;
+    Rml::ObserverPtr<Rml::Element> tile_status_text;
+    struct Label {
+        Rml::ObserverPtr<Rml::Element> node;
+        const Viewport2DVectorItem* item = nullptr;
+    };
+    std::vector<Label> labels;
+    std::size_t visible_labels = 0;
+    float label_line = 0;
+    bool has_labels = false, labels_dirty = true;
     TextureViewport presenter;
     wgpu::Texture texture;
     std::uintptr_t handle = 0, custom_handle = 0;
-    std::string id;
+    std::string id, edited_item_id;
+    std::string last_cursor, last_tile_status;
+    bool last_tile_failed = false;
     Viewport2DState state;
     Callbacks callbacks;
     CustomTextureHook custom;
@@ -86,7 +110,7 @@ struct Viewport2DView::Impl final : Rml::EventListener, std::enable_shared_from_
     int width = 0, height = 0, max_side = 8192, button = 0;
     float dpr = 1;
     bool shown = false, dirty = true, focus_pending = false;
-    bool pressed = false, panning = false, space = false, additive = false;
+    bool pressed = false, panning = false, last_was_pan = false, space = false, additive = false;
     bool vertex_editing = false;
 
     Impl(GpuDevice& gpu, DawnBackend& backend, Viewport2DRenderer& renderer)
@@ -117,10 +141,20 @@ struct Viewport2DView::Impl final : Rml::EventListener, std::enable_shared_from_
         shown = space = false;
         surface.reset();
         document.reset();
+        readout.reset();
+        labels.clear();
+        visible_labels = 0;
         bar.reset();
         scale_text.reset();
+        calibration_text.reset();
+        empty_text.reset();
+        tile_status_text.reset();
+        zoom_text.reset();
         marquee.reset();
         panes.clear();
+        last_cursor.clear();
+        last_tile_status.clear();
+        last_tile_failed = false;
         release_texture();
         id.clear();
         width = height = 0;
@@ -160,48 +194,285 @@ struct Viewport2DView::Impl final : Rml::EventListener, std::enable_shared_from_
     }
 
     void camera_changed() {
-        dirty = true;
+        state.fit_layer_id.clear();
+        dirty = labels_dirty = true;
         if (const auto callback = callbacks.camera) callback(state.camera);
     }
 
-    void update_scale() {
-        const double per_pixel = state.units_per_world / state.camera.zoom;
-        const double limit = std::min(100.0, view_width() / 3) * per_pixel;
-        if (!(limit > 0) || !std::isfinite(limit)) {
-            bar->SetProperty("display", "none");
+    void show_status(Rml::ObserverPtr<Rml::Element>& text, const char* class_name, const std::string& label) {
+        if (label.empty()) {
+            if (text) surface->RemoveChild(text->GetParentNode());
+            text.reset();
             return;
         }
-        const auto size = std::pow(10.0, std::floor(std::log10(limit)));
-        if (!(size > 0)) { bar->SetProperty("display", "none"); return; }
-        const auto value = limit / size >= 5 ? 5 * size : (limit / size >= 2 ? 2 * size : size);
-        std::ostringstream label;
-        label << value << ' ' << state.unit_name;
-        bar->SetProperty("display", "block");
-        bar->SetProperty("width", px(value / per_pixel * dpr));
-        static_cast<Rml::ElementText*>(scale_text.get())->SetText(label.str());
+        if (!text) {
+            auto* doc = surface->GetOwnerDocument();
+            auto message = doc->CreateElement("div");
+            message->SetClass(class_name, true);
+            message->SetAttribute("role", "status");
+            message->SetAttribute("aria-live", "polite");
+            message->SetProperty("text-align", "center");
+            message->SetProperty("color", "var(--vscode-editor-foreground)");
+            message->SetProperty("background-color", "var(--vscode-editor-background)");
+            message->SetProperty("padding", "var(--space-3)");
+            message->SetProperty("pointer-events", "none");
+            text = message->AppendChild(doc->CreateTextNode(""))->GetObserverPtr();
+            surface->AppendChild(std::move(message));
+        }
+        static_cast<Rml::ElementText*>(text.get())->SetText(label);
+    }
+
+    void fit_layer() {
+        if (!state.fit_layer_id.empty() && state.empty_message.empty() && width && height) {
+            const auto layer = std::find_if(state.layers.begin(), state.layers.end(),
+                [&](const auto& item) { return item.id == state.fit_layer_id; });
+            if (layer != state.layers.end()) {
+                state.camera.fit_bounds({0, 0, layer->width * layer->pixel_size, layer->height * layer->pixel_size},
+                    view_width(), view_height());
+            }
+        }
+    }
+
+    void hide_labels_from(std::size_t count) {
+        while (visible_labels > count)
+            labels[--visible_labels].node->SetProperty("display", "none");
+    }
+
+    void show_label(std::size_t index, const Viewport2DVectorItem& item, const Viewport2DLabelBox& box) {
+        if (index == labels.size()) {
+            auto* doc = surface->GetOwnerDocument();
+            auto node = doc->CreateElement("div");
+            node->SetClass("viewport2d-label", true);
+            style_readout(*node);
+            node->SetProperty("position", "absolute");
+            node->SetProperty("box-sizing", "border-box");
+            node->SetProperty("overflow", "hidden");
+            node->SetProperty("white-space", "nowrap");
+            node->SetProperty("font-weight", "normal");
+            node->SetProperty("text-transform", "none");
+            node->SetProperty("focus", "none");
+            node->AppendChild(doc->CreateTextNode(""));
+            labels.push_back({surface->InsertBefore(std::move(node), readout.get())->GetObserverPtr()});
+        }
+        auto& slot = labels[index];
+        auto& node = *slot.node.get();
+        if (index == visible_labels) {
+            node.SetProperty("display", "block");
+            ++visible_labels;
+        }
+        if (slot.item != &item) {
+            slot.item = &item;
+            auto* text = static_cast<Rml::ElementText*>(node.GetFirstChild());
+            // RmlUi decodes entities even in a text node.
+            if (item.label.find('&') == std::string::npos) text->SetText(item.label);
+            else text->SetText(Rml::StringUtilities::EncodeRml(item.label));
+            const auto color = item.selected ? item.selected_stroke : item.stroke;
+            set_inline(node, Rml::PropertyId::BorderLeftColor,
+                Rml::Property(Rml::Colourb(color.r, color.g, color.b, color.a), Rml::Unit::COLOUR));
+        }
+        const auto length = [&](Rml::PropertyId id, double pixels) {
+            set_inline(node, id, Rml::Property(float(std::round(pixels)), Rml::Unit::PX));
+        };
+        const auto unit = label_line / 16;
+        length(Rml::PropertyId::Left, box.x * dpr);
+        length(Rml::PropertyId::Top, box.y * dpr);
+        length(Rml::PropertyId::MaxWidth, box.width * dpr);
+        length(Rml::PropertyId::Height, box.height * dpr);
+        length(Rml::PropertyId::LineHeight, label_line);
+        length(Rml::PropertyId::BorderLeftWidth, 2 * unit);
+        length(Rml::PropertyId::PaddingLeft, 4 * unit);
+        length(Rml::PropertyId::PaddingRight, 4 * unit);
+        length(Rml::PropertyId::PaddingTop, 2 * unit);
+    }
+
+    void update_labels() {
+        if (!has_labels || width <= 0 || height <= 0) {
+            hide_labels_from(0);
+            return;
+        }
+        const auto line = design_metric(*surface.get(), "--line-tight") *
+            surface->GetContext()->GetDensityIndependentPixelRatio();
+        if (!labels_dirty && line == label_line) return;
+        labels_dirty = false;
+        label_line = line;
+        const auto w = view_width(), h = view_height();
+        Viewport2DLabelLayout layout(w, h, line / dpr, dpr);
+        std::size_t count = 0;
+        for (bool selected : {true, false}) {
+            for (const auto& item : state.vectors) {
+                if (layout.full()) break;
+                if (item.selected != selected || !item.label_anchor || item.label.empty() ||
+                        !viewport2d_detail::vector_visible(state, item)) continue;
+                const auto anchor = *item.label_anchor;
+                if (auto box = layout.place(state.camera.world_to_view(anchor.x, anchor.y, w, h)))
+                    show_label(count++, item, *box);
+            }
+        }
+        hide_labels_from(count);
+    }
+
+    void update_empty() {
+        if (!surface) return;
+        const bool empty = !state.empty_message.empty();
+        surface->SetProperty("tab-index", empty ? "none" : "auto");
+        if (empty) {
+            space = false;
+            release_texture();
+            readout->SetProperty("display", "none");
+            show_status(tile_status_text, "viewport2d-status", {});
+            hide_labels_from(0);
+        }
+        show_status(empty_text, "viewport2d-empty", state.empty_message);
+    }
+
+    bool has_vertex_near(Point2D at) const {
+        const double tol = state.camera.zoom > 0 ? 8.0 / state.camera.zoom : 0.0;
+        const double max_dist_sq = tol * tol;
+        const auto layer_visible = [&](std::string_view layer_id) {
+            for (const auto& layer : state.layers) {
+                if (layer.id == layer_id) return layer.visible && layer.opacity > 0;
+            }
+            return true;
+        };
+        for (const auto& item : state.vectors) {
+            if (!item.hit_testable || !item.editable ||
+                    item.geometry.kind == Viewport2DGeometryKind::Rect ||
+                    item.geometry.kind == Viewport2DGeometryKind::Ellipse ||
+                    !layer_visible(item.layer_id)) continue;
+            const auto check_ring = [&](const std::vector<Point2D>& ring) {
+                for (const auto& pt : ring) {
+                    const double dx = pt.x - at.x;
+                    if (std::abs(dx) >= tol) continue;
+                    const double dy = pt.y - at.y;
+                    if (std::abs(dy) >= tol) continue;
+                    if (dx * dx + dy * dy < max_dist_sq) return true;
+                }
+                return false;
+            };
+            if (check_ring(item.geometry.points)) return true;
+            for (const auto& hole : item.geometry.holes)
+                if (check_ring(hole)) return true;
+        }
+        return false;
+    }
+
+    void update_cursor() {
+        if (!surface) return;
+        const char* cursor = "auto";
+        if (panning || space) cursor = "move";
+        else if (state.active_tool == Viewport2DTool::VertexEdit)
+            cursor = (vertex_editing || has_vertex_near(world(last))) ? "pointer" : "auto";
+        else if (state.active_tool != Viewport2DTool::Select) cursor = "cross";
+        if (last_cursor == cursor) return;
+        last_cursor = cursor;
+        surface->SetProperty("cursor", cursor);
+    }
+
+    void update_tile_status() {
+        if (!surface) return;
+        if (!state.empty_message.empty() || custom_handle || !renderer) {
+            if (!last_tile_status.empty() || tile_status_text) {
+                last_tile_status.clear();
+                last_tile_failed = false;
+                show_status(tile_status_text, "viewport2d-status", {});
+            }
+            return;
+        }
+        const bool failed = renderer->has_failed_tiles();
+        const bool busy = renderer->loading();
+        const std::string label = failed ? "Some tiles failed to load" : (busy ? "Loading tiles..." : "");
+        const bool created = !tile_status_text && !label.empty();
+        if (!created && label == last_tile_status && failed == last_tile_failed) return;
+        last_tile_status = label;
+        last_tile_failed = failed;
+        show_status(tile_status_text, "viewport2d-status", label);
+        if (tile_status_text) {
+            auto* el = tile_status_text->GetParentNode();
+            if (created) {
+                el->SetProperty("position", "absolute");
+                el->SetProperty("top", "var(--space-3)");
+                el->SetProperty("right", "var(--space-3)");
+                el->SetProperty("padding", "var(--space-2) var(--space-3)");
+                el->SetProperty("border-radius", "var(--radius)");
+                el->SetProperty("font-size", "var(--font-caption)");
+                el->SetProperty("border-width", "var(--border-width)");
+            }
+            el->SetProperty("color", failed ? "var(--vscode-errorForeground)" : "var(--vscode-editorWidget-foreground)");
+            el->SetProperty("background-color", failed ?
+                "var(--vscode-inputValidation-errorBackground)" : "var(--vscode-editorWidget-background)");
+            el->SetProperty("border-color", failed ?
+                "var(--vscode-inputValidation-errorBorder)" : "var(--vscode-editorWidget-border)");
+        }
+    }
+
+    void update_scale() {
+        readout->SetProperty("display", "flex");
+        const auto scale = state.scale();
+        const auto& camera = state.camera;
+        const auto source = std::find_if(state.layers.begin(), state.layers.end(), [](const auto& layer) {
+            return layer.visible && layer.kind != Viewport2DLayerKind::Vector && layer.pixel_size > 0;
+        });
+        auto calibration = state.source_scale_caption;
+        if (!calibration.empty()) calibration += " \xc2\xb7 ";
+        calibration += scale.unit == "px" ? "Calibration unknown" :
+            scale.pixel_size(source == state.layers.end() ? 1. : source->pixel_size);
+        static_cast<Rml::ElementText*>(zoom_text.get())->SetText(viewport2d_zoom_percent(camera.zoom));
+        static_cast<Rml::ElementText*>(calibration_text.get())->SetText(calibration);
+        const auto ruler = scale.unit == "px" ? Viewport2DRuler{} :
+            scale.ruler(view_width(), camera.zoom, camera.rotation_deg);
+        bar->SetProperty("display", ruler.pixels > 0 ? "flex" : "none");
+        if (ruler.pixels > 0) {
+            if (bar_line) bar_line->SetProperty("width", px(ruler.pixels * dpr));
+            static_cast<Rml::ElementText*>(scale_text.get())->SetText(ruler.label);
+        }
     }
 
     void cancel() {
         pressed = panning = vertex_editing = false;
+        edited_item_id.clear();
         path.clear();
         preview.reset();
         if (marquee) marquee->SetProperty("display", "none");
+        if (measure_text) show_status(measure_text, "viewport2d-measure", {});
+        update_cursor();
         dirty = true;
     }
 
     void emit(bool finished) {
         dirty = true;
-        if (preview && callbacks.geometry) {
+        if (preview && state.active_tool == Viewport2DTool::Measure) {
+            const bool created = !measure_text;
+            show_status(measure_text, "viewport2d-measure", preview->label);
+            if (created && measure_text) {
+                auto* el = measure_text->GetParentNode();
+                style_readout(*el);
+                el->SetProperty("position", "absolute");
+                el->SetProperty("right", "var(--space-3)");
+                el->SetProperty("bottom", "var(--space-3)");
+                el->SetProperty("padding", "var(--space-2) var(--space-3)");
+            }
+        }
+        if (state.read_only) return;
+        if (preview) {
             const auto geometry = *preview;
-            const auto callback = callbacks.geometry;
-            callback(state.active_tool, geometry, finished);
+            if (vertex_editing && !edited_item_id.empty() && callbacks.item_geometry) {
+                const auto item_cb = callbacks.item_geometry;
+                item_cb(edited_item_id, state.active_tool, geometry, finished);
+            }
+            if (callbacks.geometry) {
+                const auto callback = callbacks.geometry;
+                callback(state.active_tool, geometry, finished);
+            }
         }
     }
 
-    void set_path(Point2D at, bool finished) {
+    void set_path(Point2D at, bool finished, bool append_at = true) {
         if (path.empty()) return;
         auto points = path;
-        if (!finished && (points.back().x != at.x || points.back().y != at.y)) points.push_back(at);
+        const bool same = points.back().x == at.x && points.back().y == at.y;
+        const bool micro = std::hypot((at.x - points.back().x) * state.camera.zoom,
+            (at.y - points.back().y) * state.camera.zoom) < 2.0;
+        if (append_at && !same && (!finished || !micro)) points.push_back(at);
         const auto minimum = state.active_tool == Viewport2DTool::Polygon ? 3u : 2u;
         if (finished && points.size() < minimum) return;
         preview = Viewport2DGeometry{points.size() < minimum ? Viewport2DGeometryKind::Polyline :
@@ -213,8 +484,12 @@ struct Viewport2DView::Impl final : Rml::EventListener, std::enable_shared_from_
 
     void begin_vertex_edit(Point2D at) {
         double distance = 8;
+        edited_item_id.clear();
         for (const auto& item : state.vectors) {
-            if (!item.hit_testable || !viewport2d_detail::vector_visible(state, item)) continue;
+            if (!item.hit_testable || !item.editable ||
+                    item.geometry.kind == Viewport2DGeometryKind::Rect ||
+                    item.geometry.kind == Viewport2DGeometryKind::Ellipse ||
+                    !viewport2d_detail::vector_visible(state, item)) continue;
             const auto check = [&](const std::vector<Point2D>& ring, std::size_t ring_index) {
                 for (std::size_t i = 0; i < ring.size(); ++i) {
                     const double next = std::hypot(ring[i].x - at.x, ring[i].y - at.y) * state.camera.zoom;
@@ -228,7 +503,10 @@ struct Viewport2DView::Impl final : Rml::EventListener, std::enable_shared_from_
             const auto old_distance = distance;
             check(item.geometry.points, 0);
             for (std::size_t h = 0; h < item.geometry.holes.size(); ++h) check(item.geometry.holes[h], h + 1);
-            if (distance < old_distance) preview = item.geometry;
+            if (distance < old_distance) {
+                preview = item.geometry;
+                edited_item_id = item.id;
+            }
         }
     }
 
@@ -284,7 +562,11 @@ struct Viewport2DView::Impl final : Rml::EventListener, std::enable_shared_from_
         } else if (path_tool(tool)) {
             if (finished) {
                 const auto p = world(at);
-                if (path.empty() || path.back().x != p.x || path.back().y != p.y) path.push_back(p);
+                const bool same = !path.empty() && path.back().x == p.x && path.back().y == p.y;
+                const bool micro = !path.empty() &&
+                    std::hypot((p.x - path.back().x) * state.camera.zoom,
+                        (p.y - path.back().y) * state.camera.zoom) < 2.0;
+                if (path.empty() || (!same && !micro)) path.push_back(p);
             }
             set_path(world(at), false);
         } else if (preview) {
@@ -299,9 +581,7 @@ struct Viewport2DView::Impl final : Rml::EventListener, std::enable_shared_from_
             }
             if (tool == Viewport2DTool::Measure) {
                 const auto from = preview->points.front();
-                std::ostringstream value;
-                value << std::hypot(p.x - from.x, p.y - from.y) * state.units_per_world << ' ' << state.unit_name;
-                preview->label = value.str();
+                preview->label = state.scale().distance({p.x - from.x, p.y - from.y});
             }
             emit(finished);
             if (finished) preview.reset();
@@ -311,16 +591,21 @@ struct Viewport2DView::Impl final : Rml::EventListener, std::enable_shared_from_
 
     void ProcessEvent(Rml::Event& event) override {
         const auto keep_alive = shared_from_this();
-        if (!surface || !shown) return;
+        if (!surface || !shown || !state.empty_message.empty() || width <= 0 || height <= 0) return;
         const auto type = event.GetId();
         const auto at = point(event);
         if (type == Rml::EventId::Mousedown) {
-            if (pressed) return;
-            button = event.GetParameter<int>("button", 0);
-            if (button != 0 && button != 1 && button != 2) return;
+            const int btn = event.GetParameter<int>("button", 0);
+            if (pressed) {
+                if (btn == button) cancel();
+                else return;
+            }
+            if (btn != 0 && btn != 1 && btn != 2) return;
+            button = btn;
             surface->Focus();
             pressed = true;
             panning = button == 1 || button == 2 || space || modifier(event, "shift_key");
+            last_was_pan = panning;
             additive = modifier(event, "ctrl_key");
             last = start = at;
             const auto tool = state.active_tool;
@@ -331,18 +616,30 @@ struct Viewport2DView::Impl final : Rml::EventListener, std::enable_shared_from_
                 if (tool != Viewport2DTool::Points && tool != Viewport2DTool::Brush) preview->points.push_back(p);
                 emit(false);
             }
+            update_cursor();
         } else if (type == Rml::EventId::Mousemove) {
             if (pressed) move(at, false);
-            else if (!path.empty()) set_path(world(at), false);
-            else return;
+            else {
+                auto* target = event.GetTargetElement();
+                while (target && target != surface) target = target->GetParentNode();
+                if (target == surface) {
+                    last = at;
+                    if (!path.empty()) set_path(world(at), false);
+                    update_cursor();
+                }
+                return;
+            }
         } else if (type == Rml::EventId::Mouseup) {
             if (!pressed || button != event.GetParameter<int>("button", 0)) return;
             move(at, true);
             pressed = panning = vertex_editing = false;
+            edited_item_id.clear();
+            update_cursor();
         } else if (type == Rml::EventId::Dblclick) {
-            if (!panning && path_tool(state.active_tool)) {
+            if (!panning && !last_was_pan && path_tool(state.active_tool)) {
                 pressed = false;
                 set_path(world(at), true);
+                update_cursor();
             }
         } else if (type == Rml::EventId::Mousescroll) {
             const auto delta = event.GetParameter<float>("wheel_delta_y", 0.f);
@@ -354,10 +651,23 @@ struct Viewport2DView::Impl final : Rml::EventListener, std::enable_shared_from_
         } else {
             const auto key = event.GetParameter<int>("key_identifier", 0);
             const bool down = type == Rml::EventId::Keydown;
-            if (key == Rml::Input::KI_SPACE) space = down;
+            if (key == Rml::Input::KI_SPACE) {
+                space = down;
+                update_cursor();
+            }
             else if (!down) return;
             else if (key == Rml::Input::KI_ESCAPE) cancel();
-            else if (key == Rml::Input::KI_RETURN) set_path(world(last), true);
+            else if ((key == Rml::Input::KI_BACK || (key == Rml::Input::KI_Z && modifier(event, "ctrl_key"))) &&
+                    path_tool(state.active_tool) && !path.empty()) {
+                path.pop_back();
+                if (path.empty()) {
+                    preview.reset();
+                    dirty = true;
+                } else {
+                    set_path(world(last), false);
+                }
+            }
+            else if (key == Rml::Input::KI_RETURN) set_path(world(last), true, false);
             else if (key == Rml::Input::KI_LEFT) { state.camera.pan(32, 0); camera_changed(); }
             else if (key == Rml::Input::KI_RIGHT) { state.camera.pan(-32, 0); camera_changed(); }
             else if (key == Rml::Input::KI_UP) { state.camera.pan(0, 32); camera_changed(); }
@@ -410,24 +720,53 @@ void Viewport2DView::mount(Rml::Element& parent, std::string id) {
     doc->AddEventListener("mousemove", &impl, true);
     doc->AddEventListener("mouseup", &impl, true);
 
+    auto readout = doc->CreateElement("div");
+    readout->SetClass("viewport2d-readout", true);
+    readout->SetProperty("position", "absolute");
+    readout->SetProperty("left", "var(--space-3)");
+    readout->SetProperty("right", "var(--space-3)");
+    readout->SetProperty("bottom", "var(--space-3)");
+    readout->SetProperty("padding", "var(--space-2) var(--space-3)");
+    readout->SetProperty("flex-wrap", "wrap");
+    readout->SetProperty("align-items", "flex-end");
+    readout->SetProperty("column-gap", "var(--space-4)");
+    readout->SetProperty("row-gap", "var(--space-2)");
+    style_readout(*readout);
     auto bar = doc->CreateElement("div");
-    bar->SetProperty("position", "absolute");
-    bar->SetProperty("left", "var(--space-3)");
-    bar->SetProperty("bottom", "var(--space-3)");
-    bar->SetProperty("text-align", "center");
+    bar->SetClass("viewport2d-scale", true);
+    bar->SetAttribute("aria-label", "Horizontal scale");
+    bar->SetProperty("display", "flex");
+    bar->SetProperty("flex-direction", "column");
+    bar->SetProperty("align-items", "flex-start");
     bar->SetProperty("white-space", "nowrap");
-    bar->SetProperty("color", "var(--vscode-editor-foreground)");
-    bar->SetProperty("border-bottom", "var(--border-width) var(--vscode-editor-foreground)");
-    bar->SetProperty("background-color", "var(--vscode-editor-background)");
-    bar->SetProperty("pointer-events", "none");
+    bar->SetProperty("flex-shrink", "0");
     impl.scale_text = bar->AppendChild(doc->CreateTextNode(""))->GetObserverPtr();
-    impl.bar = added->AppendChild(std::move(bar))->GetObserverPtr();
+    auto bar_line = doc->CreateElement("div");
+    bar_line->SetProperty("height", "var(--space-chip-y)");
+    bar_line->SetProperty("margin-top", "var(--space-2)");
+    bar_line->SetProperty("background-color", "var(--vscode-editorWidget-foreground)");
+    impl.bar_line = bar->AppendChild(std::move(bar_line))->GetObserverPtr();
+    impl.bar = readout->AppendChild(std::move(bar))->GetObserverPtr();
+    auto values = doc->CreateElement("div");
+    values->AppendChild(doc->CreateTextNode("Zoom "));
+    auto zoom = doc->CreateElement("span");
+    zoom->SetClass("viewport2d-zoom", true);
+    zoom->SetAttribute("aria-label", "Digital zoom");
+    impl.zoom_text = zoom->AppendChild(doc->CreateTextNode(""))->GetObserverPtr();
+    values->AppendChild(std::move(zoom));
+    auto calibration = doc->CreateElement("div");
+    calibration->SetClass("viewport2d-calibration", true);
+    impl.calibration_text = calibration->AppendChild(doc->CreateTextNode(""))->GetObserverPtr();
+    values->AppendChild(std::move(calibration));
+    readout->AppendChild(std::move(values));
+    impl.readout = added->AppendChild(std::move(readout))->GetObserverPtr();
     auto marquee = doc->CreateElement("div");
     marquee->SetProperty("position", "absolute");
     marquee->SetProperty("border", "var(--border-width) var(--vscode-focusBorder)");
     marquee->SetProperty("display", "none");
     marquee->SetProperty("pointer-events", "none");
     impl.marquee = added->AppendChild(std::move(marquee))->GetObserverPtr();
+    if (!impl.state.empty_message.empty()) impl.update_empty();
 }
 
 void Viewport2DView::detach() { impl_->detach(); }
@@ -440,17 +779,26 @@ void Viewport2DView::place(Rect bounds, float dpr) {
     }
     if (impl.panes.place(impl.id, bounds, dpr)) impl.panes.set_visible(impl.id, true);
     impl.shown = true;
-    if (impl.focus_pending) impl.focus_pending = !impl.surface->Focus();
     const auto pixels = [&](float size) { return int(std::clamp(std::round(size * double(dpr)), 1.0, double(impl.max_side))); };
     const auto width = pixels(bounds.width), height = pixels(bounds.height);
-    if (width != impl.width || height != impl.height) {
+    const bool resized = width != impl.width || height != impl.height;
+    if (resized) {
         impl.release_texture();
         impl.width = width;
         impl.height = height;
-        impl.dirty = true;
     }
-    if (impl.dpr != dpr) impl.dirty = true;
-    impl.dpr = dpr;
+    if (!impl.state.empty_message.empty()) {
+        impl.dpr = dpr;
+        return;
+    }
+    if (impl.focus_pending) impl.focus_pending = !impl.surface->Focus();
+    if (resized || impl.dpr != dpr) {
+        impl.dpr = dpr;
+        impl.fit_layer();
+        impl.dirty = impl.labels_dirty = true;
+    }
+    impl.update_labels();
+    impl.update_tile_status();
     if (!needs_render()) return;
     impl.custom_handle = impl.custom ? impl.custom(impl.state, width, height, dpr) : 0;
     if (impl.custom_handle) {
@@ -465,6 +813,7 @@ void Viewport2DView::place(Rect bounds, float dpr) {
             impl.preview ? &*impl.preview : nullptr);
     }
     impl.update_scale();
+    impl.update_tile_status();
     impl.dirty = false;
 }
 
@@ -478,8 +827,42 @@ void Viewport2DView::hide() {
 void Viewport2DView::focus() { impl_->focus_pending = !impl_->surface || !impl_->surface->Focus(); }
 
 void Viewport2DView::set_state(Viewport2DState state) {
-    if (impl_->state.active_tool != state.active_tool || impl_->state.view_id != state.view_id) impl_->cancel();
+    if (state.read_only && state.active_tool != Viewport2DTool::Measure) state.active_tool = Viewport2DTool::Select;
+    const bool empty_changed = impl_->state.empty_message != state.empty_message;
+    const bool new_view = impl_->state.view_id != state.view_id;
+    const auto& old = impl_->state;
+    const auto spacing = state.microns_per_world.value_or(Point2D{});
+    const auto previous = old.microns_per_world.value_or(Point2D{});
+    const bool recalibrated = state.active_tool == Viewport2DTool::Measure &&
+        (old.unit_name != state.unit_name || old.units_per_world != state.units_per_world ||
+         spacing.x != previous.x || spacing.y != previous.y);
+    bool cancel_edit = empty_changed || new_view || old.active_tool != state.active_tool || old.read_only != state.read_only || recalibrated;
+    if (!cancel_edit && impl_->vertex_editing) {
+        const auto item = std::find_if(state.vectors.begin(), state.vectors.end(),
+            [&](const auto& entry) { return entry.id == impl_->edited_item_id; });
+        const bool valid_target = item != state.vectors.end() && item->hit_testable && item->editable &&
+            item->geometry.kind != Viewport2DGeometryKind::Rect &&
+            item->geometry.kind != Viewport2DGeometryKind::Ellipse &&
+            viewport2d_detail::vector_visible(state, *item) &&
+            (impl_->vertex_ring == 0
+                ? impl_->vertex_index < item->geometry.points.size()
+                : (impl_->vertex_ring - 1 < item->geometry.holes.size() &&
+                   impl_->vertex_index < item->geometry.holes[impl_->vertex_ring - 1].size()));
+        if (!valid_target) cancel_edit = true;
+    }
+    if (cancel_edit)
+        impl_->cancel();
+    // Empty views skip render(), so the renderer never sees their layers disappear.
+    if (impl_->renderer && !state.empty_message.empty() && (new_view || impl_->state.empty_message.empty()))
+        impl_->renderer->reset_view();
+    for (auto& label : impl_->labels) label.item = nullptr;
+    impl_->has_labels = std::any_of(state.vectors.begin(), state.vectors.end(),
+        [](const auto& item) { return item.label_anchor && !item.label.empty(); });
+    impl_->labels_dirty = true;
     impl_->state = std::move(state);
+    if (impl_->surface) impl_->fit_layer();
+    if (empty_changed) impl_->update_empty();
+    impl_->update_cursor();
     impl_->dirty = true;
 }
 
@@ -493,7 +876,7 @@ void Viewport2DView::set_custom_texture_hook(CustomTextureHook hook) {
 }
 
 bool Viewport2DView::needs_render() const {
-    return impl_->shown && impl_->surface && (impl_->dirty ||
+    return impl_->shown && impl_->surface && impl_->state.empty_message.empty() && (impl_->dirty ||
         (!impl_->custom_handle && impl_->renderer && impl_->renderer->needs_render()));
 }
 

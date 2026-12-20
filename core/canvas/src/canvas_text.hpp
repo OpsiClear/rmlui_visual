@@ -1,6 +1,6 @@
 #pragma once
 
-#include <rmlui_visual/canvas.hpp>
+#include <rmlui_visual/canvas_types.hpp>
 
 #include <RmlUi/Core/Colour.h>
 #include <RmlUi/Core/Mesh.h>
@@ -30,11 +30,12 @@ std::vector<std::size_t> elision_cuts(std::string_view text);
 
 // The pixel sizes one canvas draws text at, each a face of the element's font family from RmlUi's font engine. Faces
 // live for the process and each adds an atlas, so a canvas keeps at most canvas_max_text_sizes of them per dp ratio.
-// The default font engine draws one glyph per code point, left to right, without shaping: right-to-left runs draw in
-// logical order and combining marks sit where the font's own metrics put them.
+// Measure and generate through the same engine: a shaped run's width need not equal the sum of character widths.
 class CanvasText {
     struct Size {
         int px = 0;
+        int key = 0;
+        bool bold = false;
         Rml::FontFaceHandle face = 0;
         Rml::FontEffectsHandle effects = 0;
         // The line's glyph box is ascent above the baseline and line_height - ascent below it.
@@ -58,16 +59,16 @@ public:
     bool full() const { return sizes_.size() == canvas_max_text_sizes; }
     int largest_px() const;
     // The kept size for size_dp; counts a fallback when the set is full. Null when the family has no face.
-    const Size* size(float size_dp, float ratio, CanvasStats& stats);
+    const Size* size(float size_dp, float ratio, CanvasStats& stats, bool bold = false);
     float width(const Size& size, std::string_view text) const;
-    // The longest prefix (by UTF-8 code point, never before a combining mark) that fits with an ellipsis (U+2026), or
-    // the whole text when it fits, or the ellipsis alone, or empty when not even that fits.
+    // Fit an ellipsis after a complete shaped cluster. Hosts with their own font engine are measured through it instead.
+    // Returns the whole text when it fits, or empty when not even the ellipsis fits.
     std::string elide(const Size& size, std::string_view text, float max_width) const;
     // Appends glyph meshes for one line whose baseline starts at origin (tile-local px), merging per texture.
     void generate(Rml::RenderManager& rm, const Size& size, std::string_view text, Rml::Vector2f origin,
             Rml::ColourbPremultiplied color, std::vector<std::pair<Rml::Texture, Rml::Mesh>>& out, CanvasStats& stats);
     // The face's current atlas version for a kept pixel size.
-    int version(int px) const;
+    int version(int key) const;
     // Sizes whose face version changed since the last call; tiles built against an older version are dropped.
     std::vector<int> changed_versions();
 };

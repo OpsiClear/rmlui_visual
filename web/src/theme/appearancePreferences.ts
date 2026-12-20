@@ -1,15 +1,19 @@
-import { parseThemeJson } from "./VSCodeTheme.ts";
+import { parseThemeEntry, type VSCodeTheme } from "./VSCodeTheme.ts";
+import { vscodeThemePresets } from "./themes/vscode/index.ts";
 import type { ThemeAppearanceStatus, ThemeMode } from "./types.ts";
+import { appearanceSettings } from "./generated/appearanceContract.ts";
 
 export const APPEARANCE_PREFERENCES_STORAGE_KEY =
-  "viser.appearance-preferences.v1";
+  "rmlui_visual.appearance-preferences.v1";
 
 export function createAppearancePreferencesStorageKey(
   scope: string | null | undefined,
+  profile?: string,
 ): string {
-  return scope && scope.length > 0
+  const key = scope && scope.length > 0
     ? `${APPEARANCE_PREFERENCES_STORAGE_KEY}:${encodeURIComponent(scope)}`
     : APPEARANCE_PREFERENCES_STORAGE_KEY;
+  return profile ? `${key}:profile:${encodeURIComponent(profile)}` : key;
 }
 
 export interface AppearancePreferences {
@@ -54,7 +58,7 @@ export function sanitizeAppearancePreferences(
   const vscodeThemeJson = value.vscodeThemeJson;
 
   return {
-    mode: mode === "light" || mode === "dark" ? mode : initial.mode,
+    mode: mode && appearanceSettings.theme.choices.includes(mode) ? mode : initial.mode,
     vscodeThemeJson: typeof vscodeThemeJson === "string"
       ? vscodeThemeJson
       : initial.vscodeThemeJson,
@@ -85,7 +89,8 @@ export function readStoredAppearancePreferences(
     return parseAppearancePreferences(scopedRaw);
   }
 
-  if (key !== APPEARANCE_PREFERENCES_STORAGE_KEY) {
+  // A new named profile follows the host, never the legacy user's theme.
+  if (key !== APPEARANCE_PREFERENCES_STORAGE_KEY && !key.includes(":profile:")) {
     const legacyRaw = storage.getItem(APPEARANCE_PREFERENCES_STORAGE_KEY);
     if (legacyRaw !== null) {
       return parseAppearancePreferences(legacyRaw);
@@ -101,19 +106,42 @@ export function serializeAppearancePreferences(
   return JSON.stringify(preferences);
 }
 
-export function inferThemeModeFromVSCodeThemeJson(
-  vscodeThemeJson: string | null | undefined,
-): ThemeMode | null {
-  if (!vscodeThemeJson) return null;
-
+function readTheme(json: string | null | undefined) {
+  if (!json) return null;
   try {
-    const theme = parseThemeJson(vscodeThemeJson);
-    return theme.type === "light" || theme.type === "hcLight"
-      ? "light"
-      : "dark";
+    return parseThemeEntry(json);
   } catch {
     return null;
   }
+}
+
+function themeMode(theme: VSCodeTheme | undefined): ThemeMode | null {
+  if (!theme) return null;
+  return theme.type === "light" || theme.type === "hcLight" ? "light" : "dark";
+}
+
+export function inferThemeModeFromVSCodeThemeJson(
+  vscodeThemeJson: string | null | undefined,
+): ThemeMode | null {
+  return themeMode(readTheme(vscodeThemeJson)?.theme);
+}
+
+// Profile export and host palettes must agree even for renamed or reordered imports.
+export function presetFor(
+  saved: AppearancePreferences,
+  local = readTheme(saved.vscodeThemeJson)?.theme,
+): typeof appearanceSettings.theme.presets[number] | "custom" | undefined {
+  if (!saved.vscodeThemeJson) {
+    const mode = saved.mode && vscodeThemePresets[saved.mode];
+    return mode ? appearanceSettings.theme.presets.find((id) => vscodeThemePresets[id] === mode) : undefined;
+  }
+  if (!local) return "custom";
+  const keys = Object.keys(local.colors);
+  return appearanceSettings.theme.presets.find((id) => {
+    const preset = vscodeThemePresets[id];
+    return preset.type === local.type && keys.length === Object.keys(preset.colors).length &&
+      keys.every((key) => local.colors[key] === preset.colors[key]);
+  }) ?? "custom";
 }
 
 export function isValidVSCodeThemeJson(
@@ -128,73 +156,43 @@ export interface ResolveAppearanceStateInput {
   fallbackMode?: ThemeMode;
 }
 
+export function resolveAppearance(input: ResolveAppearanceStateInput, liveHost = false) {
+  const { preferences } = input;
+  const host = readTheme(input.serverDefaultVSCodeThemeJson);
+  const user = readTheme(preferences.vscodeThemeJson)?.theme;
+  const local = liveHost ? undefined : user;
+  const mode = liveHost ? null : preferences.mode;
+  const theme = local ?? (mode === null ? host?.theme : undefined);
+  const status: ThemeAppearanceStatus = {
+    source: local ? "user-preference" : theme ? "server-default" : "fallback",
+    hasServerDefaultVSCodeTheme: !!host,
+    hasUserVSCodeTheme: !!user,
+    hasExplicitModePreference: preferences.mode !== null,
+    usesLocalThemeOverride: !!local,
+    usesLocalModeOverride: !local && mode !== null,
+  };
+  return {
+    status,
+    theme,
+    mode: themeMode(theme) ?? mode ?? input.fallbackMode ?? appearanceSettings.theme.default,
+    presetColors: host?.presetColors,
+  };
+}
+
 export function resolveAppearanceState(
   input: ResolveAppearanceStateInput,
 ): ResolvedAppearanceState {
-  const fallbackMode = input.fallbackMode ?? "dark";
-  const userVSCodeThemeJson = isValidVSCodeThemeJson(
-      input.preferences.vscodeThemeJson,
-    )
-    ? input.preferences.vscodeThemeJson
-    : null;
-  const serverDefaultVSCodeThemeJson = isValidVSCodeThemeJson(
-      input.serverDefaultVSCodeThemeJson,
-    )
-    ? input.serverDefaultVSCodeThemeJson
-    : null;
-
-  if (userVSCodeThemeJson !== null) {
-    return {
-      mode: inferThemeModeFromVSCodeThemeJson(userVSCodeThemeJson) ??
-        fallbackMode,
-      effectiveVSCodeThemeJson: userVSCodeThemeJson,
-      source: "user-preference",
-    };
-  }
-
-  if (input.preferences.mode !== null) {
-    return {
-      mode: input.preferences.mode,
-      effectiveVSCodeThemeJson: null,
-      source: "fallback",
-    };
-  }
-
-  if (serverDefaultVSCodeThemeJson !== null) {
-    return {
-      mode: inferThemeModeFromVSCodeThemeJson(serverDefaultVSCodeThemeJson) ??
-        fallbackMode,
-      effectiveVSCodeThemeJson: serverDefaultVSCodeThemeJson,
-      source: "server-default",
-    };
-  }
-
+  const { mode, status: { source } } = resolveAppearance(input);
   return {
-    mode: fallbackMode,
-    effectiveVSCodeThemeJson: null,
-    source: "fallback",
+    mode,
+    source,
+    effectiveVSCodeThemeJson: source === "user-preference" ? input.preferences.vscodeThemeJson
+      : source === "server-default" ? input.serverDefaultVSCodeThemeJson : null,
   };
 }
 
 export function getAppearanceStatus(
   input: ResolveAppearanceStateInput,
 ): ThemeAppearanceStatus {
-  const resolved = resolveAppearanceState(input);
-  const hasServerDefaultVSCodeTheme = isValidVSCodeThemeJson(
-    input.serverDefaultVSCodeThemeJson,
-  );
-  const hasUserVSCodeTheme = isValidVSCodeThemeJson(
-    input.preferences.vscodeThemeJson,
-  );
-  const hasExplicitModePreference = input.preferences.mode !== null;
-
-  return {
-    source: resolved.source,
-    hasServerDefaultVSCodeTheme,
-    hasUserVSCodeTheme,
-    hasExplicitModePreference,
-    usesLocalThemeOverride: resolved.source === "user-preference",
-    usesLocalModeOverride: resolved.source === "fallback" &&
-      hasExplicitModePreference,
-  };
+  return resolveAppearance(input).status;
 }

@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import type * as THREE from "three";
 
 /**
  * Viewport-bound mutable state: DOM, renderer, scene, and camera-control
@@ -20,7 +20,7 @@ export interface ViewerViewportMutable {
  */
 export interface ViewerInteractionMutable {
   scenePointerInfo: {
-    enabled: false;
+    enabled: boolean;
   };
   transformControlsHovered: boolean;
   cameraInteracting: boolean;

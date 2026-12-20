@@ -120,6 +120,7 @@ void InspectorModule::attach(ModuleContext& context) {
         }
     };
     context.views.register_view(std::move(outliner));
+    registered_views_.push_back(outliner_view);
 
     if (!pane_) return;
     ViewPaneDescriptor properties;
@@ -131,6 +132,7 @@ void InspectorModule::attach(ModuleContext& context) {
         if (!visible && pane_) pane_->hide();
     };
     context.views.register_view(std::move(properties));
+    registered_views_.push_back(properties_view);
 
     if (!controls_pane_) return;
     ViewPaneDescriptor controls;
@@ -142,15 +144,17 @@ void InspectorModule::attach(ModuleContext& context) {
         if (!visible && controls_pane_) controls_pane_->hide();
     };
     context.views.register_view(std::move(controls));
+    registered_views_.push_back(controls_view);
 }
 
 void InspectorModule::detach(ModuleContext& context) {
     if (!context_) return;
     context.document.unsubscribe(subscription_);
-    for (const auto view : {outliner_view, properties_view, controls_view}) {
-        context.views.unregister_view(view);
-        context.layout.remove_container(view);
+    for (auto it = registered_views_.rbegin(); it != registered_views_.rend(); ++it) {
+        context.views.unregister_view(*it);
+        context.layout.remove_container(*it);
     }
+    registered_views_.clear();
     if (pane_) pane_->clear();
     pane_.reset();
     if (controls_pane_) controls_pane_->clear();

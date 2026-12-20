@@ -2,6 +2,7 @@ import {
   assert,
   assertEquals,
   assertMatch,
+  assertThrows,
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
 // @deno-types="npm:solid-js@^1.9.10"
 import { createRoot, createSignal } from "npm:solid-js@^1.9.10/dist/solid.js";
@@ -11,8 +12,6 @@ import { createWorkbenchStore } from "../../workbench/workbenchStore.ts";
 import {
   applyUiConfigToRuntime,
   buildViewLayoutFromUiConfig,
-  DEFAULT_STANDALONE_CONFIG,
-  DEFAULT_STANDALONE_CONFIG_URL,
   detectStandaloneBootConfig,
   loadStandaloneUiConfig,
   parseUiConfig,
@@ -120,6 +119,14 @@ Deno.test("malformed config inputs return an error without throwing", () => {
       { schemaVersion: "1" },
       { schemaVersion: 1, mode: "standalone" },
       { schemaVersion: 1, workbench: { panelPosition: "bottom" } },
+      { schemaVersion: 1, workbench: { titleBarHeightDp: 1 } },
+      { schemaVersion: 1, workbench: { statusBarHeightDp: 10000 } },
+      { schemaVersion: 1, workbench: { titleBarHeightDp: Infinity } },
+      { schemaVersion: 1, workbench: { statusBarHeightDp: -1 } },
+      { schemaVersion: 1, workbench: { menuControls: "true" } },
+      { schemaVersion: 1, workbench: { insetSidebars: 1 } },
+      { schemaVersion: 1, workbench: { quickOpenCollection: false } },
+      { schemaVersion: 1, workbench: { activityBarPosition: "bottom" } },
       { schemaVersion: 1, contributions: { actions: {} } },
       {
         schemaVersion: 1,
@@ -156,6 +163,50 @@ Deno.test("malformed config inputs return an error without throwing", () => {
   }
 });
 
+Deno.test("toolbar tools must be unique nonempty string identifiers", () => {
+  for (const toolbarTools of [null, "a", [0], [""], ["a", "b", "a"]]) {
+    const result = parseUiConfig({
+      schemaVersion: 1,
+      views: { editor: { kind: "viewport2d", toolbarTools } },
+    });
+    assertEquals(result.config, undefined);
+    assertMatch(result.error!, /views\.editor\.toolbarTools/);
+  }
+  assertThrows(() =>
+    serializeUiConfig({
+      schemaVersion: 1,
+      views: { editor: { kind: "viewport2d", toolbarTools: ["a", "a"] } },
+    }), Error, "views.editor.toolbarTools");
+});
+
+Deno.test("serializing default chrome omits only workbench defaults", () => {
+  const defaults = {
+    menuControls: false,
+    insetSidebars: false,
+    quickOpenCollection: "",
+    editorToolbar: false,
+  };
+  const json = serializeUiConfig({
+    schemaVersion: 1,
+    workbench: { ...defaults, titleBar: { visible: false } },
+    views: {
+      form: {
+        kind: "propertyPanel",
+        fields: [{
+          id: "data",
+          label: "Data",
+          kind: "Text",
+          draft: "",
+          value: defaults,
+        }],
+      },
+    },
+  });
+  const wire = JSON.parse(json);
+  assertEquals(wire.workbench, { titleBar: { visible: false } });
+  assertEquals(wire.views.form.fields[0].value, defaults);
+});
+
 Deno.test("collection colors normalize to lowercase RGB and invalid colors produce diagnostics", () => {
   const result = parseUiConfig({
     schemaVersion: 1,
@@ -184,6 +235,61 @@ Deno.test("collection colors normalize to lowercase RGB and invalid colors produ
   assertEquals(binding.collection.rows[0].depth, 0);
   assertEquals(binding.collection.state, "Empty");
   assertEquals(result.diagnostics.length, 1);
+});
+
+Deno.test("property image JSON preserves RGB scanlines and rejects an oversized replacement", () => {
+  const rgb = [0, 128, 255, 255, 255, 255];
+  const { config, error } = parseUiConfig({
+    schemaVersion: 1,
+    views: { panel: { kind: "propertyPanel", fields: [{
+      id: "sample", label: "Sample", kind: "ImagePreview", draft: "",
+      image: { width: 1, height: 2, rgb, alt: "Blue above white" },
+    }] } },
+  });
+  assert(config, error);
+  const panel = config.views?.panel;
+  assert(panel?.kind === "propertyPanel" && panel.fields?.[0].image);
+  const image = panel.fields[0].image;
+  assertEquals(image.rgb, new Uint8Array(rgb));
+  assertEquals(panel.fields[0].enabled, false);
+  const json = JSON.parse(serializeUiConfig(config));
+  assertEquals(json.views.panel.fields[0].image.rgb, rgb);
+  assertEquals(parseUiConfig(json).config, config);
+  image.width = 321;
+  image.rgb = new Uint8Array(image.width * image.height * 3);
+  assertThrows(() => serializeUiConfig(config));
+});
+
+Deno.test("gallery JSON round-trips byte arrays and normalizes omitted search", () => {
+  const pixels = [0, 127, 255, 64];
+  const result = parseUiConfig({
+    schemaVersion: 1,
+    views: {
+      assets: {
+        kind: "collection",
+        collection: {
+          id: "assets",
+          label: "Assets",
+          rows: [{ id: "camera", title: "Camera" }],
+          activityBadge: "1",
+          gallery: {
+            details: [["", "Camera"], ["Type", "Lens"]],
+            thumbnails: [{ row: "camera", width: 1, height: 1, rgba: pixels }],
+          },
+        },
+      },
+    },
+  });
+  assert(result.config, result.error);
+  const binding = result.config.views?.assets;
+  assert(binding?.kind === "collection" && binding.collection?.gallery);
+  const { gallery } = binding.collection;
+  assertEquals(gallery.search, []);
+  assertEquals(gallery.details, [["", "Camera"], ["Type", "Lens"]]);
+  assertEquals(gallery.thumbnails[0].rgba, new Uint8Array(pixels));
+  const json = JSON.parse(serializeUiConfig(result.config));
+  assertEquals(json.views.assets.collection.gallery.thumbnails[0].rgba, pixels);
+  assertEquals(parseUiConfig(json).config, result.config);
 });
 
 Deno.test("config layout preserves member order, policy, stacking, and positions", () => {
@@ -234,6 +340,35 @@ Deno.test("config layout preserves member order, policy, stacking, and positions
   assertEquals(invalid.layout.panelPosition(), "Left");
 });
 
+Deno.test("top Panel and bottom Activity Bar survive config and layout snapshot restores", () => {
+  const result = parseUiConfig({
+    ...studioConfig(),
+    workbench: {
+      panelPosition: "Top",
+      panelAlignment: "Right",
+      activityBarPosition: "Bottom",
+      sideBarPosition: "Right",
+    },
+  });
+  assert(result.config, result.error);
+  const { layout } = buildViewLayoutFromUiConfig(result.config);
+  layout.setExtent("Panel", { fraction: 0.375, maximized: true });
+  layout.setCollapsed("SecondarySideBar", true);
+  const snapshot = layout.serialize();
+  assertMatch(snapshot, /^rmlui-visual-layout\/4 top right bottom right /);
+  const restored = buildViewLayoutFromUiConfig({
+    ...result.config,
+    workbench: { layoutSnapshot: snapshot },
+  });
+  assertEquals(restored.diagnostics, []);
+  assertEquals(restored.layout.panelPosition(), "Top");
+  assertEquals(restored.layout.panelAlignment(), "Right");
+  assertEquals(restored.layout.activityBarPosition(), "Bottom");
+  assertEquals(restored.layout.extent("Panel"), { fraction: 0.375, maximized: true });
+  assert(restored.layout.collapsed("SecondarySideBar"));
+  assertEquals(restored.layout.serialize(), snapshot);
+});
+
 Deno.test("config theme layers built-ins, inline colors, and registry defaults", () => {
   for (
     const [builtin, key, type] of [
@@ -277,7 +412,7 @@ Deno.test("applying and replacing a config populates the workbench and removes p
         title: "Readme",
       });
       config.views!.readme = { kind: "log", lines: ["Read me"] };
-      const store = createWorkbenchStore({}, { createSignal });
+      const store = createWorkbenchStore({ initialPrimaryViewport: false }, { createSignal });
       const calls: string[] = [];
       const apply = (next: typeof config) =>
         applyUiConfigToRuntime({
@@ -291,6 +426,7 @@ Deno.test("applying and replacing a config populates the workbench and removes p
         });
       assertEquals(apply(config).diagnostics, []);
       assertEquals(store.titleBar().title, "Studio Workbench");
+      assertEquals(store.activeEditorGroup().tabs.map(({ id }) => id), ["viewer3d", "readme"]);
       assertEquals(store.collections()["scene.tree"].rows.length, 3);
       assertEquals(
         store.propertyPanels()["inspector.properties"][0].value,
@@ -327,24 +463,155 @@ Deno.test("applying and replacing a config populates the workbench and removes p
       assertEquals(store.actionsAt("palette"), []);
       assert(store.describeAction("workbench.action.togglePanel"));
       assertEquals(store.containersInArea("PrimarySideBar"), []);
-      assertEquals(
-        listEditorGroups(store.editorGroups())[0].tabs.map(({ id }) => id),
-        ["viewer3d"],
-      );
+      assertEquals(store.activeEditorGroup().tabs, []);
+      assertEquals(store.activeEditorGroup().activeTabId, null);
     } finally {
       dispose();
     }
   });
 });
 
+Deno.test("bar heights survive layout restore but not replacement by a different host", () => {
+  const store = createWorkbenchStore();
+  function apply(workbench: Record<string, number>) {
+    const { config, error } = parseUiConfig({ schemaVersion: 1, workbench });
+    assert(config, error);
+    applyUiConfigToRuntime({
+      config,
+      workbenchStore: store,
+      setServerDefaultVSCodeTheme() {},
+      setColorCustomizations() {},
+    });
+  }
+  const snapshot = store.serializeLayout();
+  apply({ titleBarHeightDp: 28.5, statusBarHeightDp: 26 });
+  assert(store.restoreLayout(snapshot));
+  assertEquals([store.titleBarHeightDp(), store.statusBarHeightDp()], [28.5, 26]);
+  apply({ statusBarHeightDp: 0 });
+  assertEquals([store.titleBarHeightDp(), store.statusBarHeightDp()], [0, 0]);
+});
+
+Deno.test("chrome and per-view tool lists follow config replacement, not layout snapshots", () => {
+  const store = createWorkbenchStore();
+  const apply = (input: unknown) => {
+    const { config, error } = parseUiConfig(input);
+    assert(config, error);
+    applyUiConfigToRuntime({
+      config,
+      workbenchStore: store,
+      setServerDefaultVSCodeTheme() {},
+      setColorCustomizations() {},
+    });
+  };
+  const snapshot = store.serializeLayout();
+  const config = serializeUiConfig({
+    schemaVersion: 1,
+    workbench: {
+      menuControls: true,
+      insetSidebars: true,
+      quickOpenCollection: "constructor",
+      editorToolbar: true,
+    },
+    views: {
+      constructor: { kind: "collection" as const },
+      ["__proto__"]: {
+        kind: "viewport2d",
+        viewport2dBinding: "shared",
+        toolbarTools: ["b", "__proto__", "a"],
+      },
+      second: { kind: "viewport2d", viewport2dBinding: "shared", toolbarTools: [] },
+      toString: { kind: "viewport2d" as const, viewport2dBinding: "shared" },
+    },
+  });
+  apply(JSON.parse(config));
+  assert(store.restoreLayout(snapshot));
+  assert(store.menuControls());
+  assert(store.insetSidebars());
+  assertEquals(store.quickOpenCollection(), "constructor");
+  assert(store.editorToolbar());
+  assertEquals(store.toolbarTools()["__proto__"], ["b", "__proto__", "a"]);
+  assertEquals(store.toolbarTools().second, []);
+  assert(store.toolbarTools()["toString"] === undefined);
+  apply({ schemaVersion: 1 });
+  assert(!store.menuControls());
+  assert(!store.insetSidebars());
+  assertEquals(store.quickOpenCollection(), "");
+  assert(!store.editorToolbar());
+  assertEquals(Object.keys(store.toolbarTools()), []);
+  assert(store.toolbarTools()["__proto__"] === undefined);
+});
+
+Deno.test("fixed editors resist user closes but follow config changes across groups", () => {
+  const store = createWorkbenchStore();
+  const apply = (fixedContainer?: boolean) => applyUiConfigToRuntime({
+    config: fixedContainer === undefined ? { schemaVersion: 1 } : {
+      schemaVersion: 1,
+      contributions: {
+        views: [{ id: "slide", defaultArea: "Editor", fixedContainer }],
+      },
+      views: { slide: { kind: "viewport2d" } },
+    },
+    workbenchStore: store,
+    setServerDefaultVSCodeTheme: () => {},
+    setColorCustomizations: () => {},
+  });
+  assertEquals(apply(true).diagnostics, []);
+  const first = store.activeEditorGroupId();
+  store.closeEditorTab(first, "slide");
+  assertEquals(store.activeEditorGroup().activeTabId, "slide");
+  assertEquals(store.invokeAction("local.editor.close"), false);
+  store.openEditorTab({ id: "draft", title: "Draft", kind: "custom" });
+  store.splitEditorGroup("horizontal", first, "slide");
+  const second = store.activeEditorGroupId();
+  store.closeEditorGroup(second);
+  assertEquals(store.activeEditorGroup().activeTabId, "slide");
+  apply(false);
+  assertEquals(store.describeAction("local.editor.close")?.status.enabled, true);
+  apply(true);
+  assertEquals(store.activeEditorGroup().tabs[0].closable, false);
+  assertEquals(apply().diagnostics, []);
+  assertEquals(store.editorLeaves().map((group) => group.tabs.map((tab) => tab.id)), [
+    ["draft"],
+  ]);
+  assertEquals(store.activeEditorGroup().activeTabId, "draft");
+});
+
+Deno.test("host contributions cannot shadow or dispose local commands on reload", () => {
+  const calls: string[] = [];
+  const store = createWorkbenchStore({ onActionInvoke: (id) => calls.push(id) });
+  const id = "local.example";
+  const dispose = store.registerLocalAction({ id, title: "Local", placements: [] },
+    () => calls.push("handled"));
+  const apply = (actions: { id: string; title: string }[]) => applyUiConfigToRuntime({
+    config: { schemaVersion: 1, contributions: { actions } },
+    workbenchStore: store,
+    setServerDefaultVSCodeTheme: () => {},
+    setColorCustomizations: () => {},
+    onAction: () => calls.push("host"),
+  });
+  assertMatch(apply([{ id, title: "Host" }]).diagnostics[0], /local[.]example/);
+  assertEquals(apply([]).diagnostics, []);
+  store.setRemoteActionStatuses({ [id]: { enabled: false, visible: false } });
+  assert(store.invokeAction(id));
+  assertEquals(calls, ["handled"]);
+  assertEquals(store.removeAction(id), false);
+  dispose();
+  assertEquals(store.invokeAction(id), false);
+});
+
+const defaults = {
+  configUrl: "./custom-workbench.json",
+  offline: { schemaVersion: 1, title: "Offline" },
+} as const;
+
 Deno.test("standalone detection supports URL, embedded JSON, and global config with explicit socket precedence", () => {
   for (const search of ["?standalone=1", "?mode=standalone"]) {
-    const boot = detectStandaloneBootConfig({ search });
+    const boot = detectStandaloneBootConfig({ defaults, search });
     assertEquals(boot.standalone, true);
-    assertEquals(boot.configUrl, DEFAULT_STANDALONE_CONFIG_URL);
+    assertEquals(boot.configUrl, defaults.configUrl);
   }
   assertEquals(
-    detectStandaloneBootConfig({ search: "?config=/custom.json" }).configUrl,
+    detectStandaloneBootConfig({ defaults, search: "?config=/custom.json" }).configUrl,
     "/custom.json",
   );
   const globalConfig = { schemaVersion: 1, title: "Global" };
@@ -353,40 +620,75 @@ Deno.test("standalone detection supports URL, embedded JSON, and global config w
     title: "Embedded",
   });
   assertEquals(
-    detectStandaloneBootConfig({ search: "", embeddedJsonText, globalConfig })
+    detectStandaloneBootConfig({ defaults, search: "", embeddedJsonText, globalConfig })
       .inlineConfig?.title,
     "Embedded",
   );
   assertEquals(
-    detectStandaloneBootConfig({ search: "", globalConfig }).inlineConfig
+    detectStandaloneBootConfig({ defaults, search: "", globalConfig }).inlineConfig
       ?.title,
     "Global",
   );
   assertEquals(
-    detectStandaloneBootConfig({ search: "", embeddedJsonText: "invalid" })
+    detectStandaloneBootConfig({ defaults, search: "", embeddedJsonText: "invalid" })
       .diagnostics.length,
     1,
   );
   const search =
     "?websocket=ws://localhost:8080&mode=standalone&config=/custom.json";
   assertEquals(
-    detectStandaloneBootConfig({ search, embeddedJsonText, globalConfig })
+    detectStandaloneBootConfig({ defaults, search, embeddedJsonText, globalConfig })
       .standalone,
     false,
   );
   assertEquals(
-    detectStandaloneBootConfig({ search: search + "&standalone=1" }).standalone,
+    detectStandaloneBootConfig({ defaults, search: search + "&standalone=1" }).standalone,
     true,
   );
 });
 
-Deno.test("unavailable standalone config falls back to built-in studio defaults", async () => {
-  const boot = detectStandaloneBootConfig({ search: "?config=http://[" });
-  const { config, diagnostics } = await loadStandaloneUiConfig(
-    boot,
-    "https://example.test/",
-    new AbortController().signal,
-  );
-  assertEquals(config, DEFAULT_STANDALONE_CONFIG);
-  assertEquals(diagnostics.length, 1);
+Deno.test("unavailable standalone configs fall back to the requesting host", async () => {
+  const search = "?config=http://[";
+  const first = detectStandaloneBootConfig({ defaults, search });
+  const second = detectStandaloneBootConfig({
+    defaults: { ...defaults, offline: { schemaVersion: 1, title: "Other" } },
+    search,
+  });
+  for (const boot of [first, second]) {
+    const { config, diagnostics } = await loadStandaloneUiConfig(
+      boot,
+      "https://example.test/",
+      new AbortController().signal,
+    );
+    assertEquals(config, boot === first ? defaults.offline : { schemaVersion: 1, title: "Other" });
+    assertMatch(diagnostics[0], /Could not load UI config/);
+  }
+});
+
+Deno.test("applying UI config records viewBindings for tableBinding, jobsBinding, and viewport2dBinding", () => {
+  createRoot((dispose) => {
+    try {
+      const store = createWorkbenchStore({}, { createSignal });
+      applyUiConfigToRuntime({
+        config: {
+          schemaVersion: 1,
+          views: {
+            "v.slide": { kind: "viewport2d", viewport2dBinding: "shared.slide" },
+            "v.table": { kind: "table", tableBinding: "shared.table" },
+            "v.jobs": { kind: "jobs", jobsBinding: "shared.jobs" },
+          },
+        },
+        workbenchStore: store,
+        setServerDefaultVSCodeTheme: () => {},
+        setColorCustomizations: () => {},
+      });
+      assertEquals(store.viewBindings(), {
+        "v.slide": "shared.slide",
+        "v.table": "shared.table",
+        "v.jobs": "shared.jobs",
+      });
+    } finally {
+      dispose();
+    }
+  });
 });

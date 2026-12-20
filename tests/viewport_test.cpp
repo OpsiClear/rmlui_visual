@@ -1,5 +1,6 @@
 #include <rmlui_visual/animation.hpp>
 #include <rmlui_visual/dawn_backend.hpp>
+#include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/gpu_device.hpp>
 #include <rmlui_visual/scene.hpp>
 #include <rmlui_visual/scene_types.hpp>
@@ -13,6 +14,8 @@
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/ElementText.h>
+#include <RmlUi/Core/ElementUtilities.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/SystemInterface.h>
 #include <webgpu/webgpu.h>
@@ -144,17 +147,26 @@ struct HostContent final : Rml::SystemInterface {
     static constexpr int width = 320, height = 240;
     DawnBackend backend{gpu()};
     std::vector<std::string> messages;
+    bool has_warning = false;
     Rml::Context* context = nullptr;
     Rml::Element* host = nullptr;
 
-    HostContent() {
+    explicit HostContent(bool themed = false) {
         Rml::SetSystemInterface(this);
         Rml::SetRenderInterface(&backend.render_interface());
         try {
             check(Rml::Initialise(), "RmlUi did not initialise");
             context = Rml::CreateContext("viewport_test", {width, height});
             check(context, "The content context was not created");
-            auto* document = context->LoadDocumentFromMemory("<rml><head><style>"
+            std::string styles;
+            if (themed) {
+                check(Rml::LoadFontFace(RMLUI_VISUAL_TEST_FONT, "Viewport", Rml::Style::FontStyle::Normal),
+                    "The viewport test font did not load");
+                const auto& theme = builtin_color_theme(BuiltinTheme::Dark2026);
+                styles = design_tokens_stylesheet(resolve_colors(vscode_color_registry(), theme), theme.type, false);
+                styles += "body { font-family: Viewport; }";
+            }
+            auto* document = context->LoadDocumentFromMemory("<rml><head><style>" + styles +
                 "body { display: block; width: 100%; height: 100%; }"
                 "#host { display: block; position: relative; width: 100%; height: 100%; }"
                 "</style></head><body><div id=\"host\"/></body></rml>");
@@ -176,7 +188,8 @@ struct HostContent final : Rml::SystemInterface {
         Rml::SetSystemInterface(nullptr);
     }
 
-    bool LogMessage(Rml::Log::Type, const Rml::String& message) override {
+    bool LogMessage(Rml::Log::Type level, const Rml::String& message) override {
+        has_warning |= level <= Rml::Log::LT_WARNING;
         messages.push_back(message);
         return true;
     }
@@ -774,6 +787,30 @@ int main() {
                 "The +Z face is not lit as color * (0.35 + 0.65 * max(0, n.l))");
             check_no_device_errors();
         }},
+        {"mesh_coverage_at_pixel_centres", [] {
+            CanonicalScene s;
+            s.add("cube-1", cube_object_type);
+            auto camera = face_on();
+            camera.fov_y_degrees = 90;
+            // Both vertical edges project 0.01 px beyond a sample centre. On the shared
+            // 1/16 px grid the left edge includes its centre and the right excludes it.
+            constexpr int radius = 10;
+            camera.distance = 0.5 + 0.25 * target_height / (radius + 0.51);
+            s.renderer.render(s.target.texture, camera, target_width, target_height);
+            check(shows_object(s.target.at({target_width / 2 - radius - 1, target_height / 2})) &&
+                background(s.target.at({target_width / 2 + radius, target_height / 2})),
+                "Opposite edges did not share the same subpixel coverage rule");
+            check_no_device_errors();
+        }},
+        {"opaque_mesh_rounds_illumination_to_nearest_byte", [] {
+            CanonicalScene s;
+            // The illuminated red and green straddle a half-byte threshold (143.4375 and 143.533125).
+            s.add("cube-1", cube_object_type, {{object_color_property, DocumentColor{0.75, 0.7505, 1, 1}}});
+            s.add("ambient-1", light_ambient_type, {{"intensity", 0.75}});
+            s.render_face_on();
+            check(s.center() == Pixel{143, 144, 191, 255}, "Opaque lighting lost precision at UNORM conversion");
+            check_no_device_errors();
+        }},
         {"mirrored_cube_keeps_its_outer_faces", [] {
             // Scale -1 on X mirrors cube-1, which reverses its winding on screen. Mirroring is a valid transform.
             Fixture f;
@@ -904,6 +941,447 @@ int main() {
             check(shows_object(target.at(project(front, {1, 0, 0}))) &&
                 shows_object(target.at(project(front, {1.8, 0, 0}))), "cube-2 did not grow with its parent");
             check(background(target.at(project(front, {-0.5, 0, 0}))), "cube-2 ignored its parent's scale");
+            check_no_device_errors();
+        }},
+        {"viewport_guides_are_local_depth_tested_and_absent_from_captures", [] {
+            Fixture f;
+            HostContent content;
+            lend(f, content);
+            f.context.actions = &f.actions;
+            ViewportModule viewport([](std::string_view id) { return id != "viewport.rotate"; });
+            viewport.attach(f.context);
+            f.selection.select("cube-1");
+            f.undo.clear();
+            const auto revision = f.document.revision();
+            viewport.tick(f.context);
+            auto& view = placed_view(viewport, content);
+            const auto pixels = [&] { return gpu().read_pixels(view.texture(), 0, 0, target_width, target_height); };
+            const auto clean = viewport.capture(viewport_view);
+            check(view.tool() == ViewportTool::Select && !view.grid_visible() && !view.axes_visible() &&
+                f.actions.status("viewport.select").checked && pixels() == clean,
+                "The default selected view contains editor guides or handles");
+            const auto centre = project(view.camera(), {});
+            const auto face = read(view.texture(), centre);
+            check(f.actions.invoke("viewport.grid") && viewport.tick(f.context), "Grid did not request a redraw");
+            placed_view(viewport, content);
+            const auto grid = pixels();
+            check(grid != clean && read(view.texture(), centre) == face && viewport.capture(viewport_view) == clean,
+                "The XZ grid was absent, showed through the cube or leaked into a capture");
+            const auto crossing = project(view.camera(), {2, 0, 2});
+            const auto patch = gpu().read_pixels(view.texture(), crossing[0] - 2, crossing[1] - 2, 5, 5);
+            bool grey = false;
+            for (std::size_t i = 0; i < patch.size(); i += 4)
+                grey |= patch[i] > 40 && patch[i] < 65 && patch[i] == patch[i + 1] && patch[i] == patch[i + 2];
+            check(grey, "No translucent grid cell at its projected XZ crossing");
+            check(f.actions.invoke("viewport.axes") && f.actions.status("viewport.axes").checked,
+                "Axes did not turn on");
+            placed_view(viewport, content);
+            const auto axes = pixels();
+            bool red = false, green = false, blue = false;
+            for (std::size_t i = 0; i < axes.size(); i += 4) {
+                red |= axes[i] > 240 && axes[i + 2] < 10;
+                green |= axes[i + 1] > 240 && axes[i + 2] < 10;
+                blue |= axes[i + 2] > 240 && axes[i] < 10;
+            }
+            check(red && green && blue && viewport.capture(viewport_view) == clean && !viewport.tick(f.context),
+                "World axes were not visible in RGB, leaked into the capture or kept rendering while idle");
+            view.camera().pan(2, 3);
+            view.camera().zoom(4);
+            view.camera().orbit(10, -20);
+            check(f.actions.invoke("viewport.resetView") && view.camera() == ViewportCamera{} && view.grid_visible(),
+                "Reset View did not restore the camera independently of the guides");
+            check(f.views.split_editor(viewport_view, SplitDirection::Right), "Could not split the viewport");
+            auto* copy = viewport.find_view("viewport.2");
+            check(copy && !copy->grid_visible() && !copy->axes_visible(), "The split inherited the other view's guides");
+            copy->place({target_width, 0, target_width, target_height}, 1);
+            content.render();
+            check(f.actions.invoke("viewport.translate") && copy->tool() == ViewportTool::Translate &&
+                view.tool() == ViewportTool::Select, "A toolbar command did not target the active split alone");
+            content.context->ProcessKeyDown(Rml::Input::KI_E, 0);
+            check(copy->tool() == ViewportTool::Translate && f.actions.invoke("viewport.rotate") &&
+                copy->tool() == ViewportTool::Rotate, "A rebound key still ran, or its command stopped working");
+            check(view.element()->Focus(), "Original did not take focus");
+            content.context->ProcessKeyDown(Rml::Input::KI_R, 0);
+            check(view.tool() == ViewportTool::Scale && copy->tool() == ViewportTool::Rotate,
+                "The scale shortcut did not target the focused surface");
+            check(f.document.revision() == revision && !f.undo.can_undo(), "View commands edited the document");
+            viewport.detach(f.context);
+            check(!f.actions.describe("viewport.translate") && !f.actions.describe("viewport.grid"),
+                "Viewport actions survived detach");
+            check_no_device_errors();
+        }},
+        {"orbit_origin_previews_and_aims_an_empty_view_without_moving_the_eye", [] {
+            Fixture f;
+            f.document.replace(Document());
+            f.selection.clear();
+            f.undo.clear();
+            HostContent content;
+            lend(f, content);
+            f.context.actions = &f.actions;
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = *viewport.view();
+            auto& surface = *view.element();
+            view.camera().target = {2, 1, -3};
+            placed_view(viewport, content);
+            const auto plain = viewport.capture(viewport_view);
+            check(f.actions.invoke("viewport.orbitOrigin") && viewport.tick(f.context), "Missing camera target tool");
+            placed_view(viewport, content);
+            const auto point = project(view.camera(), {4, 1, -1});
+            const auto patch = gpu().read_pixels(view.texture(), point[0] - 2, point[1] - 2, 5, 5);
+            bool pink = false;
+            for (std::size_t i = 0; i < patch.size(); i += 4)
+                pink |= patch[i] > patch[i + 1] + 5 && patch[i + 2] > patch[i + 1] + 5;
+            check(pink && viewport.capture(viewport_view) == plain && !viewport.tick(f.context),
+                "The camera grid missed its projected crossing, leaked into capture or kept rendering");
+
+            view.camera() = face_on();
+            view.camera().target = {2, 1, -3};
+            const auto before = view.camera();
+            const auto draw = [&] {
+                viewport.tick(f.context);
+                view.place({0, 0, HostContent::width, HostContent::height}, 1);
+                content.render();
+                return gpu().read_pixels(view.texture(), 0, 0, HostContent::width, HostContent::height);
+            };
+            const auto original = draw();
+            // The enlarged X grip reaches 49 px from the target; the ordinary object grip ends near 33 px.
+            Rml::Dictionary parameters;
+            for (int cancel = 0; cancel < 3; ++cancel) {
+                parameters["mouse_x"] = 207;
+                parameters["mouse_y"] = 120;
+                dispatch(surface, "dragstart", parameters);
+                parameters["mouse_x"] = 237;
+                dispatch(surface, "drag", parameters);
+                dispatch(surface, "mousescroll", "wheel_delta_y", Rml::Variant(-1.f));
+                check(draw() != original && view.camera() == before,
+                    "A target preview did not move the handles independently of the camera");
+                if (cancel == 0) press(surface, Rml::Input::KI_ESCAPE);
+                else if (cancel == 1) dispatch(surface, "blur", {});
+                else view.end_object_drag();
+                dispatch(surface, "dragend", parameters);
+                check(draw() == original && view.camera() == before && f.actions.status("viewport.orbitOrigin").checked,
+                    "A cancelled target preview moved the camera, retained a preview or lost the tool");
+            }
+            drag(surface, {207, 120}, {237, 136});
+            auto expected = before;
+            expected.pan_pixels(-30, 0, HostContent::height);
+            const auto eye = view.camera().eye();
+            const auto target = view.camera().target;
+            check(near(target.x, expected.target.x) && near(target.y, expected.target.y) &&
+                near(target.z, expected.target.z) && near(eye.x, before.eye().x) && near(eye.y, before.eye().y) &&
+                near(eye.z, before.eye().z) && f.selection.empty() && !f.undo.can_undo(),
+                "An empty-scene X grip did not retarget the camera from its original eye");
+            press(surface, Rml::Input::KI_ESCAPE);
+            check(f.actions.status("viewport.select").checked && !f.actions.status("viewport.orbitOrigin").checked,
+                "Escape did not return to neutral selection");
+            viewport.detach(f.context);
+            check_no_device_errors();
+        }},
+        {"box_temporarily_masks_either_gizmo_and_only_one_tool_is_active", [] {
+            Fixture f;
+            check(f.move("cube-1", {-2, 0, 0}), "Could not offset the selected cube");
+            f.selection.select("cube-1");
+            f.undo.clear();
+            const auto revision = f.document.revision(), selection = f.selection.revision();
+            HostContent content;
+            lend(f, content);
+            f.context.actions = &f.actions;
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            viewport.view()->camera() = face_on();
+            auto& view = placed_view(viewport, content);
+            auto& surface = *view.element();
+            const auto clean = viewport.capture(viewport_view);
+            const auto pixels = [&] {
+                viewport.tick(f.context);
+                placed_view(viewport, content);
+                return gpu().read_pixels(view.texture(), 0, 0, target_width, target_height);
+            };
+            const auto active = [&](std::string_view expected) {
+                for (const auto* id : {"viewport.select", "viewport.translate", "viewport.rotate", "viewport.scale",
+                        "viewport.boxSelect", "viewport.orbitOrigin"})
+                    if (f.actions.status(id).checked != (expected == id)) return false;
+                return true;
+            };
+            press(surface, Rml::Input::KI_W);
+            const auto objects = pixels();
+            check(active("viewport.translate") && objects != clean, "The object gizmo was missing");
+            press(surface, Rml::Input::KI_B);
+            check(active("viewport.boxSelect") && pixels() == clean, "The box left an object handle active or visible");
+            check(f.actions.invoke("viewport.boxSelect") && active("viewport.translate") && pixels() == objects,
+                "Toggling Box Select did not restore the object handles");
+            check(f.actions.invoke("viewport.orbitOrigin") && active("viewport.orbitOrigin"),
+                "Edit Orbit Origin also checked an object mode");
+            const auto camera = pixels();
+            check(camera != objects && camera != clean && viewport.capture(viewport_view) == clean,
+                "The camera target used the selection or appeared in a scene capture");
+            press(surface, Rml::Input::KI_B);
+            check(active("viewport.boxSelect") && pixels() == clean, "Box selection left camera controls visible");
+            press(surface, Rml::Input::KI_ESCAPE);
+            check(active("viewport.orbitOrigin") && pixels() == camera, "Escape lost the masked camera tool");
+            check(f.actions.invoke("viewport.orbitOrigin") && active("viewport.translate") && pixels() == objects,
+                "Dismissing the orbit tool lost the previous transform mode");
+            press(surface, Rml::Input::KI_B);
+            drag(surface, {37, 55}, {58, 65});
+            check(active("viewport.translate") && pixels() == objects, "A completed box did not restore the handles");
+            check(f.actions.invoke("viewport.orbitOrigin") && pixels() == camera, "The camera tool did not reopen");
+            jittery_click(surface, {102, 60});
+            drag(surface, {102, 60}, {114, 64}, "ctrl_key");
+            check(view.camera().target.x > 0 && f.selection.revision() == selection &&
+                f.document.revision() == revision && !f.undo.can_undo(),
+                "A camera gesture selected through the handle or edited the selected object");
+            press(surface, Rml::Input::KI_B);
+            check(f.actions.invoke("viewport.select") && active("viewport.select") &&
+                !surface.IsClassSet("box-select"), "Select did not clear the box and underlying modes");
+            viewport.detach(f.context);
+            check_no_device_errors();
+        }},
+        {"statistics_reflect_real_draws_and_belong_to_the_shown_view", [] {
+            Fixture f;
+            HostContent content(true);
+            lend(f, content);
+            f.context.actions = &f.actions;
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = *viewport.view();
+            const auto panel = [](ViewportView& v) { return v.element()->QuerySelector(".viewport-stats"); };
+            const auto draw = [&] {
+                viewport.tick(f.context);
+                view.place({0, 0, HostContent::width, HostContent::height}, 1);
+                content.render();
+            };
+            check(!f.actions.invoke("viewport.stats") && !f.actions.invoke("viewport.orbitOrigin"),
+                "An unplaced viewport accepted a local command");
+            draw();
+            const auto clean = viewport.capture(viewport_view);
+            check(!panel(view) && f.actions.invoke("viewport.stats") && f.actions.status("viewport.stats").checked,
+                "Statistics did not opt in on the active view");
+            draw();
+            auto* stats = panel(view);
+            check(stats && stats->IsVisible(true) && stats->GetAttribute<Rml::String>("aria-label", "") ==
+                "Rendering statistics", "Missing visible, labelled statistics");
+            const auto metric = [&](const char* name, const char* expected) {
+                const auto* value = stats->QuerySelector(std::string(".viewport-stats-") + name);
+                return value && value->GetInnerRML() == expected;
+            };
+            check(metric("calls", "1") && metric("triangles", "12") && metric("points", "0") &&
+                metric("lines", "0") && metric("geometries", "1") && metric("textures", "0"),
+                "Statistics did not describe the rendered cube");
+            const auto check_readable = [&](ViewportView& target) {
+                auto* overlay = panel(target);
+                check(overlay && overlay->GetNumChildren() == 7, "Missing statistics rows");
+                const auto origin = target.element()->GetAbsoluteOffset(Rml::BoxArea::Content);
+                const auto limit = origin + target.element()->GetBox().GetSize(Rml::BoxArea::Content);
+                const auto start = overlay->GetAbsoluteOffset(Rml::BoxArea::Content);
+                const auto end = start + overlay->GetBox().GetSize(Rml::BoxArea::Content);
+                const auto border = overlay->GetAbsoluteOffset(Rml::BoxArea::Border);
+                const auto corner = border + overlay->GetBox().GetSize(Rml::BoxArea::Border);
+                check(border.x >= origin.x && border.y >= origin.y && corner.x <= limit.x && corner.y <= limit.y,
+                    "Statistics extended outside their view");
+                auto* header = overlay->GetFirstChild();
+                const int readout = Rml::ElementUtilities::GetStringWidth(header->GetChild(0), "120 FPS") +
+                    Rml::ElementUtilities::GetStringWidth(header->GetChild(1), "100.00 ms");
+                check(end.x - start.x > readout, "Statistics would shift when the frame rate changes");
+                float bottom = start.y;
+                for (int i = 0; i < overlay->GetNumChildren(); ++i) {
+                    auto* row = overlay->GetChild(i);
+                    check(row->GetNumChildren() == 2, "Missing statistics label or value");
+                    float right = start.x;
+                    const auto top = row->GetAbsoluteOffset(Rml::BoxArea::Content).y;
+                    check(top >= bottom, "Statistics rows overlapped");
+                    bottom = top + row->GetBox().GetSize(Rml::BoxArea::Content).y;
+                    check(bottom > top && bottom <= end.y, "Statistics row was clipped");
+                    for (int j = 0; j < 2; ++j) {
+                        auto* cell = row->GetChild(j);
+                        auto* text = static_cast<Rml::ElementText*>(cell->GetFirstChild());
+                        check(text && text->GetLines().size() == 1, "Statistics text was not laid out");
+                        const auto& line = text->GetLines().front();
+                        const float left = text->GetAbsoluteOffset().x + line.position.x;
+                        check(line.width > 0 && line.text == text->GetText() && line.width <= cell->GetClientWidth() &&
+                            (j ? left > right : left >= right) && left + line.width <= end.x,
+                            "Statistics text was clipped or overlapped");
+                        right = left + line.width;
+                    }
+                }
+            };
+            check_readable(view);
+            const auto size = stats->GetBox().GetSize(Rml::BoxArea::Border);
+            const auto center = stats->GetAbsoluteOffset(Rml::BoxArea::Border) + size * .5f;
+            check(size.x > 0 && size.y > 0 && content.context->GetElementAtPoint(center) == view.element() &&
+                viewport.capture(viewport_view) == clean, "Statistics intercepted input or appeared in capture");
+            const auto revision = view.render_revision();
+            draw();
+            check(!viewport.tick(f.context) && view.render_revision() == revision,
+                "Idle statistics forced a new scene render");
+            content.context->SetDensityIndependentPixelRatio(1.75f);
+            draw();
+            check_readable(view);
+            check(view.render_revision() == revision && stats->GetClientWidth() > size.x,
+                "Zoom did not enlarge statistics independently of the scene");
+            content.context->SetDensityIndependentPixelRatio(1);
+            check(f.actions.invoke("viewport.grid"), "Grid was unavailable while sampling");
+            draw();
+            // The cube's 12 triangles plus two per one-pixel grid stroke.
+            check(metric("calls", "2") && metric("triangles", "96") && metric("lines", "0") &&
+                metric("geometries", "2"), "The statistics did not refresh when the grid appeared");
+            check_readable(view);
+            view.hide();
+            check(!viewport.tick(f.context) && !f.actions.status("viewport.stats").visible &&
+                !f.actions.invoke("viewport.stats"), "A hidden view requested a frame or accepted a toggle");
+            draw();
+            check(f.actions.invoke("viewport.stats") && !panel(view) && !f.actions.status("viewport.stats").checked,
+                "Toggling statistics off left the overlay mounted");
+            check(f.actions.invoke("viewport.stats") && f.actions.invoke("viewport.orbitOrigin"),
+                "Statistics and orbit controls could not coexist");
+            draw();
+            check(f.views.split_editor(viewport_view, SplitDirection::Right), "Could not split the monitored viewport");
+            auto* copy = viewport.find_view("viewport.2");
+            check(copy && copy->camera() == view.camera(), "The split lost its source camera");
+            copy->place({target_width, 0, target_width, target_height}, 1);
+            content.render();
+            check(!panel(*copy) && panel(view) && !f.actions.status("viewport.stats").checked &&
+                !f.actions.status("viewport.orbitOrigin").checked && viewport.capture(viewport_view) == clean,
+                "The split inherited view controls or polluted its source capture");
+            check(f.actions.invoke("viewport.stats") && f.actions.invoke("viewport.orbitOrigin"),
+                "The split could not use its own tools");
+            copy->place({target_width, 0, target_width, target_height}, 1);
+            content.render();
+            check_readable(*copy);
+            const auto short_panel = [&](int height, bool draws, bool resources) {
+                copy->place({target_width, 0, target_width, float(height)}, 1);
+                content.render();
+                auto* overlay = panel(*copy);
+                check(overlay->QuerySelector(".viewport-stats-ms")->IsVisible(true) &&
+                    overlay->QuerySelector(".viewport-stats-lines")->IsVisible(true) == draws &&
+                    overlay->QuerySelector(".viewport-stats-textures")->IsVisible(true) == resources &&
+                    overlay->GetScrollHeight() <= overlay->GetClientHeight(), "Partial statistics group in a short view");
+            };
+            short_panel(90, true, false);
+            short_panel(60, false, false);
+            short_panel(target_height, true, true);
+            check_readable(*copy);
+            check(panel(*copy) && f.views.close_editor("viewport.2") && panel(view),
+                "Closing the split removed the wrong statistics overlay");
+            viewport.detach(f.context);
+            content.render();
+            check(!content.host->QuerySelector(".viewport-stats") && !f.actions.describe("viewport.stats") &&
+                !f.actions.describe("viewport.orbitOrigin"), "A viewport tool survived detach");
+            check_no_device_errors();
+            check(!content.has_warning, "RmlUi warned while rendering statistics");
+        }},
+        {"handles_edit_only_the_primary_in_world_and_local_space", [] {
+            Fixture f;
+            HostContent content;
+            lend(f, content);
+            Transform parent;
+            parent.rotation_degrees.z = 90;
+            parent.scale = {2, 3, 1};
+            check(f.operators.run(add_object_operator) && f.operators.run(set_parent_operator,
+                {{"object", std::string("cube-2")}, {"parent", std::string("cube-1")}}) &&
+                f.operators.run(set_transform_operator, {{"object", std::string("cube-1")}, {"transform", parent}}),
+                "The rotated hierarchy was not created");
+            f.selection.replace({"cube-2", "cube-1"}, "cube-2");
+            f.undo.clear();
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = *viewport.view();
+            view.camera() = face_on();
+            auto& surface = *view.element();
+            const auto draw = [&] {
+                viewport.tick(f.context);
+                view.place({0, 0, HostContent::width, HostContent::height}, 1);
+                content.render();
+            };
+            draw();
+            const auto selected = viewport.capture(viewport_view);
+            const auto clean = viewport.capture(viewport_view, false);
+            const auto undo = [&] {
+                check(view.camera() == face_on() && f.transform("cube-1") == parent,
+                    "Dragging a handle orbited or edited a non-primary ancestor");
+                check(f.undo.undo() && !f.undo.can_undo() && f.transform("cube-2") == Transform{},
+                    "A handle did not commit as one reversible gesture");
+            };
+            press(surface, Rml::Input::KI_W);
+            draw();
+            const auto image = gpu().read_pixels(view.texture(), 0, 0, HostContent::width, HostContent::height);
+            check(image != selected && viewport.capture(viewport_view) == selected &&
+                viewport.capture(viewport_view, false) == clean, "Handles were absent or leaked into scene captures");
+            // At this height the handle extends about 33 px, and its outer rotation ring about 41 px.
+            jittery_click(surface, {190, 120});
+            check(f.selection.primary() == "cube-2" && f.selection.size() == 2, "A handle click picked through it");
+            drag(surface, {190, 120}, {214, 131});
+            const auto translated = object_world_matrix(f.view, "cube-2");
+            const auto projected = ndc(view.camera(), {translated[12], translated[13], translated[14]}, 4. / 3.);
+            check(std::abs(projected[0] * 160 - 24) < 1e-5 && near(translated[13], 0.) && near(translated[14], 0.),
+                "X translation did not follow the pointer along the world axis under a scaled and rotated parent");
+            undo();
+            press(surface, Rml::Input::KI_E);
+            draw();
+            drag(surface, {201, 120}, {160, 79});
+            const auto rotated = f.transform("cube-2");
+            check(near(rotated.rotation_degrees.z, 90.) && rotated.scale == Transform{}.scale &&
+                rotated.translation == Vec3{}, "Quarter turn of the camera-facing ring was not a pure Z rotation");
+            undo();
+            press(surface, Rml::Input::KI_R);
+            draw();
+            drag(surface, {160, 94}, {160, 68});
+            const auto scaled = f.transform("cube-2");
+            check(near(scaled.scale.x, 2.) && scaled.scale.y == 1 && scaled.scale.z == 1 &&
+                scaled.rotation_degrees == Vec3{}, "Dragging local X vertically did not double only local X");
+            undo();
+            draw();
+            drag(surface, {160, 94}, {179, 80}, "ctrl_key");
+            const auto moved = f.transform("cube-1");
+            check(moved.translation.x > 0 && moved.translation.y > 0 && f.transform("cube-2") == Transform{} &&
+                f.undo.undo() && !f.undo.can_undo(), "A handle intercepted Ctrl+drag or moved the selected child twice");
+            press(surface, Rml::Input::KI_ESCAPE);
+            draw();
+            drag(surface, {190, 120}, {214, 131});
+            check(view.camera() != face_on() && !f.undo.can_undo(), "Escape left the translation handle active");
+            viewport.detach(f.context);
+            check_no_device_errors();
+        }},
+        {"handle_rotation_cancels_keys_across_playback_and_blur", [] {
+            Fixture f;
+            Animated animated(f);
+            HostContent content;
+            lend(f, content);
+            f.selection.select("cube-1");
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = *viewport.view();
+            auto& surface = *view.element();
+            view.camera() = face_on();
+            press(surface, Rml::Input::KI_E);
+            for (bool blur : {false, true}) {
+                f.view.set_time(seconds(0));
+                viewport.tick(f.context);
+                view.place({0, 0, HostContent::width, HostContent::height}, 1);
+                content.render();
+                Rml::Dictionary parameters;
+                parameters["mouse_x"] = 201;
+                parameters["mouse_y"] = 120;
+                dispatch(surface, "dragstart", parameters);
+                parameters["mouse_x"] = 160;
+                parameters["mouse_y"] = 79;
+                dispatch(surface, "drag", parameters);
+                f.view.set_time(seconds(.25));
+                viewport.tick(f.context);
+                const auto quarter = seconds(.25);
+                const auto pose = animated.live(quarter);
+                check(near(pose.rotation_degrees.z, animated.before(quarter).rotation_degrees.z + 90.) &&
+                    pose.translation == animated.before(quarter).translation,
+                    "The ring did not record a rotation relative to the original moving curve");
+                if (blur) dispatch(surface, "blur", {});
+                else press(surface, Rml::Input::KI_ESCAPE);
+                dispatch(surface, "dragend", parameters);
+                check(view.tool() == ViewportTool::Rotate && !f.undo.can_undo() && !viewport.take_refusal() &&
+                    animated.live(seconds(0)) == animated.before(seconds(0)) &&
+                    animated.live(quarter) == animated.before(quarter),
+                    "Cancelling a handle left keys or an undo step, or consumed the active tool");
+            }
+            viewport.detach(f.context);
             check_no_device_errors();
         }},
         {"ctrl_drag_follows_the_pointer_under_a_turned_or_scaled_parent", [] {
@@ -1631,10 +2109,14 @@ int main() {
         }},
         {"module_without_gpu_contributes_nothing", [] {
             Fixture f;
+            f.context.actions = &f.actions;
             ViewportModule viewport;
             check(viewport.id() == "viewport", "The module ID is not viewport");
             viewport.attach(f.context);
             check(!viewport.view(), "A module attached without a GPU has a view");
+            check(!f.actions.describe("viewport.translate") && !f.actions.describe("viewport.axes") &&
+                !f.actions.describe("viewport.orbitOrigin") && !f.actions.describe("viewport.stats"),
+                "A module without a GPU registered editing commands");
             viewport.detach(f.context);
             check(!viewport.view(), "A detached module has a view");
             // A device without a renderer or content is not enough either.
@@ -1895,6 +2377,32 @@ int main() {
                 "The drags in two views were not two undo steps");
             viewport.detach(f.context);
             check_no_device_errors();
+            check(content.messages.empty(), "RmlUi logged a message");
+        }},
+        {"viewport_keyboard_focus_follows_input_on_the_same_surface", [] {
+            Fixture f;
+            HostContent content;
+            lend(f, content);
+            ViewportModule viewport;
+            viewport.attach(f.context);
+            auto& view = placed_view(viewport, content);
+            auto& context = *content.context;
+            const auto visible = [&] { return view.element()->IsPseudoClassSet("focus-visible"); };
+            context.ProcessKeyDown(Rml::Input::KI_TAB, 0);
+            check(context.GetFocusElement() == view.element() && visible(), "Tab did not indicate viewport focus");
+            content.render();
+            context.ProcessMouseMove(target_width - 1, target_height - 1, 0);
+            check(visible(), "Hover hid keyboard focus");
+            context.ProcessMouseButtonDown(0, 0);
+            check(context.GetFocusElement() == view.element() && !visible(), "An edge press kept keyboard focus visible");
+            context.ProcessMouseButtonUp(0, 0);
+            context.ProcessKeyDown(Rml::Input::KI_W, Rml::Input::KM_CTRL);
+            check(!visible() && view.tool() == ViewportTool::Select, "An unrelated shortcut indicated viewport focus");
+            context.ProcessKeyDown(Rml::Input::KI_W, 0);
+            check(visible() && view.tool() == ViewportTool::Translate, "W after a click did not indicate viewport focus");
+            view.hide();
+            check(context.GetFocusElement() != view.element() && !visible(), "A hidden viewport retained keyboard focus");
+            viewport.detach(f.context);
             check(content.messages.empty(), "RmlUi logged a message");
         }},
         {"keys_act_on_the_focused_view_only", [] {

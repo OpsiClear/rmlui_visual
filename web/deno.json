@@ -24,16 +24,19 @@
     "dev": "deno run -A npm:vite --host",
     "build": "deno run -A npm:vite build",
     "preview": "deno run -A npm:vite preview",
-    "typecheck": "deno check src/index.tsx src/app/StudioApp.tsx src/protocol/transport/WebsocketServerWorker.ts src/sdk/index.ts src/workbench/views/ContextMenu.tsx src/workbench/views/workbenchViews.test.tsx",
+    "typecheck": "deno check src/index.tsx src/app/StudioApp.tsx src/protocol/transport/WebsocketServerWorker.ts src/sdk/index.ts src/visual/visual.ts src/workbench/views/ContextMenu.tsx src/workbench/views/workbenchViews.test.tsx scripts/checkWorkbenchUi.ts scripts/workbenchUiContract.tsx",
     "lint": "deno lint",
     "fmt": "deno fmt",
     "check:tokens": "deno run --allow-read scripts/checkDesignTokens.ts",
     "check:contracts": "deno run --allow-read scripts/checkRepoContracts.ts",
+    "check:ui": "deno run -A scripts/checkWorkbenchUi.ts",
+    "check:studio-live": "deno run --allow-net --allow-run --allow-read --allow-write --allow-env scripts/verifyStudioBrowserSmoke.ts --compare --exact",
     "test": "deno test --allow-read --allow-env --ignore=src/workbench/views/workbenchViews.test.tsx src/ scripts/ && deno test -A scripts/workbenchViewHarness.ts",
     "test:watch": "deno test --allow-read --allow-env --ignore=src/workbench/views/workbenchViews.test.tsx --watch src/ scripts/"
   },
   "lint": {
     "include": [
+      "sdk.mjs",
       "src/",
       "scripts/"
     ],

@@ -7,7 +7,6 @@
 
 import { type Component } from "solid-js";
 
-import { COLORS, SIZES } from "../../workbench/ui/StyleConstants.ts";
 import type { TimelineLaneSegment } from "./TimelineBar.tsx";
 import { useTimelineBarContext } from "./TimelineBarContext.ts";
 
@@ -20,18 +19,7 @@ export const TimelineSegmentEditor: Component<TimelineSegmentEditorProps> = (
 ) => {
   const ctx = useTimelineBarContext();
   return (
-    <div
-      style={{
-        display: "flex",
-        "align-items": "center",
-        "justify-content": "space-between",
-        gap: SIZES.spacingSm,
-        "flex-wrap": "wrap",
-        color: COLORS.textDimmed,
-        "font-size": "0.62rem",
-        "font-family": "var(--viser-typography-fontFamily-mono)",
-      }}
-    >
+    <div class="rvis-timeline-summary">
       <span>{props.segment.label}</span>
       <span>
         {ctx.formatSegmentTime(props.segment.startTime)} -{" "}
@@ -43,7 +31,9 @@ export const TimelineSegmentEditor: Component<TimelineSegmentEditorProps> = (
         {ctx.formatSegmentTime(props.segment.sourceEndTime)}
       </span>
       <span>{props.segment.enabled ? "Enabled" : "Disabled"}</span>
-      <span>Drag to move, drag edges to trim inward</span>
+      {ctx.props.updateLaneSegment && (
+        <span>Drag to move, drag edges to trim inward</span>
+      )}
     </div>
   );
 };

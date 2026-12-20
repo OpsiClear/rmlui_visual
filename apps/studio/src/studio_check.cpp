@@ -1,4 +1,5 @@
 #include "checks/check_harness.hpp"
+#include "studio_editors.hpp"
 
 namespace rmlui_visual {
 namespace {
@@ -155,9 +156,20 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
     check(palette_button.width > 0 && palette_button.height > 0, "Palette: the command center has no palette button");
     click(studio, palette_button);
     check(workbench.quick_pick_open(), "Palette: the command center did not open the Command Palette");
-    check(std::all_of(palette_actions.begin(), palette_actions.end(),
-        [&](const char* id) { return workbench.quick_pick_bounds(id).height > 0; }),
-        "Palette: the Command Palette does not show every edit, object and selection action");
+    ActionContext palette_target;
+    palette_target.item = studio.selection.primary();
+    for (const auto id : palette_actions) {
+        const bool shown = workbench.quick_pick_bounds(id).height > 0;
+        check(shown == actions.status(id, palette_target).enabled,
+            "Palette: the initial commands did not match the available edit, object and selection actions");
+    }
+    replace_query(studio, U">object.set_parent");
+    check(workbench.quick_pick_bounds(set_parent_operator, QuickPickPart::Reason).height > 0,
+        "Palette: searching for Set Parent with a single selection did not explain why it was unavailable");
+    workbench.input_quick_pick({{}, {}, {QuickPickKey::Accept}});
+    draw(studio);
+    check(workbench.quick_pick_open() && document.parent("cube-1").empty(),
+        "Palette: Enter accepted an unavailable Set Parent command");
     workbench.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
     draw(studio);
     check(!workbench.quick_pick_open(), "Palette: Escape did not close the Command Palette");
@@ -517,7 +529,34 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
         check(studio.undo.state() == undo_before, "Canonical: stream override touched UndoStack");
 
         studio.clear_all_stream_overrides();
-        for (const char* oid : {"check-light", "check-splat", "check-pc", "check-mesh"}) {
+        studio.selection.clear();
+        draw_once(studio);
+        const auto displayed = [&] {
+            return studio.gpu.read_pixels(view->texture(), 0, 0, view->texture_width(), view->texture_height());
+        };
+        const auto plain = displayed();
+        studio.selection.select("check-mesh");
+        draw_once(studio);
+        const auto highlighted = displayed();
+        check(tinted(read(studio, view->texture(), mesh_px)) && highlighted != plain &&
+            studio.viewport.capture(viewport_view) == highlighted &&
+            studio.viewport.capture(viewport_view, false) == plain && displayed() == highlighted,
+            "Capture: selection tint was missing, baked into clean pixels or removed from the editor");
+        for (bool depth : {true, false}) {
+            check(bool(studio.operators.run(scene_add_object_operator, {
+                {"id", std::string(depth ? "check-depth-label" : "check-overlay-label")},
+                {"type", std::string(label_object_type)}, {"text", std::string("Private label")},
+                {"transform", Transform{{100, depth ? 0.5 : -0.5, 1}}}, {"depth_test", depth},
+            })), "Capture: could not add a scene label");
+        }
+        studio.selection.select("check-mesh");
+        draw_once(studio);
+        const auto labelled = displayed();
+        check(labelled != highlighted && studio.viewport.capture(viewport_view) == highlighted &&
+            studio.viewport.capture(viewport_view, false) == plain && displayed() == labelled,
+            "Capture: a label reached the image or a filtered readback changed the visible scene");
+        for (const char* oid : {"check-depth-label", "check-overlay-label", "check-light", "check-splat", "check-pc",
+                "check-mesh"}) {
             check(bool(studio.operators.run(delete_object_operator, {{"object", std::string(oid)}})),
                 "Canonical: cleanup delete failed");
         }
@@ -569,7 +608,7 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
         auto* btn = content.GetElementById("gui-ctrl-gui-chk-btn");
         auto* plot_el = content.GetElementById("gui-plot-canvas-gui-chk-plot");
         auto* img_el = content.GetElementById("gui-image-canvas-gui-chk-img");
-        auto* readout = content.GetElementById("gui-slider-val-gui-chk-sld");
+        auto* readout = field(studio, "gui-slider-val-gui-chk-sld");
         check(btn && btn->IsVisible(true) && plot_el && plot_el->GetBox().GetSize().y > 10.f &&
             img_el && img_el->GetBox().GetSize().y > 10.f && readout,
             "Controls: gui_* controls did not render in SecondarySideBar");
@@ -583,9 +622,7 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
         check(studio.set_stream_override("gui-chk-sld", "value", 1.25),
             "Controls: failed to set slider stream override");
         draw(studio);
-        std::string readout_text;
-        readout->GetInnerRML(readout_text);
-        check(readout_text == "1.25" && studio.undo.state() == undo_before,
+        check(visible_field(studio, "gui-slider-val-gui-chk-sld", "1.25") && studio.undo.state() == undo_before,
             "Controls: slider stream override did not reflect in ControlsPane cleanly");
 
         studio.clear_all_stream_overrides();
@@ -596,6 +633,8 @@ void run_steps(Studio& studio, GLFWwindow* window, std::vector<std::string>& log
         studio.layout.reveal(properties_view);
         draw(studio);
     }
+
+    check_agent(studio);
 
     // 17. Errors.
     const auto errors = studio.gpu.take_errors();
@@ -653,6 +692,7 @@ public:
 
 void check_window_density(GLFWwindow* window, const std::vector<unsigned char>& font, std::vector<std::string>& logged) {
     StudioOptions options;
+    options.load_preferences = false;
     options.log = [&logged](std::string_view message) { logged.emplace_back(message); };
     Studio studio(window, font, std::move(options));
     draw_once(studio);
@@ -673,7 +713,7 @@ void check_window_density(GLFWwindow* window, const std::vector<unsigned char>& 
     check(errors.empty(), "Window density: the device reported an error");
 }
 
-void check_callback_teardown(GLFWwindow* window, const std::vector<unsigned char>& font,
+void check_workbench_and_callback_teardown(GLFWwindow* window, const std::vector<unsigned char>& font,
         std::vector<std::string>& logged) {
     const auto refresh = +[](GLFWwindow*) {};
     const auto size = +[](GLFWwindow*, int, int) {};
@@ -686,10 +726,21 @@ void check_callback_teardown(GLFWwindow* window, const std::vector<unsigned char
     const auto old_focus = installed(window, glfwSetWindowFocusCallback);
     const auto old_close = installed(window, glfwSetWindowCloseCallback);
     {
+        double seconds = 0;
         StudioOptions options;
         options.offscreen = true;
         options.log = [&logged](std::string_view message) { logged.emplace_back(message); };
+        options.clock = [&seconds] { return seconds; };
         Studio studio(window, font, std::move(options));
+        draw(studio);
+        check_chrome(studio, seconds);
+        check_ui_navigation(studio);
+        check_floating_window(studio);
+        check_layout(studio);
+        check_editors(studio);
+        check_access(studio);
+        check_preferences(studio);
+        expect_no_device_errors(studio, "Workbench features");
         glfwSetWindowRefreshCallback(window, refresh);
         glfwSetWindowSizeCallback(window, size);
         glfwSetFramebufferSizeCallback(window, size);
@@ -720,7 +771,7 @@ int run_studio_check(GLFWwindow* window, const std::vector<unsigned char>& font)
     TeardownProbe teardown;
     try {
         check_window_density(window, font, logged);
-        check_callback_teardown(window, font, logged);
+        check_workbench_and_callback_teardown(window, font, logged);
         StudioOptions options;
         options.offscreen = true;
         options.log = [&logged](std::string_view message) { logged.emplace_back(message); };

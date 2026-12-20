@@ -1,0 +1,85 @@
+.workbench-editor-window {
+  display: flex;
+  flex-direction: column;
+  background-color: var(--vscode-editor-background);
+}
+
+.workbench-editor-window > :is(.workbench-editor-group, .workbench-editor-split) {
+  flex: 1;
+}
+
+.workbench-editor-split > .workbench-editor-view {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+
+.workbench-editor-split > .workbench-editor-view.active-pane::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border: var(--border-width) solid var(--vscode-focusBorder);
+}
+
+:root:is(.contrast, .hc-black, .hc-light) .workbench-editor-split > .workbench-editor-view.active-pane::after {
+  border-color: var(--vscode-contrastActiveBorder);
+}
+
+.workbench-window-header {
+  display: flex;
+  align-items: center;
+  flex: none;
+  box-sizing: border-box;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  min-height: var(--size-view-header);
+  background-color: var(--vscode-editorGroupHeader-tabsBackground);
+  border-bottom: var(--border-width) solid var(--vscode-editorGroupHeader-tabsBorder);
+}
+
+.workbench-window-header > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.workbench-window-header .workbench-icon-button[aria-pressed="true"] {
+  color: var(--vscode-foreground);
+  background-color: var(--vscode-toolbar-activeBackground);
+}
+
+.workbench-editor-window.compact .workbench-window-header {
+  min-height: var(--size-control);
+  gap: var(--space-1);
+  padding: 0 var(--space-1);
+  font-size: var(--font-small);
+}
+
+.workbench-editor-window.compact :is(.workbench-editor-tabs, .workbench-editor-tab, .workbench-editor-tab-label) {
+  height: var(--size-control);
+  font-size: var(--font-small);
+  line-height: var(--line-control);
+}
+
+.workbench-editor-window.compact .workbench-editor-tab {
+  min-width: min(100%, var(--size-tab-min));
+  max-width: min(100%, var(--size-editor-tab));
+}
+
+.workbench-window-drop {
+  position: fixed;
+  inset-inline-start: 50%;
+  inset-block-start: var(--space-3);
+  transform: translateX(-50%);
+  z-index: var(--rvis-zIndex-dropdown);
+  max-width: 100%;
+  box-sizing: border-box;
+  pointer-events: none;
+  padding: var(--space-2) var(--space-3);
+  background: var(--vscode-editorWidget-background);
+  border: var(--border-width) solid var(--vscode-focusBorder);
+  color: var(--vscode-foreground);
+}

@@ -69,6 +69,7 @@ private:
     // The Outliner's refused or failed Add Cube runs, until each is taken.
     RefusalQueue refusals_;
     std::size_t subscription_ = 0;
+    std::vector<std::string_view> registered_views_;
 
     // Rebuilds the rows when the registry changed since they were built, and returns whether it did.
     bool follow_types();

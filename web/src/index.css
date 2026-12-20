@@ -1,13 +1,171 @@
 @import "./theme/generated/designTokens.generated.css";
 @import "./icons/workbenchIcon.css";
 @import "./workbench/workbenchChrome.css";
+@import "./workbench/views/collectionViews.css";
+@import "./workbench/views/viewControls.css";
+@import "./workbench/ui/workbenchAccessibility.css";
 @import "./workbench/workbenchContrast.css";
 
 @font-face {
-  font-family: "Inter";
-  src: url("/Inter-VariableFont_slnt,wght.ttf") format("truetype");
-  font-weight: 1 100 200 300 400 500 600 700 800 900 1000;
-  font-style: normal italic;
+  font-family: "IBM Plex Sans";
+  src: url("../../examples/notes/resources/IBMPlexSans-Regular.ttf")
+    format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  /* Preserve Plex's 1.3em line box with the same baseline as the native face. */
+  ascent-override: 110%;
+  descent-override: 20%;
+  font-display: block;
+}
+
+/* The menu and inset inspectors use the face's own ascent and descent. */
+@font-face {
+  font-family: "IBM Plex Sans Inset";
+  src: url("../../examples/notes/resources/IBMPlexSans-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans Inset";
+  src: url("../../examples/notes/resources/IBMPlexSans-Semibold.ttf") format("truetype");
+  font-weight: 600;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Workbench Screen";
+  src: url("./theme/generated/WorkbenchScreen-Chrome.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  ascent-override: 110%;
+  descent-override: 20%;
+  font-display: block;
+}
+
+/* Headers and panel text center on the glyph box, unlike the denser status
+   and command rows. Keep the 1.3em line box when enlarging the face. */
+@font-face {
+  font-family: "Workbench Screen Label";
+  src: url("./theme/generated/WorkbenchScreen-Chrome.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  ascent-override: 106%;
+  descent-override: 24%;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Workbench Screen Inset";
+  src: url("./theme/generated/WorkbenchScreen-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Workbench Screen Inset";
+  src: url("./theme/generated/WorkbenchScreen-Semibold.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: block;
+}
+
+/* Lists use retained line metrics even when embedded in a bright inspector. */
+@font-face {
+  font-family: "Workbench Screen List";
+  src: url("./theme/generated/WorkbenchScreen-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  ascent-override: 110%;
+  descent-override: 20%;
+  font-display: block;
+}
+
+/* Muted inset text uses the milder chrome grade with the inset baseline. */
+@font-face {
+  font-family: "Workbench Screen Secondary";
+  src: url("./theme/generated/WorkbenchScreen-Chrome.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
+:root {
+  --workbench-plex: "IBM Plex Sans", sans-serif;
+  --workbench-plex-inset: "IBM Plex Sans Inset", sans-serif;
+  --workbench-font-family: var(--workbench-plex);
+  --workbench-inset-family: var(--workbench-plex-inset);
+  --workbench-secondary-family: var(--workbench-plex-inset);
+}
+
+@media screen and (max-resolution: 2dppx) and (forced-colors: none) and (not (prefers-contrast: more)) {
+  :root[data-workbench-screen-type][data-vscode-theme-kind="vscode-dark"] {
+    --workbench-font-family: "Workbench Screen", var(--workbench-plex);
+    --workbench-inset-family: "Workbench Screen Inset", var(--workbench-plex-inset);
+    --workbench-secondary-family: "Workbench Screen Secondary", var(--workbench-plex-inset);
+    --workbench-list-family: "Workbench Screen List", var(--workbench-plex);
+    --workbench-caption-grade: "GRAD" -0.61;
+  }
+
+  @supports (font-variation-settings: "GRID" round(nearest, calc(1em / 1px), 1)) {
+    /* An em in a font property uses the parent's size. Name the token on
+       labels that change size instead of snapping to the surrounding row. */
+    :root[data-workbench-screen-type][data-vscode-theme-kind="vscode-light"] {
+      --workbench-screen-grade: 0;
+    }
+    .workbench-sidebar-title[role="heading"],
+    .workbench-view-section > .workbench-section-header {
+      --workbench-grid-em: var(--workbench-grid-font-caption, var(--font-caption));
+    }
+    .workbench-activity-badge {
+      --workbench-grid-em: var(--font-micro);
+    }
+    .workbench-editor-tab-label,
+    .workbench-panel-tab,
+    .workbench-view-empty--guide {
+      --workbench-grid-em: var(--workbench-grid-font-body, var(--font-body));
+    }
+    .workbench-panel-tab {
+      --tab-advance-adjustment: calc(var(--border-width) / max(1, var(--workbench-zoom, 1)));
+    }
+    :root[data-workbench-screen-type]:is([data-vscode-theme-kind="vscode-dark"], [data-vscode-theme-kind="vscode-light"])
+      :is(
+        .workbench-titlebar-center > .workbench-icon-label,
+        .workbench-command-center,
+        .workbench-titlebar-text-action,
+        .workbench-activity-badge,
+        .rvis-viewport3d-stats,
+        .workbench-sidebar-title,
+        .workbench-panel-header > span,
+        .wb-jobs-empty,
+        :where(.app-workspace-area--inset-sidebars .workbench-panel-content) .workbench-view-empty--guide,
+        :is(.workbench-sidebar-header, .workbench-panel-header) .workbench-panel-tab,
+        .workbench-view-section > .workbench-section-header,
+        .workbench-editor-tab-label,
+        .workbench-breadcrumb-action,
+        .workbench-breadcrumb-label,
+        .workbench-status-item,
+        .workbench-status-divider,
+        .workbench-status-hover
+      ) {
+      font-family: "Workbench Screen", var(--workbench-plex);
+      font-variation-settings:
+        "GRID" round(nearest, calc(var(--workbench-grid-em, 1em) / 1px), 1),
+        "GRAD" var(--workbench-screen-grade, -0.29);
+
+      &:is(.workbench-sidebar-title[role="heading"], .workbench-editor-tab-label, .workbench-panel-tab, .workbench-view-empty--guide) {
+        font-family: "Workbench Screen Label", var(--workbench-plex);
+        font-size: var(--workbench-grid-em);
+      }
+      /* A light label on an accent fill needs the reversed-text grade in either theme. */
+      &.workbench-view-empty--guide .workbench-view-action {
+        font-variation-settings: "GRID" round(nearest, calc(var(--workbench-grid-em) / 1px), 1), "GRAD" -0.72;
+      }
+    }
+  }
 }
 
 body,
@@ -20,14 +178,24 @@ html {
 }
 
 body {
-  font-family:
-    "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto", "Oxygen",
-    "Ubuntu", "Cantarell", "Fira Sans", "Droid Sans", "Helvetica Neue",
-    sans-serif;
+  font-family: var(--workbench-font-family);
+  font-size: var(--font-body);
+  line-height: var(--line-body);
+  /* RmlUi advances individual glyphs using the registered regular face. */
+  font-synthesis: none;
+  font-kerning: none;
+  font-variant-ligatures: none;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  /* Use VS Code theme foreground color for all text by default */
   color: var(--vscode-foreground);
+  background: var(--vscode-editor-background);
+}
+
+:where(button, input, select, textarea, optgroup, option),
+::file-selector-button {
+  font: inherit;
+  /* Form controls otherwise reset geometric text to the platform's auto mode. */
+  text-rendering: inherit;
 }
 
 code {
@@ -54,6 +222,6 @@ code {
   height: 0.625rem;
   width: 0.625rem;
   border-radius: 9999px;
-  border: 1px solid gray;
+  border: var(--border-width) solid var(--vscode-input-border);
   transform: TranslateY(0.07em);
 }

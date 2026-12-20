@@ -12,11 +12,23 @@ export interface ViewerAppearanceStorageScopeInput {
 export function createViewerAppearanceStorageScope(
   input: ViewerAppearanceStorageScopeInput,
 ): string {
-  const normalizedServer = input.server && input.server.length > 0
+  let normalizedServer = input.server && input.server.length > 0
     ? input.server
     : input.defaultServer && input.defaultServer.length > 0
     ? input.defaultServer
     : null;
+
+  // Workspace identity must survive reconnects with a fresh connection token.
+  const baseUrl = globalThis.location?.href ?? "http://localhost";
+  if (normalizedServer && URL.canParse(normalizedServer, baseUrl)) {
+    const url = new URL(normalizedServer, baseUrl);
+    if (url.searchParams.has("token") || url.username || url.password) {
+      url.searchParams.delete("token");
+      url.username = "";
+      url.password = "";
+      normalizedServer = url.toString().replace(/\/$/, "");
+    }
+  }
 
   return JSON.stringify({
     path: input.path,

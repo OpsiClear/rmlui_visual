@@ -21,6 +21,22 @@ struct Grid::Node {
     std::vector<float> weights;
     std::vector<std::unique_ptr<Node>> children;
 
+    bool same_shape(const Node& other, bool compare_sizes = false) const {
+        if (is_leaf || other.is_leaf) return is_leaf && other.is_leaf && leaf_id == other.leaf_id;
+        return orientation == other.orientation && children.size() == other.children.size() &&
+            (!compare_sizes || weights == other.weights) &&
+            std::equal(children.begin(), children.end(), other.children.begin(),
+                [compare_sizes](const auto& a, const auto& b) { return a->same_shape(*b, compare_sizes); });
+    }
+
+    void set_sizes(const Node* saved) {
+        if (is_leaf) return;
+        if (saved) weights = saved->weights;
+        else std::fill(weights.begin(), weights.end(), 1.f / static_cast<float>(weights.size()));
+        for (std::size_t i = 0; i < children.size(); ++i)
+            children[i]->set_sizes(saved ? saved->children[i].get() : nullptr);
+    }
+
     std::unique_ptr<Node> clone() const {
         auto copy = std::make_unique<Node>();
         copy->is_leaf = is_leaf;
@@ -334,6 +350,14 @@ bool Grid::remove(std::string_view leaf_id) {
     return remove_node(root_, leaf_id);
 }
 
+bool Grid::reopen_leaf(std::string_view leaf_id, Grid saved) {
+    if (!root_ || saved.leaf_count() != leaf_count() + 1) return false;
+    auto remaining = saved;
+    if (!remaining.remove(leaf_id) || !remaining.root_->same_shape(*root_, true)) return false;
+    root_ = std::move(saved.root_);
+    return true;
+}
+
 void Grid::reset(std::string initial_leaf) {
     if (initial_leaf.empty()) throw std::invalid_argument("Grid leaf ID cannot be empty");
     root_ = std::make_unique<Node>();
@@ -381,6 +405,16 @@ bool Grid::reset_sash(std::string_view sash_id) {
     return modify_sash(root_.get(), prefix, sash_id, {0, 0, 1000, 1000}, 1.f, 0.f, true, 1.f);
 }
 
+void Grid::reset_sizes() {
+    if (root_) root_->set_sizes(nullptr);
+}
+
+bool Grid::restore_sizes(const Grid& saved) {
+    if (!root_ || !saved.root_ || !root_->same_shape(*saved.root_)) return false;
+    root_->set_sizes(saved.root_.get());
+    return true;
+}
+
 std::string Grid::neighbor(std::string_view leaf_id, SplitDirection direction, Rect bounds, float scale) const {
     const auto rects = layout(bounds, scale);
     const auto it = std::find_if(rects.begin(), rects.end(), [&](const auto& leaf) { return leaf.id == leaf_id; });
@@ -388,11 +422,15 @@ std::string Grid::neighbor(std::string_view leaf_id, SplitDirection direction, R
     const auto& src = it->bounds;
     const float cx = src.x + src.width * 0.5f, cy = src.y + src.height * 0.5f;
     std::string best;
-    float best_score = std::numeric_limits<float>::max();
+    float best_gap = std::numeric_limits<float>::max(), best_offset = best_gap;
     for (const auto& candidate : rects) {
         if (candidate.id == leaf_id) continue;
         const auto& b = candidate.bounds;
         const float tx = b.x + b.width * 0.5f, ty = b.y + b.height * 0.5f;
+        // In a nested split, a diagonal leaf is not a neighbor along either axis.
+        const bool horizontal = direction == SplitDirection::Left || direction == SplitDirection::Right;
+        if (horizontal ? b.y >= src.y + src.height || b.y + b.height <= src.y
+                       : b.x >= src.x + src.width || b.x + b.width <= src.x) continue;
         bool valid = false;
         float primary = 0.f, secondary = 0.f;
         switch (direction) {
@@ -418,9 +456,10 @@ std::string Grid::neighbor(std::string_view leaf_id, SplitDirection direction, R
             break;
         }
         if (!valid) continue;
-        const float score = std::max(0.f, primary) * 4.f + secondary;
-        if (score < best_score) {
-            best_score = score;
+        const float gap = std::max(0.f, primary);
+        if (gap < best_gap || (gap == best_gap && secondary < best_offset)) {
+            best_gap = gap;
+            best_offset = secondary;
             best = candidate.id;
         }
     }

@@ -341,7 +341,7 @@ export function createTimelineRulerLabels(
       : (frame - 1) / rate;
     labels.push({
       time,
-      percent: totalFrames <= 1 ? 0 : ((frame - 1) / (totalFrames - 1)) * 100,
+      percent: (time / normalizedDuration) * 100,
       label: mode === "timecode"
         ? formatTimelineTimecode(time, displayRate)
         : formatTimelineFrameCount(frame),

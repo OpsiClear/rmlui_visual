@@ -9,7 +9,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -219,6 +221,38 @@ std::size_t gltf_component_size(int component_type) {
     }
 }
 
+bool read_json_size(const nlohmann::json& v, std::size_t& out) {
+    if (v.is_number_unsigned()) {
+        out = v.get<std::size_t>();
+        return true;
+    }
+    if (v.is_number_integer()) {
+        const auto s = v.get<std::int64_t>();
+        if (s < 0) return false;
+        out = static_cast<std::size_t>(s);
+        return true;
+    }
+    return false;
+}
+
+bool read_json_int(const nlohmann::json& v, int& out) {
+    if (v.is_number_integer()) {
+        const auto s = v.get<std::int64_t>();
+        if (s < std::numeric_limits<int>::min() || s > std::numeric_limits<int>::max()) return false;
+        out = static_cast<int>(s);
+        return true;
+    }
+    return false;
+}
+
+bool read_json_double(const nlohmann::json& v, double& out) {
+    if (!v.is_number()) return false;
+    const double d = v.get<double>();
+    if (!std::isfinite(d)) return false;
+    out = d;
+    return true;
+}
+
 bool make_accessor_view(const nlohmann::json& doc, const std::uint8_t* bin_ptr, std::size_t bin_size,
         std::size_t accessor_index, GlbAccessorView& out) {
     if (!bin_ptr || !doc.contains("accessors") || !doc["accessors"].is_array() ||
@@ -227,30 +261,40 @@ bool make_accessor_view(const nlohmann::json& doc, const std::uint8_t* bin_ptr, 
     if (!doc.contains("bufferViews") || !doc["bufferViews"].is_array()) return false;
     const auto& acc = doc["accessors"][accessor_index];
     if (!acc.is_object() || !acc.contains("bufferView") || !acc.contains("count") ||
-            !acc.contains("componentType") || !acc.contains("type"))
+            !acc.contains("componentType") || !acc.contains("type") ||
+            !acc["type"].is_string())
         return false;
-    const std::size_t view_idx = acc["bufferView"].get<std::size_t>();
-    if (view_idx >= doc["bufferViews"].size()) return false;
+    std::size_t view_idx = 0;
+    if (!read_json_size(acc["bufferView"], view_idx) || view_idx >= doc["bufferViews"].size()) return false;
     const auto& view = doc["bufferViews"][view_idx];
-    if (!view.is_object() || view.value("buffer", 0) != 0) return false;
+    if (!view.is_object()) return false;
+    int buffer_idx = 0;
+    if (view.contains("buffer") && (!read_json_int(view["buffer"], buffer_idx) || buffer_idx != 0)) return false;
 
     const int comps = gltf_components(acc["type"].get<std::string>());
-    const int comp_type = acc["componentType"].get<int>();
+    int comp_type = 0;
+    if (!read_json_int(acc["componentType"], comp_type)) return false;
     const std::size_t comp_size = gltf_component_size(comp_type);
     if (comps <= 0 || comp_size == 0) return false;
 
-    const std::size_t count = acc["count"].get<std::size_t>();
-    const std::size_t view_offset = view.value<std::size_t>("byteOffset", 0);
-    const std::size_t view_length = view.value<std::size_t>("byteLength", 0);
-    const std::size_t acc_offset = acc.value<std::size_t>("byteOffset", 0);
+    std::size_t count = 0;
+    if (!read_json_size(acc["count"], count)) return false;
+    std::size_t view_offset = 0;
+    if (view.contains("byteOffset") && !read_json_size(view["byteOffset"], view_offset)) return false;
+    std::size_t view_length = 0;
+    if (view.contains("byteLength") && !read_json_size(view["byteLength"], view_length)) return false;
+    std::size_t acc_offset = 0;
+    if (acc.contains("byteOffset") && !read_json_size(acc["byteOffset"], acc_offset)) return false;
     const std::size_t elem_size = static_cast<std::size_t>(comps) * comp_size;
-    const std::size_t stride = std::max<std::size_t>(view.value<std::size_t>("byteStride", elem_size), elem_size);
+    std::size_t raw_stride = elem_size;
+    if (view.contains("byteStride") && !read_json_size(view["byteStride"], raw_stride)) return false;
+    const std::size_t stride = std::max(raw_stride, elem_size);
 
     if (view_offset > bin_size || view_length > bin_size - view_offset) return false;
     if (acc_offset > view_length) return false;
     const std::size_t total_offset = view_offset + acc_offset;
-    const std::size_t remaining = (view_offset + view_length) - total_offset;
-    if (count > 0 && (count - 1) * stride + elem_size > remaining) return false;
+    const std::size_t remaining = view_length - acc_offset;
+    if (count > 0 && (elem_size > remaining || (count - 1) > (remaining - elem_size) / stride)) return false;
 
     out.base = bin_ptr + total_offset;
     out.available = remaining;
@@ -258,7 +302,7 @@ bool make_accessor_view(const nlohmann::json& doc, const std::uint8_t* bin_ptr, 
     out.stride = stride;
     out.component_type = comp_type;
     out.components = comps;
-    out.normalized = acc.value("normalized", false);
+    out.normalized = acc.contains("normalized") && acc["normalized"].is_boolean() && acc["normalized"].get<bool>();
     return true;
 }
 
@@ -296,29 +340,52 @@ std::uint32_t read_accessor_index(const GlbAccessorView& view, std::size_t index
 }
 
 Matrix4 gltf_node_matrix(const nlohmann::json& node) {
+    if (!node.is_object()) return identity_matrix;
     if (node.contains("matrix") && node["matrix"].is_array() && node["matrix"].size() == 16) {
         Matrix4 m = identity_matrix;
-        for (std::size_t i = 0; i < 16; ++i) m[i] = node["matrix"][i].get<double>();
-        return m;
+        bool ok = true;
+        for (std::size_t i = 0; i < 16; ++i) {
+            if (!read_json_double(node["matrix"][i], m[i])) {
+                ok = false;
+                break;
+            }
+        }
+        return ok ? m : identity_matrix;
     }
     double tx = 0, ty = 0, tz = 0;
     if (node.contains("translation") && node["translation"].is_array() && node["translation"].size() == 3) {
-        tx = node["translation"][0].get<double>();
-        ty = node["translation"][1].get<double>();
-        tz = node["translation"][2].get<double>();
+        double v0 = 0, v1 = 0, v2 = 0;
+        if (read_json_double(node["translation"][0], v0) &&
+                read_json_double(node["translation"][1], v1) &&
+                read_json_double(node["translation"][2], v2)) {
+            tx = v0;
+            ty = v1;
+            tz = v2;
+        }
     }
     double sx = 1, sy = 1, sz = 1;
     if (node.contains("scale") && node["scale"].is_array() && node["scale"].size() == 3) {
-        sx = node["scale"][0].get<double>();
-        sy = node["scale"][1].get<double>();
-        sz = node["scale"][2].get<double>();
+        double v0 = 1, v1 = 1, v2 = 1;
+        if (read_json_double(node["scale"][0], v0) &&
+                read_json_double(node["scale"][1], v1) &&
+                read_json_double(node["scale"][2], v2)) {
+            sx = v0;
+            sy = v1;
+            sz = v2;
+        }
     }
     double qx = 0, qy = 0, qz = 0, qw = 1;
     if (node.contains("rotation") && node["rotation"].is_array() && node["rotation"].size() == 4) {
-        qx = node["rotation"][0].get<double>();
-        qy = node["rotation"][1].get<double>();
-        qz = node["rotation"][2].get<double>();
-        qw = node["rotation"][3].get<double>();
+        double v0 = 0, v1 = 0, v2 = 0, v3 = 1;
+        if (read_json_double(node["rotation"][0], v0) &&
+                read_json_double(node["rotation"][1], v1) &&
+                read_json_double(node["rotation"][2], v2) &&
+                read_json_double(node["rotation"][3], v3)) {
+            qx = v0;
+            qy = v1;
+            qz = v2;
+            qw = v3;
+        }
     }
     const double xx = qx * qx, yy = qy * qy, zz = qz * qz;
     const double xy = qx * qy, xz = qx * qz, yz = qy * qz;
@@ -339,49 +406,93 @@ Vec3 transform_point(const Matrix4& m, const Vec3& p) {
     };
 }
 
+struct GlbBudget {
+    static constexpr std::size_t max_visits = 4096;
+    static constexpr std::size_t max_vertices = 4u * 1024u * 1024u;
+    static constexpr std::size_t max_indices = 12u * 1024u * 1024u;
+    std::size_t visits = 0;
+    std::size_t vertices = 0;
+    std::size_t indices = 0;
+};
+
 void collect_glb_node(const nlohmann::json& doc, const std::uint8_t* bin_ptr, std::size_t bin_size,
-        std::size_t node_idx, const Matrix4& parent_world, std::vector<GlbMeshPart>& parts, Aabb& out_bounds) {
-    if (!doc.contains("nodes") || !doc["nodes"].is_array() || node_idx >= doc["nodes"].size()) return;
+        std::size_t node_idx, const Matrix4& parent_world, std::vector<GlbMeshPart>& parts, Aabb& out_bounds,
+        std::vector<bool>& visiting, GlbBudget& budget, std::size_t depth = 0) {
+    constexpr std::size_t max_glb_depth = 128;
+    if (depth > max_glb_depth || budget.visits >= GlbBudget::max_visits ||
+            !doc.contains("nodes") || !doc["nodes"].is_array() ||
+            node_idx >= doc["nodes"].size() || node_idx >= visiting.size() || visiting[node_idx])
+        return;
+    ++budget.visits;
+    struct VisitingGuard {
+        std::vector<bool>& flags;
+        std::size_t idx;
+        ~VisitingGuard() { flags[idx] = false; }
+    };
+    visiting[node_idx] = true;
+    const VisitingGuard visiting_guard{visiting, node_idx};
+
     const auto& node = doc["nodes"][node_idx];
+    if (!node.is_object()) return;
     const Matrix4 world = matrix_product(parent_world, gltf_node_matrix(node));
 
     if (node.contains("mesh") && doc.contains("meshes") && doc["meshes"].is_array()) {
-        const std::size_t mesh_idx = node["mesh"].get<std::size_t>();
-        if (mesh_idx < doc["meshes"].size()) {
+        std::size_t mesh_idx = 0;
+        if (read_json_size(node["mesh"], mesh_idx) && mesh_idx < doc["meshes"].size()) {
             const auto& mesh_json = doc["meshes"][mesh_idx];
-            if (mesh_json.contains("primitives") && mesh_json["primitives"].is_array()) {
+            if (mesh_json.is_object() && mesh_json.contains("primitives") && mesh_json["primitives"].is_array()) {
                 for (const auto& prim : mesh_json["primitives"]) {
-                    if (prim.value("mode", 4) != 4) continue;
+                    if (!prim.is_object()) continue;
+                    int mode = 4;
+                    if (prim.contains("mode") && !read_json_int(prim["mode"], mode)) continue;
+                    if (mode != 4) continue;
                     if (!prim.contains("attributes") || !prim["attributes"].is_object()) continue;
                     const auto& attrs = prim["attributes"];
                     if (!attrs.contains("POSITION")) continue;
+                    std::size_t pos_acc = 0;
                     GlbAccessorView pos_view;
-                    if (!make_accessor_view(doc, bin_ptr, bin_size, attrs["POSITION"].get<std::size_t>(), pos_view) ||
-                            pos_view.components < 3 || pos_view.count == 0)
+                    if (!read_json_size(attrs["POSITION"], pos_acc) ||
+                            !make_accessor_view(doc, bin_ptr, bin_size, pos_acc, pos_view) ||
+                            pos_view.components < 3 || pos_view.count == 0 ||
+                            pos_view.count > GlbBudget::max_vertices - budget.vertices)
                         continue;
+                    budget.vertices += pos_view.count;
 
                     GlbAccessorView norm_view;
-                    const bool has_norm = attrs.contains("NORMAL") &&
-                        make_accessor_view(doc, bin_ptr, bin_size, attrs["NORMAL"].get<std::size_t>(), norm_view) &&
+                    std::size_t norm_acc = 0;
+                    const bool has_norm = attrs.contains("NORMAL") && read_json_size(attrs["NORMAL"], norm_acc) &&
+                        make_accessor_view(doc, bin_ptr, bin_size, norm_acc, norm_view) &&
                         norm_view.components >= 3 && norm_view.count == pos_view.count;
 
                     GlbAccessorView col_view;
-                    const bool has_col = attrs.contains("COLOR_0") &&
-                        make_accessor_view(doc, bin_ptr, bin_size, attrs["COLOR_0"].get<std::size_t>(), col_view) &&
+                    std::size_t col_acc = 0;
+                    const bool has_col = attrs.contains("COLOR_0") && read_json_size(attrs["COLOR_0"], col_acc) &&
+                        make_accessor_view(doc, bin_ptr, bin_size, col_acc, col_view) &&
                         col_view.components >= 3 && col_view.count == pos_view.count;
 
                     GlbMeshPart part;
                     part.node_matrix = world;
                     if (prim.contains("material") && doc.contains("materials") && doc["materials"].is_array()) {
-                        const std::size_t mat_idx = prim["material"].get<std::size_t>();
-                        if (mat_idx < doc["materials"].size()) {
+                        std::size_t mat_idx = 0;
+                        if (read_json_size(prim["material"], mat_idx) && mat_idx < doc["materials"].size()) {
                             const auto& mat = doc["materials"][mat_idx];
-                            if (mat.contains("pbrMetallicRoughness") &&
+                            if (mat.is_object() && mat.contains("pbrMetallicRoughness") &&
+                                    mat["pbrMetallicRoughness"].is_object() &&
                                     mat["pbrMetallicRoughness"].contains("baseColorFactor") &&
                                     mat["pbrMetallicRoughness"]["baseColorFactor"].is_array() &&
                                     mat["pbrMetallicRoughness"]["baseColorFactor"].size() == 4) {
-                                for (std::size_t c = 0; c < 4; ++c)
-                                    part.base_color[c] = mat["pbrMetallicRoughness"]["baseColorFactor"][c].get<float>();
+                                const auto& bcf = mat["pbrMetallicRoughness"]["baseColorFactor"];
+                                std::array<float, 4> parsed_color{1.f, 1.f, 1.f, 1.f};
+                                bool color_ok = true;
+                                for (std::size_t c = 0; c < 4; ++c) {
+                                    double ch = 1.0;
+                                    if (!read_json_double(bcf[c], ch)) {
+                                        color_ok = false;
+                                        break;
+                                    }
+                                    parsed_color[c] = static_cast<float>(ch);
+                                }
+                                if (color_ok) part.base_color = parsed_color;
                             }
                         }
                     }
@@ -412,13 +523,29 @@ void collect_glb_node(const nlohmann::json& doc, const std::uint8_t* bin_ptr, st
                     }
 
                     if (prim.contains("indices")) {
+                        std::size_t idx_acc = 0;
                         GlbAccessorView idx_view;
-                        if (make_accessor_view(doc, bin_ptr, bin_size, prim["indices"].get<std::size_t>(), idx_view)) {
-                            part.mesh.indices.reserve(idx_view.count);
-                            for (std::size_t i = 0; i < idx_view.count; ++i)
-                                part.mesh.indices.push_back(read_accessor_index(idx_view, i));
+                        if (read_json_size(prim["indices"], idx_acc) &&
+                                make_accessor_view(doc, bin_ptr, bin_size, idx_acc, idx_view) &&
+                                idx_view.components == 1 &&
+                                idx_view.count <= GlbBudget::max_indices - budget.indices) {
+                            budget.indices += idx_view.count;
+                            const std::size_t tri_count = (idx_view.count / 3) * 3;
+                            part.mesh.indices.reserve(tri_count);
+                            const auto vcount = part.mesh.vertices.size();
+                            for (std::size_t i = 0; i < tri_count; i += 3) {
+                                const auto i0 = read_accessor_index(idx_view, i);
+                                const auto i1 = read_accessor_index(idx_view, i + 1);
+                                const auto i2 = read_accessor_index(idx_view, i + 2);
+                                if (i0 < vcount && i1 < vcount && i2 < vcount) {
+                                    part.mesh.indices.push_back(i0);
+                                    part.mesh.indices.push_back(i1);
+                                    part.mesh.indices.push_back(i2);
+                                }
+                            }
                         }
-                    } else {
+                    } else if (pos_view.count <= GlbBudget::max_indices - budget.indices) {
+                        budget.indices += pos_view.count;
                         part.mesh.indices.reserve(pos_view.count);
                         for (std::size_t i = 0; i < pos_view.count; ++i)
                             part.mesh.indices.push_back(static_cast<std::uint32_t>(i));
@@ -435,8 +562,13 @@ void collect_glb_node(const nlohmann::json& doc, const std::uint8_t* bin_ptr, st
     }
 
     if (node.contains("children") && node["children"].is_array()) {
-        for (const auto& child : node["children"])
-            collect_glb_node(doc, bin_ptr, bin_size, child.get<std::size_t>(), world, parts, out_bounds);
+        for (const auto& child : node["children"]) {
+            if (budget.visits >= GlbBudget::max_visits) break;
+            std::size_t child_idx = 0;
+            if (read_json_size(child, child_idx))
+                collect_glb_node(doc, bin_ptr, bin_size, child_idx, world, parts, out_bounds, visiting, budget,
+                    depth + 1);
+        }
     }
 }
 
@@ -975,27 +1107,28 @@ std::vector<SplatInstance> extract_gaussian_splats(const Blob& centers, const Bl
     splats.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
         const float x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) continue;
         out_bounds.expand({x, y, z});
         float r = 1.f, g = 1.f, b = 1.f;
         if (i < col_vec.size()) {
-            r = col_vec[i][0];
-            g = col_vec[i][1];
-            b = col_vec[i][2];
+            r = std::isfinite(col_vec[i][0]) ? col_vec[i][0] : 1.f;
+            g = std::isfinite(col_vec[i][1]) ? col_vec[i][1] : 1.f;
+            b = std::isfinite(col_vec[i][2]) ? col_vec[i][2] : 1.f;
         }
         float a = (i < alpha_vec.size()) ? alpha_vec[i] : 1.f;
         a = std::max(0.f, std::min(1.f, std::isfinite(a) ? a : 0.f));
 
         float sigma = 0.05f;
         if (cov_stride == 6) {
-            const float d0 = cov_vec[i * 6];
-            const float d1 = cov_vec[i * 6 + 3];
-            const float d2 = cov_vec[i * 6 + 5];
+            const float d0 = std::isfinite(cov_vec[i * 6]) ? cov_vec[i * 6] : 0.f;
+            const float d1 = std::isfinite(cov_vec[i * 6 + 3]) ? cov_vec[i * 6 + 3] : 0.f;
+            const float d2 = std::isfinite(cov_vec[i * 6 + 5]) ? cov_vec[i * 6 + 5] : 0.f;
             const float diag_max = std::max(d0, std::max(d1, d2));
             sigma = std::sqrt(std::max(diag_max, 1e-6f));
         } else if (cov_stride == 9) {
-            const float d0 = cov_vec[i * 9];
-            const float d1 = cov_vec[i * 9 + 4];
-            const float d2 = cov_vec[i * 9 + 8];
+            const float d0 = std::isfinite(cov_vec[i * 9]) ? cov_vec[i * 9] : 0.f;
+            const float d1 = std::isfinite(cov_vec[i * 9 + 4]) ? cov_vec[i * 9 + 4] : 0.f;
+            const float d2 = std::isfinite(cov_vec[i * 9 + 8]) ? cov_vec[i * 9 + 8] : 0.f;
             const float diag_max = std::max(d0, std::max(d1, d2));
             sigma = std::sqrt(std::max(diag_max, 1e-6f));
         }
@@ -1004,7 +1137,7 @@ std::vector<SplatInstance> extract_gaussian_splats(const Blob& centers, const Bl
         const float radius = sigma * 2.5f;
         splats.push_back({{x, y, z}, radius, {r, g, b, a}});
     }
-    out_bounds.pad_min_half_extent(0.02);
+    if (!splats.empty()) out_bounds.pad_min_half_extent(0.02);
     return splats;
 }
 
@@ -1040,24 +1173,53 @@ std::vector<GlbMeshPart> parse_glb_v2(const Blob& blob, Aabb& out_bounds) {
     }
     if (json_text.empty()) return parts;
 
-    const auto doc = nlohmann::json::parse(json_text, nullptr, false);
-    if (doc.is_discarded() || !doc.is_object() || !doc.contains("nodes") || !doc["nodes"].is_array()) return parts;
+    constexpr int max_glb_json_depth = 64;
+    const nlohmann::json::parser_callback_t depth_guard = [](int depth, nlohmann::json::parse_event_t, nlohmann::json&) {
+        if (depth > max_glb_json_depth) throw std::runtime_error("GLB JSON nesting too deep");
+        return true;
+    };
+    try {
+        const auto doc = nlohmann::json::parse(json_text, depth_guard, false);
+        if (doc.is_discarded() || !doc.is_object() || !doc.contains("nodes") || !doc["nodes"].is_array())
+            return parts;
 
-    std::vector<std::size_t> root_nodes;
-    if (doc.contains("scenes") && doc["scenes"].is_array() && !doc["scenes"].empty()) {
-        const std::size_t scene_idx = std::min<std::size_t>(doc.value<std::size_t>("scene", 0),
-            doc["scenes"].size() - 1);
-        const auto& scene = doc["scenes"][scene_idx];
-        if (scene.contains("nodes") && scene["nodes"].is_array()) {
-            for (const auto& n : scene["nodes"]) root_nodes.push_back(n.get<std::size_t>());
+        std::vector<std::size_t> root_nodes;
+        if (doc.contains("scenes") && doc["scenes"].is_array() && !doc["scenes"].empty()) {
+            std::size_t scene_idx = 0;
+            if (doc.contains("scene")) (void)read_json_size(doc["scene"], scene_idx);
+            scene_idx = std::min<std::size_t>(scene_idx, doc["scenes"].size() - 1);
+            const auto& scene = doc["scenes"][scene_idx];
+            if (scene.is_object() && scene.contains("nodes") && scene["nodes"].is_array()) {
+                for (const auto& n : scene["nodes"]) {
+                    std::size_t idx = 0;
+                    if (read_json_size(n, idx)) root_nodes.push_back(idx);
+                }
+            }
         }
-    }
-    if (root_nodes.empty()) {
-        for (std::size_t i = 0; i < doc["nodes"].size(); ++i) root_nodes.push_back(i);
-    }
+        if (root_nodes.empty() && !doc["nodes"].empty()) {
+            std::vector<bool> has_parent(doc["nodes"].size(), false);
+            for (const auto& n : doc["nodes"]) {
+                if (!n.is_object() || !n.contains("children") || !n["children"].is_array()) continue;
+                for (const auto& c : n["children"]) {
+                    std::size_t child_idx = 0;
+                    if (read_json_size(c, child_idx) && child_idx < has_parent.size())
+                        has_parent[child_idx] = true;
+                }
+            }
+            for (std::size_t i = 0; i < doc["nodes"].size(); ++i)
+                if (!has_parent[i]) root_nodes.push_back(i);
+            if (root_nodes.empty()) root_nodes.push_back(0);
+        }
 
-    for (const std::size_t root : root_nodes) {
-        collect_glb_node(doc, bin_ptr, bin_size, root, identity_matrix, parts, out_bounds);
+        std::vector<bool> visiting(doc["nodes"].size(), false);
+        GlbBudget budget;
+        for (const std::size_t root : root_nodes) {
+            if (budget.visits >= GlbBudget::max_visits) break;
+            collect_glb_node(doc, bin_ptr, bin_size, root, identity_matrix, parts, out_bounds, visiting, budget);
+        }
+    } catch (const std::exception&) {
+        parts.clear();
+        out_bounds = {};
     }
     return parts;
 }

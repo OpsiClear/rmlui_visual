@@ -41,12 +41,17 @@ public:
 
     bool split(std::string_view target_leaf, SplitDirection direction, std::string new_leaf, float ratio = 0.5f);
     bool remove(std::string_view leaf_id);
+    // Reinsert one saved leaf only if removing it accounted for the entire layout change.
+    bool reopen_leaf(std::string_view leaf_id, Grid saved);
     void reset(std::string initial_leaf = "0");
 
     std::vector<GridLeaf> layout(Rect bounds, float scale, std::vector<SashDescriptor>* sashes = nullptr,
         std::string_view sash_prefix = "grid", float min_leaf_size = 48.f) const;
     bool resize_sash(std::string_view sash_id, float delta, Rect bounds, float scale, float min_leaf_size = 48.f);
     bool reset_sash(std::string_view sash_id);
+    void reset_sizes();
+    // Only restore weights if every split still separates the same children.
+    bool restore_sizes(const Grid& saved);
     std::string neighbor(std::string_view leaf_id, SplitDirection direction, Rect bounds, float scale) const;
 
     std::string serialize() const;

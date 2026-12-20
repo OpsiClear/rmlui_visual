@@ -4,20 +4,45 @@ import type {
   DocumentBlobValueJson,
   DocumentValueJson,
 } from "../../../protocol/layer1Messages.ts";
-import {
-  type ProjectedDocumentObject,
-  parseDocumentColor,
-} from "../../scene/documentSceneProjection.ts";
+import type { ProjectedDocumentObject } from "../../scene/documentSceneProjection.ts";
+import { parseDocumentColor } from "../../scene/documentValues.ts";
+import { disposeObject3DResources } from "../three/disposal.ts";
+import { Layer1MeshMaterial } from "./lighting.ts";
 
 export interface Layer1ObjectEntry {
   type: string;
   object: THREE.Object3D;
-  update(item: ProjectedDocumentObject): void;
+  update(item: ProjectedDocumentObject, blobCache?: BlobCache | null): void;
   dispose(): void;
 }
 
-const SELECTION_TINT = new THREE.Color("#72a4dc");
+const SELECTION_TINT = "#72a4dc";
 const SHARED_UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
+const SPLAT_BUFFER_SIZE = new THREE.Vector2();
+
+function toBlobBufferPart(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (bytes.buffer instanceof ArrayBuffer) {
+    return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+  return bytes.slice();
+}
+
+function toExactArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  if (
+    bytes.buffer instanceof ArrayBuffer &&
+    bytes.byteOffset === 0 &&
+    bytes.byteLength === bytes.buffer.byteLength
+  ) {
+    return bytes.buffer;
+  }
+  return bytes.slice().buffer;
+}
+
+function trimmedVec3Positions(positions: Float32Array): Float32Array | null {
+  const count = Math.floor(positions.length / 3);
+  if (count <= 0) return null;
+  return positions.length === count * 3 ? positions : positions.subarray(0, count * 3);
+}
 
 function asBlob(val: DocumentValueJson | undefined): DocumentBlobValueJson | null {
   if (val && typeof val === "object" && !Array.isArray(val) && val.$type === "blob") {
@@ -65,55 +90,49 @@ function tagTree(root: THREE.Object3D, id: string): void {
   });
 }
 
-function disposeTree(root: THREE.Object3D, keepGeometries?: Set<THREE.BufferGeometry>): void {
-  root.traverse((node) => {
-    const meshLike = node as {
-      geometry?: THREE.BufferGeometry;
-      material?: THREE.Material | THREE.Material[];
-    };
-    if (meshLike.geometry && !keepGeometries?.has(meshLike.geometry)) {
-      meshLike.geometry.dispose();
-    }
-    const materials = Array.isArray(meshLike.material)
-      ? meshLike.material
-      : meshLike.material
-      ? [meshLike.material]
-      : [];
-    for (const mat of materials) {
-      const withMap = mat as THREE.Material & { map?: THREE.Texture | null };
-      withMap.map?.dispose();
-      mat.dispose();
-    }
-  });
-}
-
-function applyMeshMaterialProps(
-  material: THREE.MeshStandardMaterial,
+function applyMeshProperties(
+  mesh: THREE.Mesh<THREE.BufferGeometry, Layer1MeshMaterial>,
   item: ProjectedDocumentObject,
 ): void {
-  const opacity = asNumber(item.properties.opacity, item.opacity);
-  material.color.set(item.color);
-  if (item.selected) {
-    material.color.lerp(SELECTION_TINT, 0.35);
-    material.emissive.copy(SELECTION_TINT);
-    material.emissiveIntensity = item.primary ? 0.28 : 0.16;
-  } else {
-    material.emissive.setHex(0x000000);
-    material.emissiveIntensity = 0;
+  const material = mesh.material;
+  const opacity = item.type === "cube" ? 1 :
+    (item.selected ? 1 : item.opacity) * THREE.MathUtils.clamp(asNumber(item.properties.opacity, 1), 0, 1);
+  const transparent = opacity < 0.999;
+  const side = item.type === "mesh" || transparent ? THREE.DoubleSide : THREE.FrontSide;
+  const vertexColors = !item.selected && mesh.geometry.hasAttribute("color");
+  const wireframe = asBool(item.properties.wireframe, false);
+  const flatShading = asBool(item.properties.flat_shading, false);
+  if (
+    material.vertexColors !== vertexColors || material.transparent !== transparent ||
+    material.side !== side || material.wireframe !== wireframe ||
+    material.flatShading !== flatShading
+  ) {
+    material.needsUpdate = true;
   }
-  material.wireframe = asBool(item.properties.wireframe, false);
-  material.flatShading = asBool(item.properties.flat_shading, false);
+  material.setBaseColor(item.selected ? SELECTION_TINT : item.color);
+  material.vertexColors = vertexColors;
+  material.wireframe = wireframe;
+  material.flatShading = flatShading;
   material.opacity = opacity;
-  material.transparent = opacity < 1;
-  material.needsUpdate = true;
-}
-
-function applyMeshShadowProps(
-  mesh: THREE.Mesh,
-  item: ProjectedDocumentObject,
-): void {
+  material.transparent = transparent;
+  material.depthWrite = !transparent;
+  material.side = side;
   mesh.castShadow = asBool(item.properties.cast_shadow, true);
   mesh.receiveShadow = asBool(item.properties.receive_shadow, true);
+}
+
+function applyUnlitColor(
+  material: THREE.LineBasicMaterial | THREE.PointsMaterial | THREE.MeshBasicMaterial,
+  selected: boolean,
+  color: string,
+  useVertexColors = false,
+) {
+  const vertexColors = !selected && useVertexColors;
+  if (material.vertexColors !== vertexColors) {
+    material.vertexColors = vertexColors;
+    material.needsUpdate = true;
+  }
+  material.color.set(selected ? SELECTION_TINT : vertexColors ? "#ffffff" : color);
 }
 
 function buildPrimitiveGeometry(item: ProjectedDocumentObject): THREE.BufferGeometry {
@@ -128,7 +147,13 @@ function buildPrimitiveGeometry(item: ProjectedDocumentObject): THREE.BufferGeom
         0,
         Math.min(5, Math.round(asNumber(item.properties.subdivisions, 2))),
       );
-      return new THREE.IcosahedronGeometry(radius, subdivisions);
+      // The document counts recursive bisections, Three counts extra edge samples.
+      const geometry = new THREE.IcosahedronGeometry(radius, 2 ** subdivisions - 1);
+      if (!subdivisions) {
+        geometry.getAttribute("normal").array.set(geometry.getAttribute("position").array);
+        geometry.normalizeNormals();
+      }
+      return geometry;
     }
     case "cylinder": {
       const radius = Math.max(0.001, asNumber(item.properties.radius, 0.5));
@@ -163,11 +188,7 @@ function primitiveKey(item: ProjectedDocumentObject): string {
 }
 
 function createPrimitiveEntry(initial: ProjectedDocumentObject): Layer1ObjectEntry {
-  const shared = new Set<THREE.BufferGeometry>([SHARED_UNIT_BOX]);
-  const material = new THREE.MeshStandardMaterial({
-    roughness: 0.55,
-    metalness: 0.08,
-  });
+  const material = new Layer1MeshMaterial();
   let currentKey = primitiveKey(initial);
   const mesh = new THREE.Mesh(buildPrimitiveGeometry(initial), material);
   mesh.matrixAutoUpdate = false;
@@ -180,8 +201,7 @@ function createPrimitiveEntry(initial: ProjectedDocumentObject): Layer1ObjectEnt
       mesh.geometry = buildPrimitiveGeometry(item);
       currentKey = nextKey;
     }
-    applyMeshShadowProps(mesh, item);
-    applyMeshMaterialProps(material, item);
+    applyMeshProperties(mesh, item);
   };
   update(initial);
 
@@ -189,7 +209,10 @@ function createPrimitiveEntry(initial: ProjectedDocumentObject): Layer1ObjectEnt
     type: initial.type,
     object: mesh,
     update,
-    dispose: () => disposeTree(mesh, shared),
+    dispose: () => {
+      if (mesh.geometry !== SHARED_UNIT_BOX) mesh.geometry.dispose();
+      material.dispose();
+    },
   };
 }
 
@@ -206,18 +229,27 @@ function createFrameEntry(initial: ProjectedDocumentObject): Layer1ObjectEntry {
       asNumber(item.properties.origin_radius, 0.05),
     );
     const originColor = parseDocumentColor(item.properties.origin_color).color;
-    const nextSig = `${showAxes}:${axesLen}:${originRadius}:${originColor}`;
-    if (nextSig === signature) return;
+    const nextSig = `${showAxes}:${axesLen}:${originRadius}`;
+    if (nextSig === signature) {
+      const [origin, axes] = group.children;
+      if (origin instanceof THREE.Mesh) {
+        applyUnlitColor(origin.material, item.selected, originColor);
+      }
+      if (axes instanceof THREE.LineSegments) {
+        applyUnlitColor(axes.material, item.selected, "#ffffff", true);
+      }
+      return;
+    }
     signature = nextSig;
 
     while (group.children.length > 0) {
       const child = group.children[0];
       group.remove(child);
-      disposeTree(child);
+      disposeObject3DResources(child);
     }
 
     const originGeom = new THREE.SphereGeometry(originRadius, 12, 8);
-    const originMat = new THREE.MeshBasicMaterial({ color: originColor });
+    const originMat = new THREE.MeshBasicMaterial({ color: item.selected ? SELECTION_TINT : originColor });
     group.add(new THREE.Mesh(originGeom, originMat));
 
     if (showAxes) {
@@ -244,7 +276,8 @@ function createFrameEntry(initial: ProjectedDocumentObject): Layer1ObjectEntry {
           3,
         ),
       );
-      const lineMat = new THREE.LineBasicMaterial({ vertexColors: true });
+      const lineMat = new THREE.LineBasicMaterial();
+      applyUnlitColor(lineMat, item.selected, "#ffffff", true);
       group.add(new THREE.LineSegments(lineGeom, lineMat));
     }
     tagTree(group, item.id);
@@ -255,7 +288,7 @@ function createFrameEntry(initial: ProjectedDocumentObject): Layer1ObjectEntry {
     type: initial.type,
     object: group,
     update: rebuild,
-    dispose: () => disposeTree(group),
+    dispose: () => disposeObject3DResources(group),
   };
 }
 
@@ -273,13 +306,17 @@ function createGridEntry(initial: ProjectedDocumentObject): Layer1ObjectEntry {
     const sectionColor = parseDocumentColor(item.properties.section_color).color;
     const nextSig =
       `${width}:${height}:${cellSize}:${plane}:${cellColor}:${sectionColor}`;
-    if (nextSig === signature) return;
+    if (nextSig === signature) {
+      const helper = group.children[0] as THREE.GridHelper;
+      applyUnlitColor(helper.material, item.selected, "#ffffff", true);
+      return;
+    }
     signature = nextSig;
 
     while (group.children.length > 0) {
       const child = group.children[0];
       group.remove(child);
-      disposeTree(child);
+      disposeObject3DResources(child);
     }
 
     const divisions = Math.max(
@@ -288,6 +325,7 @@ function createGridEntry(initial: ProjectedDocumentObject): Layer1ObjectEntry {
     );
     const size = Math.max(width, height);
     const helper = new THREE.GridHelper(size, divisions, sectionColor, cellColor);
+    applyUnlitColor(helper.material, item.selected, "#ffffff", true);
     if (plane === "xy") helper.rotation.x = Math.PI / 2;
     else if (plane === "yz") helper.rotation.z = Math.PI / 2;
     group.add(helper);
@@ -299,7 +337,7 @@ function createGridEntry(initial: ProjectedDocumentObject): Layer1ObjectEntry {
     type: initial.type,
     object: group,
     update: rebuild,
-    dispose: () => disposeTree(group),
+    dispose: () => disposeObject3DResources(group),
   };
 }
 
@@ -310,6 +348,9 @@ function createCameraFrustumEntry(
   const group = new THREE.Group();
   group.matrixAutoUpdate = false;
   const geom = new THREE.BufferGeometry();
+  const frustumPositions = new Float32Array(48);
+  const frustumPosAttr = new THREE.BufferAttribute(frustumPositions, 3);
+  geom.setAttribute("position", frustumPosAttr);
   const mat = new THREE.LineBasicMaterial({ color: initial.color });
   const lines = new THREE.LineSegments(geom, mat);
   group.add(lines);
@@ -317,31 +358,43 @@ function createCameraFrustumEntry(
 
   let signature = "";
   let imageHash = "";
+  let activeCache: BlobCache | null = blobCache;
+  let loadedCache: BlobCache | null = null;
   let imageGen = 0;
   let disposed = false;
-  let previewMesh: THREE.Mesh | null = null;
+  let previewMesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null;
+  let selected = initial.selected;
+  let currentHalfW = 0;
+  let currentHalfH = 0;
+  let currentZ = -0.3;
 
   const removePreview = () => {
     if (!previewMesh) return;
     group.remove(previewMesh);
-    disposeTree(previewMesh);
+    disposeObject3DResources(previewMesh);
     previewMesh = null;
   };
 
-  const update = (item: ProjectedDocumentObject) => {
+  const update = (item: ProjectedDocumentObject, nextCache?: BlobCache | null) => {
+    if (nextCache !== undefined) activeCache = nextCache;
     const fov = Math.max(0.05, Math.min(3.0, asNumber(item.properties.fov, 1.04719755)));
     const aspect = Math.max(0.1, asNumber(item.properties.aspect, 1.77777778));
     const scale = Math.max(0.01, asNumber(item.properties.scale, 0.3));
-    mat.color.set(item.selected ? SELECTION_TINT : item.color);
+    selected = item.selected;
+    mat.color.set(selected ? SELECTION_TINT : item.color);
+    if (previewMesh) applyUnlitColor(previewMesh.material, selected, "#ffffff");
 
     const halfH = Math.tan(fov * 0.5) * scale;
     const halfW = halfH * aspect;
     const z = -scale;
+    currentHalfW = halfW;
+    currentHalfH = halfH;
+    currentZ = z;
 
     const nextSig = `${fov}:${aspect}:${scale}`;
     if (nextSig !== signature) {
       signature = nextSig;
-      const pts = [
+      frustumPositions.set([
         0, 0, 0, -halfW, halfH, z,
         0, 0, 0, halfW, halfH, z,
         0, 0, 0, halfW, -halfH, z,
@@ -350,33 +403,36 @@ function createCameraFrustumEntry(
         halfW, halfH, z, halfW, -halfH, z,
         halfW, -halfH, z, -halfW, -halfH, z,
         -halfW, -halfH, z, -halfW, halfH, z,
-      ];
-      geom.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+      ]);
+      frustumPosAttr.needsUpdate = true;
+      geom.computeBoundingSphere();
       if (previewMesh) {
-        previewMesh.geometry.dispose();
-        previewMesh.geometry = new THREE.PlaneGeometry(2 * halfW, 2 * halfH);
+        previewMesh.scale.set(2 * halfW, 2 * halfH, 1);
         previewMesh.position.set(0, 0, z);
       }
     }
 
     const imgBlob = asBlob(item.properties.image);
     const nextHash = imgBlob?.hash ?? "";
-    if (nextHash !== imageHash) {
+    if (!imgBlob || !activeCache) {
+      imageHash = "";
+      loadedCache = null;
+      ++imageGen;
+      removePreview();
+      return;
+    }
+    if (nextHash !== imageHash || activeCache !== loadedCache) {
       imageHash = nextHash;
+      loadedCache = activeCache;
+      const cacheForLoad = activeCache;
       const gen = ++imageGen;
-      if (!imgBlob || !blobCache) {
-        removePreview();
-        return;
-      }
-      void blobCache.getBytes(imgBlob.hash).then(async (bytes) => {
+      void cacheForLoad.getBytes(imgBlob.hash).then(async (bytes) => {
         if (disposed || gen !== imageGen) return;
         const format = asString(item.properties.format, "png");
         let texture: THREE.Texture | null = null;
         if (typeof createImageBitmap === "function") {
-          const copied = new Uint8Array(bytes.byteLength);
-          copied.set(bytes);
           const bitmap = await createImageBitmap(
-            new Blob([copied], { type: `image/${format}` }),
+            new Blob([toBlobBufferPart(bytes)], { type: `image/${format}` }),
           );
           if (disposed || gen !== imageGen) {
             bitmap.close();
@@ -386,22 +442,29 @@ function createCameraFrustumEntry(
           texture.needsUpdate = true;
         }
         if (disposed || gen !== imageGen) {
+          const texImg = texture?.image as { close?: () => void } | null | undefined;
+          if (texImg && typeof texImg.close === "function") texImg.close();
+          if (texture) texture.image = null;
           texture?.dispose();
           return;
         }
         removePreview();
-        const planeGeom = new THREE.PlaneGeometry(2 * halfW, 2 * halfH);
+        const planeGeom = new THREE.PlaneGeometry(1, 1);
         const planeMat = new THREE.MeshBasicMaterial({
           side: THREE.DoubleSide,
           map: texture,
           transparent: true,
         });
+        applyUnlitColor(planeMat, selected, "#ffffff");
         previewMesh = new THREE.Mesh(planeGeom, planeMat);
-        previewMesh.position.set(0, 0, z);
+        previewMesh.scale.set(2 * currentHalfW, 2 * currentHalfH, 1);
+        previewMesh.position.set(0, 0, currentZ);
         group.add(previewMesh);
         tagTree(group, item.id);
       }).catch((err) => {
         if (!disposed && gen === imageGen) {
+          imageHash = "";
+          loadedCache = null;
           console.error("[Layer1Renderer] Failed loading frustum preview:", err);
         }
       });
@@ -416,7 +479,7 @@ function createCameraFrustumEntry(
     dispose: () => {
       disposed = true;
       ++imageGen;
-      disposeTree(group);
+      disposeObject3DResources(group);
     },
   };
 }
@@ -426,7 +489,7 @@ function createLabelEntry(initial: ProjectedDocumentObject): Layer1ObjectEntry {
   const sprite = new THREE.Sprite(material);
   sprite.matrixAutoUpdate = false;
   tagTree(sprite, initial.id);
-  let lastText = "";
+  let lastText: string | null = null;
 
   const update = (item: ProjectedDocumentObject) => {
     const text = asString(item.properties.text, item.name);
@@ -461,7 +524,7 @@ function createLabelEntry(initial: ProjectedDocumentObject): Layer1ObjectEntry {
     type: initial.type,
     object: sprite,
     update,
-    dispose: () => disposeTree(sprite),
+    dispose: () => disposeObject3DResources(sprite),
   };
 }
 
@@ -577,24 +640,39 @@ function createAsyncBlobEntry(
   let disposed = false;
   let generation = 0;
   let lastSig = "";
+  let activeCache: BlobCache | null = blobCache;
+  let lastCache: BlobCache | null = null;
+  let latest = initial;
 
-  const runLoad = (item: ProjectedDocumentObject) => {
-    if (!blobCache) return;
+  const runLoad = (item: ProjectedDocumentObject, nextCache?: BlobCache | null) => {
+    if (nextCache !== undefined) activeCache = nextCache;
+    if (!activeCache) {
+      ++generation;
+      lastSig = "";
+      lastCache = null;
+      return;
+    }
+    latest = item;
     const sig = signatureOf ? signatureOf(item) : JSON.stringify(item.properties);
-    if (sig === lastSig) {
+    if (sig === lastSig && activeCache === lastCache) {
       syncUpdater?.(item, group);
       return;
     }
     lastSig = sig;
+    lastCache = activeCache;
+    const cacheForLoad = activeCache;
     const currentGen = ++generation;
     const isStale = () => disposed || currentGen !== generation;
 
-    void loader(item, group, blobCache, isStale).then(() => {
+    void loader(item, group, cacheForLoad, isStale).then(() => {
       if (isStale()) return;
-      tagTree(group, item.id);
-      syncUpdater?.(item, group);
+      tagTree(group, latest.id);
+      // Selection and material edits may arrive while the same blobs are in flight.
+      syncUpdater?.(latest, group);
     }).catch((error) => {
       if (!isStale()) {
+        lastSig = "";
+        lastCache = null;
         console.error(`[Layer1Renderer] Failed loading ${item.type}:`, error);
       }
     });
@@ -604,26 +682,38 @@ function createAsyncBlobEntry(
   return {
     type: initial.type,
     object: group,
-    update: (item) => runLoad(item),
+    update: (item, nextCache) => runLoad(item, nextCache),
     dispose: () => {
       disposed = true;
       ++generation;
-      while (group.children.length > 0) {
-        const child = group.children[0];
-        group.remove(child);
-        disposeTree(child);
-      }
+      clearChildren(group);
     },
   };
 }
 
-function replaceChild(group: THREE.Group, next: THREE.Object3D): void {
+function clearChildren(group: THREE.Group): void {
   while (group.children.length > 0) {
     const child = group.children[0];
     group.remove(child);
-    disposeTree(child);
+    disposeObject3DResources(child);
   }
+}
+
+function replaceChild(group: THREE.Group, next: THREE.Object3D): void {
+  clearChildren(group);
   group.add(next);
+}
+
+function setVertexColors(
+  geometry: THREE.BufferGeometry,
+  bytes: Uint8Array,
+  dtype: DocumentBlobValueJson["dtype"],
+) {
+  const values = dtype === "float32" ? toTypedFloat32(bytes) : bytes;
+  const count = geometry.getAttribute("position").count;
+  if (values.length < count * 3) return;
+  const channels = values.length >= count * 4 ? 4 : 3;
+  geometry.setAttribute("color", new THREE.BufferAttribute(values, channels, dtype === "uint8"));
 }
 
 function createMeshEntry(
@@ -636,7 +726,7 @@ function createMeshEntry(
     async (item, group, cache, isStale) => {
       const vBlob = asBlob(item.properties.vertices);
       const fBlob = asBlob(item.properties.faces);
-      if (!vBlob || !fBlob) return;
+      if (!vBlob || !fBlob) { clearChildren(group); return; }
       const nBlob = asBlob(item.properties.normals);
       const uvBlob = asBlob(item.properties.uvs);
       const cBlob = asBlob(item.properties.colors);
@@ -649,43 +739,47 @@ function createMeshEntry(
       ]);
       if (isStale()) return;
 
+      const positions = toTypedFloat32(vBytes);
+      const vertexCount = Math.floor(positions.length / 3);
       const geom = new THREE.BufferGeometry();
       geom.setAttribute(
         "position",
-        new THREE.BufferAttribute(toTypedFloat32(vBytes), 3),
+        new THREE.BufferAttribute(
+          positions.length === vertexCount * 3 ? positions : positions.subarray(0, vertexCount * 3),
+          3,
+        ),
       );
       const indexData = toTypedUint32(fBytes, fBlob.dtype);
       geom.setIndex(new THREE.BufferAttribute(indexData, 1));
-      if (nBytes) {
+      const normals = nBytes ? toTypedFloat32(nBytes) : null;
+      if (normals && normals.length >= vertexCount * 3) {
         geom.setAttribute(
           "normal",
-          new THREE.BufferAttribute(toTypedFloat32(nBytes), 3),
+          new THREE.BufferAttribute(
+            normals.length === vertexCount * 3 ? normals : normals.subarray(0, vertexCount * 3),
+            3,
+          ),
         );
       } else {
         geom.computeVertexNormals();
       }
-      if (uvBytes) {
-        geom.setAttribute("uv", new THREE.BufferAttribute(toTypedFloat32(uvBytes), 2));
-      }
-      if (cBytes && cBlob) {
+      const uvs = uvBytes ? toTypedFloat32(uvBytes) : null;
+      if (uvs && uvs.length >= vertexCount * 2) {
         geom.setAttribute(
-          "color",
-          new THREE.BufferAttribute(normalizeColorFloat32(cBytes, cBlob.dtype), 3),
+          "uv",
+          new THREE.BufferAttribute(
+            uvs.length === vertexCount * 2 ? uvs : uvs.subarray(0, vertexCount * 2),
+            2,
+          ),
         );
       }
-      const mat = new THREE.MeshStandardMaterial({
-        roughness: 0.55,
-        metalness: 0.08,
-        vertexColors: Boolean(cBytes),
-      });
-      const mesh = new THREE.Mesh(geom, mat);
-      replaceChild(group, mesh);
+      if (cBytes && cBlob) setVertexColors(geom, cBytes, cBlob.dtype);
+      replaceChild(group, new THREE.Mesh(geom, new Layer1MeshMaterial()));
     },
     (item, group) => {
       const child = group.children[0];
-      if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshStandardMaterial) {
-        applyMeshShadowProps(child, item);
-        applyMeshMaterialProps(child.material, item);
+      if (child instanceof THREE.Mesh && child.material instanceof Layer1MeshMaterial) {
+        applyMeshProperties(child, item);
       }
     },
     (item) =>
@@ -708,7 +802,7 @@ function createPointCloudEntry(
     blobCache,
     async (item, group, cache, isStale) => {
       const pBlob = asBlob(item.properties.points);
-      if (!pBlob) return;
+      if (!pBlob) { clearChildren(group); return; }
       const cBlob = asBlob(item.properties.colors);
       const [pBytes, cBytes] = await Promise.all([
         cache.getBytes(pBlob.hash),
@@ -716,29 +810,21 @@ function createPointCloudEntry(
       ]);
       if (isStale()) return;
 
+      const positions = trimmedVec3Positions(toTypedFloat32(pBytes));
+      if (!positions) { clearChildren(group); return; }
       const geom = new THREE.BufferGeometry();
       geom.setAttribute(
         "position",
-        new THREE.BufferAttribute(toTypedFloat32(pBytes), 3),
+        new THREE.BufferAttribute(positions, 3),
       );
-      if (cBytes && cBlob) {
-        geom.setAttribute(
-          "color",
-          new THREE.BufferAttribute(normalizeColorFloat32(cBytes, cBlob.dtype), 3),
-        );
-      }
-      const mat = new THREE.PointsMaterial({
-        size: Math.max(0.001, asNumber(item.properties.point_size, 0.05)),
-        vertexColors: Boolean(cBytes),
-        color: cBytes ? "#ffffff" : item.color,
-      });
-      replaceChild(group, new THREE.Points(geom, mat));
+      if (cBytes && cBlob) setVertexColors(geom, cBytes, cBlob.dtype);
+      replaceChild(group, new THREE.Points(geom, new THREE.PointsMaterial()));
     },
     (item, group) => {
       const child = group.children[0];
       if (child instanceof THREE.Points && child.material instanceof THREE.PointsMaterial) {
         child.material.size = Math.max(0.001, asNumber(item.properties.point_size, 0.05));
-        if (!child.material.vertexColors) child.material.color.set(item.color);
+        applyUnlitColor(child.material, item.selected, item.color, child.geometry.hasAttribute("color"));
       }
     },
     (item) =>
@@ -757,7 +843,7 @@ function createLineSegmentsEntry(
     blobCache,
     async (item, group, cache, isStale) => {
       const pBlob = asBlob(item.properties.points);
-      if (!pBlob) return;
+      if (!pBlob) { clearChildren(group); return; }
       const cBlob = asBlob(item.properties.colors);
       const [pBytes, cBytes] = await Promise.all([
         cache.getBytes(pBlob.hash),
@@ -765,31 +851,20 @@ function createLineSegmentsEntry(
       ]);
       if (isStale()) return;
 
+      const positions = trimmedVec3Positions(toTypedFloat32(pBytes));
+      if (!positions) { clearChildren(group); return; }
       const geom = new THREE.BufferGeometry();
       geom.setAttribute(
         "position",
-        new THREE.BufferAttribute(toTypedFloat32(pBytes), 3),
+        new THREE.BufferAttribute(positions, 3),
       );
-      if (cBytes && cBlob) {
-        geom.setAttribute(
-          "color",
-          new THREE.BufferAttribute(normalizeColorFloat32(cBytes, cBlob.dtype), 3),
-        );
-      }
-      const mat = new THREE.LineBasicMaterial({
-        color: cBytes ? "#ffffff" : item.color,
-        vertexColors: Boolean(cBytes),
-      });
-      replaceChild(group, new THREE.LineSegments(geom, mat));
+      if (cBytes && cBlob) setVertexColors(geom, cBytes, cBlob.dtype);
+      replaceChild(group, new THREE.LineSegments(geom, new THREE.LineBasicMaterial()));
     },
     (item, group) => {
       const child = group.children[0];
-      if (
-        child instanceof THREE.LineSegments &&
-        child.material instanceof THREE.LineBasicMaterial &&
-        !child.material.vertexColors
-      ) {
-        child.material.color.set(item.color);
+      if (child instanceof THREE.LineSegments && child.material instanceof THREE.LineBasicMaterial) {
+        applyUnlitColor(child.material, item.selected, item.color, child.geometry.hasAttribute("color"));
       }
     },
     (item) =>
@@ -808,7 +883,7 @@ function createSplineEntry(
     blobCache,
     async (item, group, cache, isStale) => {
       const pBlob = asBlob(item.properties.points);
-      if (!pBlob) return;
+      if (!pBlob) { clearChildren(group); return; }
       const cBlob = item.type === "spline_cubic_bezier"
         ? asBlob(item.properties.control_points)
         : null;
@@ -824,7 +899,8 @@ function createSplineEntry(
       for (let i = 0; i < numPts; i++) {
         vectors.push(new THREE.Vector3(pts[i * 3], pts[i * 3 + 1], pts[i * 3 + 2]));
       }
-      const segments = Math.max(4, Math.round(asNumber(item.properties.segments, 64)));
+      const segments = Math.min(4096, Math.max(4, Math.round(asNumber(item.properties.segments, 64))));
+      const maxSplinePoints = 65536;
       let sampled: THREE.Vector3[] = [];
       if (item.type === "spline_cubic_bezier" && cBytes && numPts >= 2) {
         const ctrl = toTypedFloat32(cBytes);
@@ -835,7 +911,11 @@ function createSplineEntry(
             new THREE.Vector3(ctrl[i * 6 + 3], ctrl[i * 6 + 4], ctrl[i * 6 + 5]),
             vectors[i + 1],
           );
-          sampled.push(...curve.getPoints(segments));
+          for (const pt of curve.getPoints(segments)) {
+            if (sampled.length >= maxSplinePoints) break;
+            sampled.push(pt);
+          }
+          if (sampled.length >= maxSplinePoints) break;
         }
       } else if (vectors.length >= 2) {
         const curveType = asString(item.properties.curve_type, "centripetal") as
@@ -860,7 +940,7 @@ function createSplineEntry(
     (item, group) => {
       const child = group.children[0];
       if (child instanceof THREE.Line && child.material instanceof THREE.LineBasicMaterial) {
-        child.material.color.set(item.color);
+        applyUnlitColor(child.material, item.selected, item.color);
       }
     },
     (item) =>
@@ -884,7 +964,7 @@ function createGaussianSplatsEntry(
     async (item, group, cache, isStale) => {
       const centersBlob = asBlob(item.properties.centers);
       const rgbsBlob = asBlob(item.properties.rgbs);
-      if (!centersBlob || !rgbsBlob) return;
+      if (!centersBlob || !rgbsBlob) { clearChildren(group); return; }
       const opacitiesBlob = asBlob(item.properties.opacities);
       const covsBlob = asBlob(item.properties.covariances);
       const [centersBytes, rgbsBytes, opBytes, covBytes] = await Promise.all([
@@ -896,8 +976,12 @@ function createGaussianSplatsEntry(
       if (isStale()) return;
 
       const positions = toTypedFloat32(centersBytes);
-      const count = Math.floor(positions.length / 3);
       const colors = normalizeColorFloat32(rgbsBytes, rgbsBlob.dtype);
+      const count = Math.min(Math.floor(positions.length / 3), Math.floor(colors.length / 3));
+      if (count === 0) {
+        clearChildren(group);
+        return;
+      }
       const opacityArr = new Float32Array(count);
       const rawOpacity = opBytes ? toTypedFloat32(opBytes) : null;
       const radiusArr = new Float32Array(count);
@@ -921,8 +1005,20 @@ function createGaussianSplatsEntry(
       }
 
       const geom = new THREE.BufferGeometry();
-      geom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-      geom.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      geom.setAttribute(
+        "position",
+        new THREE.BufferAttribute(
+          positions.length === count * 3 ? positions : positions.subarray(0, count * 3),
+          3,
+        ),
+      );
+      geom.setAttribute(
+        "color",
+        new THREE.BufferAttribute(
+          colors.length === count * 3 ? colors : colors.subarray(0, count * 3),
+          3,
+        ),
+      );
       geom.setAttribute("aOpacity", new THREE.BufferAttribute(opacityArr, 1));
       geom.setAttribute("aRadius", new THREE.BufferAttribute(radiusArr, 1));
 
@@ -944,7 +1040,7 @@ function createGaussianSplatsEntry(
           uniform float uViewportHeight;
           uniform float uSelected;
           void main() {
-            vColor = mix(color, vec3(0.447, 0.643, 0.863), uSelected * 0.45);
+            vColor = mix(color, vec3(114.0, 164.0, 220.0) / 255.0, uSelected * 0.55);
             vOpacity = aOpacity;
             vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
             float dist = max(0.05, -mvPosition.z);
@@ -965,7 +1061,14 @@ function createGaussianSplatsEntry(
           }
         `,
       });
-      replaceChild(group, new THREE.Points(geom, mat));
+      const points = new THREE.Points(geom, mat);
+      points.onBeforeRender = (renderer) => {
+        renderer.getDrawingBufferSize(SPLAT_BUFFER_SIZE);
+        if (SPLAT_BUFFER_SIZE.y > 0) {
+          mat.uniforms.uViewportHeight.value = SPLAT_BUFFER_SIZE.y;
+        }
+      };
+      replaceChild(group, points);
     },
     (item, group) => {
       const child = group.children[0];
@@ -991,39 +1094,44 @@ function createImageEntry(
     blobCache,
     async (item, group, cache, isStale) => {
       const dataBlob = asBlob(item.properties.data);
-      if (!dataBlob) return;
+      if (!dataBlob) { clearChildren(group); return; }
       const bytes = await cache.getBytes(dataBlob.hash);
       if (isStale()) return;
 
-      const width = Math.max(0.01, asNumber(item.properties.render_width, 1));
-      const height = Math.max(0.01, asNumber(item.properties.render_height, 1));
-      const geom = new THREE.PlaneGeometry(width, height);
-      const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+      let tex: THREE.Texture | null = null;
       if (typeof createImageBitmap === "function") {
         const format = asString(item.properties.format, "png");
-        const copied = new Uint8Array(bytes.byteLength);
-        copied.set(bytes);
         const bitmap = await createImageBitmap(
-          new Blob([copied], { type: `image/${format}` }),
+          new Blob([toBlobBufferPart(bytes)], { type: `image/${format}` }),
         );
         if (isStale()) {
           bitmap.close();
-          geom.dispose();
-          mat.dispose();
           return;
         }
-        const tex = new THREE.Texture(bitmap);
+        tex = new THREE.Texture(bitmap);
         tex.needsUpdate = true;
-        mat.map = tex;
-        mat.needsUpdate = true;
       }
-      replaceChild(group, new THREE.Mesh(geom, mat));
+      const geom = new THREE.PlaneGeometry(1, 1);
+      const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, map: tex });
+      const mesh = new THREE.Mesh(geom, mat);
+      const width = Math.max(0.01, asNumber(item.properties.render_width, 1));
+      const height = Math.max(0.01, asNumber(item.properties.render_height, 1));
+      mesh.scale.set(width, height, 1);
+      replaceChild(group, mesh);
     },
-    undefined,
+    (item, group) => {
+      const child = group.children[0];
+      if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshBasicMaterial) {
+        const width = Math.max(0.01, asNumber(item.properties.render_width, 1));
+        const height = Math.max(0.01, asNumber(item.properties.render_height, 1));
+        child.scale.set(width, height, 1);
+        applyUnlitColor(child.material, item.selected, "#ffffff");
+      }
+    },
     (item) =>
       `${asBlob(item.properties.data)?.hash ?? ""}:${
-        asNumber(item.properties.render_width, 1)
-      }:${asNumber(item.properties.render_height, 1)}`,
+        asString(item.properties.format, "png")
+      }`,
   );
 }
 
@@ -1031,34 +1139,66 @@ function createGlbEntry(
   initial: ProjectedDocumentObject,
   blobCache: BlobCache | null,
 ): Layer1ObjectEntry {
-  return createAsyncBlobEntry(
+  let selection: {
+    material: Layer1MeshMaterial;
+    originals: Map<THREE.Mesh, THREE.Material | THREE.Material[]>;
+  } | null = null;
+
+  function restoreMaterials() {
+    if (!selection) return;
+    for (const [mesh, original] of selection.originals) mesh.material = original;
+    selection.material.dispose();
+    selection = null;
+  }
+
+  const entry = createAsyncBlobEntry(
     initial,
     blobCache,
     async (item, group, cache, isStale) => {
       const dataBlob = asBlob(item.properties.data);
-      if (!dataBlob) return;
+      if (!dataBlob) { restoreMaterials(); clearChildren(group); return; }
       const bytes = await cache.getBytes(dataBlob.hash);
       if (isStale()) return;
 
       const { GLTFLoader } = await import("three-stdlib");
       if (isStale()) return;
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
-      const gltf = await new GLTFLoader().parseAsync(copy.buffer, "");
+      const gltf = await new GLTFLoader().parseAsync(toExactArrayBuffer(bytes), "");
       if (isStale()) {
-        disposeTree(gltf.scene);
+        disposeObject3DResources(gltf.scene);
         return;
       }
       const scale = Math.max(0.0001, asNumber(item.properties.scale, 1));
       gltf.scene.scale.set(scale, scale, scale);
+      restoreMaterials();
       replaceChild(group, gltf.scene);
     },
-    undefined,
-    (item) =>
-      `${asBlob(item.properties.data)?.hash ?? ""}:${
-        asNumber(item.properties.scale, 1)
-      }`,
+    (item, group) => {
+      if (group.children.length) {
+        const scale = Math.max(0.0001, asNumber(item.properties.scale, 1));
+        group.children[0].scale.set(scale, scale, scale);
+      }
+      if (!item.selected) return restoreMaterials();
+      if (selection || !group.children.length) return;
+      const material = new Layer1MeshMaterial();
+      material.setBaseColor(SELECTION_TINT);
+      material.side = THREE.DoubleSide;
+      const originals = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
+      group.traverse((mesh) => {
+        if (!(mesh instanceof THREE.Mesh)) return;
+        originals.set(mesh, mesh.material);
+        mesh.material = material;
+      });
+      selection = { material, originals };
+    },
+    (item) => `${asBlob(item.properties.data)?.hash ?? ""}`,
   );
+  return {
+    ...entry,
+    dispose() {
+      restoreMaterials();
+      entry.dispose();
+    },
+  };
 }
 
 export function createLayer1ObjectEntry(

@@ -1,5 +1,6 @@
 #include "opengl_backend.hpp"
 
+#include <GLFW/glfw3.h>
 #include <RmlUi_Renderer_GL3.h>
 
 #include <stdexcept>
@@ -33,6 +34,9 @@ void OpenGlBackend::begin_frame(int width, int height) {
 }
 
 void OpenGlBackend::end_frame() { impl_->renderer.EndFrame(); }
-void OpenGlBackend::clear() { impl_->renderer.Clear(); }
+void OpenGlBackend::clear() {
+    impl_->renderer.Clear();
+    glClearColor(0.f, 0.f, 0.f, 0.f);
+}
 
 }

@@ -15,28 +15,24 @@ import {
 
 import type {
   TimelineBindingEditorKind,
+  TimelineBindingRow,
+  TimelineBindingRowSection,
   TimelineBindingValueType,
+  TimelineController,
+  TimelineDisplayMode,
+  TimelineEditorMode,
   TimelineInterpolation,
   TimelineKeyframeValue,
-} from "./timelineValueEditor.ts";
-import type { TimelineDisplayMode } from "./timelineDisplay.ts";
-import type { TimelineEditorMode } from "./TimelineBar.tsx";
-import type {
-  TimelineLaneEditMode,
-  TimelineLaneEditResult,
-} from "./timelineLaneEditing.ts";
-import type {
+  TimelineLaneSegment,
   TimelineRangeAssetOption,
   TimelineSequenceRange,
   TimelineSequenceRangeEdge,
   TimelineSequenceRangeKind,
-} from "./timelineRangeEditing.ts";
+} from "../../session/timelineTypes.ts";
 import type {
-  TimelineBindingRow,
-  TimelineBindingRowSection,
-  TimelineController,
-  TimelineLaneSegment,
-} from "./TimelineBar.tsx";
+  TimelineLaneEditMode,
+  TimelineLaneEditResult,
+} from "./timelineLaneEditing.ts";
 import type {
   ActiveTimelineLaneEdit,
   ActiveTimelineRangeEdit,
@@ -45,6 +41,8 @@ import type {
 export interface TimelineBarSharedState {
   /** Original controller props passed to {@link TimelineBar}. */
   readonly props: TimelineController;
+  readonly ownerDocument: Accessor<Document>;
+  readonly attachSurface: (surface: HTMLElement) => void;
 
   /** Local UI state. */
   readonly displayTime: Accessor<number>;
@@ -97,14 +95,11 @@ export interface TimelineBarSharedState {
   readonly totalDisplayLabel: Accessor<string>;
   readonly playheadInputMode: Accessor<"numeric" | "decimal" | "text">;
   readonly playheadInputWidth: Accessor<string>;
-  readonly playheadBadgeWidthRem: Accessor<number>;
-  readonly playheadPercent: Accessor<number>;
   readonly rulerLabels: Accessor<readonly { percent: number; label: string }[]>;
   readonly markerPositions: Accessor<
     Array<{ time: number; percent: number }>
   >;
   readonly progressPercent: Accessor<number>;
-  readonly sliderTrackBackground: Accessor<string>;
   readonly activeBindingValueType: Accessor<TimelineBindingValueType | null>;
   readonly activeBindingEditorKind: Accessor<TimelineBindingEditorKind | null>;
   readonly activeBindingComponentLabels: Accessor<readonly string[] | null>;

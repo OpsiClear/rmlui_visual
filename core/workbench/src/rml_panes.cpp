@@ -34,6 +34,17 @@ void restore_property(Element& element, PropertyId id, const std::optional<Prope
     else element.RemoveProperty(id);
 }
 
+// RmlUi derives Tab order from siblings. A sidebar may have been mounted since the last editor.
+Element* insert_editor(Element& parent, Rml::ElementPtr pane, Element* before = nullptr) {
+    if (before && before->GetParentNode() == &parent && before->HasAttribute("data-editor"))
+        return parent.InsertBefore(std::move(pane), before);
+    for (int i = parent.GetNumChildren() - 1; i >= 0; --i) {
+        if (parent.GetChild(i)->HasAttribute("data-editor"))
+            return parent.InsertBefore(std::move(pane), parent.GetChild(i)->GetNextSibling());
+    }
+    return parent.AppendChild(std::move(pane));
+}
+
 struct Pane {
     Rml::ObserverPtr<Element> element;
     std::array<std::optional<Property>, managed_properties.size()> inline_before_mount;
@@ -74,6 +85,14 @@ struct RmlPanes::Impl {
         element.SetProperty("overflow-y", overflow_y);
         return true;
     }
+
+    Rml::ElementPtr create(std::string_view id, Element& parent, PaneOverflow overflow) {
+        auto* document = parent.GetOwnerDocument();
+        if (!document) return {};
+        auto subtree = document->CreateElement("div");
+        if (!subtree || !attach(id, *subtree, overflow, true)) return {};
+        return subtree;
+    }
 };
 
 RmlPanes::RmlPanes() : impl_(std::make_unique<Impl>()) {}
@@ -84,14 +103,22 @@ bool RmlPanes::mount(std::string id, Element& element, PaneOverflow overflow) {
 }
 
 Element* RmlPanes::create(std::string id, Element& parent, std::string_view markup, PaneOverflow overflow) {
-    auto* document = parent.GetOwnerDocument();
-    if (!document) return nullptr;
-    auto subtree = document->CreateElement("div");
-    if (!subtree || !impl_->attach(id, *subtree, overflow, true)) return nullptr;
-
+    auto subtree = impl_->create(id, parent, overflow);
+    if (!subtree) return nullptr;
     auto* element = parent.AppendChild(std::move(subtree));
     if (!markup.empty()) element->SetInnerRML(Rml::String(markup));
     return element;
+}
+
+Element* RmlPanes::create_editor(std::string_view id, Element& parent) {
+    auto subtree = impl_->create(id, parent, PaneOverflow::Clip);
+    if (!subtree) return nullptr;
+    subtree->SetAttribute("data-editor", Rml::String(id));
+    return insert_editor(parent, std::move(subtree));
+}
+
+void RmlPanes::reparent_editor(Element& pane, Element& parent, Element* before) {
+    insert_editor(parent, pane.GetParentNode()->RemoveChild(&pane), before);
 }
 
 bool RmlPanes::place(std::string_view id, Rect bounds, float framebuffer_scale) {

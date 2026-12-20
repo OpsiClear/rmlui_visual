@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rmlui_visual/accessibility.hpp>
 #include <rmlui_visual/jobs_view.hpp>
 
 #include <functional>
@@ -19,6 +20,8 @@ public:
     JobsViewPane(Rml::Element& parent, Command on_command);
     ~JobsViewPane();
     void update(const JobsSnapshot& snapshot);
+    void describe_accessibility(AccessibilityFrame& frame, float framebuffer_scale) const;
+    bool accessibility_request(const AccessibilityRequest& request);
 };
 
 }

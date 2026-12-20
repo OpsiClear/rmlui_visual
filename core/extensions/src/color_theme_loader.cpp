@@ -6,12 +6,15 @@
 #include <cctype>
 #include <fstream>
 #include <set>
-#include <sstream>
+#include <stdexcept>
+#include <string>
 
 namespace rmlui_visual {
 namespace {
 
 constexpr int max_include_depth = 16;
+constexpr int max_json_depth = 32;
+constexpr std::size_t max_theme_bytes = 4 * 1024 * 1024;
 
 size_t skip_trivia(const std::string& text, size_t i) {
     while (i < text.size()) {
@@ -56,17 +59,30 @@ std::string strip_trailing_commas(const std::string& text) {
 bool read_json(const std::filesystem::path& file, nlohmann::json& out, std::string& error) {
     std::ifstream in(file, std::ios::binary);
     if (!in) {
-        error = "Cannot read the file: " + file.generic_string() + ".";
+        error = "Cannot read the file: " + file.generic_u8string() + ".";
         return false;
     }
-    std::stringstream buffer;
-    buffer << in.rdbuf();
-    std::string text = buffer.str();
+    std::string text(max_theme_bytes + 1, '\0');
+    in.read(text.data(), static_cast<std::streamsize>(text.size()));
+    const auto read_count = static_cast<std::size_t>(in.gcount());
+    if (in.bad()) {
+        error = "Cannot read the file: " + file.generic_u8string() + ".";
+        return false;
+    }
+    if (read_count > max_theme_bytes) {
+        error = "Theme file exceeds size limit: " + file.generic_u8string() + ".";
+        return false;
+    }
+    text.resize(read_count);
     if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) text.erase(0, 3);
+    const nlohmann::json::parser_callback_t depth_guard = [](int depth, nlohmann::json::parse_event_t, nlohmann::json&) {
+        if (depth > max_json_depth) throw std::runtime_error("Theme JSON nesting is too deep");
+        return true;
+    };
     try {
-        out = nlohmann::json::parse(strip_trailing_commas(text), nullptr, true, true);
+        out = nlohmann::json::parse(strip_trailing_commas(text), depth_guard, true, true);
     } catch (const std::exception& e) {
-        error = "Cannot parse " + file.generic_string() + ": " + e.what() + ".";
+        error = "Cannot parse " + file.generic_u8string() + ": " + e.what() + ".";
         return false;
     }
     return true;
@@ -75,26 +91,26 @@ bool read_json(const std::filesystem::path& file, nlohmann::json& out, std::stri
 bool load_into(const std::filesystem::path& file, int depth, std::set<std::filesystem::path>& chain, ColorTheme& theme,
     std::vector<std::string>& diagnostics, std::string& error) {
     if (depth > max_include_depth) {
-        error = "Theme includes are nested more than 16 levels deep at " + file.generic_string() + ".";
+        error = "Theme includes are nested more than 16 levels deep at " + file.generic_u8string() + ".";
         return false;
     }
     std::error_code ec;
     auto canonical = std::filesystem::weakly_canonical(file, ec);
     if (ec) canonical = file;
     if (!chain.insert(canonical).second) {
-        error = "Theme includes form a cycle at " + file.generic_string() + ".";
+        error = "Theme includes form a cycle at " + file.generic_u8string() + ".";
         return false;
     }
     nlohmann::json json;
     if (!read_json(file, json, error)) return false;
     if (!json.is_object()) {
-        error = "The theme file is not a JSON object: " + file.generic_string() + ".";
+        error = "The theme file is not a JSON object: " + file.generic_u8string() + ".";
         return false;
     }
     if (const auto include = json.find("include"); include != json.end() && include->is_string()) {
         const auto path = file.parent_path() / std::filesystem::u8path(include->get<std::string>());
         if (!std::filesystem::exists(path, ec)) {
-            error = "The included theme file does not exist: " + path.generic_string() + ".";
+            error = "The included theme file does not exist: " + path.generic_u8string() + ".";
             return false;
         }
         if (!load_into(path, depth + 1, chain, theme, diagnostics, error)) return false;

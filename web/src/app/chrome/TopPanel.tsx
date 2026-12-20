@@ -1,267 +1,137 @@
+import { type Accessor, type Component, createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
 import { useViewer } from "../../session/ViewerContext.tsx";
-import HoverTooltip from "../../workbench/ui/HoverTooltip.tsx";
-import { useUiDebugLabel } from "../../session/uiDebugLabel.ts";
-import {
-  createEffect,
-  createSignal,
-  onCleanup,
-  onMount,
-  Show,
-} from "solid-js";
-import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
-import { WorkbenchTitleBar } from "../../workbench/components/index.ts";
+import { useQuickPickHost } from "./quickPickHost.ts";
+import { WorkbenchTitleBar } from "../../workbench/components/WorkbenchTitleBar.tsx";
+import type { ActionPresentation } from "../../workbench/types.ts";
 import WorkbenchDialog from "../../workbench/ui/WorkbenchDialog.tsx";
+import HelpDialog from "../../workbench/ui/HelpDialog.tsx";
 import { DevSettingsPanel } from "./DevSettingsPanel.tsx";
 import ThemeBrowserDialog from "./ThemeBrowserDialog.tsx";
-import HelpDialog, {
-  shouldOpenHelpDialog,
-} from "../../workbench/ui/HelpDialog.tsx";
-import { isEditableKeyboardContext } from "../../utils/keyboardEventUtils.ts";
+import { createToolbarMenu, TitleActions, TitleToolbar, type ToolbarMenu } from "./TitleToolbar.tsx";
 
-type TopPanelModalId = "settings" | "theme" | "help";
+const layoutTools = ["local.layout.customize"];
+const tools = [...layoutTools, "local.chrome.help", "local.settings", "local.chrome.theme"];
 
-interface ToolbarIconButtonProps {
-  icon: string;
-  title: string;
-  onClick: () => void;
-  disabled?: boolean;
-  active?: boolean;
+export interface TitleChrome {
+  toolbarMenu: ToolbarMenu;
+  toolbar: Accessor<ActionPresentation[]>;
+  controls: Accessor<ActionPresentation[]>;
+  galleryAction: Accessor<ActionPresentation | undefined>;
+  Toolbar: Component<{ compact?: boolean; editor?: boolean }>;
 }
 
-function ToolbarIconButton(props: ToolbarIconButtonProps) {
-  const debug = useUiDebugLabel();
-  return (
-    <HoverTooltip text={debug.appendClientSuffix(props.title)} popup>
-      <button
-        type="button"
-        class="workbench-icon-button"
-        classList={{ selected: props.active }}
-        onClick={props.onClick}
-        disabled={props.disabled}
-        aria-label={props.title}
-      >
-        <WorkbenchIcon name={props.icon} />
-      </button>
-    </HoverTooltip>
+export function createTitleChrome(editorSlot = true): TitleChrome {
+  const store = useViewer().workbenchStore;
+  const toolbarMenu = createToolbarMenu();
+  // A maximized panel leaves just an editor tab strip. Keep the actions reachable in the title bar.
+  const inEditor = createMemo(() => editorSlot && store.editorToolbar() &&
+    !(store.selectedContainer("Panel") && store.panelExtent().maximized)
   );
-}
-
-function SettingsButton(props: { onToggle: (id: TopPanelModalId) => void }) {
-  return (
-    <ToolbarIconButton
-      icon="settings"
-      title="Settings"
-      onClick={() => props.onToggle("settings")}
-    />
+  const toolbar = createMemo(() => store.titleBar().visible || store.editorToolbar() ? store.actionsAt("toolbar") : []);
+  const galleryAction = createMemo(() => {
+    if (!store.quickOpenCollection()) return;
+    const action = store.describeAction("local.gallery.open");
+    if (action) action.definition.shortcut ??= store.describeAction("local.quickOpen")?.definition.shortcut;
+    return action;
+  });
+  const controls = createMemo(() => (store.editorToolbar() ? layoutTools : tools).flatMap((id) => {
+    const action = store.describeAction(id);
+    return action?.status.visible ? [action] : [];
+  }));
+  const Toolbar: TitleChrome["Toolbar"] = (props) => (
+    <Show when={!!props.editor === inEditor()}>
+      <TitleToolbar
+        menu={toolbarMenu} actions={toolbar()} controls={controls()} gallery={galleryAction()}
+        compact={props.compact} editor={props.editor}
+      />
+    </Show>
   );
+  return { toolbarMenu, toolbar, galleryAction, controls, Toolbar };
 }
 
-function ThemeButton(props: { onToggle: (id: TopPanelModalId) => void }) {
-  return (
-    <ToolbarIconButton
-      icon="palette"
-      title="Theme"
-      onClick={() => props.onToggle("theme")}
-    />
-  );
-}
-
-function HelpButton(props: { onToggle: (id: TopPanelModalId) => void }) {
-  return (
-    <ToolbarIconButton
-      icon="info"
-      title="Help (Shift + /)"
-      onClick={() => props.onToggle("help")}
-    />
-  );
-}
-
-interface MobileToolbarButtonProps {
-  icon: string;
-  text: string;
-  onClick: () => void;
-  onClose?: () => void;
-  disabled?: boolean;
-  active?: boolean;
-}
-
-function MobileToolbarButton(props: MobileToolbarButtonProps) {
-  const handleClick = () => {
-    props.onClick();
-    props.onClose?.();
-  };
-
-  return (
-    <button
-      type="button"
-      onClick={handleClick}
-      disabled={props.disabled}
-      role="menuitem"
-      class="workbench-menu-item"
-      style={{
-        "background-color": props.active
-          ? "var(--vscode-menu-selectionBackground)"
-          : undefined,
-      }}
-    >
-      <span class="workbench-menu-check">
-        <WorkbenchIcon name={props.icon} />
-      </span>
-      <span class="vscode-menu-item-label">{props.text}</span>
-    </button>
-  );
-}
-
-function MobileSettingsButton(props: { onToggle: (id: TopPanelModalId) => void }) {
-  return (
-    <MobileToolbarButton
-      icon="settings"
-      text="Settings"
-      onClick={() => props.onToggle("settings")}
-    />
-  );
-}
-
-function MobileThemeButton(props: { onToggle: (id: TopPanelModalId) => void }) {
-  return (
-    <MobileToolbarButton
-      icon="palette"
-      text="Theme"
-      onClick={() => props.onToggle("theme")}
-    />
-  );
-}
-
-function MobileHelpButton(props: { onToggle: (id: TopPanelModalId) => void }) {
-  return (
-    <MobileToolbarButton
-      icon="info"
-      text="Help"
-      onClick={() => props.onToggle("help")}
-    />
-  );
-}
-
-export function TopPanel() {
+export function TopPanel(props: { compact?: boolean; chrome?: TitleChrome }) {
   const viewer = useViewer();
-  const [activeModal, setActiveModal] = createSignal<TopPanelModalId | null>(
-    null,
-  );
-  const toggleModal = (id: TopPanelModalId) => {
-    setActiveModal((current) => (current === id ? null : id));
-  };
+  const store = viewer.workbenchStore;
+  const showControls = () => viewer.messageSource === "websocket";
+  const menuControls = () => showControls() && store.menuControls();
+  const { toolbarMenu, toolbar, galleryAction, controls, Toolbar } = props.chrome ?? createTitleChrome(false);
+  const [activeModal, setActiveModal] = createSignal<"developer" | "theme" | "help" | null>(null);
   const closeModal = () => setActiveModal(null);
 
+  onCleanup(store.registerLocalAction(
+    { id: "local.chrome.help", title: "Help", shortcut: "Shift+/",
+      placements: [{ surface: "menubar.help", group: 0, order: 0 }] },
+    () => setActiveModal("help"),
+  ));
+  onCleanup(store.registerLocalAction(
+    { id: "local.chrome.theme", title: "Theme", category: "Preferences",
+      placements: [{ surface: "menubar.help", group: 1, order: 0 }] },
+    () => setActiveModal("theme"),
+  ));
+  if (showControls()) {
+    const hasAgent = createMemo(() => viewer.layer1State.agentSnapshot() !== null);
+    createEffect(on(hasAgent, store.enableAgent));
+    onCleanup(store.registerLocalAction(
+      { id: "local.chrome.developer", title: "Developer Settings", category: "Preferences",
+        placements: [{ surface: "menubar.help", group: 1, order: 1 }] },
+      () => setActiveModal("developer"),
+    ));
+    useQuickPickHost(viewer);
+  }
+  onCleanup(store.registerLocalAction(
+    { id: "local.toolbar.customize", title: "Customize Toolbar", category: "View",
+      placements: [{ surface: "menubar.view", group: 4, order: 1 }] },
+    () => {
+      if (store.editorToolbar()) toolbarMenu.setPage("local.toolbar.customize");
+      toolbarMenu.open();
+    },
+    () => ({ visible: showControls() || hasWorkbenchTitleBar() }),
+  ));
+  onCleanup(store.registerLocalAction(
+    { id: "local.toolbar.reset", title: "Reset Toolbar", category: "View", placements: [] },
+    () => store.preferences.setEffective("hiddenTools", []),
+    () => ({ enabled: store.preferences.values().hiddenTools.length > 0 }),
+  ));
+
   const hasWorkbenchTitleBar = () => {
-    const tb = viewer.workbenchStore.titleBar();
+    const tb = store.titleBar();
     return tb.visible &&
-      (tb.commandCenter || tb.layoutControls || tb.menus.length > 0 ||
-        tb.appIcon.length > 0 || tb.title.length > 0);
+      (store.editorToolbar() || tb.commandCenter || tb.layoutControls || tb.menus.length > 0 ||
+        tb.appIcon.length > 0 || tb.title.length > 0 || toolbar().length > 0);
   };
-
-  onMount(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      const inEditableTarget = isEditableKeyboardContext({
-        activeElement: document.activeElement as HTMLElement | null,
-        target: event.target as HTMLElement | null,
-      });
-      if (shouldOpenHelpDialog({ key: event.key, inEditableTarget })) {
-        event.preventDefault();
-        toggleModal("help");
-      }
-    };
-    globalThis.addEventListener("keydown", handleKeyDown);
-
-    onCleanup(() => {
-      globalThis.removeEventListener("keydown", handleKeyDown);
-    });
-  });
-
-  const [burgerOpen, setBurgerOpen] = createSignal(false);
-  let menuRef: HTMLDivElement | undefined;
-  let burgerButtonRef: HTMLButtonElement | undefined;
-
-  createEffect(() => {
-    if (!burgerOpen()) return;
-
-    const handleClickOutside = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (burgerButtonRef?.contains(target)) return;
-      if (menuRef && !menuRef.contains(target)) {
-        setBurgerOpen(false);
-      }
-    };
-
-    const handleEscapeKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setBurgerOpen(false);
-        burgerButtonRef?.focus();
-      }
-    };
-
-    document.addEventListener("mousedown", handleClickOutside);
-    document.addEventListener("keydown", handleEscapeKey);
-
-    onCleanup(() => {
-      document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleEscapeKey);
-    });
-  });
-
-  const closeMobileMenu = () => setBurgerOpen(false);
-  const showControls = () => viewer.messageSource === "websocket";
 
   return (
     <>
       <Show when={showControls() || hasWorkbenchTitleBar()}>
         <WorkbenchTitleBar
-          store={viewer.workbenchStore}
+          store={store}
+          compact={props.compact}
+          menuControls={menuControls()}
+          toolbarMenu={toolbarMenu}
+          quickOpenAction={galleryAction()}
+          leftSlot={
+            <Show when={!props.compact}>
+              <Toolbar />
+            </Show>
+          }
           rightSlot={
-            <Show when={showControls()}>
-              <div class="workbench-titlebar-slot hidden-mobile">
-                <HelpButton onToggle={toggleModal} />
-                <SettingsButton onToggle={toggleModal} />
-                <ThemeButton onToggle={toggleModal} />
-              </div>
-              <button
-                ref={burgerButtonRef}
-                type="button"
-                class="workbench-icon-button show-mobile"
-                aria-expanded={burgerOpen()}
-                aria-controls="mobile-navigation-menu"
-                aria-label={burgerOpen()
-                  ? "Close navigation menu"
-                  : "Open navigation menu"}
-                onClick={() => setBurgerOpen(!burgerOpen())}
-              >
-                <WorkbenchIcon name={burgerOpen() ? "close" : "menu"} />
-              </button>
-              <Show when={burgerOpen()}>
-                <div
-                  ref={menuRef}
-                  id="mobile-navigation-menu"
-                  role="menu"
-                  aria-label="Navigation menu"
-                  class="workbench-menu workbench-mobile-menu show-mobile"
-                  onClick={(event) => {
-                    if (
-                      (event.target as Element).closest(
-                        '[role="menuitem"]:not(:disabled)',
-                      )
-                    ) closeMobileMenu();
-                  }}
-                >
-                  <MobileHelpButton onToggle={toggleModal} />
-                  <MobileSettingsButton onToggle={toggleModal} />
-                  <MobileThemeButton onToggle={toggleModal} />
-                </div>
-              </Show>
+            <Show
+              when={props.compact}
+              fallback={
+                <Show when={!menuControls() || store.editorToolbar()}>
+                  <div class="workbench-titlebar-slot">
+                    <TitleActions actions={controls()} />
+                  </div>
+                </Show>
+              }
+            >
+              <Toolbar compact />
             </Show>
           }
         />
       </Show>
 
-      <Show when={activeModal() === "settings"}>
+      <Show when={activeModal() === "developer"}>
         <WorkbenchDialog
           open
           onOpenChange={(open) => {
@@ -270,7 +140,7 @@ export function TopPanel() {
           size="sm"
         >
           <WorkbenchDialog.Header>
-            <WorkbenchDialog.Title>Settings</WorkbenchDialog.Title>
+            <WorkbenchDialog.Title>Developer Settings</WorkbenchDialog.Title>
             <WorkbenchDialog.CloseButton />
           </WorkbenchDialog.Header>
           <WorkbenchDialog.Body>
@@ -278,6 +148,7 @@ export function TopPanel() {
               devSettingsStore={viewer.devSettingsStore}
               serverUrl={viewer.serverUrl}
               setServerUrl={viewer.setServerUrl}
+              show3DSettings={store.primaryViewportEnabled()}
             />
           </WorkbenchDialog.Body>
         </WorkbenchDialog>
@@ -293,7 +164,17 @@ export function TopPanel() {
       </Show>
 
       <Show when={activeModal() === "help"}>
-        <HelpDialog close={closeModal} />
+        <HelpDialog
+          close={closeModal}
+          store={store}
+          live={viewer.websocketConnected() && viewer.layer1SessionActive()}
+          timeline={viewer.timelineOverlayController() && (
+              (store.hasView("timeline") && store.viewKinds().timeline === "custom") ||
+              (store.primaryViewportEnabled() && viewer.timelinePanelOpen())
+            )
+            ? viewer.timelineOverlayController()?.deleteLaneSegment ? "segments" : "playback"
+            : undefined}
+        />
       </Show>
     </>
   );

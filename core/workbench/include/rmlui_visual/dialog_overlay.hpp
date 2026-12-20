@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rmlui_visual/accessibility.hpp>
 #include <rmlui_visual/dialog.hpp>
 
 #include <functional>
@@ -18,6 +19,9 @@ public:
     DialogOverlay(Rml::Element& parent, Respond on_response);
     ~DialogOverlay();
     void update(const DialogState& state);
+    // An open modal replaces the controls behind it in the host frame.
+    void describe_accessibility(AccessibilityFrame& frame, float framebuffer_scale) const;
+    bool accessibility_request(const AccessibilityRequest& request);
 };
 
 }

@@ -250,7 +250,7 @@ export function resolveColorRegistry(
     const entry = entries.get(id);
     if (!entry || active.has(id)) return null;
     active.add(id);
-    const result = evaluate(entry.defaults[theme.type]);
+    const result = evaluate(entry.defaults[theme.type] ?? entry.defaults.dark);
     active.delete(id);
     memo.set(id, result);
     return result;
@@ -282,7 +282,7 @@ export const WEB_COMPAT_COLOR_FALLBACKS: Readonly<
   "activityBar.hoverBackground": ["toolbar.hoverBackground"],
   "activityBar.hoverForeground": ["activityBar.foreground"],
   "widget.shadow": [],
-  "inputValidation.errorBackground": ["editorError.foreground"],
+  "inputValidation.errorBackground": [],
   "inputValidation.errorBorder": ["editorError.foreground"],
   "textLink.foreground": ["focusBorder"],
   "textCodeBlock.background": ["editorWidget.background"],
@@ -315,8 +315,11 @@ export function resolveThemeVariablesFromResolved(
   const fallbacks = new Map(
     UNSET_COLOR_FALLBACKS.map((entry) => [entry.id, entry]),
   );
+  const compatColors = new Map<string, ThemeRgba>();
   function shown(id: string, active = new Set<string>()): ThemeRgba | null {
     if (colors[id]) return colors[id];
+    const compat = compatColors.get(id);
+    if (compat) return compat;
     if (active.has(id)) return null;
     const entry = fallbacks.get(id);
     if (!entry) return null;
@@ -360,12 +363,73 @@ export function resolveThemeVariablesFromResolved(
     for (const candidate of candidates) {
       const found = shown(candidate);
       if (found) {
+        compatColors.set(id, found);
         fallback = formatCssColor(found);
         break;
       }
     }
     result[cssVar(id)] = fallback;
   }
+  // Resolve only the view alias, not the host's color ID. A translucent
+  // selection can make an otherwise legible focus border disappear.
+  const color = (id: string) => new Color(shown(id) ?? rgba(0, 0, 0, 0));
+  const editor = color("editor.background");
+  // Resolve surface tints before painting glyphs and masks. A translucent
+  // layer can round the two contributions separately instead of their sum.
+  function selectionFill(id: string, base: ThemeRgba) {
+    if (base.a !== 1) return `var(${cssVar(id)})`;
+    const selection = color(id).rgba;
+    const alpha = Math.round(255 * selection.a) / 255;
+    const blend = (channel: "r" | "g" | "b") =>
+      base[channel] + alpha * (selection[channel] - base[channel]);
+    return formatCssColor({ r: blend("r"), g: blend("g"), b: blend("b"), a: 1 });
+  }
+  const panelColor = color("panel.background");
+  result["--workbench-contrast-table-selection"] = selectionFill("list.activeSelectionBackground", editor.rgba);
+  result["--workbench-contrast-table-inactive-selection"] = selectionFill("list.inactiveSelectionBackground", panelColor.rgba);
+  result["--workbench-contrast-toolbar-selection"] = selectionFill("button.background", panelColor.rgba);
+  function role(
+    name: string,
+    id: string,
+    fill: string,
+    minimum: number,
+    fallback?: string,
+    surface = editor,
+  ) {
+    const paper = color(fill).opaque(surface);
+    const background = paper.luminance() + 0.05;
+    function readable(candidate: string) {
+      const ink = color(candidate).opaque(paper).luminance() + 0.05;
+      return Math.max(ink, background) >= minimum * Math.min(ink, background);
+    }
+    // An accent has no fixed polarity. Without a theme fallback, use the
+    // higher-contrast extreme rather than the window's foreground.
+    const selected = readable(id) ? id : fallback && (readable(fallback) ? fallback : "foreground");
+    result[`--workbench-contrast-${name}`] = selected
+      ? `var(${cssVar(selected)})`
+      : background * background < 1.05 * 0.05 ? "#ffffffff" : "#000000ff";
+  }
+  role("input-border", "input.border", "input.background", 3, "descriptionForeground");
+  role("placeholder", "input.placeholderForeground", "input.background", 4.5, "descriptionForeground");
+  role("property-label", "descriptionForeground", "sideBar.background", 4.5, "sideBar.foreground");
+  role("property-secondary", "icon.foreground", "sideBar.background", 4.5, "sideBar.foreground");
+  role("property-disabled", "disabledForeground", "input.background", 4.5, "descriptionForeground");
+  role("property-border", "input.border", "input.background", 3, "icon.foreground");
+  role("property-thumb", "progressBar.background", "sideBar.background", 3, "focusBorder");
+  role("property-focus", "focusBorder", "input.background", 3, "input.foreground");
+  role("checkbox-border", "checkbox.border", colors["checkbox.background"] ? "checkbox.background" : "input.background", 3, "icon.foreground");
+  role("checkbox-mark", "button.foreground", "button.background", 4.5);
+  role("checkbox-hover-mark", "button.foreground", "button.hoverBackground", 4.5);
+  role("button-border", "button.secondaryBorder", "button.secondaryBackground", 3, "descriptionForeground");
+  role("panel-action-border", "panel.border", "panel.background", 3, "descriptionForeground");
+  const panel = panelColor.opaque(editor);
+  role("timeline-clip", "editor.foreground", "charts.blue", 4.5, undefined, panel);
+  role("timeline-clip-muted", "editor.foreground", "disabledForeground", 4.5, undefined, panel);
+  role("timeline-clip-selected", "editor.foreground", "list.activeSelectionBackground", 4.5, undefined, panel);
+  role("muted", "disabledForeground", "sideBar.background", 4.5, "descriptionForeground");
+  role("menu-muted", "disabledForeground", "menu.background", 4.5, "descriptionForeground");
+  role("status-muted", "disabledForeground", "statusBar.background", 4.5, "statusBar.foreground");
+  role("selection", "list.focusAndSelectionOutline", "list.activeSelectionBackground", 3, "menu.selectionBorder");
   result["--window-control-hover"] = light ? "#0000001a" : "#ffffff1a";
   result["--window-close-hover"] = "#e81123e6";
   if (hc) {

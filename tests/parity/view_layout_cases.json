@@ -35,6 +35,57 @@
     "consoleCollapsed": true,
     "inspectorVisible": true
   },
+  "docking": {
+    "config": {
+      "schemaVersion": 1,
+      "workbench": {
+        "layoutSnapshot": "rmlui-visual-layout/4 right full side left 0 0.25 0 - 0 0.25 0 - 0 0.25 0 6578706c6f726572 0 0.25 0 - 0 0.25 0 - 1 2 6578706c6f726572 - 0 0 0"
+      },
+      "contributions": {
+        "containers": [
+          { "id": "explorer", "defaultArea": "PrimarySideBar", "views": ["tree", "outline"], "policy": { "sidebarsOnly": true, "privateViews": true } },
+          { "id": "tools", "defaultArea": "SecondarySideBar", "views": ["layers", "notes"], "stacked": true, "policy": { "sidebarsOnly": true, "explicitMembers": true } },
+          { "id": "output", "defaultArea": "Panel", "views": ["log", "stats"], "policy": { "fixedArea": true, "sidebarsOnly": false, "hostManaged": false } },
+          { "id": "setup", "defaultArea": "Panel", "views": ["account", "billing"], "policy": { "hostManaged": true } },
+          { "id": "editor", "defaultArea": "Editor", "views": [] },
+          { "id": "detached", "defaultArea": "Floating", "views": [] }
+        ],
+        "views": [
+          { "id": "tree", "defaultArea": "PrimarySideBar", "fixedContainer": true },
+          { "id": "outline", "defaultArea": "PrimarySideBar" },
+          { "id": "layers", "defaultArea": "SecondarySideBar" },
+          { "id": "notes", "defaultArea": "SecondarySideBar" },
+          { "id": "log", "defaultArea": "Panel" },
+          { "id": "stats", "defaultArea": "Panel", "moveTargets": ["tools", "editor", "explorer", "detached", "missing", "tools"] },
+          { "id": "account", "defaultArea": "Panel", "openByDefault": false },
+          { "id": "billing", "defaultArea": "Panel", "openByDefault": false }
+        ]
+      }
+    },
+    "drops": [
+      { "container": "output", "area": "Panel", "accept": false },
+      { "container": "explorer", "area": "Panel", "accept": false },
+      { "container": "explorer", "area": "SecondarySideBar", "anchor": "missing", "accept": false },
+      { "container": "output", "area": "SecondarySideBar", "anchor": "tools", "accept": false },
+      { "container": "explorer", "area": "SecondarySideBar", "anchor": "tools", "accept": true },
+      { "container": "explorer", "area": "SecondarySideBar", "anchor": "tools", "accept": false },
+      { "container": "tools", "area": "SecondarySideBar", "accept": false },
+      { "container": "explorer", "area": "SecondarySideBar", "anchor": "tools", "after": true, "accept": true },
+      { "view": "log", "container": "tools", "accept": false },
+      { "view": "tree", "container": "tools", "accept": false },
+      { "view": "stats", "container": "editor", "accept": false },
+      { "view": "stats", "container": "detached", "accept": false },
+      { "view": "stats", "container": "explorer", "accept": false },
+      { "view": "stats", "container": "tools", "anchor": "log", "accept": false },
+      { "view": "stats", "container": "tools", "anchor": "layers", "after": true, "accept": true },
+      { "view": "stats", "container": "tools", "anchor": "notes", "accept": false },
+      { "view": "notes", "container": "tools", "anchor": "layers", "accept": true }
+    ],
+    "expectedSnapshot": "rmlui-visual-layout/4 right full side left 0 0.25 0 - 0 0.25 0 746f6f6c73 0 0.25 0 7365747570 0 0.25 0 - 0 0.25 0 - 6 1 746f6f6c73 6e6f746573 1 3 6e6f746573 6c6179657273 7374617473 1 6578706c6f726572 - 0 2 74726565 6f75746c696e65 2 6f7574707574 - 0 1 6c6f67 2 7365747570 62696c6c696e67 0 2 6163636f756e74 62696c6c696e67 3 656469746f72 - 0 0 4 6465746163686564 - 0 0 8 74726565 1 0 1 6f75746c696e65 1 0 1 6c6179657273 1 0 0.5 6e6f746573 1 1 1 6c6f67 1 0 1 7374617473 1 0 1.5 6163636f756e74 0 0 1 62696c6c696e67 0 0 1",
+    "expectedSideBar": ["tools", "explorer"],
+    "expectedStack": ["notes", "layers", "stats"],
+    "expectedOutput": ["log"]
+  },
   "invalidSnapshots": [
     "",
     "rmlui-visual-layout/99",

@@ -1,0 +1,320 @@
+.workbench-editor-surface {
+  position: relative;
+  height: 100%;
+}
+.workbench-editor-tabs.separate-pins {
+  height: calc(var(--size-view-header) * 2);
+}
+.workbench-editor-tabs:has(> .workbench-editor-tool-row) {
+  height: var(--size-header);
+}
+.workbench-editor-tab-strip {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.workbench-editor-tab-strip .workbench-editor-tab-list {
+  position: relative;
+  flex: none;
+  height: var(--size-view-header);
+}
+/* Keep the slot in the scroll geometry, but don't let its empty area
+   dispatch the tab's middle-click close. */
+.workbench-editor-tab[data-clipped] {
+  pointer-events: none;
+}
+.workbench-editor-tab[data-clipped] > .workbench-editor-tab-label {
+  pointer-events: auto;
+}
+.workbench-editor-tab[data-clipped] > .workbench-editor-tab-close {
+  visibility: hidden;
+}
+.workbench-editor-tab-list[data-label-only] .workbench-editor-tab-close {
+  display: none;
+}
+.workbench-editor-tabs .workbench-editor-actions {
+  flex: none;
+  max-width: calc(100% - min(50%, var(--size-tab-min)));
+  box-sizing: border-box;
+  padding-inline: var(--space-2);
+}
+/* Keep the first label and its close slot aligned with the toolbar across a dock divider. */
+.workbench-editor-tabs.under-toolbar .workbench-editor-tab:first-child:not(.pinned) {
+  min-width: min(100%, calc(var(--size-editor-tab) - var(--workbench-dock-start, 0px)));
+}
+.workbench-editor-tabs.under-toolbar .workbench-editor-tab:first-child:not(.pinned) > .workbench-editor-tab-label {
+  padding-inline-start: calc(var(--space-3) - var(--workbench-dock-start, 0px));
+}
+@media (hover: hover) and (not (any-pointer: coarse)) and (forced-colors: none) and (prefers-contrast: no-preference) {
+  :root:not(.contrast, .hc-black, .hc-light, [data-vscode-theme-kind^="vscode-high-contrast"])
+    .workbench-editor-tabs.quiet-actions:not(:hover, :focus-within) > .workbench-editor-actions {
+    opacity: 0;
+  }
+}
+.workbench-editor-tab-label {
+  touch-action: none;
+  user-select: none;
+}
+.app-workspace-area--inset-sidebars .workbench-editor-tab-label {
+  border-width: var(--workbench-border-width, var(--border-width));
+}
+.workbench-editor-tab.preview :is(.workbench-editor-caption, .workbench-icon-label) {
+  font-style: italic;
+}
+.workbench-editor-tab.is-selected:not(.is-active) {
+  background-color: var(--vscode-list-inactiveSelectionBackground);
+  color: var(--vscode-list-inactiveSelectionForeground);
+}
+.workbench-editor-tab.is-selected:not(.is-active) > .workbench-editor-tab-label {
+  color: inherit;
+}
+.workbench-editor-tab.is-selected:not(.is-active) > .workbench-editor-tab-label::after {
+  display: none;
+}
+:root:is(.contrast, .hc-black, .hc-light) .workbench-editor-tab.is-selected:not(.is-active) {
+  outline: var(--border-width) dashed var(--vscode-contrastActiveBorder);
+  outline-offset: calc(-1 * var(--border-width));
+}
+@media (forced-colors: active) {
+  .workbench-editor-tab.is-selected:not(.is-active) {
+    outline: var(--border-width) dashed Highlight;
+    outline-offset: calc(-1 * var(--border-width));
+  }
+}
+.workbench-editor-caption {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workbench-editor-modified {
+  flex: none;
+  margin-inline-start: var(--space-1);
+  pointer-events: none;
+}
+.workbench-editor-tool-row {
+  display: flex;
+  flex: none;
+  /* Keep the top inset fixed when the row and its divider round differently. */
+  align-items: flex-start;
+  box-sizing: border-box;
+  min-width: 0;
+  height: var(--size-header);
+  padding: var(--space-2) min(var(--space-3), 10%) var(--space-1);
+  background-color: var(--vscode-panel-background);
+  border-bottom: var(--workbench-border-width, var(--border-width)) solid var(--vscode-panel-border);
+}
+.workbench-editor-tabs:has(> .workbench-editor-tool-row) .workbench-editor-tab-strip {
+  flex: 0 1 auto;
+  max-width: min(32%, calc(1.5 * var(--size-editor-tab)), calc(100% - var(--size-input) - var(--space-3)));
+}
+.workbench-editor-tabs > .workbench-editor-tool-row {
+  /* An embedded strip shows the tabs through the tint, not the panel. */
+  --workbench-contrast-toolbar-selection: var(--vscode-button-background);
+  flex: 1;
+  align-items: center;
+  padding-block: 0;
+  padding-inline-start: 0;
+  border-bottom: 0;
+  background-color: transparent;
+}
+.workbench-editor-inactive {
+  max-width: 100%;
+  color: var(--vscode-descriptionForeground);
+  font-size: var(--font-body);
+  line-height: var(--size-input);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.workbench-editor-tools {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  height: var(--size-input);
+  gap: var(--space-1);
+  overflow: hidden;
+}
+.workbench-editor-tools .workbench-icon-button {
+  position: relative;
+  width: var(--size-input);
+  max-width: 100%;
+  height: 100%;
+  border-radius: var(--radius);
+  font-size: var(--font-small);
+}
+.workbench-editor-tools .group-start {
+  margin-inline-start: var(--space-3);
+}
+.workbench-editor-tools .group-start::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  top: 0;
+  bottom: 0;
+  inset-inline-end: 100%;
+  margin-block: auto;
+  margin-inline-end: var(--space-2);
+  width: var(--border-indicator);
+  height: var(--size-toolbar-separator);
+  background: var(--vscode-commandCenter-border);
+}
+.workbench-editor-mode {
+  /* Let the trailing caption use the full space left by the fixed targets.
+     The browser face and the painted glyphs can have different advances. */
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: start;
+  margin-inline-start: calc(var(--space-3) - var(--space-1));
+  color: var(--vscode-icon-foreground);
+  font-size: var(--workbench-grid-font-body, var(--font-body));
+  line-height: var(--size-input);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  pointer-events: none;
+}
+.workbench-editor-tools .workbench-icon-button:enabled:is(:hover, .checked) {
+  color: var(--vscode-foreground);
+}
+.workbench-editor-tools .workbench-icon-button:enabled.selected {
+  isolation: isolate;
+  background-color: transparent;
+  color: var(--vscode-button-foreground);
+}
+.workbench-editor-tools .toolbar-selection {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  pointer-events: none;
+  color: var(--workbench-contrast-toolbar-selection, var(--vscode-button-background));
+}
+.workbench-editor-tools .workbench-icon-button:active .toolbar-selection,
+:root:is(.contrast, .hc-black, .hc-light) .workbench-editor-tools .toolbar-selection {
+  display: none;
+}
+.workbench-editor-tools .workbench-icon-button:enabled:active {
+  background-color: var(--vscode-toolbar-activeBackground);
+  color: var(--vscode-foreground);
+}
+.workbench-editor-tools .workbench-icon-button:disabled {
+  background-color: transparent;
+}
+:root:is(.contrast, .hc-black, .hc-light)
+  .workbench-editor-tools .workbench-icon-button:enabled:is(:hover, .selected, :active) {
+  background-color: var(--workbench-contrast-highlight);
+  color: var(--workbench-contrast-highlight-text);
+}
+:root:is(.contrast, .hc-black, .hc-light)
+  .workbench-editor-tools .workbench-icon-button:is(:hover, .selected, :active):where(
+    :focus-visible, [data-workbench-focus="keyboard"]
+  ):not([data-workbench-focus="pointer"]) {
+  outline-color: var(--workbench-contrast-highlight-text);
+}
+.workbench-editor-tools .toolbar-toggle-check {
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: 0;
+  width: var(--size-check);
+  height: var(--size-check);
+  font-size: var(--size-check);
+  pointer-events: none;
+}
+.workbench-breadcrumbs:has(.workbench-breadcrumb-action) {
+  gap: var(--space-1);
+  border-bottom-color: var(--vscode-panel-border);
+  border-bottom-width: var(--workbench-border-width, var(--border-width));
+  overflow-x: auto;
+  scrollbar-width: none;
+  font-size: var(--font-small);
+}
+.workbench-breadcrumbs .workbench-breadcrumb-action {
+  /* The divider snaps to full pixels, as does the label's center line. */
+  margin-block-end: calc(2 * var(--border-width) / max(1, var(--workbench-zoom, 1)) -
+    var(--workbench-border-width, var(--border-width)));
+  height: var(--line-row);
+  flex: 0 1 auto;
+  min-width: var(--size-tab-min);
+  max-width: var(--size-quick-pick);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: var(--line-body);
+  padding-inline: var(--space-2);
+  border: var(--border-width) solid transparent;
+  border-inline-width: var(--workbench-border-width, var(--border-width));
+  margin-inline: var(--border-width);
+}
+.workbench-breadcrumbs .workbench-breadcrumb-action:hover {
+  background-color: var(--vscode-toolbar-hoverBackground);
+}
+.workbench-editor-tab-strip[data-pinned-sizing="shrink"] .workbench-editor-tab.pinned {
+  min-width: min(100%, calc(var(--size-editor-tab) - var(--size-tab-close)));
+  max-width: min(100%, var(--size-editor-tab));
+}
+.workbench-editor-tab-strip[data-pinned-sizing="shrink"] .pinned .workbench-editor-tab-label {
+  padding-inline: var(--space-2);
+}
+.workbench-editor-tab-strip[data-pinned-sizing="compact"] .workbench-editor-tab.pinned {
+  min-width: min(100%, var(--size-tab-min));
+  max-width: min(100%, calc(var(--size-tab-min) + var(--size-tab-close)));
+}
+.workbench-editor-tab-strip[data-pinned-sizing="compact"] .pinned:has(.workbench-editor-tab-close) {
+  min-width: min(100%, calc(var(--size-tab-min) + var(--size-tab-close)));
+}
+.workbench-editor-tab-strip[data-pinned-sizing="compact"] .pinned .workbench-editor-tab-label {
+  justify-content: center;
+  padding-inline: 0;
+}
+.workbench-editor-tab-strip[data-pinned-sizing="compact"] .pinned :is(.workbench-icon-label, .workbench-editor-caption) {
+  display: none;
+}
+.workbench-editor-group.is-dimmed:not(:focus-within) {
+  opacity: var(--opacity-secondary);
+}
+:root:is(.contrast, .hc-black, .hc-light) .workbench-editor-group.active > .workbench-editor-body::after {
+  border-color: var(--vscode-contrastActiveBorder);
+}
+:root:is(.contrast, .hc-black, .hc-light) .workbench-editor-body:focus-visible {
+  outline: var(--border-indicator) solid var(--vscode-contrastActiveBorder);
+  outline-offset: calc(var(--border-indicator) * -1);
+}
+.workbench-editor-drop-target {
+  position: absolute;
+  box-sizing: border-box;
+  z-index: 2;
+  pointer-events: none;
+  border: var(--border-indicator) solid var(--vscode-focusBorder);
+  background: color-mix(in srgb, var(--vscode-focusBorder) 20%, transparent);
+}
+.workbench-editor-drop-target:is([data-drop="before"], [data-drop="after"]) {
+  width: var(--border-indicator);
+  border: none;
+  background: var(--vscode-focusBorder);
+}
+.workbench-editor-drop-target[data-drop="after"] {
+  transform: translateX(-100%);
+}
+.workbench-editor-split > .workbench-sash {
+  position: relative;
+  z-index: 2;
+}
+.workbench-editor-split > .workbench-sash::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.workbench-editor-split > .workbench-sash--vertical::before {
+  left: 50%;
+  width: var(--space-icon);
+  transform: translateX(-50%);
+}
+.workbench-editor-split > .workbench-sash--horizontal::before {
+  top: 50%;
+  height: var(--space-icon);
+  transform: translateY(-50%);
+}

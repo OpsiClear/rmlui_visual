@@ -1,15 +1,17 @@
 import {
   createEffect,
   createMemo,
+  createSelector,
   createSignal,
   For,
-  Index,
   onCleanup,
+  on,
+  onMount,
   Show,
 } from "solid-js";
 import type { BlobCache } from "../../protocol/blobCache.ts";
 import type { DocumentBlobValueJson } from "../../protocol/layer1Messages.ts";
-import type { ProjectedGuiNode } from "../scene/documentSceneProjection.ts";
+import type { ProjectedGuiNode } from "../scene/documentGuiProjection.ts";
 import {
   clampGuiRange,
   decodeGuiHistogram,
@@ -21,6 +23,7 @@ import {
   projectGuiRange,
   projectGuiScatter,
 } from "./documentGuiModel.ts";
+import { PropertyInput } from "./PropertyPanelView.tsx";
 
 type ControlProps = {
   node: ProjectedGuiNode;
@@ -85,37 +88,70 @@ export function GuiRangeSlider(
   );
   const histogram = createMemo(() => decodeGuiHistogram(source(0)));
   const [active, setActive] = createSignal<number>();
+  const [draggingAxis, setDraggingAxis] = createSignal<number>();
   const [draft, setDraft] = createSignal("");
+  const committedForDraft: [boolean, boolean] = [false, false];
   function submit(axis: 0 | 1 | 2, raw: string) {
+    setDraggingAxis(undefined);
+    if (axis !== 2) {
+      if (committedForDraft[axis]) return;
+      committedForDraft[axis] = true;
+    }
     const value = Number(raw);
     if (raw.trim() && Number.isFinite(value) && !props.node.disabled) {
       const { range, lower, upper } = model();
       const next = [...range] as typeof range;
       next[axis] = axis === 0 ? Math.min(value, range[1]) : value;
-      props.commit("range", {
-        $type: "vec3",
-        value: clampGuiRange(next, lower, upper),
-      });
+      const clamped = clampGuiRange(next, lower, upper);
+      if (clamped[0] !== range[0] || clamped[1] !== range[1] || clamped[2] !== range[2]) {
+        props.commit("range", {
+          $type: "vec3",
+          value: clamped,
+        });
+      }
     }
-    setActive(undefined);
+    setActive(axis);
   }
-  const value = (axis: 0 | 1 | 2) =>
-    active() === axis ? draft() : model().range[axis];
-  const edit = (axis: 0 | 1 | 2, label: string) => (
+  const value = (axis: 0 | 1) =>
+    draggingAxis() === axis ? draft() : model().range[axis];
+  const minOnTop = () => {
+    const { lower, upper, range } = model();
+    if (active() === 1) return false;
+    if (range[0] === range[1] && Number(value(0)) <= lower) return false;
+    return Number(value(0)) > (lower + upper) / 2;
+  };
+  const rangeLocked = () => model().lower >= model().upper;
+  const edit = (axis: 0 | 1, label: string) => (
     <input
-      type={axis === 2 ? "number" : "range"}
+      type="range"
       aria-label={label}
-      min={axis === 2 ? 1e-6 : model().lower}
-      max={axis === 2 ? undefined : model().upper}
-      step={axis === 2 ? "any" : model().step}
+      min={model().lower}
+      max={model().upper}
+      step={model().step}
       value={value(axis)}
-      classList={{ "gui-range-active": active() === axis }}
+      disabled={props.node.disabled || rangeLocked()}
+      classList={{
+        "gui-range-active": active() === axis,
+        "gui-range-top": axis === 0 && minOnTop(),
+      }}
       onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        committedForDraft[axis] = false;
         setDraft(event.currentTarget.value);
+        setDraggingAxis(axis);
         setActive(axis);
       }}
-      onPointerCancel={() => setActive(undefined)}
+      onPointerUp={(event) => {
+        if (event.button !== 0) return;
+        submit(axis, event.currentTarget.value);
+      }}
+      onPointerCancel={() => {
+        committedForDraft[axis] = false;
+        setDraggingAxis(undefined);
+        setActive(undefined);
+      }}
       onInput={(event) => {
+        committedForDraft[axis] = false;
         const input = event.currentTarget;
         const range = model().range;
         if (axis === 0 && input.valueAsNumber > range[1]) {
@@ -129,10 +165,15 @@ export function GuiRangeSlider(
           );
         }
         setDraft(input.value);
+        setDraggingAxis(axis);
         setActive(axis);
       }}
       onChange={(event) => submit(axis, event.currentTarget.value)}
-      onBlur={() => setActive(undefined)}
+      onBlur={() => {
+        committedForDraft[axis] = false;
+        setDraggingAxis(undefined);
+        setActive(undefined);
+      }}
     />
   );
   const percent = (axis: 0 | 1) => {
@@ -165,12 +206,22 @@ export function GuiRangeSlider(
         <span>Min {Number(Number(value(0)).toPrecision(6))}</span>
         <span>Max {Number(Number(value(1)).toPrecision(6))}</span>
       </div>
-      <label class="gui-data-field">Gamma{edit(2, "Gamma")}</label>
+      <label class="gui-data-field">
+        Gamma
+        <PropertyInput
+          label="Gamma"
+          numeric
+          min={1e-6}
+          disabled={props.node.disabled}
+          draft={String(model().range[2])}
+          onCommit={(text) => submit(2, text)}
+        />
+      </label>
     </fieldset>
   );
 }
 
-const plotWidth = 300;
+const defaultPlotWidth = 300;
 const plotHeight = 180;
 const plotInset = 8;
 type Position = { x: number; y: number };
@@ -190,8 +241,19 @@ export function GuiScatter(
     const { x, y, color_values } = props.node.properties;
     return [x, y, color_values];
   });
-  const presentation = createMemo(() =>
-    projectGuiScatter(props.node.properties)
+  const presentation = createMemo(
+    () => projectGuiScatter(props.node.properties),
+    undefined,
+    {
+      equals: (prev, next) =>
+        prev.height === next.height &&
+        prev.xLabel === next.xLabel &&
+        prev.yLabel === next.yLabel &&
+        prev.ids.length === next.ids.length &&
+        prev.ids.every((id, i) => id === next.ids[i]) &&
+        prev.selectedIds.length === next.selectedIds.length &&
+        prev.selectedIds.every((id, i) => id === next.selectedIds[i]),
+    },
   );
   const ids = createMemo(() => presentation().ids, undefined, {
     equals: (previous, next) =>
@@ -201,10 +263,59 @@ export function GuiScatter(
   const [marquee, setMarquee] = createSignal<
     { start: Position; end: Position; pointer: number }
   >();
-  const selected = createMemo(() =>
-    new Set(presentation().selectedIds.filter(Boolean))
+  const [plotWidth, setPlotWidth] = createSignal(defaultPlotWidth);
+  let svg!: SVGSVGElement;
+  onMount(() => {
+    const syncWidth = () => {
+      if (svg?.clientWidth > 0) {
+        setPlotWidth(Math.max(120, Math.round(svg.clientWidth)));
+      }
+    };
+    syncWidth();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(syncWidth);
+    observer.observe(svg);
+    onCleanup(() => observer.disconnect());
+  });
+  createEffect(on(() => marquee()?.pointer, (pointer) => {
+    const view = svg?.ownerDocument.defaultView;
+    if (pointer === undefined || !view) return;
+    const cancelMarquee = () => {
+      if (svg.hasPointerCapture?.(pointer)) svg.releasePointerCapture(pointer);
+      setMarquee(undefined);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelMarquee();
+    };
+    view.addEventListener("keydown", onKeyDown, true);
+    view.addEventListener("blur", cancelMarquee);
+    onCleanup(() => {
+      view.removeEventListener("keydown", onKeyDown, true);
+      view.removeEventListener("blur", cancelMarquee);
+    });
+  }));
+  const selected = createMemo(
+    () => new Set(presentation().selectedIds.filter(Boolean)),
+    undefined,
+    {
+      equals: (prev, next) => {
+        if (prev.size !== next.size) return false;
+        for (const id of prev) {
+          if (!next.has(id)) return false;
+        }
+        return true;
+      },
+    },
   );
-  const plot = createMemo(() => {
+  const isSelected = createSelector(
+    selected,
+    (id: string, set: Set<string>) => set.has(id),
+  );
+  const [cursor, setCursor] = createSignal(0);
+  const plotData = createMemo(() => {
     const points = decodeGuiScatter(samples(0), samples(1), samples(2), ids());
     let left = Infinity, right = -Infinity, bottom = Infinity, top = -Infinity;
     let low = Infinity, high = -Infinity;
@@ -223,16 +334,18 @@ export function GuiScatter(
       high,
       points: points.map((point) => ({
         ...point,
-        px: plotInset +
-          normalized(point.x, left, right) * (plotWidth - 2 * plotInset),
-        py: plotInset +
-          (1 - normalized(point.y, bottom, top)) * (plotHeight - 2 * plotInset),
+        nx: normalized(point.x, left, right),
+        ny: normalized(point.y, bottom, top),
         tint: point.color === undefined
           ? undefined
           : normalized(point.color, low, high),
       })),
     };
   });
+  const pointX = (nx: number) => plotInset + nx * (plotWidth() - 2 * plotInset);
+  const pointY = (ny: number) => plotInset + (1 - ny) * (plotHeight - 2 * plotInset);
+
+  const isTabStop = createSelector(() => Math.min(cursor(), plotData().points.length - 1));
 
   function select(ids: string[], additive: boolean, toggle = true) {
     if (props.node.disabled) return;
@@ -242,7 +355,7 @@ export function GuiScatter(
       else next.add(id);
     }
     const ordered = new Set(
-      plot().points.filter(({ id }) => next.has(id)).map(({ id }) => id),
+      plotData().points.filter(({ id }) => next.has(id)).map(({ id }) => id),
     );
     props.commit("selected_ids", [...ordered].join(","));
   }
@@ -252,7 +365,7 @@ export function GuiScatter(
   ): Position {
     const box = event.currentTarget.getBoundingClientRect();
     return {
-      x: (event.clientX - box.left) * plotWidth / Math.max(1, box.width),
+      x: (event.clientX - box.left) * plotWidth() / Math.max(1, box.width),
       y: (event.clientY - box.top) * plotHeight / Math.max(1, box.height),
     };
   }
@@ -269,27 +382,35 @@ export function GuiScatter(
     };
   };
 
+  let suppressClick = false;
   return (
     <figure class="gui-data-control" title={props.node.hint}>
       <figcaption>{props.node.label}</figcaption>
       <svg
+        ref={svg}
         class="gui-scatter"
-        viewBox={"0 0 " + plotWidth + " " + plotHeight}
-        preserveAspectRatio="none"
+        viewBox={"0 0 " + plotWidth() + " " + plotHeight}
         role="group"
         aria-label={props.node.label}
         aria-disabled={props.node.disabled}
         style={{ height: presentation().height + "px" }}
         onClick={(event) => {
+          if (suppressClick) {
+            suppressClick = false;
+            return;
+          }
           if (
             event.target === event.currentTarget && !event.shiftKey &&
             !event.ctrlKey && !event.metaKey
           ) select([], false);
         }}
         onPointerDown={(event) => {
+          suppressClick = false;
           if (
-            props.node.disabled || !event.shiftKey || event.button !== 0
+            props.node.disabled || !event.shiftKey || event.button !== 0 ||
+            marquee()
           ) return;
+          event.preventDefault();
           const start = position(event);
           setMarquee({ start, end: start, pointer: event.pointerId });
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -304,44 +425,67 @@ export function GuiScatter(
           }
         }}
         onPointerCancel={() => setMarquee(undefined)}
+        onLostPointerCapture={() => setMarquee(undefined)}
+        onBlur={() => setMarquee(undefined)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && marquee()) {
+            event.preventDefault();
+            event.stopPropagation();
+            setMarquee(undefined);
+          }
+        }}
         onPointerUp={(event) => {
           const current = marquee();
           if (current?.pointer !== event.pointerId) return;
           setMarquee({ ...current, end: position(event) });
           const area = bounds()!;
           setMarquee(undefined);
+          suppressClick = true;
           if (area.width > 2 || area.height > 2) {
-            const ids = plot().points.filter(({ px, py }) =>
-              px >= area.x && px <= area.x + area.width &&
-              py >= area.y && py <= area.y + area.height
-            ).map(({ id }) => id);
+            const ids = plotData().points.filter(({ nx, ny }) => {
+              const px = pointX(nx);
+              const py = pointY(ny);
+              return px >= area.x && px <= area.x + area.width &&
+                py >= area.y && py <= area.y + area.height;
+            }).map(({ id }) => id);
             if (ids.length) select(ids, true, false);
           } else {
             const x = current.start.x, y = current.start.y;
-            const point = plot().points.find(({ px, py }) =>
-              Math.hypot(px - x, py - y) <= 5
-            );
-            if (point) select([point.id], true);
+            let best: ReturnType<typeof plotData>["points"][number] | undefined = undefined;
+            let bestDist = 5;
+            for (const candidate of plotData().points) {
+              const dist = Math.hypot(pointX(candidate.nx) - x, pointY(candidate.ny) - y);
+              if (dist <= bestDist) {
+                bestDist = dist;
+                best = candidate;
+              }
+            }
+            if (best) select([best.id], true);
           }
         }}
       >
-        <For each={plot().points}>
-          {(point) => (
+        <For each={plotData().points}>
+          {(point, index) => (
             <circle
-              cx={point.px}
-              cy={point.py}
-              r={selected().has(point.id) ? 5 : 3}
+              cx={pointX(point.nx)}
+              cy={pointY(point.ny)}
+              r={isSelected(point.id) ? 5 : 3}
               role="button"
-              tabIndex={props.node.disabled ? -1 : 0}
-              aria-pressed={selected().has(point.id)}
+              tabIndex={!props.node.disabled && isTabStop(index()) ? 0 : -1}
+              onFocus={() => setCursor(index())}
+              aria-pressed={isSelected(point.id)}
               aria-label={point.id}
-              classList={{ "gui-scatter-selected": selected().has(point.id) }}
+              classList={{ "gui-scatter-selected": isSelected(point.id) }}
               style={{
                 "--gui-scatter-tint": point.tint === undefined
                   ? undefined
                   : point.tint * 100 + "%",
               }}
               onClick={(event) => {
+                if (suppressClick) {
+                  suppressClick = false;
+                  return;
+                }
                 if (!event.shiftKey) {
                   select(
                     [point.id],
@@ -352,10 +496,10 @@ export function GuiScatter(
               onKeyDown={(event) => {
                 if (props.node.disabled) return;
                 if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-                  const points = [...event.currentTarget.parentElement!.querySelectorAll<SVGCircleElement>("circle[role=button]")];
-                  const index = points.indexOf(event.currentTarget);
+                  const count = plotData().points.length;
                   const step = event.key === "ArrowLeft" ? -1 : 1;
-                  points[(index + step + points.length) % points.length]?.focus();
+                  const next = (index() + step + count) % count;
+                  (event.currentTarget.parentElement!.children[next] as SVGCircleElement).focus();
                   event.preventDefault();
                 } else if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
@@ -389,11 +533,11 @@ export function GuiScatter(
           )}
         </div>
       </Show>
-      <Show when={Number.isFinite(plot().low)}>
+      <Show when={Number.isFinite(plotData().low)}>
         <div class="gui-scatter-scale">
-          <span>{plot().low}</span>
+          <span>{plotData().low}</span>
           <div aria-label="Color scale" />
-          <span>{plot().high}</span>
+          <span>{plotData().high}</span>
         </div>
       </Show>
     </figure>
@@ -401,14 +545,18 @@ export function GuiScatter(
 }
 
 export function GuiChannelList(props: ControlProps) {
-  const channels = createMemo(() =>
-    parseGuiChannels(props.node.properties.channels_json) ?? []
-  );
+  const source = createMemo(() => props.node.properties.channels_json);
+  const channels = createMemo(() => parseGuiChannels(source()) ?? []);
   function update(id: string, patch: Partial<GuiChannelEntry>) {
     const raw = JSON.stringify(
-      channels().map((channel) =>
-        channel.id === id ? { ...channel, ...patch } : channel
-      ),
+      channels().map((channel) => {
+        if (channel.id !== id) return channel;
+        const next = { ...channel, ...patch };
+        if ("max" in patch && patch.max !== undefined && next.max < next.min) {
+          next.min = next.max;
+        }
+        return next;
+      }),
     );
     const normalized = parseGuiChannels(raw);
     if (normalized && !props.node.disabled) {
@@ -422,54 +570,49 @@ export function GuiChannelList(props: ControlProps) {
       title={props.node.hint}
     >
       <legend>{props.node.label}</legend>
-      <Index each={channels()}>
-        {(channel) => (
-          <div class="gui-channel">
-            <label class="gui-channel-title">
-              <input
-                type="checkbox"
-                checked={channel().visible}
-                onChange={(event) =>
-                  update(channel().id, {
-                    visible: event.currentTarget.checked,
-                  })}
-              />
-              <span
-                class="gui-channel-swatch"
-                style={{
-                  "background-color":
-                    /^#[\da-f]{6}(?:[\da-f]{2})?$/i.test(channel().color)
+      <For each={channels().map((channel) => channel.id)}>
+        {(id, index) => {
+          const channel = () => channels()[index()];
+          return (
+            <div class="gui-channel">
+              <label class="gui-channel-title">
+                <input
+                  class="workbench-property-checkbox"
+                  type="checkbox"
+                  checked={channel().visible}
+                  onChange={(event) => update(id, { visible: event.currentTarget.checked })}
+                />
+                <span
+                  class="workbench-property-swatch"
+                  aria-hidden="true"
+                  style={{
+                    "background-color": /^#[\da-f]{6}(?:[\da-f]{2})?$/i.test(channel().color)
                       ? channel().color
                       : undefined,
-                }}
-              />
-              {channel().name}
-            </label>
-            <div class="gui-channel-fields">
-              <For each={["min", "max", "gamma", "opacity"] as const}>
-                {(key) => (
-                  <label>
-                    {key}
-                    <input
-                      type="number"
-                      step="any"
-                      value={channel()[key]}
-                      onChange={(event) => {
-                        const value = event.currentTarget.valueAsNumber;
-                        if (Number.isFinite(value)) {
-                          update(channel().id, {
-                            [key]: value,
-                          });
-                        }
-                      }}
-                    />
-                  </label>
-                )}
-              </For>
+                  }}
+                />
+                {channel().name}
+              </label>
+              <div class="gui-channel-fields">
+                <For each={["min", "max", "gamma", "opacity"] as const}>
+                  {(key) => (
+                    <label>
+                      <span class="workbench-property-axis">{key}</span>
+                      <PropertyInput
+                        label={`${channel().name} ${key}`}
+                        numeric
+                        draft={String(channel()[key])}
+                        disabled={props.node.disabled}
+                        onCommit={(draft) => update(id, { [key]: Number(draft) })}
+                      />
+                    </label>
+                  )}
+                </For>
+              </div>
             </div>
-          </div>
-        )}
-      </Index>
+          );
+        }}
+      </For>
     </fieldset>
   );
 }
@@ -521,6 +664,7 @@ export function GuiFilePicker(
       <div class="gui-file-row">
         <input
           type="text"
+          class="workbench-property-input"
           ref={pathInput}
           aria-label={props.node.label}
           placeholder={model().placeholder}
@@ -535,10 +679,13 @@ export function GuiFilePicker(
             if (event.key === "Enter") event.currentTarget.blur();
           }}
         />
-        <button type="button" disabled={pending()} onClick={browse}>
+        <button class="workbench-view-action" type="button" disabled={pending()} onClick={browse}>
           Browse
         </button>
       </div>
+      <Show when={model().request.filters}>
+        <div class="rvis-setting-hint">{model().request.filters}</div>
+      </Show>
       <Show when={failed()}>
         <div role="alert">The file picker could not open.</div>
       </Show>

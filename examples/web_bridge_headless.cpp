@@ -133,6 +133,8 @@ void register_operators(Session& session) {
 
 int run(int argc, char** argv) {
     WebBridgeOptions options;
+    SessionWebHooks hooks;
+    AgentDangerousAccess dangerous_access = AgentDangerousAccess::Disabled;
     bool print_port = false;
     std::optional<std::chrono::seconds> max_seconds;
     for (int i = 1; i < argc; ++i) {
@@ -141,8 +143,30 @@ int run(int argc, char** argv) {
             if (++i == argc) throw std::invalid_argument("Missing argument for " + std::string(flag));
             return argv[i];
         };
+        if (flag == "--help") {
+            std::printf("Usage: rmlui_visual_web_bridge_headless [--port port] [--host host]"
+                " [--web-token token [--agent [--agent-tools]"
+                " [--allow-dangerous-agent-access | --dangerously-skip-permissions]]]"
+                " [--static-dir dir] [--config file] [--print-port] [--max-seconds n]\n"
+                "  --agent-tools  Allow trusted, authenticated clients to register Assistant tools\n"
+                "  --allow-dangerous-agent-access  Start with standard approvals; allow chat clients to skip them later\n"
+                "  --dangerously-skip-permissions  Start without approval prompts for eligible Assistant tools\n"
+                "  Warning: Either access flag requires --agent and authorizes all trusted chat clients in this session,"
+                " not just local clients.\n");
+            return 0;
+        }
         if (flag == "--port") options.port = static_cast<std::uint16_t>(read_number(next(), 65535));
         else if (flag == "--host") options.host = next();
+        else if (flag == "--agent") hooks.share_agent = true;
+        else if (flag == "--agent-tools") hooks.share_agent_tools = true;
+        else if (flag == "--allow-dangerous-agent-access" || flag == "--dangerously-skip-permissions") {
+            const auto access = flag == "--allow-dangerous-agent-access" ?
+                AgentDangerousAccess::Available : AgentDangerousAccess::Enabled;
+            if (dangerous_access != AgentDangerousAccess::Disabled && dangerous_access != access)
+                throw std::invalid_argument(
+                    "Cannot combine --allow-dangerous-agent-access and --dangerously-skip-permissions");
+            dangerous_access = access;
+        } else if (flag == "--web-token") options.auth_token = next();
         else if (flag == "--static-dir") options.static_dir = std::filesystem::u8path(next());
         else if (flag == "--config") {
             auto loaded = load_ui_config_file(std::filesystem::u8path(next()));
@@ -157,18 +181,30 @@ int run(int argc, char** argv) {
         }
     }
 
+    if (hooks.share_agent_tools && (!hooks.share_agent || options.auth_token.empty()))
+        throw std::invalid_argument("--agent-tools requires --agent and --web-token");
+    if (dangerous_access != AgentDangerousAccess::Disabled && !hooks.share_agent)
+        throw std::invalid_argument("Dangerous Assistant access requires --agent");
+    if (hooks.share_agent && options.auth_token.empty())
+        throw std::invalid_argument("--agent requires --web-token to share Assistant with web clients");
+
     Session session;
     if (options.ui_config) session.layout() = build_view_layout(*options.ui_config);
     session.document().apply(Change().create("world", "scene")
         .create_child("world", "camera", "camera")
         .create_child("world", "mesh-0", "mesh"));
     register_operators(session);
+    if (hooks.share_agent) {
+        AgentOptions agent;
+        agent.dangerous_access = dangerous_access;
+        session.enable_agent(std::move(agent));
+    }
 
     std::signal(SIGINT, interrupt);
     std::signal(SIGTERM, interrupt);
 
     std::string error;
-    if (!session.start_web(std::move(options), &error)) throw std::runtime_error(error);
+    if (!session.start_web(std::move(options), std::move(hooks), &error)) throw std::runtime_error(error);
     if (print_port) {
         std::printf("WEB_BRIDGE_PORT=%u\n", static_cast<unsigned>(session.web_port()));
         std::fflush(stdout);

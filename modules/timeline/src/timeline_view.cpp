@@ -2,7 +2,7 @@
 
 #include <rmlui_visual/animation.hpp>
 #include <rmlui_visual/design_tokens.hpp>
-#include <rmlui_visual/icon_names.hpp>
+#include <rmlui_visual/icons.hpp>
 #include <rmlui_visual/parameter_prompt.hpp>
 #include <rmlui_visual/scene.hpp>
 #include <rmlui_visual/timeline.hpp>
@@ -38,7 +38,6 @@ namespace {
 
 constexpr auto pane_id = "timeline";
 
-// The transport's glyphs. A glyph missing from the embedded subset falls back here, in one place.
 constexpr auto first_frame_glyph = "$(skip_previous)";
 constexpr auto previous_frame_glyph = "$(chevron_left)";
 constexpr auto play_glyph = "$(play_arrow)";
@@ -51,6 +50,8 @@ constexpr auto collapsed_glyph = "$(chevron_right)";
 constexpr auto muted_glyph = "$(visibility_off)";
 constexpr auto unmuted_glyph = "$(visibility)";
 constexpr auto add_glyph = "$(add)";
+constexpr auto edit_glyph = "$(edit)";
+constexpr auto delete_glyph = "$(delete)";
 
 constexpr auto focus_layer = "focus";
 constexpr auto marquee_layer = "marquee";
@@ -62,7 +63,10 @@ constexpr Time unbounded{4 * time_limit};
 constexpr float focus_inset = 2;   // dp
 constexpr FrameRate fallback_rate{24, 1};
 
-// The workbench's markup helpers (rml_document.hpp) are private to it, so the view keeps its own two.
+// key_fields lists the key's time, value and interpolation before the optional Bezier handles.
+constexpr std::size_t key_parameters = 3;
+constexpr const char* handle_labels[] = {"In time", "In value", "Out time", "Out value"};
+
 std::string escaped(std::string_view text) {
     std::string out;
     out.reserve(text.size());
@@ -78,20 +82,9 @@ std::string escaped(std::string_view text) {
     return out;
 }
 
-// One "$(name)" glyph as an icon span, which the theme sheet's icon rule draws; other text as a label.
-std::string glyph(std::string_view token) {
-    const auto segments = parse_icon_label(token);
-    if (segments.size() != 1 || segments.front().icon.empty()) return escaped(token);
-    static constexpr char digits[] = "0123456789ABCDEF";
-    std::string hex;
-    for (auto value = static_cast<unsigned>(*icon_codepoint(segments.front().icon)); value; value >>= 4)
-        hex.insert(hex.begin(), digits[value & 15]);
-    return "<span class=\"icon\" aria-hidden=\"true\">&#x" + hex + ";</span>";
-}
-
 std::string icon_button(const char* id, const char* command, const std::string& label, const char* icon) {
-    return std::string("<button id=\"") + id + "\" class=\"timeline-button\" data-command=\"" + command +
-        "\" title=\"" + escaped(label) + "\" aria-label=\"" + escaped(label) + "\">" + glyph(icon) + "</button>";
+    return std::string("<button id=\"") + id + "\" class=\"timeline-button has-icon\" data-command=\"" + command +
+        "\" title=\"" + escaped(label) + "\" aria-label=\"" + escaped(label) + "\">" + glyph_markup(icon) + "</button>";
 }
 
 std::string text_button(const char* id, const char* command, const std::string& label) {
@@ -126,6 +119,11 @@ template <typename Value>
 const Value* stored(const Document& document, std::string_view id, std::string_view property) {
     const auto* value = document.get(id, property);
     return value ? std::get_if<Value>(value) : nullptr;
+}
+
+std::string_view object_label(const Document& document, std::string_view id) {
+    const auto* name = stored<std::string>(document, id, object_name_property);
+    return name && !name->empty() ? std::string_view(*name) : id;
 }
 
 // The rate the scene draws frames at: the range's, or 24 fps when its parts are not both positive.
@@ -303,6 +301,7 @@ bool TimelineView::alive() {
     buttons_.clear();
     strip_choice_ = {};
     strip_key_.clear();
+    strip_playhead_key_.clear();
     strip_form_.clear();
     strip_caption_text_.clear();
     strip_shown_.clear();
@@ -346,7 +345,7 @@ void TimelineView::build() {
     markup += "<div id=\"timeline-strip\" class=\"timeline-strip\"><span id=\"timeline-strip-caption\" "
         "class=\"timeline-strip-caption\"></span><div id=\"timeline-strip-fields\" class=\"timeline-strip-fields\">"
         "</div></div>";
-    pane_ = panes_.create(pane_id, *context_.content, markup);
+    pane_ = panes_.create(pane_id, *context_.content, markup, PaneOverflow::Auto);
     if (!pane_) return;
     pane_->SetClass("timeline", true);
     panes_.set_visible(pane_id, false);
@@ -408,7 +407,7 @@ void TimelineView::create_canvases() {
     focus_signature_.clear();
     focus_box_.reset();
     focus_item_.clear();
-    if (std::exchange(focus_pending_, false)) rows_->element()->Focus();
+    if (std::exchange(focus_pending_, false)) focus();
 }
 
 void TimelineView::destroy_canvases() {
@@ -434,6 +433,8 @@ void TimelineView::place(const Rect& bounds) {
     placed_ = true;
     bounds_ = bounds;
     if (!rows_) create_canvases();
+    // Undo or redo can change the focus target before the host snapshots its context keys.
+    sync_empty_state();
     lay_out();
 }
 
@@ -442,10 +443,56 @@ void TimelineView::measure() {
     // here, from the pane's bounds, before the content's layout has placed the canvas.
     const float scale = context_.frame ? context_.frame->framebuffer_scale : 1.f;
     const double width = bounds_.width * scale / ratio_, height = bounds_.height * scale / ratio_;
-    const double toolbar = design_metric(*pane_, "--size-header");
-    const double strip = strip_visible_ ? design_metric(*pane_, "--size-header") : 0;
-    rows_size_ = {std::max(0.0, width - timeline_header_width),
-        std::max(0.0, height - toolbar - timeline_ruler_height - strip)};
+    const float toolbar = design_metric(*pane_, "--size-header");
+    const float row_scale = std::max(1.f, design_metric(*pane_, "--line-row") / timeline_row_height);
+    const float ruler_dp = std::max(timeline_ruler_height, design_metric(*pane_, "--size-row"));
+    const double available = height - toolbar - ruler_dp;
+    const auto overflows = [&](double strip) { return (timeline_track_height * row_scale + strip - available) * ratio_ > 0.5; };
+    double strip = strip_visible_ ? toolbar : 0;
+    const bool editing = strip_visible_ && !strip_shown_.empty();
+    if (editing) {
+        // Keep a handle pair's four coordinates together on a second line before breaking individual fields.
+        // The canvas needs that line's height before RmlUi runs flex layout, including on the first edit.
+        const float tab = design_metric(*pane_, "--size-editor-tab");
+        const float gap = design_metric(*pane_, "--space-3");
+        const float caption = 2 * tab;
+        const float choice = tab + design_metric(*pane_, "--size-tab-min");
+        const float pair = 2 * tab + gap;
+        const float parameters = pair + gap + choice;
+        const bool bezier = strip_shown_.size() > key_parameters;
+        const float handles = 2 * pair + gap;
+        const float group = bezier ? std::max(parameters, handles) : parameters;
+        const float pitch = design_metric(*pane_, "--size-control") + design_metric(*pane_, "--space-2");
+        strip_->SetClass("editing", true);
+        set_px(*strip_caption_, Rml::PropertyId::FlexBasis, caption * ratio_);
+        set_px(*strip_fields_, Rml::PropertyId::FlexBasis, group * ratio_);
+        set_px(*strip_fields_->GetChild(2), Rml::PropertyId::FlexBasis, choice * ratio_);
+        if (bezier) set_px(*strip_fields_->GetLastChild(), Rml::PropertyId::FlexBasis, handles * ratio_);
+        const auto strip_height = [&](double room) {
+            room -= 2 * gap;
+            int extra = 0;
+            if (room >= caption + gap + group) room -= caption + gap;
+            else ++extra;
+            if (room < parameters) extra += room >= pair ? 1 : 2;
+            if (bezier && room < parameters + gap + handles)
+                extra += room >= handles ? 1 : room >= pair ? 2 : 4;
+            return toolbar + static_cast<float>(extra) * pitch;
+        };
+        strip = strip_height(width);
+        if (overflows(strip)) strip = strip_height(width - design_metric(*pane_, "--size-scrollbar"));
+        set_px(*strip_, Rml::PropertyId::Height, static_cast<float>(strip) * ratio_);
+    } else if (strip_->IsClassSet("editing")) {
+        strip_->SetClass("editing", false);
+        strip_->RemoveProperty(Rml::PropertyId::Height);
+        strip_caption_->RemoveProperty(Rml::PropertyId::FlexBasis);
+        strip_fields_->RemoveProperty(Rml::PropertyId::FlexBasis);
+    }
+    // The pane scrolls rather than letting its two fixed bars squeeze the canvases out of existence.
+    // Match RmlUi's half-pixel overflow threshold so the very first fit excludes the scrollbar.
+    const double scrollbar = overflows(strip) ? design_metric(*pane_, "--size-scrollbar") : 0;
+    const double header_dp = std::min<double>(timeline_header_width, std::max(0.0, width * 0.45));
+    rows_size_ = {std::max(0.0, width - header_dp - scrollbar),
+        std::max(double(timeline_track_height * row_scale), available - strip)};
 }
 
 void TimelineView::hide() {
@@ -466,8 +513,16 @@ void TimelineView::hide() {
 
 bool TimelineView::focus() {
     if (!alive()) return false;
-    if (rows_ && rows_->element()) return rows_->element()->Focus();
-    focus_pending_ = true;
+    if (!rows_ || !rows_->element()) {
+        focus_pending_ = true;
+        return true;
+    }
+    const bool has_rows = !host_.current_sequence().empty();
+    auto* target = has_rows ? rows_->element() : empty_->GetElementById("timeline-add-sequence");
+    if (!target || !target->Focus()) return false;
+    // A canvas event can arrive a tick later. Publish the new keyboard owner in this frame.
+    if (focused_ != has_rows) host_.set_focused(has_rows);
+    focused_ = has_rows;
     return true;
 }
 
@@ -476,7 +531,17 @@ void TimelineView::lay_out() {
     const float ratio = context ? context->GetDensityIndependentPixelRatio() : 1.f;
     if (ratio_ != ratio) header_geometry_dirty_ = true;
     ratio_ = ratio;
-    const float column = timeline_header_width * ratio_, ruler = timeline_ruler_height * ratio_;
+    const float row_scale = std::max(1.f, design_metric(*pane_, "--line-row") / timeline_row_height);
+    if (view_.scale_y != row_scale) {
+        view_.scale_y = row_scale;
+        header_geometry_dirty_ = true;
+    }
+    const float scale = context_.frame ? context_.frame->framebuffer_scale : 1.f;
+    const double width = bounds_.width * scale / ratio_;
+    const float header_dp = std::min(timeline_header_width, std::max(0.f, static_cast<float>(width * 0.45)));
+    const float ruler_dp = std::max(timeline_ruler_height, design_metric(*pane_, "--size-row"));
+    const float column = header_dp * ratio_, ruler = ruler_dp * ratio_;
+    set_px(*body_, Rml::PropertyId::MinHeight, (ruler_dp + timeline_track_height * row_scale) * ratio_);
     set_px(*corner_, Rml::PropertyId::Width, column);
     set_px(*corner_, Rml::PropertyId::Height, ruler);
     set_px(*headers_, Rml::PropertyId::Top, ruler);
@@ -490,12 +555,12 @@ void TimelineView::lay_out() {
         const int count = header_rows_->GetNumChildren();
         for (int i = 0; i < count && i < static_cast<int>(rows.size()); ++i) {
             auto* row = header_rows_->GetChild(i);
-            set_px(*row, Rml::PropertyId::Top, static_cast<float>(rows[static_cast<std::size_t>(i)].top) * ratio_);
-            set_px(*row, Rml::PropertyId::Height, static_cast<float>(rows[static_cast<std::size_t>(i)].height) * ratio_);
+            set_px(*row, Rml::PropertyId::Top, static_cast<float>(rows[static_cast<std::size_t>(i)].top * view_.scale_y) * ratio_);
+            set_px(*row, Rml::PropertyId::Height, static_cast<float>(rows[static_cast<std::size_t>(i)].height * view_.scale_y) * ratio_);
         }
         header_geometry_dirty_ = false;
     }
-    set_px(*header_rows_, Rml::PropertyId::Top, -static_cast<float>(view_.origin.y) * ratio_);
+    set_px(*header_rows_, Rml::PropertyId::Top, -static_cast<float>(view_.origin.y * view_.scale_y) * ratio_);
     measure();
 }
 
@@ -532,6 +597,7 @@ void TimelineView::ProcessEvent(Rml::Event& event) {
         if (change != (command == "sequence") || element->HasAttribute("disabled")) return;
         Command queued;
         queued.name = command;
+        if (queued.at_playhead()) queued.target = strip_playhead_key_;
         queued.row = element->GetAttribute<Rml::String>("data-row", "");
         if (change) queued.value = event.GetParameter<Rml::String>("value", "");
         queued.shift = event.GetParameter<bool>("shift_key", false);
@@ -780,13 +846,9 @@ void TimelineView::key(const CanvasEvent& event) {
     if (event.ctrl && moves_focus(event.key)) return move_item_focus(event.key);
     // Shift with Left or Right jumps to the first or last frame, as in Blender; Home and End do too, as in Resolve.
     if (event.shift && !event.alt && (event.key == CanvasKey::Left || event.key == CanvasKey::Right)) {
-        host_.run_action(event.key == CanvasKey::Left ? first_frame_action : last_frame_action);
-        return;
+        return host_.run_shortcut(event.key == CanvasKey::Left ? first_frame_action : last_frame_action);
     }
-    if (const auto* action = transport_key_action(event.key)) {
-        host_.run_action(action);
-        return;
-    }
+    if (const auto* action = transport_key_action(event.key)) return host_.run_shortcut(action);
     if (event.key == CanvasKey::Delete) {
         run(delete_timeline_items_operator, {}, false);
     } else if (event.key == CanvasKey::Escape) {
@@ -1294,6 +1356,7 @@ void TimelineView::document_changed(const Document& document, const DocumentChan
         show_strip_caption({}, {});
         strip_choice_ = {};
         strip_key_.clear();
+        strip_playhead_key_.clear();
         strip_form_.clear();
         strip_shown_.clear();
         strip_refused_.clear();
@@ -1355,6 +1418,18 @@ void TimelineView::sync_headers() {
             row.expandable ? (row.expanded ? 'e' : 'c') : '-', mute && *mute ? 'm' : '-'});
     }
     if (signature == header_signature_) return;
+    std::string focus_cmd, focus_row;
+    if (auto* context = pane_->GetContext()) {
+        auto* el = context->GetFocusElement();
+        bool in_headers = false;
+        for (auto* walk = el; walk; walk = walk->GetParentNode()) {
+            if (walk == header_rows_) { in_headers = true; break; }
+        }
+        if (in_headers && el) {
+            focus_cmd = el->GetAttribute<Rml::String>("data-command", "");
+            focus_row = el->GetAttribute<Rml::String>("data-row", "");
+        }
+    }
     header_signature_ = std::move(signature);
     std::string markup;
     for (const auto& row : layers_.rows().rows) {
@@ -1366,9 +1441,10 @@ void TimelineView::sync_headers() {
         if (row.expandable) {
             const auto pattern = text(row.expanded ? "Collapse {label}" : "Expand {label}");
             const auto label = escaped(with_label(pattern, row.label));
-            markup += "<button class=\"timeline-disclosure\" data-command=\"toggle\" data-row=\"" + id + "\" title=\"" +
-                label + "\" aria-label=\"" + label + "\" aria-expanded=\"" + (row.expanded ? "true" : "false") +
-                "\">" + glyph(row.expanded ? expanded_glyph : collapsed_glyph) + "</button>";
+            markup += "<button class=\"timeline-disclosure has-icon\" data-command=\"toggle\" data-row=\"" + id +
+                "\" title=\"" + label + "\" aria-label=\"" + label + "\" aria-expanded=\"" +
+                (row.expanded ? "true" : "false") + "\">" +
+                glyph_markup(row.expanded ? expanded_glyph : collapsed_glyph) + "</button>";
         } else {
             markup += "<span class=\"timeline-disclosure\"></span>";
         }
@@ -1380,16 +1456,36 @@ void TimelineView::sync_headers() {
             const auto* mute = stored<bool>(document, row.track, mute_property);
             const bool muted = mute && *mute;
             const auto label = escaped(text("Mute Track"));
-            markup += std::string("<button class=\"timeline-mute") + (muted ? " checked" : "") +
+            markup += std::string("<button class=\"timeline-mute has-icon") + (muted ? " checked" : "") +
                 "\" data-command=\"mute\" data-row=\"" + id + "\" title=\"" + label + "\" aria-label=\"" + label +
-                "\" aria-pressed=\"" + (muted ? "true" : "false") + "\">" + glyph(muted ? muted_glyph : unmuted_glyph) +
-                "</button>";
+                "\" aria-pressed=\"" + (muted ? "true" : "false") + "\">" +
+                glyph_markup(muted ? muted_glyph : unmuted_glyph) + "</button>";
         }
         markup += "</div>";
     }
     header_rows_->SetInnerRML(markup);
     header_geometry_dirty_ = true;
     lay_out();
+    if (!focus_row.empty()) {
+        Rml::Element* exact = nullptr;
+        Rml::Element* fallback = nullptr;
+        const int row_count = header_rows_->GetNumChildren();
+        for (int i = 0; i < row_count && !exact; ++i) {
+            auto* row = header_rows_->GetChild(i);
+            const int child_count = row->GetNumChildren();
+            for (int j = 0; j < child_count; ++j) {
+                auto* btn = row->GetChild(j);
+                if (btn->GetTagName() != "button") continue;
+                if (btn->GetAttribute<Rml::String>("data-row", "") != focus_row) continue;
+                const auto cmd = btn->GetAttribute<Rml::String>("data-command", "");
+                if (cmd == focus_cmd) { exact = btn; break; }
+                if (cmd == "row" && !fallback) fallback = btn;
+            }
+        }
+        if (exact) exact->Focus(true);
+        else if (fallback) fallback->Focus(true);
+        else focus();
+    }
 }
 
 void TimelineView::sync_picker() {
@@ -1398,8 +1494,7 @@ void TimelineView::sync_picker() {
     std::vector<std::pair<std::string, std::string>> sequences;
     for (const auto& root : document.roots()) {
         if (document.type(root) != sequence_type) continue;
-        const auto* name = stored<std::string>(document, root, object_name_property);
-        sequences.emplace_back(root, name && !name->empty() ? *name : root);
+        sequences.emplace_back(root, object_label(document, root));
     }
     auto* select = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(picker_);
     if (!select) return;
@@ -1417,21 +1512,31 @@ void TimelineView::sync_picker() {
     updating_ = false;
 }
 
-void TimelineView::sync_toolbar() {
-    const auto& transport = host_.playback();
+void TimelineView::sync_empty_state() {
     const bool empty = host_.current_sequence().empty();
-    if (shown_empty_ != empty) {
-        set_shown(*toolbar_, !empty);
-        set_shown(*body_, !empty);
-        set_shown(*empty_, empty);
-        shown_empty_ = empty;
-    }
+    if (shown_empty_ == empty) return;
+    set_shown(*toolbar_, !empty);
+    set_shown(*body_, !empty);
+    set_shown(*empty_, empty);
+    shown_empty_ = empty;
+    auto* focused = pane_->GetContext()->GetFocusElement();
+    const auto descendant = [](const Rml::Element* element, const Rml::Element* root) {
+        for (; element; element = element->GetParentNode()) if (element == root) return true;
+        return false;
+    };
+    if (focused && (empty ? descendant(focused, pane_) && !descendant(focused, empty_) : descendant(focused, empty_))) focus();
+}
+
+void TimelineView::sync_toolbar() {
+    // Input can create a sequence after placement.
+    sync_empty_state();
+    const auto& transport = host_.playback();
     if (shown_playing_ != transport.playing()) {
         const bool playing = transport.playing();
         auto& play = *std::find_if(buttons_.begin(), buttons_.end(),
             [](const ActionButton& button) { return std::string_view(button.action) == play_pause_action; });
         play.label = text(playing ? "Pause" : "Play");
-        play_->SetInnerRML(glyph(playing ? pause_glyph : play_glyph));
+        play_->SetInnerRML(glyph_markup(playing ? pause_glyph : play_glyph));
         play_->SetAttribute("aria-label", play.label);
         shown_playing_ = playing;
     }
@@ -1563,7 +1668,11 @@ void TimelineView::sync() {
         if (picker_dirty_) sync_picker();
         const auto& selection = host_.timeline_selection();
         if (selection_dirty_ || selection.revision() != selection_revision_) {
-            rows.set_selection(scene.selected_items(selection));
+            auto selected = scene.selected_items(selection);
+            // Non-interactive labels follow the fill without becoming selection targets.
+            for (std::size_t i = 0, count = selected.size(); i < count; ++i)
+                if (selected[i].compare(0, 5, "clip/") == 0) selected.push_back(scene.labels.at(selected[i]));
+            rows.set_selection(selected);
             selection_revision_ = selection.revision();
             selection_dirty_ = false;
         }
@@ -1585,7 +1694,8 @@ void TimelineView::sync() {
     }
     clamp_view();
     if (!same_view(rows.view(), view_)) rows.set_view(view_);
-    const CanvasView ruler_view{{view_.origin.x, 0}, view_.scale_x, 1};
+    const float ruler_dp = std::max(timeline_ruler_height, design_metric(*pane_, "--size-row"));
+    const CanvasView ruler_view{{view_.origin.x, 0}, view_.scale_x, ruler_dp / timeline_ruler_height};
     if (!same_view(ruler.view(), ruler_view)) ruler.set_view(ruler_view);
     TimeAxis axis;
     axis.first_frame = view_.origin.x;
@@ -1595,11 +1705,11 @@ void TimelineView::sync() {
     push(ruler, timeline_ruler_layer, timeline_ruler_order, layers_.ruler(), pushed_ruler_);
     const double frame = frame_at(transport.playhead(), rate);
     if (std::isfinite(frame)) {
-        layers_.set_playhead(frame, std::max(layers_.rows().height, view_.origin.y + rows_size_.y));
+        layers_.set_playhead(frame, std::max(layers_.rows().height, view_.origin.y + rows_size_.y / view_.scale_y));
         push(rows, timeline_playhead_layer, timeline_playhead_order, layers_.playhead(), pushed_playhead_);
         push(ruler, timeline_playhead_layer, timeline_playhead_order, layers_.playhead(), pushed_playhead_ruler_);
     }
-    set_px(*header_rows_, Rml::PropertyId::Top, -static_cast<float>(view_.origin.y) * ratio_);
+    set_px(*header_rows_, Rml::PropertyId::Top, -static_cast<float>(view_.origin.y * view_.scale_y) * ratio_);
     // A view or a clip that moves under a still pointer queues no Move, so the cursor is chosen again here; a press
     // keeps the cursor it began with.
     const auto& builds = layers_.builds();
@@ -1729,9 +1839,14 @@ TimelineView::StripChoice TimelineView::strip_choice() const {
 }
 
 void TimelineView::show_strip_caption(const std::string& caption, const std::string& label) {
-    if (!strip_ || caption == strip_caption_text_) return;
-    strip_caption_text_ = caption;
-    strip_caption_->SetInnerRML(escaped(caption));
+    if (!strip_) return;
+    if (caption != strip_caption_text_) {
+        strip_caption_text_ = caption;
+        strip_caption_->SetInnerRML(escaped(caption));
+        strip_caption_->SetAttribute("title", caption);
+    }
+    const auto* shown = strip_->GetAttribute("aria-label");
+    if (shown ? shown->GetReference<Rml::String>() == label : label.empty()) return;
     if (label.empty()) strip_->RemoveAttribute("aria-label");
     else strip_->SetAttribute("aria-label", label);
 }
@@ -1785,7 +1900,7 @@ std::string TimelineView::commit_draft() {
     return refusal;
 }
 
-void TimelineView::build_strip(const std::vector<PropertyField>& fields, bool keep_focus) {
+void TimelineView::build_strip(const std::vector<PropertyField>& fields, bool keep_focus, bool edit_value) {
     // A rebuild for the same key, when the interpolation adds or removes the handles, keeps the focused field. A
     // focused field that goes, as when its key goes, gives keyboard focus to the rows canvas, so it stays in the
     // timeline.
@@ -1793,23 +1908,48 @@ void TimelineView::build_strip(const std::vector<PropertyField>& fields, bool ke
     const bool had_focus = focused_strip_control() != nullptr;
     if (auto* focused = keep_focus ? form_control(focused_strip_control()) : nullptr) focused_id = focused->GetId();
     updating_ = true;
-    strip_fields_->SetInnerRML(fields.empty() ? std::string() : property_panel_markup(fields));
+    if (!strip_playhead_key_.empty()) {
+        strip_fields_->SetInnerRML(
+            icon_button("timeline-edit-key", "edit-key", text("Edit key at playhead"), edit_glyph) +
+            icon_button("timeline-delete-key", "delete-key", text("Delete key at playhead"), delete_glyph));
+    } else {
+        std::string markup;
+        for (std::size_t i = 0; i < fields.size(); ++i) {
+            if (i == key_parameters) markup += "<div class=\"timeline-strip-handles\">";
+            markup += property_field_markup(fields[i]);
+        }
+        if (fields.size() > key_parameters) markup += "</div>";
+        strip_fields_->SetInnerRML(markup);
+    }
+    const bool measure_fields = !fields.empty() || !strip_shown_.empty();
     strip_shown_.clear();
     strip_refused_.clear();
-    for (const auto& field : fields)
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+        const auto& field = fields[i];
         if (auto* control = form_control(strip_->GetElementById(field.id))) {
+            if (i >= key_parameters) {
+                auto* label = control->GetParentNode()->GetFirstChild();
+                label->SetInnerRML(escaped(text(handle_labels[i - key_parameters])));
+                label->SetAttribute("title", field.label);
+            }
+            control->SetAttribute("aria-label", field.label);
+            control->SetAttribute("title", field.label);
             if (control->GetValue() != field.draft) control->SetValue(field.draft);
             strip_shown_[field.id] = control->GetValue();
         }
-    bool refocused = false;
-    if (!focused_id.empty())
-        if (auto* again = strip_->GetElementById(focused_id)) refocused = again->Focus();
-    updating_ = false;
-    // The canvas reports the focus in the next tick's events, so the view publishes it now, in this frame.
-    if (had_focus && !refocused && rows_ && rows_->element() && rows_->element()->Focus() && !focused_) {
-        focused_ = true;
-        host_.set_focused(true);
     }
+    if (measure_fields) measure();
+    bool refocused = false;
+    if (edit_value) {
+        if (auto* value = dynamic_cast<Rml::ElementFormControlInput*>(strip_->GetElementById("timeline-key-value"))) {
+            refocused = value->Focus();
+            if (refocused) value->Select();
+        }
+    } else if (!focused_id.empty()) {
+        if (auto* again = strip_->GetElementById(focused_id)) refocused = again->Focus();
+    }
+    updating_ = false;
+    if (had_focus && !refocused) focus();
 }
 
 void TimelineView::refresh_strip(const std::vector<PropertyField>& fields) {
@@ -1828,7 +1968,7 @@ void TimelineView::refresh_strip(const std::vector<PropertyField>& fields) {
     updating_ = false;
 }
 
-void TimelineView::sync_strip() {
+void TimelineView::sync_strip(bool edit_value) {
     const auto& document = context_.document;
     const auto& selection = host_.timeline_selection();
     // The strip keeps its row while the pane has a sequence, so selecting a key moves no row under the pointer.
@@ -1840,15 +1980,22 @@ void TimelineView::sync_strip() {
         measure();
     }
     auto choice = strip_choice_;
-    if (selection.revision() != strip_selection_ || scene_updates_ != strip_scene_) {
+    const bool scene_changed = scene_updates_ != strip_scene_;
+    const bool selection_changed = selection.revision() != strip_selection_;
+    if (selection_changed || scene_changed) {
         choice = strip_choice();
         strip_selection_ = selection.revision();
         strip_scene_ = scene_updates_;
     }
     const auto& key = choice.key;
-    if (key == strip_key_ && choice.index == strip_choice_.index && choice.count == strip_choice_.count &&
-            document.revision() == strip_revision_ && !strip_dirty_ && !shown_changed)
+    const auto quick = key.empty() ? layers_.single_key_at(host_.playback().playhead()) : std::string_view();
+    // Replace the buttons with their target so a press cannot finish on a different key.
+    const bool buttons_changed = quick != strip_playhead_key_ || (scene_changed && !quick.empty());
+    if (!buttons_changed && !selection_changed && key == strip_key_ && choice.index == strip_choice_.index &&
+            choice.count == strip_choice_.count && document.revision() == strip_revision_ && !strip_dirty_ &&
+            !shown_changed)
         return;
+    if (buttons_changed) strip_playhead_key_ = quick;
     // A focused draft typed for the key the strip showed commits to it before the strip shows another key, as leaving
     // the field would, unless that key is gone.
     if (key != strip_key_) commit_focused_draft();
@@ -1856,16 +2003,41 @@ void TimelineView::sync_strip() {
     std::string form = key;
     for (const auto& field : fields) form += '\n' + field.id;
     if (fields.empty()) form.clear();
-    if (form != strip_form_) build_strip(fields, key == strip_key_);
+    if (form != strip_form_ || buttons_changed) build_strip(fields, key == strip_key_, edit_value);
     else refresh_strip(fields);
-    // The caption says which key the fields edit, and which of its diamond's keys that is when it stands for more.
     auto caption = fields.empty() ? std::string() : key_caption(document, key, context_.translate);
-    if (!caption.empty() && choice.count > 1)
-        caption += " · " + filled(filled(text("{index} of {count}"), "{index}", std::to_string(choice.index)),
-            "{count}", std::to_string(choice.count));
-    if (!caption.empty()) show_strip_caption(caption, filled(text("Key: {caption}"), "{caption}", caption));
-    else if (visible) show_strip_caption(text("No key selected."), text("No key selected."));
-    else show_strip_caption({}, {});
+    auto index = choice.index, count = choice.count;
+    if (visible && key.empty() && !selection.empty()) {
+        // Clip names are local to a track. Use the primary clip, or the last one chosen, in selection order.
+        const auto& sequence = host_.current_sequence();
+        std::string_view clip, track;
+        for (const auto& id : selection.objects()) {
+            if (!document.contains(id) || document.type(id) != clip_type) continue;
+            const auto parent = document.parent(id);
+            if (parent.empty() || document.parent(parent) != sequence) continue;
+            ++count;
+            if (clip != selection.primary()) {
+                clip = id;
+                track = parent;
+                index = count;
+            }
+        }
+        if (!clip.empty()) {
+            caption = object_label(document, track);
+            caption += " · ";
+            caption += object_label(document, clip);
+        }
+    }
+    if (!caption.empty() && count > 1)
+        caption += " · " + filled(filled(text("{index} of {count}"), "{index}", std::to_string(index)),
+            "{count}", std::to_string(count));
+    if (!caption.empty()) {
+        const auto* pattern = key.empty() ? "Clip: {caption}" : "Key: {caption}";
+        show_strip_caption(caption, filled(text(pattern), "{caption}", caption));
+    } else if (visible) {
+        const auto status = text(strip_playhead_key_.empty() ? "No key selected." : "Key at playhead");
+        show_strip_caption(status, status);
+    } else show_strip_caption({}, {});
     strip_choice_ = std::move(choice);
     strip_key_ = fields.empty() ? std::string() : strip_choice_.key;
     strip_form_ = std::move(form);
@@ -1919,7 +2091,14 @@ void TimelineView::apply_input() {
         sync();
         if (canvas_generation_ != generation) return;
     }
-    for (const auto& command : std::exchange(commands_, {})) {
+    // A seek or selection can still be in a canvas queue. Resolve it before acting on the key the strip showed.
+    const auto commands = std::exchange(commands_, {});
+    const Command* quick = nullptr;
+    for (const auto& command : commands) {
+        if (command.at_playhead()) {
+            if (!quick) quick = &command;
+            continue;
+        }
         apply(command);
         if (canvas_generation_ != generation) return;
     }
@@ -1930,6 +2109,17 @@ void TimelineView::apply_input() {
     for (const auto& event : rows_->take_events()) {
         rows_event(event);
         if (canvas_generation_ != generation) return;
+    }
+    if (!quick || quick->target.empty() || sequence_ != host_.current_sequence() || scene_dirty_ ||
+            strip_scene_ != scene_updates_ || strip_revision_ != context_.document.revision() ||
+            strip_selection_ != host_.timeline_selection().revision() ||
+            quick->target != layers_.single_key_at(host_.playback().playhead()))
+        return;
+    if (quick->name == "edit-key") {
+        host_.timeline_selection().select(quick->target);
+        sync_strip(true);
+    } else {
+        run(delete_timeline_items_operator, {{"item", quick->target}}, false);
     }
 }
 

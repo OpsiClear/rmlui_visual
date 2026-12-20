@@ -9,6 +9,14 @@
 namespace rmlui_visual::contract {
 
 inline constexpr int ui_config_schema_version = 1;
+inline constexpr int collection_thumbnail_limit = 64;
+inline constexpr int collection_thumbnail_max_extent = 64;
+inline constexpr int property_image_limit = 16;
+inline constexpr int property_image_max_width = 320;
+inline constexpr int property_image_max_height = 240;
+inline constexpr int title_bar_min_height_dp = 24;
+inline constexpr int status_bar_min_height_dp = 20;
+inline constexpr int workbench_bar_max_height_dp = 128;
 
 inline constexpr std::array<std::string_view, 4> deployment_modes = {
     "native", "web", "headless", "hybrid",
@@ -22,16 +30,16 @@ inline constexpr std::array<std::string_view, 4> theme_types = {
     "dark", "light", "hc", "hcLight",
 };
 
-inline constexpr std::array<std::string_view, 3> activity_bar_positions = {
-    "Side", "Top", "Hidden",
+inline constexpr std::array<std::string_view, 4> activity_bar_positions = {
+    "Side", "Top", "Hidden", "Bottom",
 };
 
 inline constexpr std::array<std::string_view, 2> side_bar_positions = {
     "Left", "Right",
 };
 
-inline constexpr std::array<std::string_view, 3> panel_positions = {
-    "Bottom", "Left", "Right",
+inline constexpr std::array<std::string_view, 4> panel_positions = {
+    "Bottom", "Left", "Right", "Top",
 };
 
 inline constexpr std::array<std::string_view, 4> panel_alignments = {
@@ -52,9 +60,10 @@ inline constexpr std::array<std::string_view, 4> collection_states = {
     "Ready", "Loading", "Empty", "Error",
 };
 
-inline constexpr std::array<std::string_view, 8> property_kinds = {
+inline constexpr std::array<std::string_view, 9> property_kinds = {
     "Text", "Integer", "Real", "Boolean",
     "Choice", "Vector", "Color", "Time",
+    "ImagePreview",
 };
 
 inline constexpr std::array<std::string_view, 4> property_key_states = {
@@ -65,6 +74,10 @@ inline constexpr std::array<std::string_view, 2> status_bar_alignments = {
     "left", "right",
 };
 
+inline constexpr std::array<std::string_view, 3> toolbar_roles = {
+    "command", "choice", "toggle",
+};
+
 inline constexpr std::array<std::string_view, 17> context_keys = {
     "sideBarVisible", "auxiliaryBarVisible", "panelVisible", "panelMaximized",
     "panelPosition", "panelAlignment", "activityBarPosition", "sideBarPosition",
@@ -73,10 +86,10 @@ inline constexpr std::array<std::string_view, 17> context_keys = {
     "modalOpen",
 };
 
-inline constexpr std::array<std::string_view, 11> builtin_workbench_actions = {
+inline constexpr std::array<std::string_view, 12> builtin_workbench_actions = {
     "workbench.action.toggleSidebarVisibility", "workbench.action.toggleAuxiliaryBar", "workbench.action.togglePanel", "workbench.action.toggleActivityBarVisibility",
-    "workbench.action.positionPanelBottom", "workbench.action.positionPanelLeft", "workbench.action.positionPanelRight", "workbench.action.splitEditorRight",
-    "workbench.action.splitEditorDown", "workbench.action.resetLayout", "workbench.action.showCommands",
+    "workbench.action.positionPanelBottom", "workbench.action.positionPanelLeft", "workbench.action.positionPanelRight", "workbench.action.positionPanelTop",
+    "workbench.action.splitEditorRight", "workbench.action.splitEditorDown", "workbench.action.resetLayout", "workbench.action.showCommands",
 };
 
 } // namespace rmlui_visual::contract

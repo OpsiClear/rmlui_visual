@@ -16,22 +16,22 @@ import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 
 import HoverTooltip from "../../workbench/ui/HoverTooltip.tsx";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
-import { COLORS, SIZES } from "../../workbench/ui/StyleConstants.ts";
+import { COLORS } from "../../workbench/ui/StyleConstants.ts";
 
 import type {
-  TimelineBindingRow,
-  TimelineBindingRowSection,
-  TimelineCameraBundleOption,
-  TimelineLaneSegment,
+    TimelineBindingRow,
+    TimelineBindingRowSection,
+    TimelineCameraBundleOption,
+    TimelineLaneSegment,
 } from "./TimelineBar.tsx";
 import { TimelineSegmentEditor } from "./TimelineSegmentEditor.tsx";
 import { useTimelineBarContext } from "./TimelineBarContext.ts";
 import {
-  formatBindingRowStatus,
-  laneSegmentKey,
-  laneSegmentsForLane,
-  type LaneSegmentWithLayout,
-  markerPercentsForLane,
+    formatBindingRowStatus,
+    laneSegmentKey,
+    laneSegmentsForLane,
+    type LaneSegmentWithLayout,
+    markerPercentsForLane,
 } from "./timelineBarHelpers.ts";
 import { formatTimelineFrameCount } from "./timelineDisplay.ts";
 
@@ -39,112 +39,47 @@ export const TimelineLaneEditor: Component = () => {
   const ctx = useTimelineBarContext();
   return (
     <Show when={!ctx.cameraEditorMode() && ctx.hasBindingRowSections()}>
-      <div
-        style={{
-          border: `1px solid ${COLORS.border}`,
-          "border-radius": SIZES.radiusXs,
-          "background-color":
-            "color-mix(in srgb, var(--vscode-input-background) 88%, transparent)",
-          overflow: "hidden",
-        }}
-      >
-        <div
-          style={{
-            "max-height": "8.25rem",
-            overflow: "auto",
-          }}
-        >
-          <For each={ctx.bindingRowSections()}>
-            {(section, sectionIndex) => (
-              <BindingSection
-                section={section}
-                sectionIndex={sectionIndex()}
-              />
-            )}
-          </For>
-        </div>
-      </div>
+      <Index each={ctx.bindingRowSections()}>
+        {(section) => <BindingSection section={section()} />}
+      </Index>
     </Show>
   );
 };
 
 const BindingSection: Component<{
   section: TimelineBindingRowSection;
-  sectionIndex: number;
 }> = (props) => {
   const ctx = useTimelineBarContext();
+  const expanded = () => ctx.expandedBindingSectionId() === props.section.id;
   return (
-    <div
-      style={{
-        "border-top": props.sectionIndex === 0
-          ? "none"
-          : `1px solid ${COLORS.border}`,
-      }}
-    >
+    <>
       <button
         type="button"
+        class="rvis-timeline-section"
         onClick={() =>
           ctx.setExpandedBindingSectionId((current) =>
             current === props.section.id ? null : props.section.id
           )}
-        aria-expanded={ctx.expandedBindingSectionId() === props.section.id}
+        aria-expanded={expanded()}
         aria-label={`Toggle ${props.section.label} lanes`}
-        style={{
-          width: "100%",
-          display: "flex",
-          "align-items": "center",
-          "justify-content": "space-between",
-          gap: SIZES.spacingSm,
-          padding: "0.38rem 0.5rem",
-          border: "none",
-          "background-color": "transparent",
-          color: COLORS.textDimmed,
-          "font-size": "0.66rem",
-          "font-weight": "600",
-          "letter-spacing": "0.04em",
-          "text-transform": "uppercase",
-          "text-align": "left",
-        }}
+        title={props.section.label}
       >
-        <span
-          style={{
-            display: "inline-flex",
-            "align-items": "center",
-            gap: "0.35rem",
-            "min-width": "0",
-          }}
-        >
-          <WorkbenchIcon
-            name={ctx.expandedBindingSectionId() === props.section.id
-              ? "expand_more"
-              : "chevron_right"}
-            size="sm"
-          />
-          <span>{props.section.label}</span>
+        <span class="rvis-timeline-section-label">
+          <WorkbenchIcon name={expanded() ? "expand_more" : "chevron_right"} />
+          <span class="rvis-timeline-label">{props.section.label}</span>
+          <span class="rvis-timeline-count">
+            {formatTimelineFrameCount(props.section.items.length)}
+          </span>
         </span>
-        <span
-          style={{
-            "font-family": "var(--viser-typography-fontFamily-mono)",
-          }}
-        >
-          {formatTimelineFrameCount(props.section.items.length)}
-        </span>
+        <span class="rvis-timeline-lane" aria-hidden="true" />
       </button>
 
-      <Show when={ctx.expandedBindingSectionId() === props.section.id}>
-        <div
-          style={{
-            display: "grid",
-            gap: "1px",
-            padding: "0 0.3rem 0.35rem",
-          }}
-        >
-          <For each={props.section.items}>
-            {(row) => <BindingRow row={row} />}
-          </For>
-        </div>
+      <Show when={expanded()}>
+        <Index each={props.section.items}>
+          {(row) => <BindingRow row={row()} />}
+        </Index>
       </Show>
-    </div>
+    </>
   );
 };
 
@@ -191,103 +126,30 @@ const BindingRow: Component<{ row: TimelineBindingRow }> = (props) => {
     );
   return (
     <div
-      style={{
-        display: "grid",
-        gap: "0.18rem",
-        padding: "0.2rem",
-        "border-radius": SIZES.radiusXs,
-        "background-color": props.row.selected
-          ? "color-mix(in srgb, var(--vscode-focusBorder, #007acc) 18%, var(--vscode-editorWidget-border) 10%)"
-          : "color-mix(in srgb, var(--vscode-editorWidget-border) 8%, transparent)",
-      }}
+      class="rvis-timeline-track-row"
+      data-selected={props.row.selected || undefined}
+      data-passive={(props.row.selectable &&
+        ctx.props.selectBindingOption !== undefined &&
+        !props.row.selected && rowSelectedLaneSegment() === null) || undefined}
     >
-      <div
-        style={{
-          display: "grid",
-          "grid-template-columns": "minmax(0, 1fr) auto",
-          "align-items": "center",
-          gap: SIZES.spacingSm,
-        }}
-      >
+      <div class="rvis-timeline-heading">
         <button
           type="button"
-          disabled={!props.row.selectable}
-          onClick={() => {
-            if (!props.row.selectable) {
-              return;
-            }
-            ctx.props.selectBindingOption?.(props.row.id);
-          }}
+          class="rvis-timeline-track-label"
+          data-key={props.row.hasKeyAtCurrentTime || undefined}
+          disabled={!props.row.selectable || !ctx.props.selectBindingOption}
+          onClick={() => ctx.props.selectBindingOption?.(props.row.id)}
           aria-pressed={props.row.selectable && props.row.selected}
           aria-label={props.row.selectable
             ? `Select ${props.row.label}`
             : props.row.label}
-          style={{
-            display: "grid",
-            "grid-template-columns": "auto minmax(0, 1fr) auto",
-            "align-items": "center",
-            gap: "0.45rem",
-            width: "100%",
-            padding: "0.2rem 0.35rem",
-            border: "none",
-            "border-radius": SIZES.radiusXs,
-            "background-color": "transparent",
-            color: props.row.selectable ? COLORS.text : COLORS.textDimmed,
-            "text-align": "left",
-            cursor: props.row.selectable ? "pointer" : "default",
-          }}
+          title={`${props.row.label} · ${formatBindingRowStatus(props.row)}`}
         >
-          <span
-            style={{
-              width: "0.45rem",
-              height: "0.45rem",
-              "border-radius": SIZES.radiusFull,
-              "background-color": props.row.hasKeyAtCurrentTime
-                ? COLORS.primary
-                : props.row.markerCount > 0
-                ? "var(--vscode-inputValidation-infoBorder, #d7ba7d)"
-                : "transparent",
-              border: props.row.markerCount > 0
-                ? "1px solid color-mix(in srgb, var(--vscode-editor-background) 45%, transparent)"
-                : `1px solid ${COLORS.border}`,
-            }}
-          />
-          <span
-            style={{
-              display: "grid",
-              gap: "0.08rem",
-              "min-width": "0",
-            }}
-          >
-            <span
-              style={{
-                overflow: "hidden",
-                "text-overflow": "ellipsis",
-                "white-space": "nowrap",
-                "font-size": SIZES.fontXs,
-              }}
-            >
-              {props.row.label}
-            </span>
-            <span
-              style={{
-                overflow: "hidden",
-                "text-overflow": "ellipsis",
-                "white-space": "nowrap",
-                "font-size": "0.68rem",
-                color: COLORS.textDimmed,
-                "font-family": "var(--viser-typography-fontFamily-mono)",
-              }}
-            >
-              {formatBindingRowStatus(props.row)}
-            </span>
-          </span>
-          <Show when={props.row.selected}>
-            <span style={{ color: COLORS.primary }}>
-              <WorkbenchIcon name="check" size="sm" />
-            </span>
-          </Show>
+          <span class="rvis-timeline-label">{props.row.label}</span>
         </button>
+        <span class="rvis-timeline-label rvis-timeline-status">
+          {formatBindingRowStatus(props.row)}
+        </span>
 
         <Show
           when={props.row.selectable ||
@@ -310,173 +172,42 @@ const BindingRow: Component<{ row: TimelineBindingRow }> = (props) => {
         </Show>
       </div>
 
-      <Show
-        when={props.row.selected ||
-          props.row.rowKind === "camera_output_track" ||
-          props.row.laneSegments.length > 0}
+      <div
+        ref={laneElement}
+        class="rvis-timeline-lane"
+        aria-label={`Timeline lane ${props.row.label}`}
+        data-timeline-lane="true"
+        data-timeline-row-id={props.row.id}
+        data-timeline-row-kind={props.row.rowKind}
+        data-timeline-row-label={props.row.label}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) {
+            ctx.setSelectedLaneSegmentKey(null);
+          }
+        }}
       >
-        <div style={{ padding: "0 0.35rem 0.1rem 1.24rem" }}>
-          <div style={{ display: "grid", gap: "0.18rem" }}>
-            <div
-              style={{
-                display: "flex",
-                "align-items": "center",
-                "justify-content": "space-between",
-                gap: SIZES.spacingSm,
-                color: COLORS.textDimmed,
-                "font-size": "0.64rem",
-                "font-family": "var(--viser-typography-fontFamily-mono)",
-                "text-transform": "uppercase",
-                "letter-spacing": "0.04em",
-              }}
-            >
-              <span>
-                {props.row.rowKind === "camera_output_track"
-                  ? "Shot Lane"
-                  : "Mini Lane"}
-              </span>
-              <span>
-                {props.row.rowKind === "camera_output_track"
-                  ? `${formatTimelineFrameCount(props.row.markerCount)} ${
-                    props.row.markerCount === 1 ? "cut" : "cuts"
-                  }`
-                  : props.row.laneSegments.length > 0
-                  ? `${
-                    formatTimelineFrameCount(props.row.laneSegments.length)
-                  } ${
-                    props.row.laneSegments.length === 1 ? "section" : "sections"
-                  }`
-                  : `${formatTimelineFrameCount(props.row.markerCount)} key${
-                    props.row.markerCount === 1 ? "" : "s"
-                  }`}
-              </span>
-            </div>
-            <div
-              ref={laneElement}
-              aria-label={`Timeline lane ${props.row.label}`}
-              data-timeline-lane="true"
-              data-timeline-row-id={props.row.id}
-              data-timeline-row-kind={props.row.rowKind}
-              data-timeline-row-label={props.row.label}
-              onClick={(event) => {
-                if (event.target === event.currentTarget) {
-                  ctx.setSelectedLaneSegmentKey(null);
-                }
-              }}
-              style={{
-                position: "relative",
-                height: "1.05rem",
-                border: `1px solid ${COLORS.border}`,
-                "border-radius": SIZES.radiusXs,
-                "background":
-                  "color-mix(in srgb, var(--vscode-input-background) 92%, transparent)",
-                overflow: "hidden",
-              }}
-            >
-              <div
-                style={{
-                  position: "absolute",
-                  left: "0",
-                  top: "0",
-                  bottom: "0",
-                  width: `${ctx.progressPercent()}%`,
-                  "background":
-                    "color-mix(in srgb, var(--vscode-button-background) 14%, transparent)",
-                }}
-              />
-              <For each={rowLaneSegments()}>
-                {(segment) => (
-                  <LaneSegment
-                    row={props.row}
-                    segment={segment}
-                    getLaneElement={() => laneElement}
-                  />
-                )}
-              </For>
-              <Index
-                each={markerPercentsForLane(
-                  props.row.markers,
-                  ctx.props.duration(),
-                )}
-              >
-                {(percent) => (
-                  <div
-                    style={{
-                      position: "absolute",
-                      left: `${percent()}%`,
-                      top: "50%",
-                      width: "0.42rem",
-                      height: "0.42rem",
-                      transform: "translate(-50%, -50%) rotate(45deg)",
-                      "border-radius": "1px",
-                      "background-color":
-                        "var(--vscode-inputValidation-infoBorder, #d7ba7d)",
-                      border:
-                        "1px solid color-mix(in srgb, var(--vscode-editor-background) 55%, transparent)",
-                    }}
-                  />
-                )}
-              </Index>
-              <div
-                style={{
-                  position: "absolute",
-                  left: `${ctx.progressPercent()}%`,
-                  top: "0",
-                  bottom: "0",
-                  width: "2px",
-                  transform: "translateX(-50%)",
-                  "background-color": COLORS.primary,
-                  "box-shadow":
-                    "0 0 0 1px color-mix(in srgb, var(--vscode-editor-background) 45%, transparent)",
-                }}
-              />
-              <Show
-                when={props.row.rowKind !== "camera_output_track" &&
-                  props.row.markerCount <= 0 &&
-                  props.row.laneSegments.length <= 0}
-              >
-                <div
-                  style={{
-                    position: "absolute",
-                    inset: "0",
-                    display: "flex",
-                    "align-items": "center",
-                    "justify-content": "center",
-                    color: COLORS.textDimmed,
-                    "font-size": "0.64rem",
-                    "font-family": "var(--viser-typography-fontFamily-mono)",
-                    "pointer-events": "none",
-                  }}
-                >
-                  No keys in this lane
-                </div>
-              </Show>
-              <Show
-                when={props.row.rowKind === "camera_output_track" &&
-                  props.row.markerCount <= 0}
-              >
-                <div
-                  style={{
-                    position: "absolute",
-                    inset: "0",
-                    display: "flex",
-                    "align-items": "center",
-                    "justify-content": "center",
-                    color: COLORS.textDimmed,
-                    "font-size": "0.64rem",
-                    "font-family": "var(--viser-typography-fontFamily-mono)",
-                    "pointer-events": "none",
-                  }}
-                >
-                  No cuts in this shot lane
-                </div>
-              </Show>
-            </div>
-            <Show when={rowSelectedLaneSegment()} keyed>
-              {(segment) => <TimelineSegmentEditor segment={segment} />}
-            </Show>
-          </div>
-        </div>
+        <Index each={rowLaneSegments()}>
+          {(segment) => (
+            <LaneSegment
+              row={props.row}
+              segment={segment()}
+              getLaneElement={() => laneElement}
+            />
+          )}
+        </Index>
+        <Index
+          each={markerPercentsForLane(props.row.markers, ctx.props.duration())}
+        >
+          {(percent) => (
+            <span
+              class="rvis-timeline-key"
+              style={{ left: `${percent()}%` }}
+            />
+          )}
+        </Index>
+      </div>
+      <Show when={rowSelectedLaneSegment()} keyed>
+        {(segment) => <TimelineSegmentEditor segment={segment} />}
       </Show>
     </div>
   );
@@ -501,12 +232,9 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
   const controllerProps = ctx.props;
   return (
     <div
-      style={{
-        display: "flex",
-        "align-items": "center",
-        gap: "0.1rem",
-        "flex-wrap": "nowrap",
-      }}
+      class="rvis-timeline-actions"
+      role="group"
+      aria-label={`${props.row.label} actions`}
     >
       <Show when={props.rowCreateTargets().length === 1}>
         <HoverTooltip
@@ -515,7 +243,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
         >
           <button
             type="button"
-            class="viser-toolbar-button"
+            class="rvis-toolbar-button"
             onClick={() => {
               const target = props.rowCreateTargets()[0];
               if (target === undefined || !target.availableAtCurrentTime) {
@@ -526,7 +254,6 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
             disabled={props.availableRowCreateTargets().length === 0 ||
               controllerProps.createLaneSection === undefined}
             aria-label={`Create section for ${props.row.label}`}
-            style={{ color: COLORS.text }}
           >
             <WorkbenchIcon name="add" size="sm" />
           </button>
@@ -537,16 +264,15 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
         <DropdownMenu>
           <DropdownMenu.Trigger
             as="button"
-            class="viser-toolbar-button"
+            class="rvis-toolbar-button"
             disabled={props.availableRowCreateTargets().length === 0 ||
               controllerProps.createLaneSection === undefined}
             aria-label={`Create section for ${props.row.label}`}
-            style={{ color: COLORS.text }}
           >
             <WorkbenchIcon name="add" size="sm" />
           </DropdownMenu.Trigger>
-          <DropdownMenu.Portal>
-            <DropdownMenu.Content class="vscode-menu-content">
+          <DropdownMenu.Portal mount={ctx.ownerDocument().body}>
+            <DropdownMenu.Content class="vscode-menu-content rvis-timeline-menu">
               <For each={props.rowCreateTargets()}>
                 {(target) => (
                   <DropdownMenu.Item
@@ -567,46 +293,34 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
         </DropdownMenu>
       </Show>
 
-      <HoverTooltip text={`Previous key | ${props.row.label}`} popup>
-        <button
-          type="button"
-          class="viser-toolbar-button"
-          onClick={() =>
-            controllerProps.jumpToPreviousBindingMarker?.(props.row.id)}
-          disabled={!props.row.canJumpToPreviousKey}
-          aria-label={`Previous marker for ${props.row.label}`}
-          style={{ color: COLORS.text }}
-        >
-          <WorkbenchIcon name="skip_previous" size="sm" />
-        </button>
-      </HoverTooltip>
+      <Show when={controllerProps.jumpToPreviousBindingMarker}>
+        <HoverTooltip text={`Previous key | ${props.row.label}`} popup>
+          <button
+            type="button"
+            class="rvis-toolbar-button"
+            onClick={() =>
+              controllerProps.jumpToPreviousBindingMarker?.(props.row.id)}
+            disabled={!props.row.canJumpToPreviousKey}
+            aria-label={`Previous marker for ${props.row.label}`}
+          >
+            <WorkbenchIcon name="skip_previous" />
+          </button>
+        </HoverTooltip>
+      </Show>
 
-      <HoverTooltip text={`Next key | ${props.row.label}`} popup>
-        <button
-          type="button"
-          class="viser-toolbar-button"
-          onClick={() =>
-            controllerProps.jumpToNextBindingMarker?.(props.row.id)}
-          disabled={!props.row.canJumpToNextKey}
-          aria-label={`Next marker for ${props.row.label}`}
-          style={{ color: COLORS.text }}
-        >
-          <WorkbenchIcon name="skip_next" size="sm" />
-        </button>
-      </HoverTooltip>
-
-      <Show
-        when={props.rowCreateTargets().length > 0 ||
-          props.rowSelectedLaneSegment() !== null}
-      >
-        <div
-          style={{
-            width: "1px",
-            height: "1rem",
-            "background-color": COLORS.border,
-            margin: "0 0.08rem",
-          }}
-        />
+      <Show when={controllerProps.jumpToNextBindingMarker}>
+        <HoverTooltip text={`Next key | ${props.row.label}`} popup>
+          <button
+            type="button"
+            class="rvis-toolbar-button"
+            onClick={() =>
+              controllerProps.jumpToNextBindingMarker?.(props.row.id)}
+            disabled={!props.row.canJumpToNextKey}
+            aria-label={`Next marker for ${props.row.label}`}
+          >
+            <WorkbenchIcon name="skip_next" />
+          </button>
+        </HoverTooltip>
       </Show>
 
       <Show
@@ -620,35 +334,20 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
           >
             <DropdownMenu.Trigger
               as="button"
-              class="viser-toolbar-button"
+              class="rvis-toolbar-button rvis-timeline-picker"
               disabled={controllerProps.updateLaneSegment === undefined}
               aria-label={`Retarget bundle for ${props.row.label}`}
-              style={{
-                width: "auto",
-                "max-width": "10rem",
-                gap: "0.3rem",
-                padding: "0 0.45rem",
-                color: COLORS.text,
-              }}
             >
               <WorkbenchIcon name="view_in_ar" size="sm" />
-              <span
-                style={{
-                  overflow: "hidden",
-                  "text-overflow": "ellipsis",
-                  "white-space": "nowrap",
-                  "font-size": SIZES.fontXs,
-                  "max-width": "7rem",
-                }}
-              >
+              <span class="rvis-timeline-label">
                 {props.selectedCameraBundleOption()?.label ??
                   props.selectedCameraOutputLaneSegment()?.label}
               </span>
               <WorkbenchIcon name="expand_more" size="sm" />
             </DropdownMenu.Trigger>
           </HoverTooltip>
-          <DropdownMenu.Portal>
-            <DropdownMenu.Content class="vscode-menu-content">
+          <DropdownMenu.Portal mount={ctx.ownerDocument().body}>
+            <DropdownMenu.Content class="vscode-menu-content rvis-timeline-menu">
               <For each={props.rowCameraBundleOptions()}>
                 {(option) => (
                   <DropdownMenu.Item
@@ -696,7 +395,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
         >
           <button
             type="button"
-            class="viser-toolbar-button"
+            class="rvis-toolbar-button"
             onClick={() => {
               const segment = props.rowSelectedLaneSegment();
               if (
@@ -712,7 +411,6 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
             aria-label={`${
               props.rowSelectedLaneSegment()?.enabled ? "Disable" : "Enable"
             } section for ${props.row.label}`}
-            style={{ color: COLORS.text }}
           >
             <WorkbenchIcon
               name={props.rowSelectedLaneSegment()?.enabled
@@ -728,7 +426,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
         <HoverTooltip text={`Duplicate section | ${props.row.label}`} popup>
           <button
             type="button"
-            class="viser-toolbar-button"
+            class="rvis-toolbar-button"
             onClick={() => {
               const segment = props.selectedSequenceLaneSegment();
               if (
@@ -741,7 +439,6 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
             }}
             disabled={controllerProps.duplicateLaneSegment === undefined}
             aria-label={`Duplicate section for ${props.row.label}`}
-            style={{ color: COLORS.text }}
           >
             <WorkbenchIcon name="content_copy" size="sm" />
           </button>
@@ -757,7 +454,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
         >
           <button
             type="button"
-            class="viser-toolbar-button"
+            class="rvis-toolbar-button"
             onClick={() => {
               const segment = props.selectedSequenceLaneSegment();
               if (
@@ -772,7 +469,6 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
             disabled={controllerProps.splitLaneSegment === undefined ||
               !props.canSplitSelectedSequenceLaneSegment()}
             aria-label={`Split section for ${props.row.label}`}
-            style={{ color: COLORS.text }}
           >
             <WorkbenchIcon name="splitscreen" size="sm" />
           </button>
@@ -783,7 +479,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
         <HoverTooltip text={`Delete section | ${props.row.label}`} popup>
           <button
             type="button"
-            class="viser-toolbar-button"
+            class="rvis-toolbar-button"
             onClick={() => {
               const segment = props.rowSelectedLaneSegment();
               if (
@@ -794,64 +490,48 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
               }
               controllerProps.deleteLaneSegment(segment);
             }}
+            disabled={controllerProps.deleteLaneSegment === undefined}
             aria-label={`Delete section for ${props.row.label}`}
-            style={{ color: COLORS.text }}
           >
             <WorkbenchIcon name="delete" size="sm" />
           </button>
         </HoverTooltip>
       </Show>
 
-      <Show
-        when={props.row.selectable &&
-          (props.rowCreateTargets().length > 0 ||
-            props.rowSelectedLaneSegment() !== null)}
-      >
-        <div
-          style={{
-            width: "1px",
-            height: "1rem",
-            "background-color": COLORS.border,
-            margin: "0 0.08rem",
-          }}
-        />
-      </Show>
-
-      <Show when={props.row.selectable}>
+      <Show when={props.row.selectable && controllerProps.addBindingKey}>
         <HoverTooltip text={`Add key | ${props.row.label}`} popup>
           <button
             type="button"
-            class="viser-toolbar-button"
+            class="rvis-toolbar-button"
             onClick={() => controllerProps.addBindingKey?.(props.row.id)}
             disabled={!props.row.canAddKey}
             aria-label={`Add key for ${props.row.label}`}
-            style={{ color: COLORS.text }}
           >
             <WorkbenchIcon name="add" size="sm" />
           </button>
         </HoverTooltip>
-
+      </Show>
+      <Show when={props.row.selectable && controllerProps.overwriteBindingKey}>
         <HoverTooltip text={`Overwrite key | ${props.row.label}`} popup>
           <button
             type="button"
-            class="viser-toolbar-button"
+            class="rvis-toolbar-button"
             onClick={() => controllerProps.overwriteBindingKey?.(props.row.id)}
             disabled={!props.row.canOverwriteKey}
             aria-label={`Overwrite key for ${props.row.label}`}
-            style={{ color: COLORS.text }}
           >
             <WorkbenchIcon name="edit" size="sm" />
           </button>
         </HoverTooltip>
-
+      </Show>
+      <Show when={props.row.selectable && controllerProps.deleteBindingKey}>
         <HoverTooltip text={`Delete key | ${props.row.label}`} popup>
           <button
             type="button"
-            class="viser-toolbar-button"
+            class="rvis-toolbar-button"
             onClick={() => controllerProps.deleteBindingKey?.(props.row.id)}
             disabled={!props.row.canDeleteKey}
             aria-label={`Delete key for ${props.row.label}`}
-            style={{ color: COLORS.text }}
           >
             <WorkbenchIcon name="delete" size="sm" />
           </button>
@@ -868,15 +548,15 @@ const LaneSegment: Component<{
 }> = (props) => {
   const ctx = useTimelineBarContext();
   const controllerProps = ctx.props;
-  const segmentKey = laneSegmentKey(props.segment);
-  const segmentSelected = () => ctx.selectedLaneSegmentKey() === segmentKey;
+  const segmentSelected = () =>
+    ctx.selectedLaneSegmentKey() === laneSegmentKey(props.segment);
   const activeLaneEditState = () => {
     const result = ctx.laneEditResult();
     const edit = ctx.activeLaneEdit();
     if (
       result === null ||
       edit === null ||
-      laneSegmentKey(edit.segment) !== segmentKey
+      laneSegmentKey(edit.segment) !== laneSegmentKey(props.segment)
     ) {
       return null;
     }
@@ -928,13 +608,14 @@ const LaneSegment: Component<{
         )}
       style={{
         position: "absolute",
-        left: `${props.segment.leftPercent}%`,
-        top: "0.14rem",
-        height: "calc(100% - 0.28rem)",
+        left: `min(${props.segment.leftPercent}%, calc(100% - var(--size-swatch)))`,
+        top: "var(--space-1)",
+        bottom: "var(--space-1)",
         width: `${props.segment.widthPercent}%`,
-        "min-width": "0.55rem",
+        "min-width": "var(--size-swatch)",
         overflow: "hidden",
-        "border-radius": "0.18rem",
+        "border-radius": "var(--radius-s)",
+        "touch-action": "none",
         "z-index": segmentEditing() ? "2" : segmentSelected() ? "1" : "0",
         cursor: controllerProps.updateLaneSegment !== undefined
           ? segmentEditMode() === "move"
@@ -944,30 +625,17 @@ const LaneSegment: Component<{
             : "grab"
           : "default",
         "background-color": segmentBlocked()
-          ? "color-mix(in srgb, var(--vscode-inputValidation-errorBorder, #f48771) 20%, transparent)"
-          : segmentSnapped()
-          ? "color-mix(in srgb, var(--vscode-focusBorder, #007acc) 26%, transparent)"
-          : props.segment.active
-          ? "color-mix(in srgb, var(--vscode-button-background) 44%, transparent)"
-          : props.segment.enabled
-          ? "color-mix(in srgb, var(--vscode-inputValidation-infoBorder, #d7ba7d) 22%, transparent)"
-          : "color-mix(in srgb, var(--vscode-editorWidget-border) 12%, transparent)",
+          ? "var(--vscode-inputValidation-errorBackground)"
+          : segmentSelected() || segmentSnapped() || props.segment.active
+          ? "color-mix(in srgb, var(--timeline-cursor) 24%, var(--vscode-panel-background))"
+          : "var(--vscode-input-background)",
         outline: segmentBlocked()
-          ? "1px solid var(--vscode-inputValidation-errorBorder, #f48771)"
-          : segmentSelected()
-          ? `1px solid var(--vscode-focusBorder, ${COLORS.primary})`
-          : segmentSnapped()
-          ? "1px solid var(--vscode-focusBorder, #007acc)"
-          : props.segment.active
-          ? `1px solid ${COLORS.primary}`
+          ? "var(--border-width) solid var(--vscode-inputValidation-errorBorder)"
+          : segmentSelected() || segmentSnapped() || props.segment.active
+          ? "var(--border-width) solid var(--timeline-cursor)"
           : props.segment.enabled
-          ? `1px solid ${COLORS.border}`
-          : `1px dashed ${COLORS.border}`,
-        "box-shadow": segmentBlocked()
-          ? "0 0 0 1px color-mix(in srgb, var(--vscode-editor-background) 25%, transparent)"
-          : segmentSelected() || segmentSnapped()
-          ? "0 0 0 1px color-mix(in srgb, var(--vscode-editor-background) 35%, transparent)"
-          : "none",
+          ? "var(--border-width) solid var(--timeline-border)"
+          : "var(--border-width) dashed var(--vscode-descriptionForeground)",
       }}
       title={`${props.segment.label} | ${
         ctx.formatSegmentTime(props.segment.startTime)
@@ -1014,17 +682,10 @@ const LaneSegment: Component<{
             left: "0",
             top: "0",
             bottom: "0",
-            width: segmentEditMode() === "trim_start" ? "0.28rem" : "0.22rem",
-            border: "none",
-            "border-radius": "0",
+            width: "min(var(--space-icon), 35%)",
             cursor: "ew-resize",
-            "background-color": segmentEditMode() === "trim_start"
-              ? "color-mix(in srgb, var(--vscode-focusBorder, #007acc) 68%, transparent)"
-              : "color-mix(in srgb, var(--vscode-focusBorder, #007acc) 22%, transparent)",
-            "box-shadow": segmentEditMode() === "trim_start"
-              ? "inset -1px 0 0 color-mix(in srgb, var(--vscode-editor-background) 45%, transparent)"
-              : "none",
-            padding: "0",
+            "background-color": "var(--timeline-cursor)",
+            opacity: segmentEditMode() === "trim_start" ? 1 : 0.65,
             "z-index": "3",
           }}
         />
@@ -1053,42 +714,26 @@ const LaneSegment: Component<{
             right: "0",
             top: "0",
             bottom: "0",
-            width: segmentEditMode() === "trim_end" ? "0.28rem" : "0.22rem",
-            border: "none",
-            "border-radius": "0",
+            width: "min(var(--space-icon), 35%)",
             cursor: "ew-resize",
-            "background-color": segmentEditMode() === "trim_end"
-              ? "color-mix(in srgb, var(--vscode-focusBorder, #007acc) 68%, transparent)"
-              : "color-mix(in srgb, var(--vscode-focusBorder, #007acc) 22%, transparent)",
-            "box-shadow": segmentEditMode() === "trim_end"
-              ? "inset 1px 0 0 color-mix(in srgb, var(--vscode-editor-background) 45%, transparent)"
-              : "none",
-            padding: "0",
+            "background-color": "var(--timeline-cursor)",
+            opacity: segmentEditMode() === "trim_end" ? 1 : 0.65,
             "z-index": "3",
           }}
         />
       </Show>
       <Show when={props.segment.widthPercent >= 8}>
         <span
+          class="rvis-timeline-label"
           style={{
             position: "absolute",
-            inset: "0",
-            display: "flex",
-            "align-items": "center",
-            padding: "0 0.25rem",
-            overflow: "hidden",
-            "text-overflow": "ellipsis",
-            "white-space": "nowrap",
+            top: "50%",
+            left: "var(--space-3)",
+            right: "var(--space-3)",
+            transform: "translateY(-50%)",
             "pointer-events": "none",
-            color: segmentBlocked()
-              ? COLORS.text
-              : segmentSelected() || segmentSnapped()
-              ? COLORS.text
-              : props.segment.active
-              ? COLORS.text
-              : COLORS.textDimmed,
-            "font-size": "0.62rem",
-            "font-family": "var(--viser-typography-fontFamily-mono)",
+            color: props.segment.enabled ? COLORS.text : COLORS.textDimmed,
+            "font-size": "var(--font-small)",
           }}
         >
           {props.segment.label}

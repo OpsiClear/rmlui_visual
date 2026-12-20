@@ -20,6 +20,10 @@ export const INBOUND_MESSAGE_TYPES = [
   "DialogStateMessage",
   "Viewport2DStateMessage",
   "Viewport2DInvalidateMessage",
+  "ActionStateSnapshotMessage",
+  "ContextKeysSnapshotMessage",
+  "AgentSnapshotMessage",
+  "AgentToolMessage",
 ] as const;
 export type Layer1InboundMessageType = typeof INBOUND_MESSAGE_TYPES[number];
 
@@ -33,6 +37,8 @@ export const OUTBOUND_MESSAGE_TYPES = [
   "WorkbenchSelectionUpdateMessage",
   "WorkbenchTimelineCommandMessage",
   "WorkbenchStreamOverrideMessage",
+  "WorkbenchAgentCommandMessage",
+  "WorkbenchAgentToolMessage",
   "WorkbenchTableInteractionMessage",
   "WorkbenchJobCommandMessage",
   "WorkbenchDialogResponseMessage",
@@ -53,6 +59,8 @@ export const TIMELINE_COMMANDS = [
   "previousKey",
   "keyTransform",
   "keyColor",
+  "chooseSequence",
+  "selectItems",
 ] as const;
 export type TimelineCommandName = typeof TIMELINE_COMMANDS[number];
 
@@ -116,6 +124,14 @@ export const CANONICAL_OPERATORS = [
 export type CanonicalOperatorId = typeof CANONICAL_OPERATORS[number];
 
 export const UI_CONFIG_SCHEMA_VERSION = 1 as const;
+export const COLLECTION_THUMBNAIL_LIMIT = 64 as const;
+export const COLLECTION_THUMBNAIL_MAX_EXTENT = 64 as const;
+export const PROPERTY_IMAGE_LIMIT = 16 as const;
+export const PROPERTY_IMAGE_MAX_WIDTH = 320 as const;
+export const PROPERTY_IMAGE_MAX_HEIGHT = 240 as const;
+export const TITLE_BAR_MIN_HEIGHT_DP = 24 as const;
+export const STATUS_BAR_MIN_HEIGHT_DP = 20 as const;
+export const WORKBENCH_BAR_MAX_HEIGHT_DP = 128 as const;
 
 export const UI_DEPLOYMENT_MODES = [
   "native",
@@ -142,6 +158,7 @@ export const ACTIVITY_BAR_POSITIONS = [
   "Side",
   "Top",
   "Hidden",
+  "Bottom",
 ] as const;
 
 export const SIDE_BAR_POSITIONS = [
@@ -153,6 +170,7 @@ export const PANEL_POSITIONS = [
   "Bottom",
   "Left",
   "Right",
+  "Top",
 ] as const;
 
 export const PANEL_ALIGNMENTS = [
@@ -197,6 +215,7 @@ export const PROPERTY_KINDS = [
   "Vector",
   "Color",
   "Time",
+  "ImagePreview",
 ] as const;
 
 export const PROPERTY_KEY_STATES = [
@@ -209,6 +228,12 @@ export const PROPERTY_KEY_STATES = [
 export const STATUS_BAR_ALIGNMENTS = [
   "left",
   "right",
+] as const;
+
+export const TOOLBAR_ROLES = [
+  "command",
+  "choice",
+  "toggle",
 ] as const;
 
 export const WORKBENCH_CONTEXT_KEYS = [
@@ -239,6 +264,7 @@ export const BUILTIN_WORKBENCH_ACTIONS = [
   "workbench.action.positionPanelBottom",
   "workbench.action.positionPanelLeft",
   "workbench.action.positionPanelRight",
+  "workbench.action.positionPanelTop",
   "workbench.action.splitEditorRight",
   "workbench.action.splitEditorDown",
   "workbench.action.resetLayout",
