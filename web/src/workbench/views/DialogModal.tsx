@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show } from "solid-js";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
+import { dialog_can_retry, dialog_can_submit, dialog_retry_ms } from "../../theme/generated/workbenchPolicy.ts";
 import type { DialogResponse, DialogState } from "../types.ts";
 import { WorkbenchDialog } from "../ui/WorkbenchDialog.tsx";
 import "./workbenchViews.css";
@@ -10,34 +11,58 @@ export function DialogModal(props: {
 }) {
   let form!: HTMLFormElement;
   const hintId = createUniqueId();
-  const filters = createMemo(() => props.dialog.kind === "file" ? props.dialog.filters : "");
-  const [result, setResult] = createSignal<"sent" | "failed">();
-  const identity = createMemo(() =>
-    props.dialog.open ? JSON.stringify([props.dialog.id, props.dialog.revision]) : ""
-  );
+  const dialog = createMemo<DialogState>((previous) => {
+    const next = props.dialog;
+    if (previous?.id === next.id) {
+      if ((next.open || next.id) && next.revision < previous.revision) return previous;
+      if (next.revision === previous.revision && next.open === previous.open) return previous;
+    } else if (!next.open && next.id && previous?.open) return previous;
+    return next;
+  });
+  const filters = createMemo(() => dialog().kind === "file" ? dialog().filters : "");
+  const [result, setResult] = createSignal<"sending" | "sent" | "failed">();
+  const pending = createMemo(() => result() === "sending" || result() === "sent");
+  const disabled = createMemo(() => result() === "sent");
+  // Closing and reopening the same revision creates a new set of controls and callbacks.
+  const identity = createMemo(() => dialog().open ? { dialog: dialog() } : undefined);
   createEffect(() => {
     const key = identity();
     setResult(undefined);
     if (!key) return;
     queueMicrotask(() => {
-      if (key !== identity() || !form.isConnected) return;
+      if (key !== identity() || result() || !form.isConnected) return;
       const input = form.querySelector("input");
       const primary = form.querySelector<HTMLButtonElement>(".wb-view-primary:not(.wb-view-destructive)");
       (input ?? primary ?? form.querySelector<HTMLButtonElement>(".wb-view-action:not(.wb-view-destructive)") ?? form).focus();
       input?.select();
     });
   });
+  let sentAt = 0;
+  function checkDeadline() {
+    if (result() !== "sent") return;
+    const elapsed = performance.now() - sentAt;
+    if (!dialog_can_retry(pending(), elapsed)) return Math.ceil(dialog_retry_ms - elapsed);
+    setResult("failed");
+    (form.querySelector("input") ?? form).focus({ preventScroll: true });
+  }
   createEffect(() => {
     const key = identity();
     if (!key || result() !== "sent") return;
-    const timer = setTimeout(() => {
-      if (key === identity() && result() === "sent") setResult("failed");
-    }, 5000);
-    onCleanup(() => clearTimeout(timer));
+    let cancelled = false;
+    const expire = () => {
+      if (cancelled || key !== identity()) return;
+      const remaining = checkDeadline();
+      if (remaining !== undefined) timer = setTimeout(expire, remaining);
+    };
+    let timer = setTimeout(expire, dialog_retry_ms);
+    onCleanup(() => {
+      cancelled = true;
+      clearTimeout(timer);
+    });
   });
   const actions = createMemo(() =>
-    props.dialog.actions.length ? props.dialog.actions : [
-      ...(props.dialog.kind === "info" ? [] : [{
+    dialog().actions.length ? dialog().actions : [
+      ...(dialog().kind === "info" ? [] : [{
         id: "cancel",
         label: "Cancel",
         primary: false,
@@ -46,40 +71,42 @@ export function DialogModal(props: {
       { id: "ok", label: "OK", primary: true, destructive: false },
     ]
   );
-  function respond(actionId?: string) {
-    const dialog = props.dialog;
+  function respond(actionId?: string, implicit = false, repeated = false) {
+    checkDeadline();
     const key = identity();
-    if (!dialog.open || result() === "sent") return;
+    if (!key || !form.isConnected || !dialog_can_submit(pending(), repeated, result() === "failed", implicit)) return;
+    const { dialog } = key;
     const input = form.querySelector("input");
-    const sent = props.respondDialog({
+    const response: DialogResponse = {
       dialogId: dialog.id,
       revision: dialog.revision,
       actionId,
-      cancelled: actionId === undefined || actionId === "cancel",
-      inputText: dialog.kind === "prompt"
-        ? input?.value ?? dialog.promptValue
-        : undefined,
-      selectedPath: dialog.kind === "file"
-        ? input?.value ?? dialog.defaultPath
-        : undefined,
-    });
-    if (key !== identity()) return;
-    // Disabling a focused action must not drop keyboard focus behind the modal.
-    if (sent && form.contains(document.activeElement) && document.activeElement !== input) {
-      form.focus({ preventScroll: true });
+      cancelled: !actionId || actionId === "cancel",
+      inputText: dialog.kind === "prompt" ? input?.value ?? dialog.promptValue : undefined,
+      selectedPath: dialog.kind === "file" ? input?.value ?? dialog.defaultPath : undefined,
+    };
+    // Block reentry now, but keep the focused control enabled until the host accepts delivery.
+    setResult("sending");
+    let sent = false;
+    try {
+      sent = props.respondDialog(response);
+      if (sent && form.isConnected && key === identity()) form.focus({ preventScroll: true });
+    } finally {
+      if (form.isConnected && key === identity()) {
+        if (sent) sentAt = performance.now();
+        setResult(sent ? "sent" : "failed");
+      }
     }
-    setResult(sent ? "sent" : "failed");
   }
 
-  function submitPrimary() {
-    // Intentional button activation is required even for a destructive primary.
+  function submitPrimary(repeated = false) {
     const primary = actions().find((action) => action.primary && !action.destructive);
-    if (primary) respond(primary.id);
+    if (primary?.id) respond(primary.id, true, repeated);
   }
 
   return (
     <WorkbenchDialog
-      open={props.dialog.open}
+      open={dialog().open}
       onOpenAutoFocus={(event) => event.preventDefault()}
       onOpenChange={(open) => {
         if (!open) respond();
@@ -89,54 +116,51 @@ export function DialogModal(props: {
         ref={form}
         class="wb-dialog-form"
         tabIndex={-1}
-        aria-busy={result() === "sent"}
+        aria-busy={pending()}
         onSubmit={(event) => {
           event.preventDefault();
           submitPrimary();
         }}
         onKeyDown={(event) => {
-          if (event.key !== "Enter" || event.isComposing) return;
+          if (event.isComposing) return;
+          checkDeadline();
+          const button = event.target instanceof HTMLButtonElement ? event.target : undefined;
+          if (event.key !== "Enter" && !(button && event.key === " ") && !(pending() && event.key === "Tab")) return;
           event.preventDefault();
           event.stopPropagation();
-          if (event.repeat) return;
-          if (event.target instanceof HTMLButtonElement) event.target.click();
-          else submitPrimary();
+          if (pending()) return;
+          if (!button) submitPrimary(event.repeat);
+          else if (!event.repeat) button.click();
         }}
       >
         <WorkbenchDialog.Header>
           <WorkbenchDialog.Title>
-            <span title={props.dialog.title}>{props.dialog.title}</span>
+            <span title={dialog().title}>{dialog().title}</span>
           </WorkbenchDialog.Title>
-          <WorkbenchDialog.CloseButton disabled={result() === "sent"} />
+          <WorkbenchDialog.CloseButton disabled={disabled()} />
         </WorkbenchDialog.Header>
         <WorkbenchDialog.Body>
           <WorkbenchDialog.Description
             class="wb-dialog-message"
             role="status"
-            aria-label={props.dialog.message}
+            aria-label={dialog().message}
             aria-live="polite"
             aria-atomic="true"
           >
-            {props.dialog.message}
+            {dialog().message}
           </WorkbenchDialog.Description>
-          <Show
-            when={props.dialog.kind === "prompt" ||
-              props.dialog.kind === "file"}
-          >
+          <Show when={dialog().kind === "prompt" || dialog().kind === "file"}>
             <Show when={identity()} keyed>
               {(key) => (
                 <input
-                  data-dialog-revision={key}
-                  readOnly={result() === "sent"}
+                  data-dialog-revision={key.dialog.revision}
+                  disabled={disabled()}
+                  readOnly={disabled()}
                   class="wb-dialog-input"
                   aria-describedby={filters() ? hintId : undefined}
-                  aria-label={props.dialog.kind === "file"
-                    ? "Path"
-                    : "Response"}
-                  placeholder={props.dialog.placeholder}
-                  value={props.dialog.kind === "file"
-                    ? props.dialog.defaultPath
-                    : props.dialog.promptValue}
+                  aria-label={key.dialog.kind === "file" ? "Path" : "Response"}
+                  placeholder={key.dialog.placeholder}
+                  value={key.dialog.kind === "file" ? key.dialog.defaultPath : key.dialog.promptValue}
                 />
               )}
             </Show>
@@ -151,7 +175,7 @@ export function DialogModal(props: {
           <Show when={result() === "failed"}>
             <div class="wb-dialog-error" role="alert">
               <WorkbenchIcon name="error" />
-              Could not send the response. Try again.
+              Could not confirm the response. Try again.
             </div>
           </Show>
           <Show when={identity()} keyed>
@@ -161,7 +185,7 @@ export function DialogModal(props: {
                   <button
                     type="button"
                     class="wb-view-action"
-                    disabled={result() === "sent"}
+                    disabled={disabled()}
                     aria-description={action.destructive ? "Destructive action" : undefined}
                     classList={{
                       "wb-view-primary": action.primary,

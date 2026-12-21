@@ -9,6 +9,7 @@ import type { appearanceSettings } from "./generated/appearanceContract.ts";
  */
 
 export type ThemeMode = typeof appearanceSettings.theme.choices[number];
+export type ThemePreset = typeof appearanceSettings.theme.presets[number];
 
 export interface ThemeAppearanceStatus {
   source: "fallback" | "server-default" | "user-preference";
@@ -27,6 +28,8 @@ export type ThemePresetColors = Record<string, Record<string, string>>;
 
 export interface VSCodeThemeConfig {
   name: string;
+  /** Distinguishes presets with the same workbench colors but different syntax themes. */
+  preset?: string;
   type: "dark" | "light" | "hc" | "hcLight";
   colors: VSCodeThemeColors;
 }
@@ -54,6 +57,8 @@ export interface ThemeContextValue {
   writeProfileAppearance: (name: string | undefined, value: AppearancePreferences) => void;
   appearanceSaved: () => boolean;
   themeName: () => string;
+  themePreset: () => ThemePreset | "custom";
+  setThemePreset: (preset: ThemePreset) => void;
   setMode: (mode: ThemeMode) => void;
   setAppearanceStorageScope: (scope: string | null | undefined) => void;
   /**
@@ -70,6 +75,7 @@ export interface ThemeContextValue {
   setVSCodeTheme: (
     colors: VSCodeThemeColors,
     type?: "dark" | "light" | "hc" | "hcLight",
+    name?: string,
   ) => void;
   /** Clear the VS Code theme and revert to default */
   clearVSCodeTheme: () => void;

@@ -14,15 +14,47 @@ export interface GraphCamera extends GraphPoint {
 
 export type GraphGrid = "none" | "dots" | "lines";
 export type GraphColor =
-  | "neutral" | "accent" | "blue" | "indigo" | "cyan" | "teal" | "green"
-  | "amber" | "orange" | "red" | "purple" | "pink" | `#${string}`;
+  | "neutral"
+  | "accent"
+  | "blue"
+  | "indigo"
+  | "cyan"
+  | "teal"
+  | "green"
+  | "amber"
+  | "orange"
+  | "red"
+  | "purple"
+  | "pink"
+  | `#${string}`;
 
 export type GraphShape =
-  | "card" | "rect" | "rounded" | "diamond" | "hexagon" | "pill"
-  | "timingBand" | "figure" | "oval" | "compartments" | "record" | "folder"
-  | "component" | "lollipop" | "box3d" | "document" | "state" | "frame"
-  | "part" | "profile" | "person" | "lifeline"
-  | "flow_process" | "flow_io" | "flow_subprocess" | "flow_store";
+  | "card"
+  | "rect"
+  | "rounded"
+  | "diamond"
+  | "hexagon"
+  | "pill"
+  | "timingBand"
+  | "figure"
+  | "oval"
+  | "compartments"
+  | "record"
+  | "folder"
+  | "component"
+  | "lollipop"
+  | "box3d"
+  | "document"
+  | "state"
+  | "frame"
+  | "part"
+  | "profile"
+  | "person"
+  | "lifeline"
+  | "flow_process"
+  | "flow_io"
+  | "flow_subprocess"
+  | "flow_store";
 
 export interface GraphNode extends GraphRect {
   id: string;
@@ -49,9 +81,16 @@ export interface GraphNode extends GraphRect {
 }
 
 export type GraphMarker =
-  | "none" | "filled_arrow" | "open_arrow" | "solid_triangle"
-  | "hollow_triangle" | "filled_diamond" | "hollow_diamond" | "circle_plus"
-  | "socket" | "dot";
+  | "none"
+  | "filled_arrow"
+  | "open_arrow"
+  | "solid_triangle"
+  | "hollow_triangle"
+  | "filled_diamond"
+  | "hollow_diamond"
+  | "circle_plus"
+  | "socket"
+  | "dot";
 
 export interface GraphEdge {
   id: string;
@@ -59,7 +98,8 @@ export interface GraphEdge {
   target: string;
   /** Omit for automatic routing between card perimeters. */
   points?: readonly GraphPoint[];
-  route?: "bezier" | "polyline" | "orthogonal";
+  /** Timeline tracks retain authored bends when only one endpoint moves. */
+  route?: "bezier" | "polyline" | "orthogonal" | "timeline";
   color?: GraphColor;
   stroke?: "solid" | "dashed" | "dotted";
   weight?: number;
@@ -89,7 +129,7 @@ export interface GraphGroup extends GraphRect {
 
 export interface GraphGuide extends GraphPoint {
   kind: "baseline" | "tick" | "axis" | "bar" | "start" | "end" | "arrow";
-  /** Both ends of this guide travel with the named node. */
+  /** Travel with this node. Its activation bars also select it when picked. */
   nodeId?: string;
   x2: number;
   y2: number;
@@ -108,6 +148,7 @@ export interface NodeGraphScene {
   edges: readonly GraphEdge[];
   groups?: readonly GraphGroup[];
   guides?: readonly GraphGuide[];
+  /** Draw lifeline guides. Edge behavior is specified independently by route. */
   lifelines?: boolean;
   bounds?: "content" | "scene";
   /** Measure cards and separate rows once, before automatic routing. Explicit
@@ -137,6 +178,8 @@ export interface GraphPresentation {
 export interface GraphHit {
   kind: "node" | "edge";
   id: string;
+  /** Zero-based index in scene.guides when the hit was on an attached bar. */
+  guideIndex?: number;
 }
 
 export interface GraphAnchor extends GraphPoint, GraphHit {
@@ -153,7 +196,12 @@ export interface NodeGraphSnapshot {
   nodes: (GraphRect & { id: string; label: string })[];
   /** Detailed snapshots project all groups and routes into the same CSS pixels. */
   groups?: (GraphRect & { id: string; groupId?: string })[];
-  edges?: { id: string; source: string; target: string; points: GraphPoint[] }[];
+  edges?: {
+    id: string;
+    source: string;
+    target: string;
+    points: GraphPoint[];
+  }[];
   visibleEdgeIds: string[];
   selectedId: string | null;
   hoverId: string | null;
@@ -183,6 +231,8 @@ export interface NodeGraphViewport {
   /** Reset zoom about the graph center. */
   setZoom(zoom: number): void;
   zoomBy(factor: number, at?: GraphPoint): void;
+  /** Frame the current laid-out node without changing selection or enabling auto-fit. */
+  zoomToNode(id: string): boolean;
   flyTo(point: GraphPoint): void;
   worldToScreen(point: GraphPoint): GraphPoint;
   screenToWorld(point: GraphPoint): GraphPoint;

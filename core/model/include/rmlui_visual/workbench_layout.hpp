@@ -20,6 +20,9 @@ struct WorkbenchInsets {
     float command_height = 0, activity_width = 0, status_height = 0;
     // A separate horizontal strip. Without one Top uses the primary header.
     float activity_height = 0;
+    // Fixed-layout hosts may specify a logical sidebar admission width and
+    // use minimum_editor for the canvas instead of responsive breakpoints.
+    float fixed_sidebar_minimum = -1.f;
 };
 
 struct EditorDropTarget {
@@ -43,12 +46,14 @@ struct WorkbenchLayout {
         float scale, bool show_primary = true, bool show_secondary = true, bool show_panel = true,
         float minimum_editor = design::editor_minimum,
         bool compact = std::string_view(contract::density_default) == "compact",
-        float text_size = contract::text_size_default);
+        float text_size = contract::text_size_default,
+        SideBarPreference preferred = SideBarPreference::Automatic);
 
     // Pixel widths fit within the work area. Saved fractions describe each
     // sidebar against the full work area; an absent fraction omits that slot.
     void place_sidebars(float primary_width, float secondary_width);
-    void restore_sidebars(std::optional<float> primary_fraction, std::optional<float> secondary_fraction);
+    void restore_sidebars(std::optional<float> primary_fraction, std::optional<float> secondary_fraction,
+        SideBarPreference preferred = SideBarPreference::Automatic);
 
     // A native dock host may supply the editor's actual bounds before
     // measuring or placing an editor-width Panel.
@@ -61,6 +66,8 @@ struct WorkbenchLayout {
     bool apply_sash_delta(ViewLayout& views, std::string_view sash_id, float delta, float scale) const;
 
 private:
+    float scale_ = 1.f, fixed_sidebar_minimum_ = -1.f;
+    float sidebar_budget_ = 0.f;
     float minimum_editor_ = design::editor_minimum;
     bool compact_ = std::string_view(contract::density_default) == "compact";
     float text_size_ = contract::text_size_default;

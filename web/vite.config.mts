@@ -52,7 +52,7 @@ export default defineConfig({
     {
       name: "workbench-font",
       apply: "build",
-      // The font and the linked text-engine runtime ship with their licenses.
+      // Ship the notices for the color data, font and linked text-engine runtime.
       transformIndexHtml: {
         order: "pre",
         handler: () => [
@@ -67,6 +67,7 @@ export default defineConfig({
             },
           },
           ...Object.entries({
+            "Microsoft VS Code color registry and built-in color themes (MIT)": "../third_party/vscode/LICENSE.txt",
             "IBM Plex Sans": `${fontDirectory}/IBMPlexSans-OFL.txt`,
             "HarfBuzz": "/licenses/harfbuzz/COPYING.txt",
             "SheenBidi": "/licenses/sheenbidi/LICENSE.txt",
@@ -145,6 +146,8 @@ export default defineConfig({
   },
   build: {
     outDir: "build",
+    // Keep short license notices readable as text files, not base64 data URLs.
+    assetsInlineLimit: (file) => file.endsWith("LICENSE.txt") ? false : undefined,
     target: browserslistToEsbuild(),
     // Disable source maps in production to reduce build size
     // Enable during debugging or use error tracking service

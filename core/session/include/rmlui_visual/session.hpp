@@ -70,6 +70,8 @@ struct SessionWebHooks {
     // Borrow a module's controller on this session's document instead of the built-in one until stop_web().
     // The optional timeline_state and on_timeline_command overrides still take precedence.
     TimelineController* timeline_controller = nullptr;
+    // Receives selection, disclosure and activation instead of on_collection_interaction.
+    std::function<void(const WebCollectionInteraction&)> on_collection_event;
 };
 
 WebTimelineState build_web_timeline_state(
@@ -133,7 +135,7 @@ class Session {
     std::optional<std::uint64_t> timeline_doc_revision_;
     std::uint64_t timeline_selection_revision_ = 0;
     TimelineController& web_timeline();
-    void sync_timeline();
+    void sync_timeline(bool force = false);
     bool status_synced_ = false;
     std::vector<UiStatusBarItemConfig> synced_status_items_;
     std::optional<std::uint64_t> synced_agent_revision_;

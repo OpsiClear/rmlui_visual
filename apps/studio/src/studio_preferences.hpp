@@ -18,6 +18,7 @@ struct Studio;
 
 struct StudioPreferenceValues {
     std::string theme = contract::theme_default, density = contract::density_default;
+    std::optional<BuiltinTheme> theme_override;
     float zoom = static_cast<float>(contract::scale_default), text_size = static_cast<float>(contract::text_size_default);
     bool dim_inactive = false, reduced_motion = contract::reduced_motion_default, signals = contract::signals_default;
     std::string quick_input = "top", pinned_sizing = "normal";

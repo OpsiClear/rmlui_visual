@@ -1,8 +1,8 @@
 .rvis-animation-tracks {
   --animation-heading: calc(var(--size-menu-min) + var(--size-icon-m));
-  --animation-ruler: max(var(--size-icon-l), var(--size-row));
-  --animation-row: var(--line-row);
-  --animation-track: calc(var(--animation-row) + var(--size-swatch));
+  --animation-ruler: max(var(--size-icon-l), var(--workbench-row-height, var(--size-row)));
+  /* TimelineScene's minor ticks start at the bottom of the 16/24 ruler label band. */
+  --animation-ruler-label: round(nearest, var(--animation-ruler) * 16 / 24, var(--animation-pixel));
   --animation-rule: var(--animation-edge) solid var(--vscode-panel-border);
   --animation-columns: var(--animation-heading) minmax(0, 1fr);
   position: relative;
@@ -43,7 +43,7 @@
 
 .rvis-animation-tick {
   position: absolute;
-  top: var(--size-icon-s);
+  top: var(--animation-ruler-label);
   bottom: var(--animation-edge);
   width: var(--animation-pixel);
   background-color: var(--vscode-editorRuler-foreground);
@@ -67,9 +67,9 @@
 .rvis-animation-tick > span {
   position: absolute;
   top: 0;
-  height: var(--size-icon-s);
+  height: var(--animation-ruler-label);
   font-size: var(--font-caption);
-  line-height: var(--size-icon-s);
+  line-height: var(--animation-ruler-label);
   color: var(--vscode-descriptionForeground);
   background-color: var(--vscode-panel-background);
 }
@@ -129,11 +129,6 @@
   display: grid;
   grid-template-columns: var(--animation-columns);
   grid-template-rows: minmax(0, 1fr);
-  height: var(--animation-row);
-}
-
-.rvis-animation-row[data-level="track"] {
-  height: var(--animation-track);
 }
 
 .rvis-animation-heading {
@@ -228,8 +223,8 @@
 
 .rvis-animation-lane .rvis-animation-clip {
   position: absolute;
-  top: var(--radius-s);
-  height: calc(100% - 2 * var(--radius-s));
+  top: var(--animation-item-top);
+  height: var(--animation-clip-height);
   min-width: var(--animation-pixel);
   border-radius: 0;
   background-color: var(--vscode-charts-blue);
@@ -251,7 +246,7 @@
   position: relative;
   margin-inline: min(50%, round(nearest, var(--radius) + var(--radius-s), var(--animation-pixel)));
   font-size: var(--font-caption);
-  line-height: var(--animation-ruler);
+  line-height: var(--animation-clip-height);
   height: 100%;
   pointer-events: none;
 }
@@ -274,7 +269,7 @@
 
 .rvis-animation-lane .rvis-animation-marker {
   position: absolute;
-  top: 50%;
+  top: var(--animation-item-top);
   width: var(--size-icon-s);
   height: var(--size-icon-s);
   margin: calc(-0.5 * var(--size-icon-s));

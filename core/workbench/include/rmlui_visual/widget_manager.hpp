@@ -262,6 +262,7 @@ public:
 
     // Full managed region presentation, input, and dispatch for pure-RmlUi hosts (e.g. Notes).
     void set_container_badge(std::string_view container_id, std::string badge, bool alert = false);
+    void activate_activity(std::string_view id, const std::vector<ActivityDestination>& contributed = {});
     // Dock selects and expands the destination, reopening a withdrawn provider if needed.
     // Close withdraws the provider without losing its placement or closing individual views.
     bool can_dock_container(std::string_view id, ViewArea area) const;
@@ -287,6 +288,7 @@ public:
         const std::function<bool(WorkbenchRegion)>& host_focus = {});
 
     void request_focus(std::string_view view) {
+        if (!view.empty() && layout_.has_view(view)) layout_state_.prefer_sidebar(layout_.area(view));
         pending_focus_view_ = view;
         pending_tab_focus_ = false;
     }

@@ -526,6 +526,7 @@ Json timeline_json(const WebTimelineState& timeline) {
         {"durationFlicks", timeline.duration_flicks}, {"rateNumerator", timeline.rate_numerator},
         {"rateDenominator", timeline.rate_denominator}, {"playing", timeline.playing}, {"loop", timeline.loop},
         {"keyTimesFlicks", timeline.key_times_flicks}};
+    if (timeline.can_play) message["canPlay"] = *timeline.can_play;
     if (const auto& selection = timeline.selection)
         message["selection"] = {{"primary", selection->primary}, {"objects", selection->objects}};
     return message;
@@ -1126,6 +1127,7 @@ public:
     void replay(std::uint64_t client);
     void connect_client(std::uint64_t client, std::string_view query);
     void notify_disconnect(std::uint64_t client) noexcept;
+    const Json* collection_snapshot(const std::string& view_id) const;
     void dispatch(const WsEvent& event);
     void dispatch_command(const WsEvent& event, const Json& message, std::string_view type);
     void dispatch_agent(std::uint64_t client, const Json& message);
@@ -1530,6 +1532,16 @@ void WebBridge::Impl::dispatch_agent_tool(std::uint64_t client, const Json& mess
             "Assistant tool registration is disabled"}});
 }
 
+const Json* WebBridge::Impl::collection_snapshot(const std::string& view_id) const {
+    // A live publication supersedes the initial binding, even when it withdraws activation.
+    if (const auto live = collections.find(view_id); live != collections.end()) return &live->second.at("snapshot");
+    if (config_message.is_null()) return nullptr;
+    const auto& views = config_message.at("config").at("views");
+    const auto binding = views.find(view_id);
+    if (binding == views.end() || binding->at("kind") != "collection" || !binding->contains("collection")) return nullptr;
+    return &binding->at("collection");
+}
+
 void WebBridge::Impl::dispatch(const WsEvent& event) {
     const auto message = decode(event.payload);
     if (!message.is_object()) return;
@@ -1664,16 +1676,28 @@ void WebBridge::Impl::dispatch_command(const WsEvent& event, const Json& message
             host.on_property_change(message.at("viewId").get<std::string>(), message.at("fieldId").get<std::string>(),
                 message.value("value", Json()).dump(), message.value("draft", ""));
     } else if (type == protocol::msg_workbench_collection_interaction) {
-        const auto view_id = message.at("viewId").get<std::string>();
-        const auto row_id = message.at("rowId").get<std::string>();
-        const bool expand_toggle = message.value("expandToggle", false);
-        const bool ctrl = message.value("ctrl", false);
-        const bool shift = message.value("shift", false);
-        if (host.on_collection_event) {
-            host.on_collection_event({view_id, row_id, expand_toggle, ctrl, shift});
-        } else if (host.on_collection_interaction) {
-            host.on_collection_interaction(view_id, row_id, expand_toggle);
+        WebCollectionInteraction item{message.at("viewId").get<std::string>(), message.at("rowId").get<std::string>(),
+            message.value("expandToggle", false), message.value("ctrl", false), message.value("shift", false),
+            message.value("activate", false), message.value("scope", "")};
+        if (item.activate && (!host.on_collection_event || item.expand_toggle || item.view_id.empty() || item.row_id.empty()))
+            return;
+        // Legacy selections and disclosures may be unscoped. An activation must always
+        // identify an enabled row in the exact collection the host is sharing now.
+        if (item.activate || message.contains("scope")) {
+            const auto* snapshot = collection_snapshot(item.view_id);
+            if (!snapshot || snapshot->at("scope") != item.scope) return;
+            if (item.activate) {
+                if (!snapshot->value("rowActivation", false) || snapshot->at("state") != "Ready") return;
+                const auto& rows = snapshot->at("rows");
+                const auto row = std::find_if(rows.begin(), rows.end(), [&](const Json& entry) {
+                    return entry.at("id").get_ref<const std::string&>() == item.row_id;
+                });
+                if (row == rows.end() || row->contains("disabledReason")) return;
+            }
         }
+        if (host.on_collection_event) host.on_collection_event(item);
+        else if (host.on_collection_interaction)
+            host.on_collection_interaction(item.view_id, item.row_id, item.expand_toggle);
     } else if (type == protocol::msg_workbench_selection_update) {
         if (host.on_selection_change) {
             WebSelectionState selection;

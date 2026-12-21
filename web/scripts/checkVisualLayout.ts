@@ -1,6 +1,8 @@
 import {
   base_length,
+  field_width,
   resolve_length,
+  vector_fits,
 } from "../src/theme/generated/designScale.ts";
 import { fit_text, text_width } from "../src/theme/generated/fontAdvances.ts";
 import {
@@ -41,6 +43,8 @@ replay(text_width, records.text_width);
 replay(fit_text, records.fit_text);
 replay(base_length, records.base_length);
 replay(resolve_length, records.resolve_length);
+replay(field_width, records.field_width);
+replay(vector_fits, records.vector_fits);
 replay(card_size, records.card_size, "width", "height");
 replay(metric, records.metric, "label_width", "value_left", "value_width");
 replay(

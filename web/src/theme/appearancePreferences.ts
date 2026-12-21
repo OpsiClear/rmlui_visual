@@ -1,6 +1,6 @@
 import { parseThemeEntry, type VSCodeTheme } from "./VSCodeTheme.ts";
 import { vscodeThemePresets } from "./themes/vscode/index.ts";
-import type { ThemeAppearanceStatus, ThemeMode } from "./types.ts";
+import type { ThemeAppearanceStatus, ThemeMode, ThemePreset } from "./types.ts";
 import { appearanceSettings } from "./generated/appearanceContract.ts";
 
 export const APPEARANCE_PREFERENCES_STORAGE_KEY =
@@ -126,22 +126,41 @@ export function inferThemeModeFromVSCodeThemeJson(
   return themeMode(readTheme(vscodeThemeJson)?.theme);
 }
 
-// Profile export and host palettes must agree even for renamed or reordered imports.
+const presetAppearances = new Map<ThemePreset, AppearancePreferences>();
+
+export function appearanceForPreset(id: ThemePreset): AppearancePreferences {
+  let value = presetAppearances.get(id);
+  if (!value) {
+    value = Object.freeze({ mode: null, vscodeThemeJson: JSON.stringify(vscodeThemePresets[id]) });
+    presetAppearances.set(id, value);
+  }
+  return value;
+}
+
+// Dark+/Light+ and the Visual Studio themes share workbench colors. Use
+// identity to break ties, but never mistake a customized copy for a preset.
+export function presetForTheme(local: VSCodeTheme): ThemePreset | "custom" {
+  const keys = Object.keys(local.colors);
+  let match: ThemePreset | undefined;
+  for (const id of appearanceSettings.theme.presets) {
+    const preset = vscodeThemePresets[id];
+    if (local === preset) return id;
+    if (preset.type !== local.type || !keys.every((key) => local.colors[key] === preset.colors[key]) ||
+      keys.length !== Object.keys(preset.colors).length) continue;
+    if (local.preset === id || (!local.preset && local.name === preset.name)) return id;
+    match ??= id;
+  }
+  return match ?? "custom";
+}
+
 export function presetFor(
   saved: AppearancePreferences,
   local = readTheme(saved.vscodeThemeJson)?.theme,
-): typeof appearanceSettings.theme.presets[number] | "custom" | undefined {
+): ThemePreset | "custom" | undefined {
   if (!saved.vscodeThemeJson) {
-    const mode = saved.mode && vscodeThemePresets[saved.mode];
-    return mode ? appearanceSettings.theme.presets.find((id) => vscodeThemePresets[id] === mode) : undefined;
+    return saved.mode ? presetForTheme(vscodeThemePresets[saved.mode]) : undefined;
   }
-  if (!local) return "custom";
-  const keys = Object.keys(local.colors);
-  return appearanceSettings.theme.presets.find((id) => {
-    const preset = vscodeThemePresets[id];
-    return preset.type === local.type && keys.length === Object.keys(preset.colors).length &&
-      keys.every((key) => local.colors[key] === preset.colors[key]);
-  }) ?? "custom";
+  return local ? presetForTheme(local) : "custom";
 }
 
 export function isValidVSCodeThemeJson(

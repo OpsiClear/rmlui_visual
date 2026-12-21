@@ -26,6 +26,8 @@ endif()
 
 if(RMLUI_VISUAL_INSTALL OR SKBUILD)
   install(TARGETS _native LIBRARY DESTINATION rmlui_visual COMPONENT Python)
+  install(FILES "${PROJECT_SOURCE_DIR}/third_party/vscode/LICENSE.txt"
+    DESTINATION rmlui_visual/licenses/vscode COMPONENT Python)
   install(DIRECTORY rmlui_visual/ DESTINATION rmlui_visual COMPONENT Python
     FILES_MATCHING PATTERN "*.py" PATTERN "py.typed" PATTERN "__pycache__" EXCLUDE)
   install(DIRECTORY "${PROJECT_SOURCE_DIR}/core/session/agent/"

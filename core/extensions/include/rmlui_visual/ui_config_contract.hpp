@@ -22,8 +22,12 @@ inline constexpr std::array<std::string_view, 4> deployment_modes = {
     "native", "web", "headless", "hybrid",
 };
 
-inline constexpr std::array<std::string_view, 4> builtin_themes = {
+inline constexpr std::array<std::string_view, 19> builtin_themes = {
     "Dark2026", "Light2026", "HighContrastDark", "HighContrastLight",
+    "DarkPlus", "LightPlus", "DarkModern", "LightModern",
+    "VisualStudioDark", "VisualStudioLight", "Abyss", "KimbieDark",
+    "Monokai", "MonokaiDimmed", "QuietLight", "Red",
+    "SolarizedDark", "SolarizedLight", "TomorrowNightBlue",
 };
 
 inline constexpr std::array<std::string_view, 4> theme_types = {

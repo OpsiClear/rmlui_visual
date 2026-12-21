@@ -33,6 +33,8 @@ constexpr MetricToken metric_tokens[] = {
     {"--line-editor-tab", "33dp", 33},
     {"--size-rail", "48dp", 48},
     {"--size-rail-compact", "36dp", 36},
+    {"--size-rail-labeled", "80dp", 80},
+    {"--size-rail-labeled-item", "60dp", 60},
     {"--line-rail", "46dp", 46},
     {"--size-pointer-target", "24dp", 24},
     {"--size-touch-target", "44dp", 44},

@@ -344,6 +344,8 @@ void test(const std::filesystem::path& config_path) {
     loaded.config->containers.push_back({{"setup", ViewArea::Panel, {"account", "billing"}, "Setup", form_policy}});
     loaded.config->views.push_back({{"account", ViewArea::Panel}});
     loaded.config->views.push_back({{"billing", ViewArea::Panel, false}});
+    loaded.config->theme.builtin = BuiltinTheme::TomorrowNightBlue;
+    loaded.config->theme.inline_colors["editor.background"] = {7, 8, 9};
     auto layout = build_view_layout(*loaded.config);
     Document document;
     document.apply(Change().create("world", "scene").create_child("world", "camera", "camera"));
@@ -445,9 +447,8 @@ void test(const std::filesystem::path& config_path) {
             std::string("private file path was served: ") + path);
     }
 
-    CollectionSnapshot collection;
-    collection.id = "scene.tree";
-    collection.label = "Scene";
+    CollectionSnapshot collection{"scene.tree", "Scene", CollectionState::Ready, {}, {{"camera", "Camera"}}};
+    collection.row_activation = true;
     bridge.publish_collection(collection);
     UiPropertyFieldConfig field;
     field.id = "amount";
@@ -478,7 +479,11 @@ void test(const std::filesystem::path& config_path) {
     check(wakes.load() > 0, "on_wake did not fire on client connect");
     check(message(initial, "WorkbenchConfigMessage").at("config") == Json::parse(config.second), "replayed config");
     const auto initial_theme = message(initial, "ThemeTokensMessage");
-    check(initial_theme.at("theme").at("type") == "dark", "replayed theme");
+    const auto& palette = initial_theme.at("theme");
+    check(palette.at("type") == "dark" && palette.at("name") == "Tomorrow Night Blue" &&
+        palette.at("colors").at("editor.background") == "#070809ff" &&
+        palette.at("colors").at("sideBar.background") == "#001c40ff",
+        "replay preserves the configured preset and its resolved overrides");
     const auto& presets = initial_theme.at("theme").at("presetColors");
     check(presets.at("light-2026") == Json{{"editor.background", "#11223380"}}, "sparse preset colors with alpha");
     check(message(initial, "LayoutSnapshotMessage").at("snapshot") == layout.serialize(), "replayed layout");
@@ -488,8 +493,9 @@ void test(const std::filesystem::path& config_path) {
     check(message(initial, "DocumentSnapshotMessage").at("objects").at("world").at("children") ==
         Json::array({"camera"}), "replayed document");
     const auto plain = message(initial, "CollectionSnapshotMessage").at("snapshot");
-    check(plain.at("id") == "scene.tree" && !plain.contains("gallery") && !plain.contains("activityBadge") &&
-        !plain.contains("activityBadgeAlert"), "plain collection replay retains original wire shape");
+    check(plain.at("id") == "scene.tree" && plain.at("rowActivation") == true &&
+        !plain.contains("gallery") && !plain.contains("activityBadge") && !plain.contains("activityBadgeAlert"),
+        "collection replay advertises activation independently of gallery metadata");
     const auto initial_properties = message(initial, "PropertyPanelMessage");
     const auto& fields = initial_properties.at("fields");
     check(fields.at(0).at("value") == 7 && !fields.at(0).contains("image"), "replayed property panel");
@@ -622,6 +628,8 @@ void test(const std::filesystem::path& config_path) {
         {"value", 7}, {"draft", "007"}});
     a.send_message({{"type", "WorkbenchCollectionInteractionMessage"}, {"viewId", "scene"}, {"rowId", "mesh"},
         {"expandToggle", true}});
+    a.send_message({{"type", "WorkbenchCollectionInteractionMessage"}, {"viewId", "scene.tree"}, {"rowId", "camera"},
+        {"activate", true}});
     const int wakes_before = wakes.load();
     a.send_message({{"type", "WorkbenchSelectionUpdateMessage"}, {"primary", "mesh"}, {"objects", {"camera", "mesh"}}});
     pump(bridge, [&] { return last_selection.primary == "mesh"; }, "selection callback");
@@ -662,7 +670,8 @@ void test(const std::filesystem::path& config_path) {
     const auto passthrough = Json::to_msgpack(Json{{"type", "CustomMessage"}, {"payload", Json::binary(Bytes(70000, 4))}});
     a.send_frame(2, passthrough);
     pump(bridge, [&] { return custom == passthrough; }, "custom message with 64-bit frame length");
-    check(property == "inspector/amount/7/007" && interaction == "scene/mesh/expand", "owner-thread callbacks");
+    check(property == "inspector/amount/7/007" && interaction == "scene/mesh/expand",
+        "a legacy collection callback receives disclosure but must not receive activation as a selection");
 
     // Queue more than a typical socket send buffer before either client reads.
     const auto large = Json{{"payload", Json::binary(Bytes(4 * 1024 * 1024, 0xb7))}};
@@ -1197,6 +1206,52 @@ void test_operator_result_acks(const std::filesystem::path& config_path) {
     const auto ack_empty = message(ws.batch(false, true), "WorkbenchOperatorResultMessage");
     check(ack_empty.at("requestId") == "r-empty" && ack_empty.at("done") == false &&
         ack_empty.at("reason") == "Nothing to undo.", "empty undo ack mismatch");
+}
+
+void test_timeline_playback() {
+    Sockets sockets;
+    const auto exercise = [](bool attached, std::int64_t rate, bool playable) {
+        SessionOptions options;
+        options.job_workers = 1;
+        options.attach_builtin_controllers = attached;
+        options.clock = [] { return 0.0; };
+        Session session(std::move(options));
+        if (attached) {
+            session.document().apply(Change().create("sequence", sequence_type, {{start_property, Time{}},
+                {duration_property, Time{flicks_per_second}}, {frame_rate_numerator_property, rate},
+                {frame_rate_denominator_property, std::int64_t(1)}}));
+        }
+        WebBridgeOptions web;
+        web.port = 0;
+        check(session.start_web(std::move(web)), "start playback bridge");
+        Client client(*session.web_bridge());
+        client.upgrade("/");
+        const auto initial = message(client.batch(true), "TimelineStateMessage");
+        const auto status = session.timeline().action_status(play_pause_action);
+        check(initial.at("playing") == false && initial.at("canPlay") == playable && status.enabled == playable,
+            "web Play availability differs from the native action");
+        const auto command = [&](const char* name) {
+            client.send_message({{"type", "WorkbenchTimelineCommandMessage"}, {"command", name}});
+            return message(client.batch(), "TimelineStateMessage");
+        };
+        const auto played = command("play");
+        if (!playable) {
+            check(played == initial && !session.timeline().transport().playing(),
+                "a rejected Play must republish the unchanged paused transport");
+            session.sync_web();
+            const auto alert = message(client.batch(), "StatusBarSnapshotMessage").at("items").at(0);
+            check(alert.at("id") == "status.alert" && alert.at("text") != "" &&
+                (!attached || alert.at("text") == status.disabled_reason), "Play refusal was not reported");
+            return;
+        }
+        check(played.at("playing") == true && session.timeline().transport().playing(),
+            "Play did not acknowledge the running transport");
+        check(command("pause") == initial && !session.timeline().transport().playing(),
+            "Pause did not restore the paused transport");
+    };
+    exercise(false, 24, false);
+    exercise(true, 11, false);
+    exercise(true, 24, true);
 }
 
 void test_timeline_selection() {
@@ -1999,6 +2054,79 @@ void test_private_dialogs() {
         !shared_replies && !bridge.current_client(), "resume retained a private request or its ownership");
 }
 
+void test_collection_activation() {
+    Sockets sockets;
+    CollectionSnapshot files{"files", "Files", CollectionState::Ready, {},
+        {{"one", "First"}, {"two", "Second"}, {"offline", "Missing"}}};
+    files.rows.back().disabled_reason = "Unavailable";
+    files.selected_ids = {"one"};
+    files.primary_id = "one";
+    files.row_activation = true;
+    files.scope = "project:A";
+    WebBridgeOptions options;
+    options.port = 0;
+    auto& binding = options.ui_config.emplace().view_bindings[files.id];
+    binding.kind = UiViewKind::Collection;
+    binding.collection = files;
+    std::vector<WebCollectionInteraction> events;
+    SessionWebHooks hooks;
+    hooks.on_collection_event = [&](const WebCollectionInteraction& item) { events.push_back(item); };
+    Session session(SessionOptions{{}, {}, 1});
+    check(session.start_web(std::move(options), std::move(hooks)), "start collection bridge");
+    auto& bridge = *session.web_bridge();
+    Client client(bridge);
+    client.upgrade("/ws");
+    const auto initial = client.batch(true);
+    check(message(initial, "WorkbenchConfigMessage").at("config").at("views").at("files")
+        .at("collection").at("rowActivation") == true, "configured collection advertises activation");
+
+    Json activate{{"type", "WorkbenchCollectionInteractionMessage"}, {"viewId", "files"}, {"rowId", "two"},
+        {"activate", true}, {"scope", files.scope}, {"ctrl", true}, {"shift", true}};
+    client.send_message(activate);
+    pump(bridge, [&] { return !events.empty(); }, "configured activation");
+    check(events.size() == 1 && events[0].activate && !events[0].expand_toggle && events[0].ctrl && events[0].shift &&
+        events[0].view_id == "files" && events[0].row_id == "two" && events[0].scope == files.scope,
+        "session must deliver the scoped cursor and modifiers, not the provider selection");
+    events.clear();
+
+    files.scope = "project:B";
+    bridge.publish_collection(files);
+    const auto live = message(client.batch(), "CollectionSnapshotMessage").at("snapshot");
+    check(live.at("rowActivation") == true && live.at("scope") == files.scope && live.at("primaryId") == "one",
+        "live activation and provider selection are independent");
+    client.send_message(activate); // Same row ID in the previous scope.
+    activate.erase("scope");
+    client.send_message(activate);
+    activate["scope"] = files.scope;
+    for (const auto& patch : Json::array({
+            {{"rowId", "offline"}}, {{"rowId", "removed"}}, {{"viewId", "unknown"}},
+            {{"expandToggle", true}}, {{"activate", "true"}}, {{"activate", 1}}, {{"scope", false}}})) {
+        auto invalid = activate;
+        invalid.update(patch);
+        client.send_message(invalid);
+    }
+    client.send_message(activate);
+    const auto select = [&] {
+        client.send_message({{"type", "WorkbenchCollectionInteractionMessage"}, {"viewId", "files"},
+            {"rowId", "one"}, {"scope", files.scope}});
+        pump(bridge, [&] { return !events.empty() && events.back().row_id == "one"; }, "selection after activation");
+    };
+    select();
+    check(events.size() == 2 && events[0].activate && events[0].scope == files.scope &&
+        !events[1].activate && !events[1].expand_toggle, "only the valid activation and selection may reach the host");
+    events.clear();
+
+    files.row_activation = false;
+    files.scope = "project:A";
+    activate["scope"] = files.scope;
+    bridge.publish_collection(files);
+    check(!message(client.batch(), "CollectionSnapshotMessage").at("snapshot").contains("rowActivation"),
+        "a selection-only collection preserves the legacy wire shape");
+    client.send_message(activate);
+    select();
+    check(events.size() == 1 && !events.front().activate, "live opt-out overrides the configured capability");
+}
+
 void test_table_source_scope() {
     Sockets sockets;
     TableModel table("metrics");
@@ -2569,7 +2697,9 @@ int main(int argc, char** argv) {
         test_blobs(config_path);
         test_stream_channel(config_path);
         test_operator_result_acks(config_path);
+        test_timeline_playback();
         test_timeline_selection();
+        test_collection_activation();
         test_table_source_scope();
         test_layer1_views_and_tiles();
         test_revisioned_tiles();
@@ -2583,7 +2713,7 @@ int main(int argc, char** argv) {
         test_client_command_scope();
         test_private_dialogs();
         test_wave2_features(config_path);
-        std::cout << "web_bridge_test: 20 cases passed\n";
+        std::cout << "web_bridge_test: 22 cases passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

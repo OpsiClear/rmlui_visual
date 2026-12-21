@@ -143,6 +143,7 @@ export interface TimelineStateMessage {
   playing: boolean;
   loop: boolean;
   keyTimesFlicks: number[];
+  canPlay?: boolean;
   // Only hosts sharing an editable sequence expose a timeline selection.
   selection?: { primary: string; objects: string[] };
 }
@@ -286,6 +287,8 @@ export interface WorkbenchCollectionInteractionMessage {
   viewId: string;
   rowId: string;
   expandToggle?: boolean;
+  activate?: boolean;
+  scope?: string;
   ctrl?: boolean;
   shift?: boolean;
 }
@@ -553,7 +556,8 @@ export function isLayer1InboundMessage(msg: unknown): msg is Layer1InboundMessag
             ))) &&
         documentState(msg);
     case "CollectionSnapshotMessage":
-      return string(msg.viewId) && Object.hasOwn(msg, "snapshot");
+      return string(msg.viewId) && record(msg.snapshot) &&
+        (msg.snapshot.rowActivation === undefined || bool(msg.snapshot.rowActivation));
     case "PropertyPanelMessage":
       return string(msg.viewId) && Array.isArray(msg.fields);
     case "SelectionSnapshotMessage":
@@ -567,6 +571,7 @@ export function isLayer1InboundMessage(msg: unknown): msg is Layer1InboundMessag
         Number.isInteger(msg.rateDenominator) &&
         typeof msg.playing === "boolean" &&
         typeof msg.loop === "boolean" &&
+        (msg.canPlay === undefined || bool(msg.canPlay)) &&
         Array.isArray(msg.keyTimesFlicks) &&
         msg.keyTimesFlicks.every((item) => Number.isInteger(item)) &&
         (msg.selection === undefined || timelineSelection(msg.selection));
@@ -632,6 +637,11 @@ const timelineCommand = shape({
   sequenceId: optional(string), selection: optional(timelineSelection),
 });
 
+const collectionInteraction = shape({
+  viewId: string, rowId: string, scope: optional(string), expandToggle: optional(bool),
+  activate: optional(bool), ctrl: optional(bool), shift: optional(bool),
+});
+
 const outboundChecks: Record<Layer1OutboundMessage["type"], Check> = {
   WorkbenchActionInvokeMessage: shape({ id: string, context: optional(record) }),
   WorkbenchOperatorInvokeMessage: shape({
@@ -642,9 +652,8 @@ const outboundChecks: Record<Layer1OutboundMessage["type"], Check> = {
   }),
   WorkbenchUndoRedoMessage: shape({ operation: oneOf("undo", "redo"), requestId: optional(string) }),
   WorkbenchPropertyChangeMessage: shape({ viewId: string, fieldId: string, draft: optional(string) }),
-  WorkbenchCollectionInteractionMessage: shape({
-    viewId: string, rowId: string, expandToggle: optional(bool), ctrl: optional(bool), shift: optional(bool),
-  }),
+  WorkbenchCollectionInteractionMessage: (msg) => record(msg) && collectionInteraction(msg) &&
+    (!msg.activate || (!msg.expandToggle && Boolean(msg.viewId) && Boolean(msg.rowId))),
   WorkbenchSelectionUpdateMessage: shape({ primary: string, objects: strings }),
   WorkbenchTimelineCommandMessage: (msg) => record(msg) && timelineCommand(msg) &&
     (msg.command !== "selectItems" || msg.selection !== undefined) &&

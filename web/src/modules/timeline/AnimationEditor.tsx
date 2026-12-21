@@ -16,12 +16,15 @@ function TransportButton(props: {
   run: () => void;
   pressed?: boolean;
   disabled?: boolean;
+  disabledTitle?: string;
 }) {
   return (
     <button
       class="rvis-toolbar-button"
       type="button"
-      title={props.disabled ? "Playback requires a whole number of flicks per frame" : props.label}
+      title={props.disabled
+        ? props.disabledTitle ?? "Playback requires a whole number of flicks per frame"
+        : props.label}
       aria-label={props.label}
       aria-pressed={props.pressed}
       data-active={props.pressed || undefined}
@@ -75,7 +78,8 @@ export function AnimationEditor(props: { animation: TimelineAnimation }) {
         <TransportButton
           label={ctx.displayPlaying() ? "Pause" : "Play"}
           icon={ctx.displayPlaying() ? "pause" : "play_arrow"}
-          disabled={inexact() && !ctx.displayPlaying()}
+          disabled={!ctx.displayPlaying() && !(ctx.props.canPlay?.() ?? !inexact())}
+          disabledTitle={inexact() ? undefined : "Playback is unavailable"}
           run={() => ctx.requestPlayback(!ctx.displayPlaying())}
         />
         <TransportButton label="Next Frame" icon="chevron_right" disabled={inexact()} run={ctx.props.stepForward} />

@@ -111,7 +111,7 @@
 .app-side-drawer {
   --drawer-offset: 0px;
   z-index: 501;
-  width: min(var(--size-popup-max), calc(100% - var(--drawer-rail, 0px)));
+  width: min(var(--size-popup-max), calc(100% - var(--side-rail-width, 0px)));
   background-color: var(--vscode-sideBar-background);
   box-shadow: var(--vscode-shadow-lg);
 }
@@ -121,11 +121,15 @@
 .app-workspace-area--bottom :is(.app-side-drawer, .app-drawer-backdrop) {
   inset-block-end: var(--size-rail-compact);
 }
+/* Share the rail track with both drawer sizing and the primary drawer's offset. */
 .app-workspace-area--rail {
-  --drawer-rail: min(100%, var(--size-rail));
+  --side-rail-width: min(100%, var(--size-rail));
+}
+.app-workspace-area--rail:has(> .app-activity-bar-area > .workbench-activity-bar--labeled) {
+  --side-rail-width: min(100%, var(--size-rail-labeled));
 }
 .app-workspace-area--rail .app-left-panel-area.app-side-drawer {
-  --drawer-offset: var(--drawer-rail);
+  --drawer-offset: var(--side-rail-width);
 }
 .app-workspace-area--rail .app-activity-bar-area {
   z-index: 501;

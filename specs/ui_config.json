@@ -18,7 +18,22 @@
     "Dark2026",
     "Light2026",
     "HighContrastDark",
-    "HighContrastLight"
+    "HighContrastLight",
+    "DarkPlus",
+    "LightPlus",
+    "DarkModern",
+    "LightModern",
+    "VisualStudioDark",
+    "VisualStudioLight",
+    "Abyss",
+    "KimbieDark",
+    "Monokai",
+    "MonokaiDimmed",
+    "QuietLight",
+    "Red",
+    "SolarizedDark",
+    "SolarizedLight",
+    "TomorrowNightBlue"
   ],
   "themeTypes": [
     "dark",

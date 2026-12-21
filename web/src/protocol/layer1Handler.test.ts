@@ -501,6 +501,29 @@ Deno.test(
   }),
 );
 
+Deno.test(
+  "Delayed dialog updates and dismissals cannot replace the active request",
+  testBridge(({ handle, workbenchStore: store }) => {
+    handle(config);
+    const prompt = {
+      type: "DialogStateMessage" as const, id: "rename", revision: 3, open: true,
+      kind: "prompt" as const, title: "Rename", message: "Name", actions: [],
+      promptValue: "Current", placeholder: "", defaultPath: "", filters: "", fileMode: "openFile" as const,
+    };
+    handle(prompt);
+    handle({ ...prompt, revision: 2, promptValue: "Stale" });
+    handle({ ...prompt, revision: 2, open: false });
+    handle({ ...prompt, id: "other", open: false });
+    assertEquals(store.dialog()?.promptValue, "Current");
+    handle({ ...prompt, open: false });
+    assertEquals(store.dialog(), null);
+    handle({ ...prompt, revision: 0 });
+    assertEquals(store.dialog()?.revision, 0);
+    handle({ ...prompt, id: "", revision: 0, open: false });
+    assertEquals(store.dialog(), null);
+  }),
+);
+
 const mapViewport = {
   type: "Viewport2DStateMessage" as const, viewId: "a", revision: 1,
   camera: { centerX: 45, centerY: 55, rotationDeg: 0, planeZ: 0, planeT: 0, zoom: 3 },
@@ -874,6 +897,44 @@ Deno.test(
     assertEquals(bridge.diagnostics.length, 5);
     publish([]);
     assertEquals(current(), []);
+  }),
+);
+
+Deno.test(
+  "Layer 1 activation targets the enabled outliner row without changing document selection",
+  testBridge((bridge) => {
+    bridge.handle(config);
+    bridge.handle(snapshot);
+    const viewId = "inspector.outliner";
+    const collection = {
+      id: viewId, label: "Objects", state: "Ready", rowActivation: true, scope: "project:7",
+      rows: [{ id: "world", title: "World" }, { id: "camera", title: "Camera" },
+        { id: "offline", title: "Offline", disabledReason: "Unavailable" }],
+    };
+    const publication = { type: "CollectionSnapshotMessage" as const, viewId, snapshot: collection };
+    const received = decode(encode(publication));
+    assert(isLayer1InboundMessage(received));
+    bridge.handle(received);
+    bridge.views.activateRow(viewId, "offline");
+    bridge.views.activateRow(viewId, "removed");
+    bridge.views.activateRow(viewId, "camera", true, true);
+    const activation = {
+      type: "WorkbenchCollectionInteractionMessage", viewId, rowId: "camera",
+      activate: true, scope: "project:7", ctrl: true, shift: true,
+    };
+    assert(isLayer1Message(activation));
+    assertEquals(decode(encode(bridge.outgoing)), [activation]);
+    assertEquals(bridge.documentStore.selectedObjectId(), "world");
+    assert(!isLayer1InboundMessage({ ...publication, snapshot: { ...collection, rowActivation: "true" } }));
+    for (const patch of [{ activate: "true" }, { activate: 1 }, { expandToggle: true }, { scope: 7 }, { rowId: "" }]) {
+      assert(!isLayer1Message({ ...activation, ...patch }));
+    }
+    bridge.setConnected(false);
+    bridge.views.activateRow(viewId, "camera");
+    bridge.setConnected(true);
+    bridge.handle({ ...publication, snapshot: { ...collection, rowActivation: false } });
+    bridge.views.activateRow(viewId, "camera");
+    assertEquals(bridge.outgoing, [activation]);
   }),
 );
 

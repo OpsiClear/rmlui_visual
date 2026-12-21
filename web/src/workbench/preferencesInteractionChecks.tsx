@@ -76,10 +76,17 @@ Deno.test("settings dialog records shortcuts, restores overrides and switches pr
       presetColors: {
         "dark-2026": { "editor.background": "#112233" },
         "light-2026": { "editor.background": "#ddeeff", "toolbar.activeBackground": "#456789" },
+        "dark-plus": { "editor.background": "#123456" },
+        "visual-studio-dark": { "editor.background": "#234567" },
       },
     });
     appearance.setServerDefaultVSCodeTheme(hostTheme);
     assert.equal(appearance.resolveThemeColor("editor.background"), "#102030ff");
+    selectTheme(userTheme()!, "Dark+");
+    assert.equal(appearance.resolveThemeColor("editor.background"), "#123456ff");
+    selectTheme(userTheme()!, "Dark (Visual Studio)");
+    assert.equal(appearance.resolveThemeColor("editor.background"), "#234567ff");
+    assert.equal(JSON.parse(app.store.preferences.exportUserData()).profiles[0].theme, "visual-studio-dark");
     selectTheme(userTheme()!, dark2026.name);
     assert.equal(appearance.resolveThemeColor("editor.background"), "#112233ff");
     selectTheme(userTheme()!, light2026.name);

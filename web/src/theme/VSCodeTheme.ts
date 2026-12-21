@@ -194,9 +194,13 @@ export function parseThemeEntry(json: string): {
   include?: string;
   presetColors?: ThemePresetColors;
 } {
-  const parsed: unknown = JSON.parse(stripJsonc(json));
+  const parsed: unknown = JSON.parse(stripJsonc(json.replace(/^\uFEFF/, "")));
   if (!isPlainRecord(parsed)) {
     throw new Error("Theme JSON must be an object");
+  }
+  const include = parsed.include;
+  if (include !== undefined && (typeof include !== "string" || !include.trim())) {
+    throw new Error("Theme include must be a nonempty path");
   }
   const colors: Record<string, string> = {};
   if (parsed.colors !== undefined) {
@@ -204,16 +208,18 @@ export function parseThemeEntry(json: string): {
       throw new Error("Theme colors must be an object");
     }
     for (const [key, val] of Object.entries(parsed.colors)) {
-      if (typeof val === "string") colors[key] = val;
+      if (typeof val === "string" && (val !== "default" || include)) colors[key] = val;
     }
   }
   return {
     theme: {
-      name: typeof parsed.name === "string" && parsed.name ? parsed.name : "Imported Theme",
+      name: typeof parsed.name === "string" && parsed.name ? parsed.name
+        : typeof parsed.label === "string" && parsed.label ? parsed.label : "Imported Theme",
+      ...(typeof parsed.preset === "string" ? { preset: parsed.preset } : {}),
       type: normalizeThemeType(parsed.type),
       colors,
     },
-    include: typeof parsed.include === "string" ? parsed.include : undefined,
+    include,
     presetColors: isPlainRecord(parsed.presetColors) ? (parsed.presetColors as ThemePresetColors) : undefined,
   };
 }
@@ -222,28 +228,27 @@ export function parseThemeEntry(json: string): {
  * Parse VS Code theme JSON (supports JSONC format with comments).
  */
 export function parseThemeJson(json: string): VSCodeTheme {
-  return parseThemeEntry(json).theme;
+  const { theme, include } = parseThemeEntry(json);
+  if (include) throw new Error(`Cannot resolve theme include "${include}" without a URL. Import from URL instead.`);
+  return theme;
 }
 
 // =============================================================================
 // Theme Fetching
 // =============================================================================
 
-/**
- * Fetch and parse a VS Code theme from a URL.
- */
-export async function fetchVSCodeTheme(url: string): Promise<VSCodeTheme> {
-  return (await fetchThemeEntry(url)).theme;
+async function fetchThemeResponse(url: string, signal?: AbortSignal) {
+  const response = await fetch(url, { signal });
+  if (!response.ok) {
+    throw new Error(`Failed to fetch theme: ${response.status} ${response.statusText} (${url})`);
+  }
+  return response;
 }
 
-async function fetchThemeEntry(url: string) {
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(
-      `Failed to fetch theme: ${response.status} ${response.statusText}`,
-    );
-  }
-  return parseThemeEntry(await response.text());
+/** Fetch a standalone JSONC theme without following external references. */
+export async function fetchVSCodeTheme(url: string, signal?: AbortSignal): Promise<VSCodeTheme> {
+  const response = await fetchThemeResponse(url, signal);
+  return parseThemeJson(await response.text());
 }
 
 /**
@@ -251,39 +256,47 @@ async function fetchThemeEntry(url: string) {
  */
 export function fetchVSCodeThemeWithIncludes(
   url: string,
+  signal?: AbortSignal,
 ): Promise<VSCodeTheme> {
   const documentBase = globalThis.document?.baseURI;
   const relativeOrigin = "https://relative.invalid";
   const visited = new Set<string>();
 
-  async function load(requestUrl: string): Promise<VSCodeTheme> {
-    const resolvedUrl = new URL(requestUrl, documentBase ?? relativeOrigin);
-    // HTTP requests identify the same resource regardless of the fragment.
-    resolvedUrl.hash = "";
-    if (visited.has(resolvedUrl.href)) {
-      throw new Error("Cyclic theme include: " + requestUrl);
-    }
-    visited.add(resolvedUrl.href);
+  function visit(url: URL) {
+    url.hash = "";
+    if (visited.has(url.href)) throw new Error(`Cyclic theme include: ${url.href}`);
+    visited.add(url.href);
+  }
 
-    const { theme, include } = await fetchThemeEntry(requestUrl);
-    if (include) {
-      try {
-        const parent = new URL(include, resolvedUrl);
-        let parentUrl = parent.href;
-        if (!documentBase && parent.origin === relativeOrigin) {
-          // Keep path-only requests usable when there is no browser base URL.
-          const path = parent.pathname + parent.search;
-          parentUrl = requestUrl.startsWith("/") || include.startsWith("/")
-            ? path
-            : path.slice(1);
-        }
-        const parentTheme = await load(parentUrl);
-        theme.colors = { ...parentTheme.colors, ...theme.colors };
-      } catch (error) {
-        console.warn("Failed to load included theme:", error);
-      }
+  async function load(requestUrl: string, depth = 0): Promise<VSCodeTheme> {
+    if (depth > 16) throw new Error(`Theme includes exceed 16 levels at ${requestUrl}`);
+    let base = new URL(requestUrl, documentBase ?? relativeOrigin);
+    visit(base);
+    const response = await fetchThemeResponse(requestUrl, signal);
+    if (response.redirected) {
+      base = new URL(response.url);
+      visit(base);
     }
-
+    const { theme, include } = parseThemeEntry(await response.text());
+    if (!include) return theme;
+    const parent = new URL(include, base);
+    if (parent.protocol !== "http:" && parent.protocol !== "https:") {
+      throw new Error(`Unsupported theme include URL: ${parent.href}`);
+    }
+    parent.hash = "";
+    let parentUrl = parent.href;
+    if (!documentBase && parent.origin === relativeOrigin) {
+      // Keep path-only requests usable when there is no browser base URL.
+      const path = parent.pathname + parent.search;
+      parentUrl = requestUrl.startsWith("/") || include.startsWith("/") ? path : path.slice(1);
+    }
+    // A failed parent invalidates the chain; never install a partial palette.
+    const inherited = await load(parentUrl, depth + 1);
+    for (const [key, value] of Object.entries(theme.colors)) {
+      if (value === "default") delete inherited.colors[key];
+      else inherited.colors[key] = value;
+    }
+    theme.colors = inherited.colors;
     return theme;
   }
 

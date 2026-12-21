@@ -15,6 +15,7 @@ struct ZenSnapshot {
 
 class LayoutStateModel {
     ActivityBarPosition remembered_bar_position_ = ActivityBarPosition::Side;
+    SideBarPreference sidebar_preference_ = SideBarPreference::Automatic;
     ZenSnapshot zen_{};
     bool editor_only_ = false;
 
@@ -25,6 +26,13 @@ public:
     void remember_activity_bar_position(ActivityBarPosition position);
     void sync_from(const ViewLayout& layout);
     ActivityBarPosition remembered_activity_bar_position() const { return remembered_bar_position_; }
+
+    SideBarPreference sidebar_preference() const { return sidebar_preference_; }
+    void set_sidebar_preference(SideBarPreference choice) { sidebar_preference_ = choice; }
+    void prefer_sidebar(ViewArea area) {
+        if (area == ViewArea::PrimarySideBar) sidebar_preference_ = SideBarPreference::Primary;
+        else if (area == ViewArea::SecondarySideBar) sidebar_preference_ = SideBarPreference::Secondary;
+    }
 
     void set_activity_bar_position(ViewLayout& layout, ActivityBarPosition position);
     ActivityBarPosition toggle_activity_bar_visibility(ViewLayout& layout);

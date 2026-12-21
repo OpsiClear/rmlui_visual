@@ -3,7 +3,7 @@ import { useViewer } from "../session/ViewerContext.tsx";
 import { syncSearchParamServer } from "./SearchParamsUtils.tsx";
 import { attachWebsocketProducer } from "../protocol/transport/websocketProducer.ts";
 import { useTheme } from "../theme/index.ts";
-import { useNotifications } from "../session/stores/index.ts";
+import { useNotifications } from "../session/stores/NotificationProvider.tsx";
 import { LogCategory, logger } from "../utils/logger.ts";
 import {
   handleLayer1Message,

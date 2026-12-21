@@ -258,6 +258,7 @@ StudioShown shown_now(const Studio& studio, std::vector<StudioTool> tools) {
     if (const auto* agent = studio.session.agent()) shown.agent_revision = agent->snapshot().revision;
     shown.alert = studio.alert;
     shown.layout = studio.layout.serialize();
+    shown.sidebar_preference = studio.controller.layout_state().sidebar_preference();
     shown.pending_focus = studio.controller.pending_focus();
     shown.light = studio.frame.light;
     shown.scale = studio.frame.scale;
@@ -277,7 +278,7 @@ bool same(const StudioShown& a, const StudioShown& b) {
     return a.revision == b.revision && a.undo_state == b.undo_state && a.keys == b.keys && a.reports == b.reports &&
         a.quick_pick == b.quick_pick && a.selection_revision == b.selection_revision && a.types == b.types &&
         a.evaluated == b.evaluated && a.stream_revision == b.stream_revision && a.alert == b.alert &&
-        a.agent_revision == b.agent_revision && a.layout == b.layout &&
+        a.agent_revision == b.agent_revision && a.layout == b.layout && a.sidebar_preference == b.sidebar_preference &&
         a.pending_focus == b.pending_focus && a.light == b.light && a.scale == b.scale && a.contrast == b.contrast &&
         a.title == b.title && a.file_operation == b.file_operation && a.tools == b.tools && a.editors == b.editors &&
         a.focused_editor == b.focused_editor && a.editor_revision == b.editor_revision &&
@@ -453,8 +454,7 @@ void run_commands(Studio& studio) {
             studio.run_ui_action(command);
             continue;
         }
-        const auto view = studio.controller.activity_bar().activate(command, {});
-        if (!view.empty()) studio.controller.request_focus(view);
+        studio.controller.activate_activity(command);
     }
 }
 

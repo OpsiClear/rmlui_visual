@@ -183,6 +183,27 @@ Deno.test("compact rail can release enough space for both sidebars at any zoom",
   }
 });
 
+Deno.test("side labels reserve space before drawer and dock admission, except in compact mode", () => {
+  for (const zoom of [1, 1.5, 2]) {
+    const input = {
+      ...createInput(600 * zoom, 14, "closed"),
+      activityBarLabels: true,
+      drawerRequested: true,
+      preferredSideBar: "PrimarySideBar" as const,
+      zoom,
+    };
+    const labeled = resolveShellLayoutState(input);
+    assertEquals(labeled.railWidthPx, 80 * zoom);
+    assertEquals(labeled.presentation.leftPanelMode, "drawer");
+    const compact = resolveShellLayoutState({ ...input, compactRail: true });
+    assertEquals(compact.railWidthPx, 36 * zoom);
+    assertEquals(compact.presentation.leftPanelMode, "docked");
+    const strip = resolveShellLayoutState({ ...input, hasActivityBar: false });
+    assertEquals(strip.workAreaWidthPx, input.viewportMetrics.width);
+    assertEquals(strip.presentation.leftPanelMode, "docked");
+  }
+});
+
 Deno.test("zoomed downscaled viewport opens a drawer instead of squeezing editor or rail", () => {
   const layout = resolveShellLayoutState({
     ...createInput(920, 28, "open"),
@@ -209,7 +230,7 @@ Deno.test("workspace swaps primary and secondary sidebars and keeps the rail bes
   const right = resolveWorkspaceGrid(input);
   assertEquals(
     right.columns,
-    "180px minmax(0, 1fr) 240px min(25%, 100%) min(var(--size-rail), 100%)",
+    "180px minmax(0, 1fr) 240px min(25%, 100%) var(--side-rail-width)",
   );
   assertEquals(
     right.areas,
@@ -258,7 +279,7 @@ Deno.test("saved fractions exclude only the vertical rail and honor the physical
     const left = resolveShellLayoutState(input);
     assertEquals(left.leftPanelWidthCss, "180px");
     assertEquals(left.rightPanelWidthCss, "438.6px");
-    assertEquals(left.maxRightWidthPx, 1020 * 0.43);
+    assertEquals(left.maxRightWidthPx, left.presentation.rightPanelWidthPx);
     const swapped = resolveShellLayoutState({ ...input, sideBarPosition: "Right" });
     assertEquals(swapped.leftPanelWidthCss, "180px");
     assertEquals(swapped.rightPanelWidthCss, "516px");
@@ -279,6 +300,32 @@ Deno.test("a sidebar drag preview stops at the other dock and minimum canvas", (
   });
   assertEquals(layout.maxLeftWidthPx + layout.presentation.rightPanelWidthPx, 520);
   assertEquals(layout.maxRightWidthPx + layout.presentation.leftPanelWidthPx, 520);
+});
+
+Deno.test("an inset sash is charged once at a fractional two-dock boundary", () => {
+  for (const sideBarPosition of ["Left", "Right"] as const) {
+    const input = {
+      ...createInput(928, 14, "open"),
+      hasActivityBar: false,
+      zoom: 1.1,
+      sideBarPosition,
+      sideBarSashPx: 2,
+      leftPanelWidth: 0.3,
+      rightPanelWidth: 0.3,
+    };
+    const exact = resolveShellLayoutState(input);
+    assertEquals(exact.leftPanelWidthCss, "244px");
+    assertEquals(exact.rightPanelWidthCss, "244px");
+    assertEquals(exact.maxLeftWidthPx, 242);
+    assertEquals(exact.maxRightWidthPx, 242);
+    const narrower = resolveShellLayoutState({
+      ...input,
+      viewportMetrics: { ...input.viewportMetrics, width: 927 },
+      preferredSideBar: "SecondarySideBar",
+    });
+    assertEquals(narrower.showLeftPanel, false);
+    assertEquals(narrower.rightPanelWidthCss, "280.1px");
+  }
 });
 
 Deno.test("a side-positioned Panel consumes its width before restored sidebar sizes", () => {

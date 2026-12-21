@@ -274,6 +274,8 @@ void StudioPreferences::resolve_values() {
             values_.*std::get<float Values::*>(item.field) = percent / 100.f;
         }
     }
+    values_.theme_override = settings_.override_value(workspace, theme_setting) || settings_.override_value(user, theme_setting)
+        ? find_builtin_color_theme(values_.theme) : std::nullopt;
 }
 
 void StudioPreferences::resolve_shortcuts() {

@@ -36,10 +36,11 @@ import type {
     ThemeMode
 } from "./types.ts";
 import {
+    appearanceForPreset,
     type AppearancePreferences,
     createAppearancePreferencesStorageKey,
     createInitialAppearancePreferences,
-    presetFor,
+    presetForTheme,
     readStoredAppearancePreferences,
     resolveAppearance,
     serializeAppearancePreferences,
@@ -77,6 +78,8 @@ export interface ThemeProviderProps {
   colorCustomizations?: ColorCustomizations;
   /** Optional scope used to isolate persisted appearance preferences. */
   appearanceStorageScope?: string;
+  /** Called after applying colors, including a change within the same mode. */
+  onThemeChange?: (mode: ThemeMode, name: string) => void;
 }
 
 export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
@@ -233,7 +236,7 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
     const baseTheme = theme ?? getDefaultVSCodeTheme(resolvedMode());
     // Keep host colors out of the retained preset and below explicit customizations.
     const preset = presetColors && (status.usesLocalThemeOverride || status.usesLocalModeOverride)
-      ? presetFor(retainedAppearance(), theme)
+      ? presetForTheme(baseTheme)
       : undefined;
     const palette = preset && preset !== "custom" ? presetColors?.[preset] : undefined;
     return {
@@ -343,6 +346,9 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
     root.style.colorScheme = currentMode;
   });
 
+  const notify = props.onThemeChange;
+  if (notify) createEffect(on(themeVariables, () => notify(mode(), resolvedVSCodeTheme().theme.name)));
+
   // Cleanup on unmount
   onCleanup(() => {
     if (typeof document === "undefined") return;
@@ -393,11 +399,12 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
   const setVSCodeTheme = (
     colors: VSCodeThemeColors,
     type: VSCodeTheme["type"] = appearanceSettings.theme.default,
+    name = "Custom VS Code Theme",
   ): void => {
     // Clone colors to avoid SolidJS store proxy issues (causes stack overflow when spreading)
     const plainColors = structuredClone(colors) as VSCodeThemeColors;
     const theme: VSCodeTheme = {
-      name: "Custom VS Code Theme",
+      name,
       type,
       colors: plainColors,
     };
@@ -446,6 +453,16 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
     writeProfileAppearance,
     appearanceSaved,
     themeName: () => resolvedVSCodeTheme().theme.name,
+    themePreset: () => {
+      const { theme } = resolvedVSCodeTheme();
+      // Inline host colors modify its declared builtin, not the user's saved preset.
+      if (resolvedAppearance().status.source === "server-default" && theme.preset) {
+        const id = appearanceSettings.theme.presets.find((id) => id === theme.preset);
+        if (id) return id;
+      }
+      return presetForTheme(theme);
+    },
+    setThemePreset: (id) => commitAppearancePreferences(appearanceForPreset(id)),
     setMode,
     setAppearanceStorageScope,
     setServerDefaultVSCodeTheme,

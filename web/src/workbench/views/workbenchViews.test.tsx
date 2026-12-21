@@ -971,6 +971,9 @@ Deno.test("DialogModal renders prompt and file state and responds once per revis
     );
     assert.equal(events.length, 0);
     connected = true;
+    assert.equal(document.activeElement, input);
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    assert.equal(events.length, 0, "an immediate failure cannot turn field Enter into a retry");
     modal.querySelector<HTMLButtonElement>(".wb-view-primary")!.click();
     modal.querySelector<HTMLButtonElement>(".wb-view-primary")!.click();
     assert.equal(events.length, 1);
@@ -1014,6 +1017,96 @@ Deno.test("DialogModal renders prompt and file state and responds once per revis
     assert.equal(events[3].revision, 3);
     assert.equal(events[3].cancelled, false);
   } finally {
+    cleanup();
+    await (window as unknown as TestWindow).happyDOM.waitUntilComplete();
+  }
+});
+
+Deno.test("DialogModal unlocks only the current attempt and requires an explicit retry", async () => {
+  const initial: DialogState = {
+    id: "rename", kind: "prompt", open: true, revision: 2, title: "Rename", message: "Name",
+    promptValue: "Initial", placeholder: "", defaultPath: "", filters: "", fileMode: "openFile",
+    actions: [{ id: "apply", label: "Apply", primary: true, destructive: false }],
+  };
+  const [dialog, setDialog] = createSignal(initial);
+  const events: DialogResponse[] = [];
+  const timers: Array<() => void> = [];
+  const schedule = globalThis.setTimeout;
+  const originalNow = Object.getOwnPropertyDescriptor(performance, "now");
+  let now = 0;
+  const { cleanup } = mount(() => (
+    <DialogModal dialog={dialog()} respondDialog={(response) => {
+      events.push(response);
+      if (events.length === 1) document.querySelector<HTMLFormElement>(".wb-dialog-form")!
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      return true;
+    }} />
+  ));
+  try {
+    await (window as unknown as TestWindow).happyDOM.waitUntilComplete();
+    Object.defineProperty(performance, "now", { configurable: true, value: () => now });
+    globalThis.setTimeout = ((...args: Parameters<typeof setTimeout>) => {
+      if (args[1] === 5000 && typeof args[0] === "function") {
+        timers.push(args[0] as () => void);
+        return 0;
+      }
+      return schedule(...args);
+    }) as typeof setTimeout;
+    const key = (key: string, repeat = false) => document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", { key, repeat, bubbles: true, cancelable: true }),
+    );
+    const backdrop = (button = 0) => document.querySelector(".rvis-dialog-overlay")!.dispatchEvent(
+      new PointerEvent("pointerdown", { button, bubbles: true, cancelable: true }),
+    );
+    const input = document.querySelector<HTMLInputElement>(".wb-dialog-input")!;
+    const apply = document.querySelector<HTMLButtonElement>(".wb-view-primary")!;
+    input.value = "Edited";
+    key("Enter");
+    setDialog({ ...initial, promptValue: "Republished" });
+    setDialog({ ...initial, revision: 1, open: false });
+    key("Escape");
+    backdrop();
+    assert.equal(events.length, 1);
+    assert.ok(apply.disabled && input.disabled);
+    now = 5000;
+    timers[0]();
+    assert.ok(!apply.disabled && !input.disabled);
+    assert.equal(document.activeElement, input);
+    assert.equal(input.value, "Edited");
+    assert.match(document.querySelector('[role="alert"]')!.textContent!, /Try again/);
+    key("Enter");
+    key("Escape", true);
+    backdrop(1);
+    apply.focus();
+    key(" ", true);
+    assert.equal(events.length, 1);
+    key(" ");
+    apply.click();
+    assert.deepEqual(events.map((event) => event.inputText), ["Edited", "Edited"]);
+    assert.equal(document.querySelector(".wb-dialog-error"), null);
+    setDialog({ ...initial, open: false });
+    await Promise.resolve();
+    setDialog(initial);
+    await (window as unknown as TestWindow).happyDOM.waitUntilComplete();
+    const current = document.querySelector<HTMLButtonElement>(".wb-view-primary")!;
+    current.click();
+    now = 10000;
+    timers[1]();
+    assert.ok(current.disabled, "a queued timeout cannot unlock a reopened revision");
+    timers[2]();
+    backdrop();
+    assert.equal(events.length, 4);
+    assert.equal(events[3].cancelled, true);
+    now = 15000;
+    key("Escape");
+    assert.equal(events.length, 5);
+    assert.equal(events[4].cancelled, true);
+    timers[3]();
+    assert.ok(current.disabled, "a delayed timer cannot unlock the cancellation retry");
+  } finally {
+    globalThis.setTimeout = schedule;
+    if (originalNow) Object.defineProperty(performance, "now", originalNow);
+    else Reflect.deleteProperty(performance, "now");
     cleanup();
     await (window as unknown as TestWindow).happyDOM.waitUntilComplete();
   }
@@ -3280,6 +3373,74 @@ Deno.test("Viewport2DView samples slow brush drags, renders measure HUD, disting
     pointer("pointerup", 65, 50, 1);
     assert.equal(commands.at(-1)?.command, "setCamera");
     assert.equal(commands.at(-1)?.camera?.centerX, 25);
+  } finally {
+    cleanup();
+  }
+});
+
+Deno.test("Bridged collection rows activate once without replacing selection or swallowing disclosure", () => {
+  const store = createWorkbenchStore();
+  const state = createLayer1BridgeState();
+  state.setLayer1Active(true);
+  const sent: unknown[] = [];
+  const sender = createLayer1Sender((message) => sent.push(message));
+  const live = createLayer1ViewInteractions(store, createDocumentStore(), state, sender, () => true);
+  const files = {
+    id: "files", label: "Files", scope: "folder:7", tree: true, state: "Ready" as const,
+    primaryId: "folder", selectedIds: ["folder"], rowActivation: true,
+    rows: [
+      { id: "folder", title: "Folder", depth: 0, expanded: true },
+      { id: "file", title: "File", depth: 1, parent: "folder" },
+      { id: "offline", title: "Offline", depth: 0, disabledReason: "Missing" },
+    ],
+  };
+  store.setCollections({ files });
+  const renderView = createWorkbenchViewRenderer(store, false, live);
+  const { host, cleanup } = mount(() => renderView("files"));
+  try {
+    const [folder, file, offline] = host.querySelectorAll<HTMLElement>('[role="treeitem"]');
+    const click = (row: Element, detail: number) =>
+      row.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+    const finishDouble = (row: Element) => {
+      click(row, 2);
+      row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 }));
+    };
+    const key = (row: Element, key: string, repeat = false) =>
+      row.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key, repeat }));
+    const select = { type: "WorkbenchCollectionInteractionMessage", viewId: "files", rowId: "file", scope: files.scope };
+    click(file, 1);
+    const confirmed = { ...files, primaryId: "file", selectedIds: ["file"] };
+    store.setCollections({ files: confirmed });
+    finishDouble(file);
+    assert.deepEqual(sent.splice(0), [select, { ...select, activate: true }]);
+
+    folder.focus();
+    key(folder, "Enter");
+    key(folder, "Enter", true);
+    key(file, " ");
+    assert.deepEqual(sent.splice(0), [{ ...select, rowId: "folder", activate: true }, select]);
+    assert.equal(file.getAttribute("aria-selected"), "true");
+    assert.equal(folder.getAttribute("aria-selected"), "false");
+
+    click(offline, 1);
+    finishDouble(offline);
+    key(offline, "Enter");
+    const disclosure = folder.querySelector(".workbench-collection-disclosure")!;
+    click(disclosure, 1);
+    finishDouble(disclosure);
+    const toggle = { ...select, rowId: "folder", expandToggle: true };
+    assert.deepEqual(sent.splice(0), [toggle, toggle]);
+
+    click(file, 1);
+    store.setCollections({ files: { ...confirmed, scope: "folder:8" } });
+    finishDouble(file);
+    assert.deepEqual(sent.splice(0), [select, { ...select, scope: "folder:8" }]);
+
+    store.setCollections({ files: { ...confirmed, rowActivation: false } });
+    click(file, 1);
+    finishDouble(file);
+    key(file, "Enter");
+    assert.deepEqual(sent, [select, select, select]);
   } finally {
     cleanup();
   }

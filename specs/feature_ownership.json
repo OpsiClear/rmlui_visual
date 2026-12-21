@@ -11,14 +11,22 @@
       },
       "web": {
         "web/src/theme/appearancePreferences.ts": ["resolveAppearanceState"],
+        "web/src/theme/VSCodeTheme.ts": ["fetchVSCodeThemeWithIncludes", "loadVSCodeThemeFromFile", "parseThemeJson"],
+        "web/src/theme/colorResolver.ts": ["resolveThemeVariables"],
+        "web/src/theme/generated/vscodeBuiltinThemes.generated.ts": ["VSCODE_BUILTIN_THEMES"],
+        "web/src/theme/themes/vscode/index.ts": ["findBuiltinColorTheme"],
         "web/src/workbench/workbenchAppearance.ts": ["useWorkbenchAppearance"],
         "web/src/icons/WorkbenchIcon.tsx": ["WorkbenchIcon"]
       },
+      "publicWeb": [
+        "VSCODE_BUILTIN_THEMES", "findBuiltinColorTheme", "fetchVSCodeThemeWithIncludes",
+        "loadVSCodeThemeFromFile", "parseThemeJson", "resolveThemeVariables"
+      ],
       "requires": ["appearance_settings()", "ui_text_scale()", "icon_mesh()"]
     },
     "workbench": {
-      "framework": "Register shared manifest contributions and layout commands on desktop and in the browser. Validate view and container placement, manage dock state and editor groups, render the shell, and handle focus and navigation.",
-      "host": "Declare mountable destinations, supply view bodies and documents, choose defaults and persist workspace preferences.",
+      "framework": "Register shared manifest contributions and layout commands on desktop and in the browser. Validate view and container placement, manage dock state and editor groups, render the shell, and handle focus and navigation. Group and filter collections with contextual counts.",
+      "host": "Declare mountable destinations, supply view bodies, documents and collection facets, choose defaults and persist workspace preferences.",
       "sdk": {
         "core/model/include/rmlui_visual/views.hpp": ["ViewPlacement", "ContainerPlacement", "ContainerPolicy", "place_view()", "place_container()"],
         "core/workbench/include/rmlui_visual/workbench.hpp": ["Workbench", "place_view_header()"],
@@ -28,6 +36,7 @@
           "register_workbench()", "register_views()"
         ],
         "core/model/include/rmlui_visual/workbench_layout.hpp": ["WorkbenchLayout", "workbench_editor_columns()"],
+        "core/model/include/rmlui_visual/collection.hpp": ["CollectionFacets"],
         "core/extensions/include/rmlui_visual/ui_config.hpp": ["UiWorkbenchConfig", "build_view_layout()"],
         "core/web_bridge/include/rmlui_visual/web_bridge.hpp": ["publish_editor_session()"]
       },
@@ -35,12 +44,14 @@
         "web/src/visual/controller.ts": ["createWorkbenchController"],
         "web/src/visual/application.tsx": ["mountWorkbench"],
         "web/src/visual/collection.tsx": ["mountCollection", "mountStatusBar"],
+        "web/src/visual/collectionFacets.ts": ["createCollectionFacets"],
+        "web/src/workbench/ui/HoverTooltip.tsx": ["attachToolHelp"],
         "web/src/workbench/viewLayout.ts": ["ViewLayout"],
         "web/src/workbench/workbenchStore.ts": ["createWorkbenchStore"],
         "web/src/workbench/components/WorkbenchViewContainer.tsx": ["WorkbenchViewContainer"],
         "web/src/workbench/components/WorkbenchEditorArea.tsx": ["WorkbenchEditorArea"]
       },
-      "publicWeb": ["createWorkbenchController", "mountWorkbench", "mountCollection", "mountStatusBar"],
+      "publicWeb": ["createWorkbenchController", "mountWorkbench", "mountCollection", "mountStatusBar", "createCollectionFacets", "attachToolHelp"],
       "registration": {
         "loaders": ["load_workbench_manifest_json()", "load_workbench_manifest_file()"],
         "sdk": ["WorkbenchRegistration", "register_workbench()", "register_views()"],
@@ -89,8 +100,8 @@
         "modules/viewport2d/include/rmlui_visual/viewport2d.hpp": ["Viewport2DRenderer", "set_overview_callback()"]
       },
       "web": {
-        "web/src/modules/node_graph/index.ts": ["createNodeGraphViewport"],
-        "web/src/modules/node_graph/types.ts": ["NodeGraphScene", "NodeGraphViewport", "NodeGraphViewportOptions"],
+        "web/src/visual/nodeGraph.tsx": ["createNodeGraphViewport", "NodeGraphViewportOptions"],
+        "web/src/modules/node_graph/types.ts": ["NodeGraphScene", "NodeGraphViewport"],
         "web/src/modules/viewport/Viewer3DViewport.tsx": ["Viewer3DViewport"],
         "web/src/modules/viewport/DocumentSceneLayer.tsx": ["DocumentSceneLayer"],
         "web/src/modules/viewport2d/viewport2dCamera.ts": ["worldToView", "viewToWorld", "zoomAt", "fitBounds"],

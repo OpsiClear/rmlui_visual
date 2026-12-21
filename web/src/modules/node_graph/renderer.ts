@@ -77,6 +77,7 @@ export class GraphRenderer {
   private readonly mini?: CanvasRenderingContext2D;
   private miniFrame?: GraphRect;
   private readonly camera: GraphCamera = { x: 0, y: 0, zoom: 1 };
+  private readonly barRaster: GraphCamera = { x: 0, y: 0, zoom: 1 };
   private width = 0;
   private height = 0;
   private animating = false;
@@ -95,7 +96,11 @@ export class GraphRenderer {
   ) {
     this.paint = new Paint(
       context(canvas),
-      graphPalette((canvas.ownerDocument.defaultView ?? globalThis).getComputedStyle(canvas)),
+      graphPalette(
+        (canvas.ownerDocument.defaultView ?? globalThis).getComputedStyle(
+          canvas,
+        ),
+      ),
     );
     if (minimap) this.mini = context(minimap);
   }
@@ -103,7 +108,11 @@ export class GraphRenderer {
   refreshTheme() {
     this.paint = new Paint(
       this.paint.ctx,
-      graphPalette((this.canvas.ownerDocument.defaultView ?? globalThis).getComputedStyle(this.canvas)),
+      graphPalette(
+        (this.canvas.ownerDocument.defaultView ?? globalThis).getComputedStyle(
+          this.canvas,
+        ),
+      ),
     );
   }
 
@@ -125,7 +134,10 @@ export class GraphRenderer {
       this.height < 260 ||
       bounds.width <= 1 || bounds.height <= 1 || width <= 2 * minimapPadding ||
       height <= 2 * minimapPadding;
-    if (!hidden && (links.selected !== null || scene.guides?.length || markSymbols)) {
+    if (
+      !hidden &&
+      (links.selected !== null || scene.guides?.length || markSymbols)
+    ) {
       // The host positions the overview. Measure its footprint once per layout,
       // including when it is hidden to reveal the selected card or a chart mark.
       if (!this.miniFrame) {
@@ -257,6 +269,10 @@ export class GraphRenderer {
     const left = frame.left * dpr, top = frame.top * dpr, scale = zoom * dpr;
     const tx = roundPixel(left - visible.x * scale) - roundPixel(left);
     const ty = roundPixel(top - visible.y * scale) - roundPixel(top);
+    // A subpixel interval may paint just one device pixel. Invert the same snapped origin for picking it.
+    this.barRaster.x = -tx / scale - visible.x;
+    this.barRaster.y = -ty / scale - visible.y;
+    this.barRaster.zoom = scale;
     const w = Math.round(width * dpr), h = Math.round(height * dpr);
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
@@ -266,15 +282,27 @@ export class GraphRenderer {
     c.save();
     c.setTransform(scale, 0, 0, scale, tx, ty);
     p.begin(zoom, dpr);
+    p.hoverId = links.hover;
+    p.identityVisible = false;
     gridLayer(p, visible, grid, step);
     for (const g of groups) {
-      if (onScreen(g, visible)) drawGroup(p, g, g.id === links.hover, g.id === grabbedGroup || g.id === links.selected);
+      if (onScreen(g, visible)) {
+        drawGroup(
+          p,
+          g,
+          g.id === links.hover,
+          g.id === grabbedGroup || g.id === links.selected,
+        );
+      }
     }
     const guideAlpha = (palette.light ? 110 : 96) / 255;
     if (scene.lifelines) {
       const stroke = p.stroke(1.3);
       c.save();
-      c.setLineDash([project_dash(5, zoom) / zoom, project_dash(4, zoom) / zoom]);
+      c.setLineDash([
+        project_dash(5, zoom) / zoom,
+        project_dash(4, zoom) / zoom,
+      ]);
       c.globalAlpha = guideAlpha;
       for (const n of nodes) {
         const x = n.x + n.width / 2, y = n.y + n.height;
@@ -296,14 +324,20 @@ export class GraphRenderer {
       activeNodes.length =
         0;
     for (const queue of captions) queue.length = 0;
-    const diagnostics = p.detail.summary && links.state.diagnostics?.size ? links.state.diagnostics : undefined;
+    const diagnostics = p.detail.summary && links.state.diagnostics?.size
+      ? links.state.diagnostics
+      : undefined;
     let occupied: number[] | undefined = diagnostics ? labels : undefined;
     for (const route of links.visible) {
       if (!onScreen(route.bounds, visible)) continue;
       drawnEdges.push(route);
       if (!p.detail.edgeLabel(route.edge, links)) continue;
       const { id } = route.edge;
-      const priority = id === links.selected || id === links.hover ? 0 : links.active.has(id) ? 1 : 2;
+      const priority = id === links.selected || id === links.hover
+        ? 0
+        : links.active.has(id)
+        ? 1
+        : 2;
       captions[priority].push(route);
       occupied = labels;
     }
@@ -335,14 +369,29 @@ export class GraphRenderer {
     this.height = height;
     this.minimap(links, visible, frame, !!diagnostics);
     if (diagnostics) {
-      const mini = this.mini && !this.mini.canvas.hidden ? this.miniFrame : undefined;
+      const mini = this.mini && !this.mini.canvas.hidden
+        ? this.miniFrame
+        : undefined;
       this.marks.begin(p, visible, drawnNodes, labels, mini);
     }
     for (let i = 0; i < drawnNodes.length; ++i) {
       const n = drawnNodes[i];
       const mark = drawNode(p, n, links, phase);
-      if (mark && diagnostics && n.width * zoom >= 40 && n.height * zoom >= 24) {
-        this.marks.symbol(p, n.x + 0.75 * n.width, n.y - 3 / zoom, diagnostics.get(n.id) === "error", mark, i + 1);
+      if (p.identityVisible && n.id === p.hoverId && (n.x < visible.x || n.y < visible.y ||
+        n.x + n.width > visible.x + visible.width || n.y + n.height > visible.y + visible.height)) {
+        p.identityVisible = false;
+      }
+      if (
+        mark && diagnostics && n.width * zoom >= 40 && n.height * zoom >= 24
+      ) {
+        this.marks.symbol(
+          p,
+          n.x + 0.75 * n.width,
+          n.y - 3 / zoom,
+          diagnostics.get(n.id) === "error",
+          mark,
+          i + 1,
+        );
       }
       if (links.state.pulses?.has(n.id)) pulsing = true;
     }
@@ -357,6 +406,10 @@ export class GraphRenderer {
     return pulsing;
   }
 
+  get visibleIdentity() {
+    return this.paint.identityVisible ? this.paint.hoverId : null;
+  }
+
   pick(at: GraphPoint, targetSize: number) {
     if (!this.links) return null;
     const world = unproject(this.camera, this.width, this.height, at);
@@ -367,6 +420,7 @@ export class GraphRenderer {
       this.links.hover,
       this.activeNodes,
       targetSize,
+      this.barRaster,
     ) ?? this.links.geometry.pickGroup(world);
   }
 
@@ -398,7 +452,9 @@ export class GraphRenderer {
         height: g.height * camera.zoom,
       }));
       snapshot.edges = links.geometry.routes.map(({ edge, points }) => ({
-        id: edge.id, source: edge.source, target: edge.target,
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
         points: points.map((p) => project(camera, width, height, p)),
       }));
     }

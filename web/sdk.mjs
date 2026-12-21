@@ -21,7 +21,7 @@ function notices() {
   const licenses = [
     ["rmlui_visual workbench, including the modified OpsiClear/viser web client (AGPL-3.0-only)", "../LICENSE"],
     ["SolidJS", "node_modules/solid-js/LICENSE"],
-    ["VS Code color registry and themes", "../third_party/vscode/LICENSE.txt"],
+    ["Microsoft VS Code color registry and built-in color themes (MIT)", "../third_party/vscode/LICENSE.txt"],
     ["Material Symbols Outlined (subset of google/material-design-icons) and upstream Viser (https://github.com/nerfstudio-project/viser), both Apache-2.0", "../third_party/material-symbols/LICENSE"],
     ["IBM Plex Sans and its Workbench Screen derivatives", "../examples/notes/resources/IBMPlexSans-OFL.txt"],
     ["HarfBuzz", "public/licenses/harfbuzz/COPYING.txt"],

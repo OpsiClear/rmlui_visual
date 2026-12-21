@@ -226,16 +226,18 @@ void WorkbenchController::sync_context_keys(const Workbench* workbench, std::str
     last_editor_group_count_ = editor_group_count;
     last_editor_has_document_ = editor_has_document;
     const bool suppressed = chrome_suppressed();
-    context_.set(ctx_sidebar_visible, !suppressed && !layout_.selected(ViewArea::PrimarySideBar).empty());
-    context_.set(ctx_auxiliary_visible, !suppressed && !layout_.selected(ViewArea::SecondarySideBar).empty());
+    const bool primary = !suppressed && !tracker_.occupancy(ViewArea::PrimarySideBar).constrained;
+    const bool secondary = !suppressed && !tracker_.occupancy(ViewArea::SecondarySideBar).constrained;
+    context_.set(ctx_sidebar_visible, primary && !layout_.selected(ViewArea::PrimarySideBar).empty());
+    context_.set(ctx_auxiliary_visible, secondary && !layout_.selected(ViewArea::SecondarySideBar).empty());
     context_.set(ctx_panel_visible, !suppressed && !layout_.selected(ViewArea::Panel).empty());
     context_.set(ctx_panel_maximized, layout_.extent(ViewArea::Panel).maximized);
     context_.set_string(ctx_panel_position, panel_position_name(layout_.panel_position()));
     context_.set_string(ctx_panel_alignment, panel_alignment_name(layout_.panel_alignment()));
     context_.set_string(ctx_activity_bar_position, activity_bar_position_name(layout_.activity_bar_position()));
     context_.set_string(ctx_sidebar_position, sidebar_position_name(layout_.sidebar_position()));
-    context_.set_string(ctx_active_viewlet, suppressed ? "" : layout_.selected_container(ViewArea::PrimarySideBar));
-    context_.set_string(ctx_active_auxiliary, suppressed ? "" : layout_.selected_container(ViewArea::SecondarySideBar));
+    context_.set_string(ctx_active_viewlet, primary ? layout_.selected_container(ViewArea::PrimarySideBar) : "");
+    context_.set_string(ctx_active_auxiliary, secondary ? layout_.selected_container(ViewArea::SecondarySideBar) : "");
     context_.set_string(ctx_active_panel, suppressed ? "" : layout_.selected_container(ViewArea::Panel));
     context_.set_string(ctx_focused_view, focused_view);
     context_.set(ctx_editor_group_count, static_cast<double>(editor_group_count));
@@ -253,7 +255,8 @@ void WorkbenchController::notify_visibility() {
         if (!suppressed && layout_.has_view(id) && entry.matches(context_) && layout_.visible(id)) {
             const auto area = layout_.area(id);
             const auto container = layout_.container(id);
-            visible = !layout_.collapsed(area) && layout_.selected_container(area) == container &&
+            visible = !tracker_.occupancy(area).constrained && !layout_.collapsed(area) &&
+                layout_.selected_container(area) == container &&
                 (layout_.stacked(container) ? !layout_.view_collapsed(id) : layout_.selected(area) == id);
         }
         if (visible != entry.last_visible) {
@@ -269,9 +272,6 @@ WorkbenchLayout WorkbenchController::present(Workbench& workbench, const Frame& 
     last_scale_ = frame.scale;
     translate_ = translate;
     viewport_ = {0, 0, static_cast<float>(frame.width), static_cast<float>(frame.height)};
-    sync_context_keys(&workbench, focused_view(workbench),
-        last_editor_group_count_, last_editor_has_document_, frame.blocked);
-
     layout_state_.sync_from(layout_);
     const bool suppressed = chrome_suppressed();
     tracker_.reconcile(layout_, suppressed);
@@ -281,27 +281,34 @@ WorkbenchLayout WorkbenchController::present(Workbench& workbench, const Frame& 
         horizontal_bar_mode_, show_sidebars, contributed);
 
     workbench.set_activity_position(plan.effective_position, layout_.sidebar_position());
-    std::vector<ActivityItem> activities = plan.items;
-    for (auto& item : activities) {
-        const auto badge_it = container_badges_.find(item.id);
-        if (badge_it != container_badges_.end()) {
-            item.badge = badge_it->second.text;
-            item.badge_alert = badge_it->second.alert;
-        }
-    }
-    workbench.set_activity(activities);
     const bool external_bar = plan.show_external_rail || plan.show_horizontal_strip;
     insets.activity_width = plan.show_external_rail ? workbench.rail_width() : 0.f;
     insets.activity_height = plan.show_horizontal_strip ? workbench.rail_height() : 0.f;
-    region(ViewArea::PrimarySideBar).set_bar_presentation(external_bar, plan.show_inline_bar);
 
     // Resize from the saved split, not the rounded content width, so subpixel drags accumulate.
     last_layout_ = WorkbenchLayout::compose(viewport_, insets, layout_, frame.scale,
         show_sidebars, show_sidebars, !suppressed, design::editor_minimum,
-        frame.appearance.compact, frame.appearance.text_size);
+        frame.appearance.compact, frame.appearance.text_size, layout_state_.sidebar_preference());
     auto geometry = last_layout_;
     const auto sashes = workbench.snap_docks(geometry, layout_);
-
+    tracker_.present_sidebars(geometry.primary_sidebar.width > 0, geometry.secondary_sidebar.width > 0);
+    sync_context_keys(&workbench, focused_view(workbench),
+        last_editor_group_count_, last_editor_has_document_, frame.blocked);
+    region(ViewArea::PrimarySideBar).set_bar_presentation(external_bar, plan.show_inline_bar);
+    // The header translator can include live view context. Destinations keep their registered container names.
+    if (container_badges_.empty()) {
+        workbench.set_activity(plan.items);
+    } else {
+        auto activities = plan.items;
+        for (auto& item : activities) {
+            const auto badge_it = container_badges_.find(item.id);
+            if (badge_it != container_badges_.end()) {
+                item.badge = badge_it->second.text;
+                item.badge_alert = badge_it->second.alert;
+            }
+        }
+        workbench.set_activity(activities);
+    }
     workbench.place_rail(external_bar ? geometry.activity_bar : Rect{});
 
     const auto area_rect = [&](ViewArea area) -> Rect {
@@ -478,8 +485,7 @@ void WorkbenchController::dispatch(Workbench& workbench) {
                 [&](const auto& item) { return item.id == command; });
             if (is_activity) {
                 if (dock_blocked()) continue;
-                const auto view = activity_.activate(command, contributed);
-                if (!view.empty()) request_focus(view);
+                activate_activity(command, contributed);
             } else if (unhandled_commands_.size() < 64) {
                 unhandled_commands_.push_back(command);
             }
@@ -527,6 +533,19 @@ void WorkbenchController::set_container_badge(std::string_view container_id, std
     }
 }
 
+void WorkbenchController::activate_activity(std::string_view id, const std::vector<ActivityDestination>& contributed) {
+    constexpr auto primary = ViewArea::PrimarySideBar;
+    const bool selected = id == layout_.selected_container(primary);
+    // Clicking a selected but displaced destination reveals it, not a collapse.
+    if (selected && tracker_.occupancy(primary).constrained) {
+        request_focus(layout_.selected(primary));
+        return;
+    }
+    const auto view = activity_.activate(id, contributed);
+    if (!view.empty()) request_focus(view);
+    else if (selected && layout_.collapsed(primary)) layout_state_.set_sidebar_preference(SideBarPreference::Neither);
+}
+
 bool WorkbenchController::can_dock_container(std::string_view id, ViewArea area) const {
     return !zen_mode() && layout_.can_dock_container(id, area);
 }
@@ -537,6 +556,7 @@ bool WorkbenchController::dock_container(std::string_view id, ViewArea area) {
     // their collapse preferences; only reopen a view when all members are closed.
     layout_.set_container_available(id, true);
     if (!layout_.select_container(area, id)) layout_.reveal_container(id);
+    layout_state_.prefer_sidebar(area);
     return true;
 }
 
@@ -550,6 +570,7 @@ bool WorkbenchController::close_container(std::string_view id) {
 
 bool WorkbenchController::show_area(ViewArea area) {
     if (!area_status(area).enabled) return false;
+    layout_state_.prefer_sidebar(area);
     layout_.set_collapsed(area, false);
     if (!layout_.selected(area).empty()) return true;
     for (const auto container : layout_.containers(area)) {
@@ -559,11 +580,11 @@ bool WorkbenchController::show_area(ViewArea area) {
 }
 
 bool WorkbenchController::toggle_area(ViewArea area) {
-    if (!area_status(area).enabled) return false;
-    if (chrome_suppressed() || layout_.selected(area).empty()) {
-        return show_area(area);
-    }
+    const auto status = area_status(area);
+    if (!status.enabled) return false;
+    if (!status.checked) return show_area(area);
     layout_.set_collapsed(area, true);
+    if (area != ViewArea::Panel) layout_state_.set_sidebar_preference(SideBarPreference::Neither);
     return true;
 }
 
@@ -571,7 +592,7 @@ ActionStatus WorkbenchController::area_status(ViewArea area, bool blocked) const
     if (zen_mode()) return {true, false, false, "Exit Zen Mode first."};
     const bool suppressed = chrome_suppressed();
     if (!layout_.preferred(area).empty()) {
-        return {true, !blocked, !suppressed && !layout_.collapsed(area),
+        return {true, !blocked, !suppressed && !layout_.collapsed(area) && !tracker_.occupancy(area).constrained,
             blocked ? "Finish the current dialog first." : ""};
     }
     if (tracker_.has_views(layout_, area)) {
@@ -598,6 +619,7 @@ bool WorkbenchController::should_show_external_rail() const {
 }
 
 bool WorkbenchController::should_show_inline_bar() const {
+    if (tracker_.occupancy(ViewArea::PrimarySideBar).constrained) return false;
     const auto contributed = extensions_ ? extensions_->activity_destinations() : std::vector<ActivityDestination>{};
     const auto plan = tracker_.compute_activity_bar_plan(
         layout_, activity_, layout_state_, horizontal_bar_mode_, true, contributed);
@@ -619,6 +641,7 @@ void WorkbenchController::flush_pending_focus(Workbench& workbench) {
     }
     if (workbench.quick_pick_open()) return;
     const auto view = std::exchange(pending_focus_view_, {});
+    if (layout_.has_view(view) && tracker_.occupancy(layout_.area(view)).constrained) return;
     const auto origin = workbench.focus_origin();
     if (focus_stack_view(workbench, view, origin)) return;
     const auto it = views_.find(view);

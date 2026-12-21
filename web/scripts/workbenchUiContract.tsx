@@ -25,6 +25,7 @@ import { check_states } from "./workbench_states.tsx";
 import { check_visual } from "./workbench_visual.tsx";
 import { checkFormGeometry } from "./workbenchFormGeometry.tsx";
 import { checkLayoutGeometry } from "./workbenchLayoutGeometry.tsx";
+import { checkNodeGraph } from "./workbenchNodeGraph.ts";
 
 const { menu } = fixture;
 const metrics: Record<string, string> = fixture.metrics;
@@ -286,15 +287,19 @@ async function checkTheme(theme: BuiltinColorThemeData) {
 
 let scope = "workbench_ui.json";
 async function run() {
-  const themes = new Map(Object.entries(VSCODE_BUILTIN_THEMES).map(
-    ([key, theme]) => [key[0].toUpperCase() + key.slice(1), theme] as const,
-  ));
-  expect("themes", [...themes.keys()].sort(), [...fixture.themes].sort());
+  if (location.hash === "#node-graph") {
+    scope = "web node graph";
+    await checkNodeGraph();
+    await textReady();
+    return;
+  }
+  const themes = Object.values(VSCODE_BUILTIN_THEMES);
+  expect("themes", fixture.themes, themes.map((theme) => theme.builtin));
   scope = fixture.themes.join(", ");
   validateFixture();
-  for (const name of fixture.themes) {
-    scope = name;
-    await checkTheme(themes.get(name)!);
+  for (const theme of themes) {
+    scope = theme.builtin;
+    await checkTheme(theme);
   }
   const failures: string[] = [];
   for (const [name, check] of Object.entries({
@@ -306,6 +311,7 @@ async function run() {
     screenshot: check_visual,
     layout: checkLayoutGeometry,
     forms: checkFormGeometry,
+    graph: checkNodeGraph,
   })) {
     scope = `web ${name}`;
     try {

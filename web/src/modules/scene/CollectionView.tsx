@@ -13,6 +13,7 @@ import {
   Switch,
 } from "solid-js";
 import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
+import { activate_row } from "../../theme/generated/workbenchPolicy.ts";
 import type {
   ActionPresentation,
   CollectionSnapshot,
@@ -27,6 +28,7 @@ import { stripIcons } from "../../icons/iconNames.ts";
 
 export type CollectionInteraction =
   | { type: "select"; id: string; additive?: boolean; shift?: boolean; range?: string[] }
+  | { type: "activate"; id: string; additive?: boolean; shift?: boolean }
   | { type: "expand"; id: string; expanded: boolean }
   | { type: "action"; id: string; item?: string };
 
@@ -585,11 +587,13 @@ export function CollectionView(props: CollectionProps) {
 
   let anchor: string | undefined;
   let lastPrimary: string | null | undefined;
+  let firstClick: HTMLDivElement | undefined;
   let viewId = props.collection.id;
   let scope = props.collection.scope;
   createEffect(() => {
     const snapshot = props.collection;
     const changed = snapshot.id !== viewId || snapshot.scope !== scope;
+    if (changed || !snapshot.rowActivation) firstClick = undefined;
     if (changed || !snapshot.gallery) {
       setQuery("");
       setGallerySplit(undefined);
@@ -602,6 +606,19 @@ export function CollectionView(props: CollectionProps) {
     setLocalSelection(undefined);
     setExpansion(new Map());
   });
+  function activate(id: string, event: MouseEvent | KeyboardEvent, doubleOrEnter: boolean) {
+    if (!activate_row(props.collection.rowActivation === true, doubleOrEnter)) return false;
+    if (!props.readOnly && !byId().get(id)?.disabledReason) {
+      props.onInteract?.({
+        type: "activate",
+        id,
+        ...(event.ctrlKey || event.metaKey ? { additive: true } : {}),
+        ...(event.shiftKey ? { shift: true } : {}),
+      });
+    }
+    return true;
+  }
+
   function select(id: string, additive: boolean, shift = false) {
     if (byId().get(id)?.disabledReason) return;
     const multiple = props.collection.multiple;
@@ -680,6 +697,7 @@ export function CollectionView(props: CollectionProps) {
 
   function navigate(event: KeyboardEvent, id: string) {
     if (event.isComposing) return;
+    firstClick = undefined;
     const rows = visible();
     const index = rows.indexOf(id);
     if (index < 0) return;
@@ -711,8 +729,9 @@ export function CollectionView(props: CollectionProps) {
         break;
       case "Enter":
       case " ":
-        if (event.repeat && props.collection.gallery) break;
+        if (event.repeat && (props.collection.gallery || props.collection.rowActivation)) break;
         if (event.key === " " && inspect(id)) break;
+        if (activate(id, event, event.key === "Enter")) break;
         select(
           id,
           event.ctrlKey || event.metaKey ||
@@ -843,6 +862,7 @@ export function CollectionView(props: CollectionProps) {
             };
             onCleanup(() => {
               const current = elements.get(id);
+              if (current === firstClick) firstClick = undefined;
               const doc = current?.ownerDocument;
               if (doc && current === doc.activeElement) {
                 queueMicrotask(() => {
@@ -866,7 +886,8 @@ export function CollectionView(props: CollectionProps) {
                 aria-label={galleryList() ? row().title : undefined}
                 aria-disabled={row().disabledReason && !canInspect() ? true : undefined}
                 aria-description={description()}
-                aria-keyshortcuts={canInspect() ? (row().disabledReason ? "Space" : "Space Enter") : undefined}
+                aria-keyshortcuts={canInspect() ? (row().disabledReason ? "Space" : "Space Enter")
+                  : props.collection.rowActivation && !row().disabledReason && !props.readOnly ? "Enter" : undefined}
                 title={row().disabledReason || undefined}
                 aria-expanded={props.collection.tree && !filtering()
                   ? expanded(id)
@@ -880,10 +901,15 @@ export function CollectionView(props: CollectionProps) {
                 onClick={(event) => {
                   event.currentTarget.focus();
                   if (row().disabledReason) {
+                    firstClick = undefined;
                     inspect(id);
                     return;
                   }
-                  // A second click, Enter or an accessibility invocation opens permanently.
+                  // Replace the second click, not the following dblclick. A provider
+                  // may confirm selection between clicks, but not retarget the gesture.
+                  const double = event.detail === 2 && firstClick === event.currentTarget;
+                  firstClick = event.detail === 1 && props.collection.rowActivation ? event.currentTarget : undefined;
+                  if (activate(id, event, double)) return;
                   if (event.detail === 1 && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
                     props.onPreview?.(id)) return;
                   select(id, event.ctrlKey || event.metaKey, event.shiftKey);
@@ -901,6 +927,7 @@ export function CollectionView(props: CollectionProps) {
                       const current = expanded(id);
                       if (current === undefined) return;
                       event.stopPropagation();
+                      firstClick = undefined;
                       elements.get(id)?.focus();
                       disclose(id, !current);
                     }}

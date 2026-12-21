@@ -1,4 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { Window as BrowserWindow } from "npm:happy-dom@20.8.9";
 import {
   batch,
   createRoot,
@@ -12,7 +13,11 @@ import {
 import type {
   DocumentObjectJson,
   Layer1OutboundMessage,
+  TimelineStateMessage,
 } from "../../protocol/layer1Messages.ts";
+import { createTimelineControllerBridge } from "../../session/timelineControllerBridge.ts";
+import { createTimelineBarSharedState } from "./createTimelineBarSharedState.ts";
+import { bindTimelineKeyboard } from "./TimelineKeyboard.ts";
 import {
   collectLayer1TimelineChannels,
   createLayer1TimelineController,
@@ -150,6 +155,112 @@ Deno.test("createLayer1TimelineController reflects Layer 1 timeline state and di
       dispose();
     }
   });
+});
+
+Deno.test("Play and Pause follow the controller, not send attempts or unchanged replies", async () => {
+  const browser = new BrowserWindow();
+  const win = browser as unknown as Window & typeof globalThis;
+  const store = createDocumentStore({ batch, createSignal });
+  const layer1State = createLayer1BridgeState();
+  layer1State.setLayer1Active(true);
+  const [connected, setConnected] = createSignal(true);
+  const sent: unknown[] = [];
+  let writable = false;
+  const source = createLayer1TimelineController({
+    documentStore: store,
+    layer1State,
+    layer1Sender: createLayer1Sender((message) => {
+      if (!writable) return false;
+      sent.push(message);
+      return true;
+    }),
+    websocketConnected: connected,
+  }, { createSignal });
+  const paused: TimelineStateMessage = {
+    type: "TimelineStateMessage",
+    sequenceId: "seq",
+    startFlicks: 0,
+    timeFlicks: 0,
+    durationFlicks: FLICKS_PER_SECOND,
+    rateNumerator: 24_000,
+    rateDenominator: 1001,
+    playing: false,
+    loop: false,
+    keyTimesFlicks: [],
+  };
+  store.applyTimelineState(paused);
+  const controller = source()!;
+  const bridge = createTimelineControllerBridge(source);
+  const { bar, dispose } = createRoot((dispose: () => void) => ({
+    bar: createTimelineBarSharedState(bridge()!, win.document),
+    dispose,
+  }));
+  const unbind = bindTimelineKeyboard({
+    props: bar.props,
+    displayPlaying: bar.displayPlaying,
+    requestPlayback: bar.requestPlayback,
+    selectedLaneSegment: bar.selectedLaneSegment,
+    stepByFrames: bar.stepByFrames,
+    timelineRootElement: () => undefined,
+  }, win.document)!;
+  const space = () => {
+    const event = new win.KeyboardEvent("keydown", {
+      key: " ", code: "Space", bubbles: true, cancelable: true,
+    });
+    win.document.body.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  try {
+    assertEquals(bar.props.canPlay?.(), true);
+    bar.requestPlayback(true);
+    assertEquals(bar.displayPlaying(), false);
+    writable = true;
+    assertEquals(space(), true);
+    assertEquals(bar.displayPlaying(), false);
+    store.applyTimelineState({ ...paused });
+    assertEquals(bar.displayPlaying(), false);
+
+    store.applyTimelineState({ ...paused, canPlay: false });
+    assertEquals(bar.props.canPlay?.(), false);
+    assertEquals(space(), false);
+    bar.requestPlayback(true);
+    controller.play();
+    for (const rate of [
+      { rateNumerator: 11, rateDenominator: 1 },
+      { rateNumerator: 1, rateDenominator: 14_000_000_000 },
+    ]) {
+      store.applyTimelineState({ ...paused, ...rate });
+      assertEquals(bar.props.canPlay?.(), false);
+      controller.play();
+    }
+    assertEquals(sent, [{ type: "WorkbenchTimelineCommandMessage", command: "play" }]);
+
+    store.applyTimelineState({ ...paused, canPlay: true });
+    bar.requestPlayback(true);
+    store.applyTimelineState({ ...paused, playing: true, canPlay: false });
+    assertEquals(bar.displayPlaying(), true);
+    assertEquals(space(), true);
+    assertEquals(bar.displayPlaying(), true);
+    store.applyTimelineState(paused);
+    assertEquals(bar.displayPlaying(), false);
+
+    store.applyTimelineState({ ...paused, startFlicks: 2 ** 52 });
+    assertEquals(source(), null);
+    controller.play();
+    store.applyTimelineState(paused);
+    setConnected(false);
+    controller.play();
+    controller.pause();
+    assertEquals(sent, [
+      { type: "WorkbenchTimelineCommandMessage", command: "play" },
+      { type: "WorkbenchTimelineCommandMessage", command: "play" },
+      { type: "WorkbenchTimelineCommandMessage", command: "pause" },
+    ]);
+  } finally {
+    unbind();
+    dispose();
+    await browser.happyDOM.close();
+  }
 });
 
 Deno.test("createLayer1TimelineController projects channel lanes and edits keyframes and interpolation", () => {

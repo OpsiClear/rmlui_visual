@@ -137,6 +137,12 @@ Deno.test("reopening a mount cannot revive a foreign view whose provider is clos
   assertFalse(store.containerAvailable("mount"));
 });
 
+Deno.test("registration rejects a string that would accidentally enable activity labels", () => {
+  const config = manifest();
+  Object.assign(config.layout, { activityBarLabels: "false" });
+  assertThrows(() => createWorkbenchController(config), Error, "Invalid activityBarLabels");
+});
+
 Deno.test("logical destinations, horizontal mode and actual shelf visibility follow live placement", () => {
   const { store, dispatch, presentation } = createWorkbenchController(manifest());
   const invocations: string[] = [];

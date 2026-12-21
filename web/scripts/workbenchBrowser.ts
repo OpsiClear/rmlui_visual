@@ -58,20 +58,21 @@ export function forcedColors(enabled: boolean | undefined) {
   );
 }
 
-let pressed = false;
+let pressed: "left" | "right" | undefined;
 export function mouse(
   x: number,
   y: number,
   type: "mouseMoved" | "mousePressed" | "mouseReleased" = "mouseMoved",
+  button: "left" | "right" = "left",
 ) {
   const move = type === "mouseMoved";
-  if (!move) pressed = type === "mousePressed";
+  if (!move) pressed = type === "mousePressed" ? button : undefined;
   return request("Input.dispatchMouseEvent", {
     type,
     x,
     y,
-    button: move && !pressed ? "none" : "left",
-    buttons: pressed ? 1 : 0,
+    button: move ? pressed ?? "none" : button,
+    buttons: pressed === "right" ? 2 : pressed ? 1 : 0,
     clickCount: move ? 0 : 1,
   });
 }

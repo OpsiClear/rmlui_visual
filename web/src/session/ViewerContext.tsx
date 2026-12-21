@@ -17,10 +17,12 @@ import {
 
 import {
   createDevSettingsStore,
-  createPreferencesStore,
   type DevSettingsStore,
+} from "./stores/devSettingsStore.ts";
+import {
+  createPreferencesStore,
   type PreferencesStore,
-} from "./stores/index.ts";
+} from "./stores/preferencesStore.ts";
 import type { TimelineController } from "./timelineTypes.ts";
 import { createTimelineControllerBridge } from "./timelineControllerBridge.ts";
 import {

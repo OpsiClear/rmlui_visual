@@ -41,17 +41,16 @@ import type {
   ViewContribution,
 } from "../../workbench/types.ts";
 import { isValidIconName } from "../../icons/iconNames.ts";
+import type { VSCodeTheme } from "../../theme/types.ts";
 
 export type UiDeploymentMode = "native" | "web" | "headless" | "hybrid";
-export type UiBuiltinThemeId =
-  | "Dark2026"
-  | "Light2026"
-  | "HighContrastDark"
-  | "HighContrastLight";
+export type UiBuiltinThemeId = typeof UI_BUILTIN_THEMES[number];
 export interface UiThemeConfig {
   builtin?: UiBuiltinThemeId;
   path?: string;
-  type?: "dark" | "light" | "hc" | "hcLight";
+  type?: VSCodeTheme["type"];
+  /** Resolved at browser load time. Not part of the serialized UI contract. */
+  loadedTheme?: VSCodeTheme;
   themeJson?: { colors?: Record<string, string> };
   inlineColors?: Record<string, string>;
   colorCustomizations?: Record<string, string | null>;
@@ -344,6 +343,10 @@ function readColor(value: unknown, path: string, diagnostics: string[]) {
   diagnostics.push(path + " contains an invalid hex color");
 }
 
+export function uiThemeColorReader(diagnostics: string[]) {
+  return dictionary((value, path) => readColor(value, path, diagnostics));
+}
+
 function bindingReader(diagnostics: string[]): Read<UiViewBinding> {
   const rowColor: Read<string | undefined> = (value, path) => {
     const raw = readColor(value, path, diagnostics);
@@ -394,6 +397,7 @@ function bindingReader(diagnostics: string[]): Read<UiViewBinding> {
     filtering: flag,
     multiple: flag,
     rowActions: flag,
+    rowActivation: flag,
     emptyAction: optional(
       object({ id, label: string, enabled: defaulted(bool, true) }),
     ),
@@ -471,7 +475,7 @@ function bindingReader(diagnostics: string[]): Read<UiViewBinding> {
 }
 
 function readConfig(input: unknown, diagnostics: string[]): UiConfig {
-  const color: Read<string | undefined> = (value, path) => readColor(value, path, diagnostics);
+  const colors = uiThemeColorReader(diagnostics);
   return object({
     schemaVersion: oneOf(UI_CONFIG_SCHEMA_VERSION),
     title: text,
@@ -480,11 +484,11 @@ function readConfig(input: unknown, diagnostics: string[]): UiConfig {
       builtin: optional(oneOf(...UI_BUILTIN_THEMES)),
       path: text,
       type: optional(oneOf(...UI_THEME_TYPES)),
-      themeJson: optional(object({ colors: optional(dictionary(color)) })),
-      inlineColors: optional(dictionary(color)),
+      themeJson: optional(object({ colors: optional(colors) })),
+      inlineColors: optional(colors),
       colorCustomizations: optional(
         dictionary((value, path) =>
-          value === null || value === "default" ? null : color(value, path)
+          value === null || value === "default" ? null : readColor(value, path, diagnostics)
         ),
       ),
     })),
@@ -675,6 +679,9 @@ export function parseUiStatusBarItems(input: unknown, path = "statusBar"): {
 }
 
 export function serializeUiConfig(config: UiConfig): string {
+  if (config.theme?.loadedTheme) {
+    config = { ...config, theme: { ...config.theme, loadedTheme: undefined } };
+  }
   const containers = config.contributions?.containers;
   if (containers?.some(({ policy }) => policy?.sidebarsOnly === false || policy?.hostManaged === false)) {
     config = {
@@ -727,6 +734,9 @@ export function serializeUiConfig(config: UiConfig): string {
     for (const [view, binding] of Object.entries(config.views)) {
       if (binding.toolbarTools !== undefined) {
         validateToolbarTools(binding.toolbarTools, `views.${view}.toolbarTools`);
+      }
+      if ("collection" in binding && binding.collection) {
+        flag(binding.collection.rowActivation, `views.${view}.collection.rowActivation`);
       }
       if (binding.kind === "propertyPanel" && binding.fields) {
         let previews = 0;

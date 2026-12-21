@@ -63,6 +63,7 @@ UiConfig build_studio_ui_config(const StudioHost& studio, bool share_agent) {
     config.title = "Studio";
     config.mode = UiDeploymentMode::Hybrid;
     config.theme.type = studio.workbench.theme_type();
+    if (!studio.frame.contrast) config.theme.builtin = studio.preferences.values().theme_override;
 
     auto& title = config.workbench.title_bar;
     title.visible = true;
@@ -185,9 +186,11 @@ std::vector<UiStatusBarItemConfig> build_studio_status_bar(const StudioHost& stu
 
 // A live theme message changes the browser's color selection. Native typography, density and motion don't.
 bool update_studio_web_theme(ColorTheme& published, const Workbench& workbench) {
-    bool changed = published.label.empty() || published.type != workbench.theme_type();
-    published.label = "Studio";
-    published.type = workbench.theme_type();
+    bool changed = published.label != workbench.theme_label() || published.type != workbench.theme_type();
+    if (changed) {
+        published.label = workbench.theme_label();
+        published.type = workbench.theme_type();
+    }
     static const auto ids = vscode_color_registry().ids();
     for (const auto& id : ids) {
         const auto color = workbench.theme_color(id);
@@ -320,8 +323,9 @@ void StudioWebBridge::sync(bool style_changed) {
     auto* bridge = studio_.session.web_bridge();
     if (!bridge || !bridge->running()) return;
 
-    if ((style_changed || published_theme_.type != studio_.workbench.theme_type()) &&
-            update_studio_web_theme(published_theme_, studio_.workbench))
+    const auto& workbench = studio_.workbench;
+    if ((style_changed || published_theme_.type != workbench.theme_type() ||
+            published_theme_.label != workbench.theme_label()) && update_studio_web_theme(published_theme_, workbench))
         bridge->publish_theme(&published_theme_);
 
     bridge->sync_layout();

@@ -238,6 +238,10 @@ function orthogonal(src: Slot, dst: Slot, nodes: readonly GraphNode[], headers: 
 function automatic(src: Slot, dst: Slot, index: number, bend: number, nodes: readonly GraphNode[], headers: readonly GraphRect[]) {
   const { point: a, edge } = src, b = dst.point;
   if (edge.route === "polyline") return prepare(edge, [a, b], false);
+  if (edge.route === "timeline") {
+    const x = (a.x + b.x) / 2;
+    return prepare(edge, [a, { x, y: a.y }, { x, y: b.y }, b], false);
+  }
   const offset = index % 5 * 9 + (bend > 0 ? 8 : 0);
   if (edge.route === "orthogonal") return prepare(edge, orthogonal(src, dst, nodes, headers, offset), false);
   const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy);

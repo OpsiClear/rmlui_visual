@@ -1,4 +1,5 @@
 #include <rmlui_visual/portable_preferences.hpp>
+#include <rmlui_visual/color_theme.hpp>
 #include <rmlui_visual/search_text.hpp>
 
 #include "extension_store.hpp"
@@ -8,7 +9,6 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
-#include <iterator>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -34,9 +34,6 @@ constexpr Field fields[] = {
     {"notifications.doNotDisturb", "doNotDisturb", Kind::Switch},
     {nullptr, "hiddenTools", Kind::Ids}, {nullptr, "hiddenStatus", Kind::Ids}
 };
-struct Theme { const char* preset; const char* native; };
-constexpr Theme themes[] = {{"dark-2026", contract::theme_dark}, {"light-2026", contract::theme_light},
-    {"high-contrast-dark", contract::theme_hc_dark}, {"high-contrast-light", contract::theme_hc_light}};
 
 bool one_of(std::string_view value, std::initializer_list<const char*> options) {
     return std::find(options.begin(), options.end(), value) != options.end();
@@ -195,8 +192,10 @@ void PortableProfile::capture_setting(const Settings& settings, std::string_view
     const auto* current = settings.override_value(user_scope, id);
     if (id == theme_setting) {
         theme.reset();
-        if (current) for (const auto& item : themes)
-            if (std::get<std::string>(*current) == item.native) theme = item.preset;
+        if (current) {
+            const auto builtin = find_builtin_color_theme(std::get<std::string>(*current));
+            if (builtin) theme = builtin_color_themes()[static_cast<std::size_t>(*builtin)].id;
+        }
         return;
     }
     for (const auto& field : fields) {
@@ -247,8 +246,9 @@ std::size_t PortableProfile::apply(Settings& settings, Settings& shortcuts) cons
     if (!follows_system) settings.reset(user_scope, theme_setting);
     if (theme && follows_system) ++inactive;
     else if (theme) {
-        const auto found = std::find_if(std::begin(themes), std::end(themes), [&](const auto& item) { return *theme == item.preset; });
-        if (found == std::end(themes) || !settings.set(user_scope, theme_setting, found->native)) ++inactive;
+        const auto builtin = find_builtin_color_theme(*theme);
+        if (!builtin || !settings.set(user_scope, theme_setting,
+                contract::theme_choices.begin()[static_cast<std::size_t>(*builtin)])) ++inactive;
     }
     for (const auto& field : fields) {
         if (!field.id) continue;

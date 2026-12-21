@@ -8,6 +8,7 @@ import {
   toggleVisibility,
 } from "../workbench/components/chromeVisibility.ts";
 import type { ActionPresentation, StatusBarItem } from "../workbench/types.ts";
+import HoverTooltip, { toolHint } from "../workbench/ui/HoverTooltip.tsx";
 import { actionMenuItem, ContextMenu, type ContextMenuItem } from "../workbench/views/ContextMenu.tsx";
 import type { WorkbenchStore } from "../workbench/workbenchStore.ts";
 
@@ -16,7 +17,11 @@ interface BarProps {
   children?: JSX.Element;
 }
 
-export function ApplicationToolbar(props: BarProps & { actions: readonly ActionPresentation[]; editor?: boolean }) {
+export function ApplicationToolbar(props: BarProps & {
+  actions: readonly ActionPresentation[];
+  toolHelp?: Readonly<Record<string, string>>;
+  editor?: boolean;
+}) {
   const { store } = props;
   const menu = createChromeMenu();
   const tools = createMemo(() => props.actions.map((action) => {
@@ -47,24 +52,29 @@ export function ApplicationToolbar(props: BarProps & { actions: readonly ActionP
       onKeyDown={(event) => tools().length > 0 && menu.keyDown(event)}
     >
       <Index each={visible()}>
-        {(tool) => (
-          <button
-            type="button"
-            class="workbench-icon-button"
-            classList={{ selected: tool().checked, "workbench-titlebar-text-action": !tool().icon }}
-            data-chrome-tool={tool().id}
-            aria-label={tool().label}
-            aria-pressed={tool().checked}
-            aria-keyshortcuts={tool().shortcut?.replace("Ctrl+", "Control+")}
-            title={tool().disabledReason || (tool().shortcut ? `${tool().label} (${tool().shortcut})` : tool().label)}
-            disabled={tool().enabled === false}
-            onClick={() => store.invokeAction(tool().id)}
-          >
-            <Show when={tool().icon} fallback={tool().label}>
-              {(icon) => <WorkbenchIcon name={icon()} />}
-            </Show>
-          </button>
-        )}
+        {(tool) => {
+          const description = () => tool().disabledReason || props.toolHelp?.[tool().id];
+          return (
+            <HoverTooltip text={toolHint(tool().label, tool().shortcut, description())} popup="only">
+              <button
+                type="button"
+                class="workbench-icon-button"
+                classList={{ selected: tool().checked, "workbench-titlebar-text-action": !tool().icon }}
+                data-chrome-tool={tool().id}
+                aria-label={tool().label}
+                aria-description={description()}
+                aria-pressed={tool().checked}
+                aria-keyshortcuts={tool().shortcut?.replace("Ctrl+", "Control+")}
+                disabled={tool().enabled === false}
+                onClick={() => store.invokeAction(tool().id)}
+              >
+                <Show when={tool().icon} fallback={tool().label}>
+                  {(icon) => <WorkbenchIcon name={icon()} />}
+                </Show>
+              </button>
+            </HoverTooltip>
+          );
+        }}
       </Index>
       {props.children}
       <Show when={tools().length}>

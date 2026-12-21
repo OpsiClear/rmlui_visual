@@ -80,6 +80,9 @@ function WorkbenchDialogRoot(props: WorkbenchDialogProps) {
             <Dialog.Content
               class={`rvis-dialog-content rvis-dialog-content-${size()}`}
               aria-modal="true"
+              onPointerDownOutside={(event) => {
+                if (event.detail.originalEvent.button !== 0) event.preventDefault();
+              }}
               onEscapeKeyDown={(event) => {
                 const target = event.target;
                 if (

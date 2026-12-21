@@ -101,6 +101,10 @@ function content(p: Paint, n: GraphNode, left: number, top: number, width: numbe
   if (gap) p.line(n.x + rim, rule, n.x + n.width - rim, rule, palette.rule, p.stroke(pen));
   if (plan.show_tag) p.caption(n, tag, tx, y - line / 2, width, "tag", align, palette.secondary);
   p.ink(heading, tx, titleY, width, align);
+  if (p.hoverId === n.id) {
+    p.identityVisible = detail.full && complete && heading.text === n.label &&
+      (!n.subtitle || plan.show_subtitle && subtitle?.text === n.subtitle);
+  }
   const trailing = center ? spare / 2 : spare;
   if (metadata && detail.full && n.badge && titleHeight * zoom >= detail.micro + design.leading + 2 * pen) {
     p.badge(n, n.badge, right, titleY, trailing);

@@ -3,9 +3,8 @@ import {
   editor_minimum,
   editor_strip,
   panel_bounds,
-  sidebar_max_share,
-  sidebar_min_share,
 } from "../../theme/generated/designScale.ts";
+import { side_panel_width, sidebar_limits } from "../../theme/generated/workbenchPolicy.ts";
 import type {
   ActivityBarPosition,
   PanelAlignment,
@@ -17,6 +16,7 @@ import type {
 export type RightPanelLayout = "fixed" | "collapsible" | "floating";
 import {
   resolveActivityBarWidthPx,
+  resolveDockLayout,
   resolveResponsiveShellLayout,
   resolveThemePanelWidthPx,
   type ResponsiveShellLayoutResult,
@@ -124,7 +124,7 @@ export function resolveWorkspaceGrid(input: WorkspaceGridInput) {
   }
 
   if (input.activityBarPosition === "Side") {
-    const size = "min(var(--size-rail), 100%)";
+    const size = "var(--side-rail-width)";
     if (swapped) {
       columns.push(size);
       for (const row of areas) row.push("activity-bar");
@@ -156,6 +156,7 @@ export interface ShellLayoutStateInput {
   viewportMetrics: ViewportLayoutMetrics;
   zoom?: number;
   compactRail?: boolean;
+  activityBarLabels?: boolean;
   /** Width reserved outside each docked side bar, not inside its saved fraction. */
   sideBarSashPx?: number;
   messageSource: "websocket" | "standalone";
@@ -187,8 +188,7 @@ export interface ShellLayoutState {
   workAreaWidthPx: number;
   railWidthPx: number;
   sidePanelWidthPx: number;
-  leadingScale: number;
-  trailingScale: number;
+  canDockSideBar: boolean;
   minLeftWidthPx: number;
   minRightWidthPx: number;
   maxLeftWidthPx: number;
@@ -204,18 +204,15 @@ export function resolveShellLayoutState(
   const { width, rootFontSizePx } = input.viewportMetrics;
   const zoom = input.zoom ?? 1;
   const rail = input.hasActivityBar
-    ? Math.min(width, resolveActivityBarWidthPx(rootFontSizePx, input.compactRail, zoom))
+    ? Math.min(width, resolveActivityBarWidthPx(rootFontSizePx, input.compactRail, zoom, input.activityBarLabels))
     : 0;
   const workAreaWidthPx = width - rail;
   const sidePanel = input.sidePanel;
   // As in WorkbenchLayout::compose, a side-positioned Panel takes its
   // share before either sidebar, and fractions are relative to the work area.
-  let sidePanelWidthPx = 0;
-  if (sidePanel) {
-    const { minimum, maximum, maximized } = panelResizeBounds(workAreaWidthPx, zoom, false);
-    sidePanelWidthPx = sidePanel.maximized ? maximized :
-      Math.min(maximum, Math.max(minimum, workAreaWidthPx * sidePanel.fraction));
-  }
+  const sidePanelWidthPx = sidePanel
+    ? side_panel_width(workAreaWidthPx, workAreaWidthPx * sidePanel.fraction, zoom, sidePanel.maximized)
+    : 0;
   const leftPanelBaseWidthPx = typeof input.leftPanelWidth === "number"
     ? workAreaWidthPx * input.leftPanelWidth
     : resolveThemePanelWidthPx(input.leftPanelWidth, rootFontSizePx);
@@ -224,7 +221,7 @@ export function resolveShellLayoutState(
     : resolveThemePanelWidthPx(input.rightPanelWidth, rootFontSizePx);
 
   const sash = input.sideBarSashPx ?? 0;
-  const presentation = resolveResponsiveShellLayout({
+  const request = {
     viewportWidthPx: width,
     railWidthPx: rail,
     sideBarSashPx: sash,
@@ -240,51 +237,33 @@ export function resolveShellLayoutState(
     preferredSideBar: input.preferredSideBar,
     drawerRequested: input.drawerRequested,
     sidePanelWidthPx,
-  });
+  };
+  const dock = resolveDockLayout(request);
+  const presentation = resolveResponsiveShellLayout(request, dock);
   const rightPanelRequestedOpen = input.rightPanelVisibleFromTheme &&
     (input.rightPanelOpenPreference === "open" ||
       presentation.rightPanelMode !== "hidden");
   const dockWidth = workAreaWidthPx - sidePanelWidthPx;
   const swapped = input.sideBarPosition === "Right";
-  const first = swapped ? "rightPanelWidthPx" : "leftPanelWidthPx";
-  const last = swapped ? "leftPanelWidthPx" : "rightPanelWidthPx";
-  const leading = presentation[first], trailing = presentation[last];
-  const leadingSash = leading && sash, trailingSash = trailing && sash;
-  const remaining = dockWidth - presentation.minimumCanvasWidthPx - leadingSash - trailingSash;
-  const trailingRoom = dockWidth - leading;
-
-  // The native dock splits the left pane first. Each split removes its
-  // separator before flooring the left child; the right child gets the rest.
-  const leadingScale = leadingSash ? (dockWidth - leadingSash) / dockWidth : 1;
-  const leadingPx = (width: number) => leadingSash ? Math.floor(width * leadingScale) : width;
-  presentation[first] = leadingPx(leading);
-  const trailingScale = trailingSash
-    ? (dockWidth - presentation[first] - leadingSash - trailingSash) / trailingRoom
-    : 1;
-  const trailingPx = (width: number) => trailingSash ? Math.ceil(width * trailingScale) : width;
-  presentation[last] = trailingPx(trailing);
-  const minLeading = leadingPx(dockWidth * sidebar_min_share);
-  const minTrailing = trailingPx(trailingRoom * sidebar_min_share);
-  const maxLeading = leadingPx(Math.max(0, Math.min(dockWidth * sidebar_max_share, remaining - trailing)));
-  const maxTrailing = trailingPx(Math.max(0, Math.min(trailingRoom * sidebar_max_share, remaining - leading)));
+  const primary = sidebar_limits(dockWidth, dock.budget, dock.secondary_width, swapped);
+  const secondary = sidebar_limits(dockWidth, dock.budget, dock.primary_width, !swapped);
 
   return {
     viewportMetrics: input.viewportMetrics,
     workAreaWidthPx,
     railWidthPx: rail,
     sidePanelWidthPx,
-    leadingScale,
-    trailingScale,
-    minLeftWidthPx: swapped ? minTrailing : minLeading,
-    minRightWidthPx: swapped ? minLeading : minTrailing,
-    maxLeftWidthPx: swapped ? maxTrailing : maxLeading,
-    maxRightWidthPx: swapped ? maxLeading : maxTrailing,
+    canDockSideBar: dock.can_dock,
+    minLeftWidthPx: primary.minimum,
+    minRightWidthPx: secondary.minimum,
+    maxLeftWidthPx: primary.maximum,
+    maxRightWidthPx: secondary.maximum,
     leftPanelBaseWidthPx,
     rightPanelBaseWidthPx,
     rightPanelRequestedOpen,
     presentation,
-    leftPanelWidthCss: toCssPixels(presentation.leftPanelWidthPx + (swapped ? trailingSash : leadingSash)),
-    rightPanelWidthCss: toCssPixels(presentation.rightPanelWidthPx + (swapped ? leadingSash : trailingSash)),
+    leftPanelWidthCss: toCssPixels(dock.primary_width ? dock.primary_width + sash : 0),
+    rightPanelWidthCss: toCssPixels(dock.secondary_width ? dock.secondary_width + sash : 0),
     rightPanelBaseWidthCss: toCssPixels(rightPanelBaseWidthPx),
     showLeftPanel: presentation.leftPanelMode !== "hidden",
     showRightPanel: presentation.rightPanelMode !== "hidden",

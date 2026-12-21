@@ -16,8 +16,7 @@ import {
     createMemo,
     createSignal,
     onCleanup,
-    onMount,
-    untrack,
+    onMount
 } from "solid-js";
 
 import {
@@ -75,17 +74,14 @@ import {
     laneSegmentKey,
     parseFpsInput,
     parseSpeedInput,
-    PLAYBACK_OPTIMISM_TIMEOUT_MS,
-    SEEK_FENCE_TIMEOUT_MS,
+    SEEK_FENCE_TIMEOUT_MS
 } from "./timelineBarHelpers.ts";
 
 export function createTimelineBarSharedState(
   props: TimelineController,
+  initialDocument: Document = document,
 ): TimelineBarSharedState {
   const [displayTime, setDisplayTime] = createSignal(0.0);
-  const [optimisticPlaying, setOptimisticPlaying] = createSignal<
-    boolean | null
-  >(null);
   const [optimisticFps, setOptimisticFps] = createSignal<number | null>(null);
   const [optimisticSpeed, setOptimisticSpeed] = createSignal<number | null>(
     null,
@@ -124,11 +120,10 @@ export function createTimelineBarSharedState(
     ActiveTimelineRangeEdit | null
   >(null);
 
-  const [ownerDocument, setOwnerDocument] = createSignal(document);
+  const [ownerDocument, setOwnerDocument] = createSignal(initialDocument);
   let seekThrottleTimeout: number | null = null;
   let pendingSliderSeek: number | null = null;
   let pendingSeekFence: TimelineSeekFence | null = null;
-  let playbackOptimismTimeout: number | null = null;
   let fpsOptimismTimeout: number | null = null;
   let speedOptimismTimeout: number | null = null;
   let isDragging = false;
@@ -137,7 +132,8 @@ export function createTimelineBarSharedState(
   let laneEditListenerCleanup: (() => void) | null = null;
   let rangeEditListenerCleanup: (() => void) | null = null;
 
-  const displayPlaying = () => optimisticPlaying() ?? props.playing();
+  // Sending a command does not mean it was accepted. The controller owns the icon and the clock.
+  const displayPlaying = () => props.playing();
   const displayFps = () => optimisticFps() ?? props.fps();
   const displaySpeed = () => optimisticSpeed() ?? props.speed();
   const timeDisplayMode = () => props.timeDisplayMode?.() ?? "frames";
@@ -197,12 +193,6 @@ export function createTimelineBarSharedState(
       ),
     );
 
-  const clearPlaybackOptimismTimeout = () => {
-    if (playbackOptimismTimeout !== null) {
-      globalThis.clearTimeout(playbackOptimismTimeout);
-      playbackOptimismTimeout = null;
-    }
-  };
   const clearFpsOptimismTimeout = () => {
     if (fpsOptimismTimeout !== null) {
       globalThis.clearTimeout(fpsOptimismTimeout);
@@ -242,14 +232,8 @@ export function createTimelineBarSharedState(
     seekImmediately(Math.min(props.duration(), Math.max(0, time)));
   };
   const requestPlayback = (playing: boolean) => {
-    setOptimisticPlaying(playing);
-    clearPlaybackOptimismTimeout();
-    playbackOptimismTimeout = globalThis.setTimeout(() => {
-      playbackOptimismTimeout = null;
-      setOptimisticPlaying(null);
-    }, PLAYBACK_OPTIMISM_TIMEOUT_MS);
     if (playing) {
-      props.play();
+      if (props.canPlay?.() !== false) props.play();
     } else {
       props.pause();
     }
@@ -1189,14 +1173,6 @@ export function createTimelineBarSharedState(
   });
 
   createEffect(() => {
-    const optimistic = optimisticPlaying();
-    if (optimistic !== null && props.playing() === optimistic) {
-      setOptimisticPlaying(null);
-      clearPlaybackOptimismTimeout();
-    }
-  });
-
-  createEffect(() => {
     const optimistic = optimisticFps();
     if (
       optimistic !== null &&
@@ -1284,20 +1260,8 @@ export function createTimelineBarSharedState(
         seekAckToleranceSeconds(),
         nowMs,
       );
-    const usingOptimisticPlayback = optimisticPlaying() !== null &&
-      optimisticPlaying() !== props.playing();
-    const nextTime = shouldHoldSeekFence
-      ? pendingSeekFence!.targetTime
-      : usingOptimisticPlayback
-      ? clampTimelineTime(
-        untrack(displayTime),
-        props.duration(),
-        props.loop(),
-      )
-      : serverTime;
+    const nextTime = shouldHoldSeekFence ? pendingSeekFence!.targetTime : serverTime;
     const anchorTimestampSeconds = shouldHoldSeekFence
-      ? nowMs / 1000
-      : usingOptimisticPlayback
       ? nowMs / 1000
       : props.timeReceiptTimestamp?.();
 
@@ -1340,7 +1304,6 @@ export function createTimelineBarSharedState(
       globalThis.clearTimeout(seekThrottleTimeout);
       seekThrottleTimeout = null;
     }
-    clearPlaybackOptimismTimeout();
     clearFpsOptimismTimeout();
     clearSpeedOptimismTimeout();
   });
@@ -1360,7 +1323,7 @@ export function createTimelineBarSharedState(
           setActiveLaneEdit(null);
           setActiveRangeEdit(null);
           isDragging = false;
-          setOwnerDocument(document);
+          setOwnerDocument(initialDocument);
         };
       }));
     });

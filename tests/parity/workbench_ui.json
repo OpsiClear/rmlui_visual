@@ -1,5 +1,10 @@
 {
-  "themes": ["Dark2026", "Light2026", "HighContrastDark", "HighContrastLight"],
+  "themes": [
+    "Dark2026", "Light2026", "HighContrastDark", "HighContrastLight",
+    "DarkPlus", "LightPlus", "DarkModern", "LightModern", "VisualStudioDark", "VisualStudioLight",
+    "Abyss", "KimbieDark", "Monokai", "MonokaiDimmed", "QuietLight", "Red",
+    "SolarizedDark", "SolarizedLight", "TomorrowNightBlue"
+  ],
   "metrics": {
     "tableRow": "--size-row",
     "tableFilter": "--size-control",

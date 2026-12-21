@@ -164,6 +164,8 @@ export interface TimelineController {
   time: Accessor<number>;
   timeReceiptTimestamp?: Accessor<number>;
   playing: Accessor<boolean>;
+  // Starting may be unavailable even when the timeline is seekable. Pause remains available.
+  canPlay?: Accessor<boolean>;
   extrapolateTime?: Accessor<boolean>;
   markers?: Accessor<readonly number[]>;
   activeBindingLabel?: Accessor<string | null>;

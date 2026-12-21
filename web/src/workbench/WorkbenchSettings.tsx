@@ -1,9 +1,11 @@
 import { batch, createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, Show } from "solid-js";
 import {
-    type AppearancePreferences,
+    appearanceForPreset,
     presetFor,
-    type ThemeContextValue, useTheme,
-    vscodeThemePresets
+    type ThemeContextValue,
+    useTheme,
+    VSCODE_BUILTIN_THEMES,
+    vscodeThemePresets,
 } from "../theme/index.ts";
 import { appearanceSettings } from "../theme/generated/appearanceContract.ts";
 import { nextTab, tabId } from "./components/tabNavigation.ts";
@@ -44,28 +46,23 @@ const keys = Object.keys(catalog) as Row[];
 const categories = [...new Set(keys.map((key) => catalog[key].category))];
 const settingKeys = categories.flatMap((category) => keys.filter((key) => catalog[key].category === category));
 const { title: themeTitle, followHost } = appearanceSettings.theme;
-const presets = appearanceSettings.theme.presets.map((key) => vscodeThemePresets[key]);
+const builtins = Object.values(VSCODE_BUILTIN_THEMES);
+const community = appearanceSettings.theme.presets.filter((id) => !vscodeThemePresets[id].preset);
 const searchText = new Map(settingKeys.map((key) => {
   const item = catalog[key];
-  const values = key === "theme" ? `Profile ${followHost} ${presets.map((theme) => theme.name).join(" ")}`
+  const values = key === "theme" ? `Profile VS Code ${followHost} ${
+    appearanceSettings.theme.presets.map((id) => vscodeThemePresets[id].name).join(" ")
+  }`
     : "choices" in item ? item.choices.map(display).join(" ") : "restore visibility";
   const keywords = "keywords" in item ? item.keywords : "";
   return [key, `${key} ${item.category} ${item.id} ${item.title} ${keywords} ${values}`.toLowerCase()];
 }));
 
 function bindThemes(preferences: WorkbenchPreferences, theme: ThemeContextValue) {
-  const resolved = new Map<ProfileTheme, AppearancePreferences>();
   const release = preferences.bindProfileThemes({
     read: (name) => theme.readProfileAppearance(name === defaultProfile ? undefined : name),
     preset: presetFor,
-    resolve(id) {
-      let value = resolved.get(id);
-      if (!value) {
-        value = { mode: null, vscodeThemeJson: JSON.stringify(vscodeThemePresets[id]) };
-        resolved.set(id, value);
-      }
-      return value;
-    },
+    resolve: appearanceForPreset,
   });
   const detach = theme.bindProfileAppearance({
     read: (name) => preferences.profileAppearance(name ?? defaultProfile),
@@ -90,10 +87,7 @@ function focusAfterReset(select: HTMLSelectElement) {
 
 function ThemeSelector(props: { profile?: string }) {
   const theme = useTheme();
-  const selected = createMemo(() => {
-    const preset = presetFor(theme.retainedAppearance());
-    return preset === "custom" ? "-1" : preset ? String(appearanceSettings.theme.presets.indexOf(preset)) : "";
-  });
+  const selected = createMemo(() => presetFor(theme.retainedAppearance()) ?? "");
   let select!: HTMLSelectElement;
   const picker = (
     <select
@@ -103,14 +97,21 @@ function ThemeSelector(props: { profile?: string }) {
       onChange={(event) => {
         const value = event.currentTarget.value;
         if (!value) theme.resetAppearanceOverrides();
-        else theme.loadVSCodeTheme(JSON.stringify(presets[Number(value)]));
+        else theme.setThemePreset(value as ProfileTheme);
       }}
     >
       <option value="">{followHost}</option>
-      <Show when={selected() === "-1"}><option value="-1" disabled>Custom theme</option></Show>
-      <For each={presets}>
-        {(preset, index) => <option value={String(index())}>{preset.name}</option>}
-      </For>
+      <Show when={selected() === "custom"}><option value="custom" disabled>Custom theme</option></Show>
+      <optgroup label="VS Code built-in">
+        <For each={builtins}>
+          {(theme) => <option value={theme.preset}>{theme.label}</option>}
+        </For>
+      </optgroup>
+      <optgroup label="Community">
+        <For each={community}>
+          {(id) => <option value={id}>{vscodeThemePresets[id].name}</option>}
+        </For>
+      </optgroup>
     </select>
   );
   // Apply the active profile after the options mount, including on a page switch.

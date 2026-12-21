@@ -53,7 +53,7 @@ struct LogicalLength {
     LengthRule rule;
 };
 
-inline constexpr std::array<LogicalLength, 90> logical_lengths = {{
+inline constexpr std::array<LogicalLength, 92> logical_lengths = {{
     {"--border-indicator", 2, LengthRule::Fixed},
     {"--border-width", 1, LengthRule::Fixed},
     {"--font-body", 13, LengthRule::Text},
@@ -118,6 +118,8 @@ inline constexpr std::array<LogicalLength, 90> logical_lengths = {{
     {"--size-quick-pick-separator", 30, LengthRule::View},
     {"--size-rail", 48, LengthRule::Fixed},
     {"--size-rail-compact", 36, LengthRule::Fixed},
+    {"--size-rail-labeled", 80, LengthRule::Fixed},
+    {"--size-rail-labeled-item", 60, LengthRule::Grow},
     {"--size-row", 25, LengthRule::List},
     {"--size-scrollbar", 10, LengthRule::Fixed},
     {"--size-swatch", 8, LengthRule::Fixed},
@@ -195,7 +197,8 @@ inline double resolve_length(std::string_view name, double base, bool compact, d
 }
 
 inline double field_width(double axis, double field_gap, double input_inset, double border, double target) {
-    return axis + field_gap + 2 * (input_inset + border) + 2 * target;
+    const auto content = axis > 0 ? std::max(target, 3 * axis) : 2 * target;
+    return axis + field_gap + 2 * (input_inset + border) + content;
 }
 
 inline bool vector_fits(double width, double count, double field, double field_gap) {

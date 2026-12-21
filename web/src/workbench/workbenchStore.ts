@@ -60,6 +60,7 @@ export interface WorkbenchStoreOptions {
   // Embedded hosts can supply external panels or reveal them to leave Zen.
   // A self-contained workbench owns all dock availability and chrome guards.
   ownsDockLayout?: boolean;
+  activityBarLabels?: boolean;
   reservedShortcuts?: ReadonlySet<string>;
   onLayoutChange?: LayoutListener;
   onActionInvoke?: ActionListener;
@@ -640,6 +641,16 @@ export function createWorkbenchStore(
 
   function viewActive(id: string) {
     const current = readLayout();
+    // Editor visibility follows the live tab tree, not the initial dock layout.
+    // Each visible group has its own selected tab, even when it lacks focus.
+    if (current.viewAvailable(id) && current.area(id) === "Editor") {
+      const maximized = editors.maximizedEditorGroupId();
+      return editors.editorLeaves().some((group) =>
+        (!maximized || maximized === group.id) && group.tabs.some((tab) =>
+          tab.id === group.activeTabId && (tab.viewId ?? tab.id) === id
+        )
+      );
+    }
     if (!current.open(id)) return false;
     const area = current.area(id);
     const container = current.container(id);
@@ -1146,6 +1157,7 @@ export function createWorkbenchStore(
       mutateLayout((layout) => layout.setPanelAlignment(alignment)),
     activityBarPosition: () => readLayout().activityBarPosition(),
     setActivityBarPosition,
+    activityBarLabels: options.activityBarLabels ?? false,
     sideBarPosition: () => readLayout().sideBarPosition(),
     setSideBarPosition: (position: SideBarPosition) =>
       mutateLayout((layout) => layout.setSideBarPosition(position)),

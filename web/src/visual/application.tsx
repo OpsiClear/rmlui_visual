@@ -4,9 +4,12 @@ import "../index.css";
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
 import { render } from "solid-js/web";
 import { WorkbenchIcon } from "../icons/WorkbenchIcon.tsx";
+import { loadUiConfigThemeFile, resolveUiConfigTheme } from "../protocol/config/uiConfigLoader.ts";
 import { ACTIVITY_BAR_POSITIONS } from "../protocol/generated/contracts.ts";
 import { ThemeProvider, useTheme } from "../theme/ThemeProvider.tsx";
-import type { ThemeMode } from "../theme/types.ts";
+import { VSCODE_BUILTIN_THEMES } from "../theme/generated/vscodeBuiltinThemes.generated.ts";
+import { findBuiltinColorTheme } from "../theme/themes/vscode/index.ts";
+import type { ThemeContextValue, ThemeMode } from "../theme/types.ts";
 import { layoutButtons, type LayoutButton } from "../workbench/components/chromeVisibility.ts";
 import { EditorToolbar } from "../workbench/components/EditorToolbar.tsx";
 import Panel from "../workbench/components/Panel.tsx";
@@ -24,7 +27,6 @@ import { onEditorDocument } from "../workbench/editorDocuments.ts";
 import AppShell from "../workbench/layout/AppShell.tsx";
 import { CustomizeLayout } from "../workbench/layout/CustomizeLayout.tsx";
 import { type LayoutCommandBindings, useLayoutCommands } from "../workbench/layout/layoutCommands.ts";
-import { sideBarsFit } from "../workbench/layout/responsiveLayout.ts";
 import { useShellLayoutState } from "../workbench/layout/useShellLayoutState.ts";
 import type { QuickPickQuery } from "../workbench/quickPickProviders.ts";
 import type { ActionContext, ActionStatus, QuickPickPrompt } from "../workbench/types.ts";
@@ -42,9 +44,14 @@ export interface WorkbenchSlots {
   views: Readonly<Record<string, HTMLElement>>;
   toolbar?: HTMLElement;
   breadcrumbs?: HTMLElement;
+  /** Keep a shared header on this editor instead of moving it with focus. */
+  breadcrumbsFor?: string;
   status?: HTMLElement;
   commands?: Readonly<Record<string, (context: ActionContext) => void>>;
-  onThemeChange?: (mode: ThemeMode) => void;
+  /** Initial palette and every applied color change, including within one mode. */
+  onThemeChange?: (mode: ThemeMode, name: string) => void;
+  /** Slot IDs currently showing, on mount and when visibility or Zen mode changes. */
+  onShowingViews?: (views: ReadonlySet<string>, zen: boolean) => void;
   /** Scope saved preferences to a particular workspace. */
   workspace?: string;
   /** Use the browser's own text rasterizer in hosts without the workbench WASM runtime. */
@@ -61,16 +68,31 @@ export interface RevealOptions {
   allowDrawer?: boolean;
 }
 
+export interface OpenEditorOptions {
+  /** Place this editor in a separate group alongside the specified open editor. */
+  beside?: string;
+  direction?: "right" | "down";
+  focus?: boolean;
+}
+
 type CommandStates = Readonly<Record<string, Partial<ActionStatus>>>;
 
 export interface MountedWorkbench {
   controller: WorkbenchController;
   reveal(viewId: string, options?: RevealOptions): boolean;
+  /** Open or reveal a registered custom editor, preserving its live DOM slot. */
+  openEditor(viewId: string, options?: OpenEditorOptions): boolean;
+  closeEditor(viewId: string): boolean;
+  /** Includes parked tabs, unlike the currently visible set in onShowingViews. */
+  isEditorOpen(viewId: string): boolean;
   setBadge(containerId: string, badge?: string, alert?: boolean): void;
   setViewTitle(viewId: string, title: string): void;
   /** Replace runtime enablement, visibility and check marks without re-registering commands. */
   setCommandStates(states: CommandStates): void;
   showQuickPick(prompt: Omit<QuickPickPrompt, "presentation"> & { search?: QuickPickQuery }): void;
+  /** Set the profile's built-in color theme. Unknown IDs leave it unchanged. */
+  setBuiltinColorTheme(preset: string): boolean;
+  showColorThemePicker(): void;
   dispose(): void;
 }
 
@@ -101,7 +123,10 @@ function layoutBindings(manifest: WorkbenchManifest): LayoutCommandBindings {
     if (!control) throw new Error(`Unknown layout control: ${id}`);
     return control;
   }) ?? buttons;
-  return { toggles, controls, activity, zen: enter && exit ? { enter, exit } : undefined };
+  return {
+    toggles, controls, activity, compactRail: manifest.layout?.compactRailAction,
+    zen: enter && exit ? { enter, exit } : undefined,
+  };
 }
 
 /** Mount the same action registry and layout that the headless controller exposes. */
@@ -111,7 +136,9 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
   const { root, views } = slots;
   const bindings = layoutBindings(manifest);
   const layoutMenu = slots.layoutControlPresentation === "menu";
-  const { themeAction, quickOpenAction, breadcrumbHeight, hideSingleEditorTab, compoundEditorHeader } = manifest.layout ?? {};
+  const help = manifest.layout?.toolHelp;
+  const { themeAction, colorThemeAction, quickOpenAction, breadcrumbHeight, hideSingleEditorTab, compoundEditorHeader } =
+    manifest.layout ?? {};
   const actions = ui.contributions?.actions ?? [];
   const contributed = new Set(actions.map(({ id }) => id));
   const surfaces = new Set<string>();
@@ -125,6 +152,29 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
     SecondarySideBar: store.secondarySideBarWidthPx(1),
   };
   let canDock!: () => boolean;
+  let theme!: ThemeContextValue;
+
+  function setBuiltinColorTheme(preset: string) {
+    const data = findBuiltinColorTheme(preset);
+    if (!data) return false;
+    theme.setThemePreset(data.preset);
+    return true;
+  }
+
+  function showColorThemePicker() {
+    const current = theme.themePreset();
+    const items = Object.values(VSCODE_BUILTIN_THEMES).map(({ preset, label }) => ({
+      id: preset, title: label, checked: preset === current,
+    }));
+    batch(() => {
+      store.showQuickPick({
+        title: "Color Theme", placeholder: "Select Color Theme", empty: "No matching color themes",
+        presentation: "Search", items, onAccept: setBuiltinColorTheme,
+      });
+      const index = items.findIndex((item) => item.checked);
+      if (index >= 0) store.navigateQuickPick({ index });
+    });
+  }
 
   function reveal(viewId: string, options?: RevealOptions) {
     if (options?.allowDrawer === false && !store.viewShowing(viewId)) {
@@ -132,6 +182,55 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
       if ((area === "PrimarySideBar" || area === "SecondarySideBar") && !canDock()) return false;
     }
     return controller.reveal(viewId, options?.focus);
+  }
+
+  function editorGroup(id: string) {
+    for (const group of store.editorLeaves()) {
+      const tab = group.tabs.find((item) => (item.viewId ?? item.id) === id);
+      if (tab) return { group, tab };
+    }
+  }
+
+  function openEditor(id: string, options: OpenEditorOptions = {}) {
+    if (store.dialog()?.open || store.viewArea(id) !== "Editor" || !Object.hasOwn(views, id) ||
+      ui.views?.[id]?.kind !== "custom" || options.beside === id) return false;
+    const existing = editorGroup(id);
+    const beside = options.beside === undefined ? undefined : editorGroup(options.beside);
+    if (options.beside !== undefined && !beside) return false;
+    batch(() => {
+      if (store.panelExtent().maximized && !store.panelCollapsed()) store.setPanelMaximized(false);
+      if (!existing) {
+        const fixed = ui.contributions?.views?.find((view) => view.id === id)?.fixedContainer;
+        store.openEditorTab({
+          id, viewId: id, title: store.viewTitle(id), kind: "custom", closable: !fixed,
+        }, beside?.group.id);
+      } else {
+        store.activateEditorTab(existing.group.id, existing.tab.id);
+      }
+      if (!beside) return;
+      if (!existing || existing.group.id === beside.group.id) {
+        store.splitEditorGroup(options.direction === "down" ? "vertical" : "horizontal",
+          beside.group.id, existing?.tab.id ?? id);
+      }
+      // Removing a tab from the middle of a stack can reveal a different neighbor.
+      // Always show the two requested slots, without moving an existing split.
+      const maximized = store.maximizedEditorGroupId();
+      if (maximized) store.toggleMaximizedEditorGroup(maximized);
+      if (store.editorLeaves().find((group) => group.id === beside.group.id)?.activeTabId !== beside.tab.id) {
+        const target = store.activeEditorGroupId();
+        store.activateEditorTab(beside.group.id, beside.tab.id);
+        store.setActiveEditorGroup(target);
+      }
+    });
+    if (options.focus) store.focusView(id);
+    return true;
+  }
+
+  function closeEditor(id: string) {
+    const existing = editorGroup(id);
+    if (!existing || store.dialog()?.open || ui.views?.[id]?.kind !== "custom") return false;
+    store.closeEditorTab(existing.group.id, existing.tab.id);
+    return !editorGroup(id);
   }
 
   function setBadge(id: string, badge?: string, alert = false) {
@@ -177,7 +276,21 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
   }
 
   function Application() {
-    const theme = useTheme();
+    theme = useTheme();
+    if (ui.theme?.path) {
+      const request = new AbortController();
+      onCleanup(() => request.abort());
+      const diagnostics: string[] = [];
+      void loadUiConfigThemeFile(ui.theme.path, root.ownerDocument.baseURI, request.signal, diagnostics)
+        .then((loadedTheme) => {
+          if (request.signal.aborted) return;
+          for (const diagnostic of diagnostics) console.warn(diagnostic);
+          if (!loadedTheme) return;
+          const resolved = resolveUiConfigTheme({ ...ui.theme, loadedTheme });
+          controller.theme.themeJson = resolved.themeJson ?? null;
+          theme.setServerDefaultVSCodeTheme(controller.theme.themeJson);
+        });
+    }
     useWorkbenchAppearance(store);
     if (slots.textRendering !== "browser") onCleanup(onEditorDocument(store, installWorkbenchText));
     const commands = useLayoutCommands(store, bindings);
@@ -191,11 +304,7 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
       hasFallbackControls: () => false,
       showPanel,
     });
-    canDock = () => {
-      const { workAreaWidthPx, sidePanelWidthPx, presentation } = layout.state();
-      return sideBarsFit(workAreaWidthPx - sidePanelWidthPx, presentation.minimumCanvasWidthPx,
-        preferences().zoom, layout.sideBarSashPx());
-    };
+    canDock = () => layout.state().canDockSideBar;
 
     function SideBar(props: { area: "PrimarySideBar" | "SecondarySideBar" }) {
       const { area } = props;
@@ -215,7 +324,7 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
           headerContent={
             <>
               <Show when={primary && activity().inline}>
-                <WorkbenchActivityBar store={store} inline />
+                <WorkbenchActivityBar store={store} toolHelp={help} inline />
               </Show>
               <SideBarTabs tabs={tabs} onReset={reset} />
             </>
@@ -259,7 +368,7 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
       };
       return (
         <>
-          <Show when={slots.breadcrumbs && active()}>
+          <Show when={slots.breadcrumbs && (slots.breadcrumbsFor === undefined ? active() : slots.breadcrumbsFor === id)}>
             <div
               class="workbench-breadcrumbs"
               classList={{ "rvis-editor-header": compoundEditorHeader }}
@@ -273,7 +382,8 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
       );
     }
 
-    if (themeAction) onCleanup(store.onActionInvoke((id) => {
+    if (themeAction || colorThemeAction) onCleanup(store.onActionInvoke((id) => {
+      if (id === colorThemeAction) return showColorThemePicker();
       if (id !== themeAction) return;
       const next = theme.mode() === "dark" ? "light" : "dark";
       batch(() => {
@@ -286,7 +396,6 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
         ? { ...states, [themeAction]: { ...states[themeAction], checked: mode === "light" } }
         : states);
     }));
-    if (slots.onThemeChange) createEffect(on(theme.mode, slots.onThemeChange));
     createEffect(() => {
       const primary = !store.zenMode() && layout.primaryVisible();
       const secondary = !store.zenMode() && layout.secondaryVisible();
@@ -305,6 +414,25 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
         inQuickOpen: !!store.quickPick(), modalOpen: !!store.dialog()?.open || commands.customizing(),
       });
     });
+
+    const notifyShowing = slots.onShowingViews;
+    if (notifyShowing) {
+      const ids = Object.keys(views);
+      // Keep snapshots stable across layout changes that don't affect visibility.
+      const showing = createMemo((previous: Set<string>) => {
+        let next: Set<string> | undefined;
+        for (const id of ids) {
+          const visible = store.viewShowing(id) &&
+            !(store.viewArea(id) === "Editor" && showPanel() && store.panelExtent().maximized);
+          if (visible === previous.has(id)) continue;
+          next ??= new Set(previous);
+          if (visible) next.add(id);
+          else next.delete(id);
+        }
+        return next ?? previous;
+      }, new Set<string>());
+      createEffect(on([showing, store.zenMode], ([current, zen]) => notifyShowing(current, zen)));
+    }
 
     return (
       <>
@@ -331,13 +459,13 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
           }
           toolbarPanel={
             <Show when={!inEditor() && showToolbar()}>
-              <ApplicationToolbar store={store} actions={toolbar()}>{slots.toolbar}</ApplicationToolbar>
+              <ApplicationToolbar store={store} actions={toolbar()} toolHelp={help}>{slots.toolbar}</ApplicationToolbar>
             </Show>
           }
           toolbarPanelHeight={!inEditor() && showToolbar() ? "auto" : "0px"}
           showActivityBar={activity().rail || activity().external}
           activityBarPosition={activity().position}
-          activityBar={<WorkbenchActivityBar store={store} themeAction={themeAction} settingsAction="local.settings" />}
+          activityBar={<WorkbenchActivityBar store={store} toolHelp={help} themeAction={themeAction} settingsAction="local.settings" />}
           sideBarPosition={store.sideBarPosition()}
           sideBarSashPx={layout.sideBarSashPx()}
           leftPanelWidth={`round(up, ${layout.leftPanelWidth()}, var(--border-width))`}
@@ -362,7 +490,7 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
           canvas={
             <>
               <Show when={inEditor() && showToolbar()}>
-                <ApplicationToolbar store={store} actions={toolbar()} editor>{slots.toolbar}</ApplicationToolbar>
+                <ApplicationToolbar store={store} actions={toolbar()} toolHelp={help} editor>{slots.toolbar}</ApplicationToolbar>
               </Show>
               <WorkbenchEditorArea
                 store={store}
@@ -415,6 +543,7 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
         persistAppearance={!!slots.workspace}
         initialVSCodeTheme={controller.theme.themeJson ?? undefined}
         colorCustomizations={controller.theme.colorCustomizations}
+        onThemeChange={slots.onThemeChange}
       >
         <Application />
       </ThemeProvider>
@@ -422,6 +551,8 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
   }, root);
   return {
     controller, reveal, setBadge, setViewTitle, setCommandStates, dispose,
+    openEditor, closeEditor, isEditorOpen: (id) => !!editorGroup(id),
+    setBuiltinColorTheme, showColorThemePicker,
     showQuickPick({ search, ...prompt }) {
       store.showQuickPick({ ...prompt, presentation: "Search" }, search);
     },

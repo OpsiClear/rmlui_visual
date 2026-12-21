@@ -183,11 +183,26 @@ Choose one icon per destination and give each a descriptive label. Only the
 visible primary destination gets a 2 dp `activityBar.activeBorder` stripe.
 Keep utility actions such as Settings at the bottom.
 
+Set `layout.activityBarLabels` to `true` in a workbench manifest to show
+each destination's title below its icon on either side of the window. The
+rail is then 80 dp wide. Long titles use an ellipsis; the tooltip and
+accessible name keep the full title. Compact rails, horizontal strips,
+inline headers and utility actions retain their icon-only presentation.
+
 To separate destinations on the vertical bar, set `activityGroup` alongside
 `activityIcon` on each grouped container in `contributions.containers`.
 A divider appears between adjacent visible buttons with different nonempty
 group names. Omitting the group or using `""` leaves a button ungrouped.
 Groups never reorder buttons or add navigation stops.
+
+Keep icon descriptions out of the visible label. `layout.toolHelp` maps
+activity container and command IDs to plain-text descriptions. The tooltip
+uses the live label and the action shortcut above this text. Keyboard focus
+shows the same help; Escape dismisses it. The native `WorkbenchRegistration`
+fills `Options::tool_help` for the rail, toolbar, header and action bars.
+A disabled reason or an explicit control help string takes precedence.
+`layout.compactRailAction` names the host command for toggling the icon-only
+rail with `Workbench::set_activity_compact(bool)`.
 
 ### Panel geometry and input
 
@@ -219,6 +234,13 @@ command bindings to the workbench. Map view IDs to content elements instead
 of addressing the shell's internal DOM or CSS. Supply graph geometry, labels,
 styles and selection callbacks to the viewport; it handles fitting, panning,
 zooming, picking and drawing. Dispose mounted views when the host closes.
+
+For an authored timeline edge, set `route: "timeline"` on that edge
+(`GraphEdgeStyle::TimelineStep` on desktop). A scene can contain both
+timeline and ordinary routes. Moving a group preserves internal bends and
+moves only the attached endpoint of a crossing timeline edge. An unrelated
+orthogonal route is recalculated if blocked at the drop position, not just
+because the pointer passed over it.
 
 ### Framework preferences and host layout
 
@@ -516,20 +538,88 @@ what changed for existing hosts.
 
 ### Color themes
 
-The workbench draws with a VS Code color theme. Without a host theme it uses
-the built-in Dark 2026 theme, or Light 2026 when `Frame::light` is set. Pass a
-`ColorTheme` to `set_color_theme()` to use another theme, and pass null to
-return to the built-in themes. `vscode_color_registry()` registers the color
-IDs the workbench uses, with VS Code 1.148.0's defaults. Each resolves as VS
-Code resolves it: the customization first, then the theme's own color, then
-the registry default for the theme's type.
+Desktop and web support VS Code **workbench color themes**. All 19 built-in
+color themes from VS Code 1.148.0 are available offline. Choose **Color Theme**
+in Settings or set `theme.builtin` in the UI configuration, for example
+`{"schemaVersion": 1, "theme": {"builtin": "SolarizedDark"}}`. Portable
+profiles use the preset ID, not the display label.
 
-Load a VS Code theme file with `load_color_theme()` from
-`<rmlui_visual/color_theme_loader.hpp>`. It reads JSONC, follows the file's
-`include` chain, and reports a file it cannot use in `error` and its invalid
-colors in `diagnostics`. For an unpacked VS Code extension, list its themes
-with `read_theme_extension()`, then load the file of the chosen contribution
-with that contribution's type and label.
+| Color Theme | Preset ID | `theme.builtin` / C++ `BuiltinTheme` |
+| --- | --- | --- |
+| Dark 2026 | `dark-2026` | `Dark2026` |
+| Light 2026 | `light-2026` | `Light2026` |
+| Dark High Contrast | `high-contrast-dark` | `HighContrastDark` |
+| Light High Contrast | `high-contrast-light` | `HighContrastLight` |
+| Dark+ | `dark-plus` | `DarkPlus` |
+| Light+ | `light-plus` | `LightPlus` |
+| Dark Modern | `dark-modern` | `DarkModern` |
+| Light Modern | `light-modern` | `LightModern` |
+| Dark (Visual Studio) | `visual-studio-dark` | `VisualStudioDark` |
+| Light (Visual Studio) | `visual-studio-light` | `VisualStudioLight` |
+| Abyss | `abyss` | `Abyss` |
+| Kimbie Dark | `kimbie-dark` | `KimbieDark` |
+| Monokai | `monokai` | `Monokai` |
+| Monokai Dimmed | `monokai-dimmed` | `MonokaiDimmed` |
+| Quiet Light | `quiet-light` | `QuietLight` |
+| Red | `red` | `Red` |
+| Solarized Dark | `solarized-dark` | `SolarizedDark` |
+| Solarized Light | `solarized-light` | `SolarizedLight` |
+| Tomorrow Night Blue | `tomorrow-night-blue` | `TomorrowNightBlue` |
+
+In C++, include `<rmlui_visual/color_theme.hpp>`. Enumerate
+`builtin_color_themes()` for each preset's `id`, `label` and `theme`, or
+look up a preset with `find_builtin_color_theme("solarized-dark")`. It returns
+`std::nullopt` for an unknown ID. `builtin_color_theme()` takes the enum and
+returns the corresponding `ColorTheme`. Pass a shared pointer to a theme to
+`set_color_theme()`. Passing null restores Dark 2026, or Light 2026 when
+`Frame::light` is set.
+
+In an embedded browser workbench, import `VSCODE_BUILTIN_THEMES` from
+`@rmlui/visual`. Use `Object.values(VSCODE_BUILTIN_THEMES)` for records with
+`preset`, `builtin`, `label`, `type` and `colors`. On the result of
+`mountWorkbench`, call `showColorThemePicker()` to let the user choose or
+`setBuiltinColorTheme("solarized-dark")` to select by preset ID. Use
+`onThemeChange(mode, name)` to refresh host drawings even when switching
+between two dark themes.
+
+The `colors` object controls workbench surfaces such as the activity bar,
+tabs, lists, buttons and editor background. See the [supported color IDs](tools/vscode_themes/color_ids.txt).
+`vscode_color_registry()` includes their defaults and dependencies. Each ID
+resolves to the customization first, then the theme color, then the registry
+default for the theme's type. The workbench does not apply syntax or semantic
+token rules (`tokenColors`, `semanticTokenColors`), file or product icon
+themes, or extension code.
+
+#### Loading a custom color theme
+
+Use a VS Code JSON or JSONC theme file. Comments and trailing commas are
+allowed. Use `#RGB`, `#RGBA`, `#RRGGBB` or `#RRGGBBAA` for colors. Each
+`include` is relative to the file that names it. The parent loads first;
+a child color overrides it and `"default"` removes an inherited value.
+For example:
+
+```jsonc
+{
+  "include": "./base.json",
+  "colors": {
+    "activityBar.background": "#172840",
+    "sideBar.background": "default"
+  }
+}
+```
+
+In a native or standalone web UI configuration, set `theme.path` relative to
+the configuration file and `theme.type` to `dark`, `light`, `hc` or `hcLight`.
+Use `theme.inlineColors` to override file colors and `theme.colorCustomizations`
+for user overrides. On the web, `fetchVSCodeThemeWithIncludes(url)` from
+`@rmlui/visual` loads a theme and its parents. Use `parseThemeJson(text)` or
+`loadVSCodeThemeFromFile(file)` for a self-contained theme; a single browser
+file selection does not grant access to adjacent files.
+
+In C++, `load_color_theme()` from `<rmlui_visual/color_theme_loader.hpp>`
+takes the type and label from the caller. Missing files and include cycles
+produce an `error` instead of a partial theme. Invalid color strings appear
+in `diagnostics` and draw red.
 
 ```cpp
 auto loaded = load_color_theme(path, ColorThemeType::Dark, "My Theme");
@@ -537,10 +627,15 @@ if (loaded.theme)
     workbench.set_color_theme(std::make_shared<const ColorTheme>(std::move(*loaded.theme)));
 ```
 
-`read_theme_extension()` takes the folder of an unpacked extension, such as a
-marketplace theme extracted from its `.vsix`, and maps each contribution's
-`uiTheme` to a `ColorThemeType`: `vs` is light, `vs-dark` dark, `hc-black`
-high-contrast dark and `hc-light` high-contrast light.
+For a trusted, unpacked extension, pass the folder containing `package.json`
+to `read_theme_extension()`. Choose an entry from `contributes.themes` and
+pass its `file`, `type` and `label` to `load_color_theme()`. The reader maps
+`uiTheme` to `ColorThemeType`: `vs` is light, `vs-dark` dark, `hc-black`
+high-contrast dark and `hc-light` high-contrast light. It does not download
+extensions or unpack `.vsix` archives. File and include paths are not confined
+to the extension directory.
+
+#### Color overrides and host drawing
 
 `set_color_customizations()` is the equivalent of VS Code's
 `workbench.colorCustomizations` and replaces the previous set. A color
@@ -2599,15 +2694,19 @@ level, up to 32 levels, and shows a 16 px `$(chevron_right)` or
 `$(expand_more)` twisty. A tree row's `color` swatch sits in a 16 px icon slot
 6 px before its title.
 
-Arrow keys, Home and End move focus. Enter, Space and pointer clicks choose a
-row. Hosts can read the selection or consume a row activation and resolve it
-against their own data before applying the confirmed selection. Refresh and
+Arrow keys, Home and End move focus. Click and Space select a row.
+Set `CollectionSnapshot::row_activation` (`rowActivation` on the web)
+to distinguish Enter and double-click from selection. For example, select
+a folder to inspect it and activate it to open it. A disclosure toggles the
+branch without opening the folder. Disabled rows cannot activate. Refresh and
 reload keep surviving row IDs and the visible scroll anchor. Call
 `finish_collections()` after the frame's placements to release input for
 omitted mounts, or hide an individual mount explicitly.
 
 For a tree, give the provider rows to `CollectionTree` with a parent ID for
-each child. The projection keeps sibling order and includes the ancestors
+each child. Both `CollectionTree` and web `autoTree` require unique nonempty
+row IDs, existing parents and no cycles, even in collapsed branches.
+The projection keeps sibling order and includes the ancestors
 of a search match. Clearing the search restores the user's branch
 positions. A disclosure click and the Left and Right keys use the same
 branch interaction. Up and Down move through the current visible order.
@@ -2707,6 +2806,43 @@ While `editor_menu_open()` is true, the tab menu holds the Quick Pick, so
 neither place the Quick Pick nor take its result. The controller keeps a
 pointer to the workbench while the menu is open, so destroy the controller, or
 stop calling `editor_menu_open()`, before the workbench goes.
+
+## Native node inspection
+
+With `rmlui_visual::node_graph`, include `rmlui_visual/node_graph.hpp` and
+append `workbench_views_stylesheet` from `workbench_views_stylesheet.hpp`
+after the theme in the graph's RmlUi document. These options are independent
+and off by default:
+
+```cpp
+rmlui_visual::NodeGraphOptions options;
+options.show_node_details = true;
+options.show_node_context_menu = true;
+options.node_secondary_action = "Compare"; // Omit for just Zoom to Node.
+rmlui_visual::NodeGraphView graph(parent, "diagram", options);
+```
+
+Supply the full `GraphNode::title` and `subtitle`, using `compact_title` and
+`compact_subtitle` only for paint alternatives. The scrollable inspection
+card shows the original text, tags, badges, rows and optional plain-text
+`full_description` after `node_details_delay_ms` (450 by default). Move the
+pointer into the card to read more, use Page Up or Page Down with keyboard
+focus, or press Escape to dismiss. Dragging suppresses inspection.
+
+Use arrows to step through cards, Space to select and Enter to activate.
+With a movable selection, arrows still nudge it; use Ctrl+Arrow for focus.
+Right-click, the Menu key or Shift+F10 opens the node menu. Its **Zoom to
+Node** command uses `zoom_to_node(id)` without changing selection or edit
+history. A nonempty secondary label adds a host command reported by
+`take_events()` as `NodeGraphEventType::NodeSecondaryAction` with the original
+`node_id`. Leave `show_node_context_menu` off for host-managed menus.
+
+Call `update()` each frame. For separate shortcut routing, let RmlUi handle
+menu keys while `node_menu_open()` and Escape while `node_details_visible()`.
+Use the graph's `describe_accessibility()` and `handle_accessibility()` in
+place of the canvas equivalents to include the card and menu. Mirror hover
+into another graph with `set_preview_node(id)`; pass an empty ID to clear
+the temporary emphasis without moving its camera or committing a selection.
 
 ## Canvas
 
@@ -3274,6 +3410,12 @@ and `ContextMenu` through `table_view.hpp`, `jobs_view_pane.hpp`,
 `dialog_overlay.hpp`, and `context_menu.hpp`. The web counterparts are
 `TableView`, `JobsView`, `DialogModal`, and `ContextMenu` under
 `web/src/workbench/views`. Hosts own the view data and handle user actions.
+
+A submitted dialog waits for the host to close it or publish a new revision.
+After five seconds without a response, the user can retry or cancel without
+losing the draft. A timeout never submits an action automatically. Keep the
+dialog ID and revision together when acknowledging a response so a late
+reply cannot dismiss a newer prompt.
 
 To mount a native table without managing an RmlUi element, construct a
 [`TablePane`](core/workbench/include/rmlui_visual/table_pane.hpp) with the
@@ -3983,6 +4125,19 @@ uv run python -m unittest discover -s tools/data_types -p "test_*.py"
 uv run python -m unittest discover -s tools/contracts -p "test_*.py"
 ```
 
+The `--from-cpp` check above compares web output with the committed C++ data
+without downloading anything. To regenerate **both** from source, use a
+[VS Code 1.148.0 checkout](https://github.com/microsoft/vscode/tree/661626d0e72f97806550790a98fb87116c9db825)
+at commit `661626d0e72f97806550790a98fb87116c9db825`, including `LICENSE.txt`,
+`src/vs` and the `extensions/theme-*` directories. The generator reads the
+ten color contributions from `theme-defaults` and nine more from the other
+built-in color theme packages. It does not need an installed editor or
+Marketplace access.
+
+```sh
+uv run tools/vscode_themes/generate.py /path/to/vscode core/model/src --web-output web/src/theme/generated
+```
+
 Run the web checks, contract gates, and bundle build from `web/`.
 Update build scripts to use `RMLUI_VISUAL_BUILD_ID` for a fixed build ID,
 `RMLUI_VISUAL_BUILD_COMPRESS=1` for gzip and Brotli assets, and
@@ -4013,8 +4168,8 @@ driver variation; those tolerances never apply between frontends.
 `BROWSER_BIN` for a nonstandard installation). In a workbench build with
 tests enabled, build `workbench_views_test` and run
 `ctest -R '^workbench_views$' --output-on-failure` from the build directory
-with an OpenGL display. CI requires both renderers to pass in all four
-built-in themes. Change the shared contract and both renderers together
+with an OpenGL display. CI covers all four theme types: dark, light,
+high-contrast dark and high-contrast light. Change the shared contract and both renderers together
 when intentionally changing a shared interaction or metric.
 
 For new panel layouts, extend the [browser form checks](web/scripts/workbenchFormGeometry.tsx)
@@ -4075,13 +4230,24 @@ pytest bindings/python/tests/test_python_sdk.py -v
 ## Source and licenses
 
 The workbench is AGPL-3.0-only and includes presentation code extracted from an earlier desktop application. CMake pins the RmlUi (MIT), GLFW (zlib/libpng), HarfBuzz, SheenBidi (Apache-2.0) and FreeType (FTL)
-sources and the JSON parser (MIT). The color registry and the built-in themes
-are generated from VS Code 1.148.0 (MIT) by `tools/vscode_themes/generate.py`,
-and the icon font is a subset of Material Symbols Outlined (Apache-2.0) made
-by `tools/material_symbols/subset.py`. Their notices are
-`third_party/vscode/LICENSE.txt` and `third_party/material-symbols/LICENSE`,
-and both install with the others. The generators run with `uv run`, their
-outputs are committed, and the build never runs them. Set `RMLUI_VISUAL_NOTICE_DIRECTORY` before adding the subdirectory to
+sources and the JSON parser (MIT). The icon font is a subset of Material
+Symbols Outlined (Apache-2.0) made by `tools/material_symbols/subset.py`.
+Its notice is `third_party/material-symbols/LICENSE`.
+
+The VS Code color registry and all ten upstream color theme packages are
+[MIT licensed](https://github.com/microsoft/vscode/blob/661626d0e72f97806550790a98fb87116c9db825/LICENSE.txt),
+not public domain. You may use, modify and redistribute this data, including
+commercially. Include [Microsoft's copyright and permission notice](third_party/vscode/LICENSE.txt)
+with copies or substantial portions, including compiled distributions. The
+SDK installs it under `share/rmlui_visual/licenses/vscode` by default. The
+Python wheel includes it under `rmlui_visual/licenses/vscode`, the standalone
+web build links it from its HTML, and `buildWorkbench` embeds it in
+`workbench.js`. Preserve the notice if you repackage those assets. Community
+presets offered separately on the web and themes you import are not covered
+by this grant; check their own licenses before redistributing them.
+
+The generators run with `uv run`, their outputs are committed, and the build
+never runs them. Set `RMLUI_VISUAL_NOTICE_DIRECTORY` before adding the subdirectory to
 install their notices and the workbench license with your application. Include
 the matching companion source when distributing a build that uses this workbench.
 The Notes Draft Index module is AGPL-3.0-only. The SDK includes its matching

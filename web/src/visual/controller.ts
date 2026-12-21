@@ -2,6 +2,7 @@ import { applyUiConfigToRuntime } from "../protocol/config/uiConfigLoader.ts";
 import { parseUiConfig, type UiConfig } from "../protocol/config/uiConfigSchema.ts";
 import { ACTIVITY_BAR_POSITIONS } from "../protocol/generated/contracts.ts";
 import type { ColorCustomizations } from "../theme/colorResolver.ts";
+import { compactRailCommand } from "../workbench/layout/layoutCommands.ts";
 import { normalizeShortcut } from "../workbench/shortcutKeys.ts";
 import type {
   ActionContext,
@@ -29,9 +30,17 @@ interface LayoutDefaults {
   primaryContainer?: string;
   stackFractions?: Readonly<Record<string, number>>;
   horizontalActivityBar?: string;
+  /** Show destination titles under the icons on a noncompact side rail. */
+  activityBarLabels?: boolean;
+  /** Reuse the contributed menu item for the built-in compact rail preference. */
+  compactRailAction?: string;
+  /** Additional hover/focus help keyed by activity container or command ID. */
+  toolHelp?: Readonly<Record<string, string>>;
   layoutControls?: readonly string[];
   quickOpenAction?: string;
   themeAction?: string;
+  /** Contributed command opening the built-in color theme picker. */
+  colorThemeAction?: string;
   breadcrumbHeight?: number;
   hideSingleEditorTab?: boolean;
   compoundEditorHeader?: boolean;
@@ -195,8 +204,13 @@ function applyDefaults(layout: ViewLayout, defaults: LayoutDefaults) {
     if (typeof defaults.panelCollapsed !== "boolean") throw new Error("Invalid panelCollapsed");
     layout.setCollapsed("Panel", defaults.panelCollapsed);
   }
-  for (const key of ["hideSingleEditorTab", "compoundEditorHeader"] as const) {
+  for (const key of ["activityBarLabels", "hideSingleEditorTab", "compoundEditorHeader"] as const) {
     if (defaults[key] !== undefined && typeof defaults[key] !== "boolean") throw new Error("Invalid " + key);
+  }
+  const help = defaults.toolHelp;
+  if (help !== undefined && (!help || typeof help !== "object" || Array.isArray(help) ||
+    Object.values(help).some((text) => typeof text !== "string"))) {
+    throw new Error("Invalid toolHelp");
   }
   if (defaults.stackFractions) layout.setStackFractions(defaults.stackFractions);
 }
@@ -222,6 +236,7 @@ export function createWorkbenchController(
   const store = createWorkbenchStore({
     initialPrimaryViewport: false,
     ownsDockLayout: true,
+    activityBarLabels: layout.activityBarLabels,
     reservedShortcuts,
   });
   const actionBindings = new Map<string, Binding>();
@@ -232,6 +247,16 @@ export function createWorkbenchController(
     }
     actionBindings.set(command.id, bindCommand(store, command));
     if (command.operation === "activity") activityChoices.add(command.id);
+  }
+  if (layout.compactRailAction !== undefined) {
+    const id = layout.compactRailAction;
+    if (!actions.has(id) || actionBindings.has(id)) throw new Error("Unknown or repeated layout action " + id);
+    const side = policy.find((item) => item.operation === "activity" && item.position === "Side");
+    const compact = compactRailCommand(store, side?.id);
+    actionBindings.set(id, {
+      invoke: compact.invoke,
+      status: () => ({ checked: compact.checked(), enabled: !store.zenMode() && !store.dialog()?.open }),
+    });
   }
   if (commands) {
     for (const [id, invoke] of Object.entries(commands)) {

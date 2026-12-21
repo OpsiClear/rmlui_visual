@@ -182,6 +182,8 @@ bool Workbench::Impl::use_theme(const Frame& next) {
     if (changed && document)
         replace_style_sheets(*document, document_head + workbench_style(sheet, stylesheet) + "</head>");
     theme_colors = std::move(active.colors);
+    // Distinct themes can share all workbench colors, e.g. Dark+ and Dark (Visual Studio).
+    if (theme_label != active.label) theme_label = active.label;
     if (!changed) return false;
     theme_sheet = std::move(sheet);
     content_sheet = theme_sheet + icon_stylesheet;
@@ -392,6 +394,10 @@ bool Workbench::reload() {
                 if (control.section == Section::Activity) {
                     activity_buttons.push_back(button);
                     apply_activity_role(*button, state.selected, state.expanded);
+                    if (p.options.activity_bar_labels) {
+                        decorate("activity-label");
+                        child_with_class(button, "activity-label")->SetInnerRML(escaped(state.label));
+                    }
                 }
                 if (control.section == Section::Activity || control.toolbar.role == ToolbarRole::Toggle)
                     decorate("active-indicator");
@@ -482,6 +488,7 @@ bool Workbench::reload() {
         p.fit_toolbar();
         p.sync_collection_rows();
         p.restore_button(previous_focus, keyboard, false);
+        p.reveal_activity();
         p.document_head = std::move(document_head);
         p.stylesheet = std::move(css);
         p.error.clear();
@@ -560,6 +567,7 @@ void Workbench::update(const Frame& frame, const std::vector<ControlState>& stat
         collection.position(frame.framebuffer_scale);
     }
     bool activity_claimed = false;
+    bool reveal_activity = metrics_changed || scale_changed;
     std::string_view active_mode;
     for (std::size_t i = 0; i < states.size(); ++i) {
         auto next = states[i];
@@ -579,6 +587,9 @@ void Workbench::update(const Frame& frame, const std::vector<ControlState>& stat
             next.selected = claim_activity(activity_claimed, button && next.visible && next.selected, next.expanded);
             if (button && (last.selected != next.selected || last.expanded != next.expanded))
                 apply_activity_role(*button, next.selected, next.expanded);
+            if (p.options.activity_bar_labels && button && last.label != next.label)
+                child_with_class(button, "activity-label")->SetInnerRML(escaped(next.label));
+            reveal_activity |= last.selected != next.selected || last.visible != next.visible;
             last.expanded = next.expanded;
         }
         if (p.options.controls[i].section == Section::Toolbar) {
@@ -604,6 +615,7 @@ void Workbench::update(const Frame& frame, const std::vector<ControlState>& stat
         p.update_tooltip(false);
     }
     p.context->Update();
+    if (reveal_activity) p.reveal_activity();
     p.sync_collection_rows();
 }
 
@@ -629,6 +641,7 @@ std::optional<ThemeColor> Workbench::theme_color(std::string_view id) const {
 
 const std::string& Workbench::theme_stylesheet() const { return impl_->content_sheet; }
 ColorThemeType Workbench::theme_type() const { return impl_->theme_type; }
+std::string_view Workbench::theme_label() const { return impl_->theme_label; }
 
 const std::string& Workbench::error() const { return impl_->error; }
 unsigned Workbench::generation() const { return impl_->generation; }

@@ -124,7 +124,7 @@ export function CustomizeLayout(props: {
             choose={(value) => store.invokeAction(props.bindings?.activity?.[value] ?? "local.layout.activity." + value)}
           />
           <div class="wb-layout-toggles">
-            <Toggle label="Compact Side Rail" action="local.layout.compactRail" />
+            <Toggle label="Compact Side Rail" action={props.bindings?.compactRail ?? "local.layout.compactRail"} />
             <Toggle label="Centered Layout" action="local.layout.centered" />
           </div>
         </section>

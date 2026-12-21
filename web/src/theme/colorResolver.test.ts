@@ -19,6 +19,8 @@ import {
   VSCODE_COLOR_REGISTRY,
 } from "./generated/vscodeColorRegistry.generated.ts";
 import { VSCODE_BUILTIN_THEMES } from "./generated/vscodeBuiltinThemes.generated.ts";
+import { appearanceForPreset, presetFor } from "./appearancePreferences.ts";
+import { appearanceSettings } from "./generated/appearanceContract.ts";
 import { WORKBENCH_CONTRAST_TOKENS } from "./generated/designTokens.generated.ts";
 import {
   applyTheme,
@@ -28,6 +30,7 @@ import {
 } from "./VSCodeTheme.ts";
 import {
   dark2026,
+  findBuiltinColorTheme,
   getDefaultVSCodeTheme,
   highContrastLight,
   light2026,
@@ -76,6 +79,17 @@ Deno.test("high-contrast menus retain readable selection text and respect overri
       "#abcdefff",
     );
   }
+});
+
+Deno.test("inactive rail labels use text contrast on the rail, not the editor", () => {
+  const theme = { type: "light" as const, colors: {
+    "editor.background": "#fff", "activityBar.background": "#111",
+    "activityBar.inactiveForeground": "#666", "activityBar.foreground": "#eee",
+  } };
+  const label = "--workbench-contrast-activity-label";
+  assertEquals(resolveThemeVariables(theme)[label], "var(--vscode-activityBar-foreground)");
+  const readable = resolveThemeVariables(theme, { "activityBar.inactiveForeground": "#bbb" });
+  assertEquals(readable[label], "var(--vscode-activityBar-inactiveForeground)");
 });
 
 Deno.test("checkbox marks stay legible when the accent changes polarity on hover", () => {
@@ -405,7 +419,6 @@ Deno.test("pinned built-in colors match every C++ assertion and registered IDs",
   for (const id of listed) {
     assertEquals(VSCODE_COLOR_IDS.includes(id), true, id);
   }
-  assertEquals(VSCODE_COLOR_IDS.length, 158);
   assertEquals(
     VSCODE_COLOR_REGISTRY.map((entry) => entry.id),
     VSCODE_COLOR_IDS,
@@ -496,11 +509,6 @@ Deno.test("compatibility IDs never override registry, theme or customization val
       );
     }
   }
-  // Legacy textLink uses focusBorder when no theme color is provided.
-  assertEquals(
-    resolveThemeVariables(theme())["--vscode-textLink-foreground"],
-    "#007fd4ff",
-  );
   assertEquals(
     resolveThemeVariables(theme())["--vscode-widget-shadow"],
     "#00000024",
@@ -509,14 +517,27 @@ Deno.test("compatibility IDs never override registry, theme or customization val
     resolveThemeVariables(theme("hc"))["--vscode-widget-shadow"],
     "transparent",
   );
+});
+
+Deno.test("sparse themes derive action, link, checkbox and validation variables", () => {
+  const dark = resolveThemeVariables(VSCODE_BUILTIN_THEMES.abyss);
+  const light = resolveThemeVariables(VSCODE_BUILTIN_THEMES.quietLight);
+  assertEquals(dark["--vscode-actionBar-toggledBackground"], "#596f9966");
+  assertEquals(light["--vscode-actionBar-toggledBackground"], "#9769dc33");
+  assertEquals(dark["--vscode-checkbox-background"], "#181f2fff");
+  assertEquals(light["--vscode-checkbox-border"], "#cececeff");
+  assertEquals(dark["--vscode-textLink-foreground"], "#3794ffff");
+  assertEquals(light["--vscode-textLink-activeForeground"], "#006ab1ff");
   assertEquals(
     resolveThemeVariables(theme())["--vscode-inputValidation-errorBackground"],
-    "#5a1d1d",
+    "#5a1d1dff",
   );
   assertEquals(
     resolveThemeVariables(theme("light"))["--vscode-inputValidation-errorBackground"],
-    "#f2dede",
+    "#f2dedeff",
   );
+  const custom = resolveThemeVariables(theme(), { "focusBorder": "#123456" });
+  assertEquals(custom["--vscode-actionBar-toggledBackground"], "#12345666");
 });
 
 Deno.test("public defaults, presets and official catalog use the generated resolver", () => {
@@ -554,6 +575,48 @@ Deno.test("public defaults, presets and official catalog use the generated resol
     dark2026.colors === VSCODE_BUILTIN_THEMES.dark2026.colors,
     false,
   );
+});
+
+Deno.test("every official preset is local, selectable and exported with its own identity", () => {
+  const builtins = Object.values(VSCODE_BUILTIN_THEMES);
+  const official = vscodeThemeCatalog.filter((entry) => entry.tags.includes("official"));
+  assertEquals(official.map((entry) => entry.preset), builtins.map((data) => data.preset));
+  assertEquals(appearanceSettings.theme.presets.slice(0, builtins.length), builtins.map((data) => data.preset));
+  assertEquals(new Set(vscodeThemeCatalog.map((entry) => entry.id)).size, vscodeThemeCatalog.length);
+  for (const [index, data] of builtins.entries()) {
+    const item = official[index];
+    assertEquals(item.name, data.label);
+    assertEquals(item.author, "Microsoft");
+    assertEquals(item.type, data.type);
+    if (typeof item.source === "string") throw new Error(`Remote built-in: ${item.name}`);
+    assertEquals(item.source.colors, data.colors);
+    assertEquals(presetFor(appearanceForPreset(data.preset)), data.preset);
+    assertEquals(findBuiltinColorTheme(data.id), data);
+    assertEquals(findBuiltinColorTheme(data.builtin), data);
+    assertEquals(findBuiltinColorTheme(data.preset), data);
+    const colors = mergeWithDefaults(data.colors, data.type);
+    const variables = resolveThemeVariables(item.source);
+    for (const key of ["editor.background", "editor.foreground", "focusBorder", "sideBar.background"]) {
+      assertEquals(variables[`--vscode-${key.replaceAll(".", "-")}`], colors[key], `${item.name} ${key}`);
+    }
+  }
+  assertEquals(findBuiltinColorTheme("dark"), VSCODE_BUILTIN_THEMES.dark2026);
+  assertEquals(findBuiltinColorTheme("light"), VSCODE_BUILTIN_THEMES.light2026);
+  assertEquals(findBuiltinColorTheme("monokai-classic")?.preset, "monokai");
+  assertEquals(findBuiltinColorTheme("solarized-light-classic")?.preset, "solarized-light");
+  assertEquals(findBuiltinColorTheme("solarized-dark-classic")?.preset, "solarized-dark");
+  assertEquals(findBuiltinColorTheme("dracula"), undefined);
+  assertEquals(findBuiltinColorTheme("constructor"), undefined);
+  assertEquals(resolveThemeVariables(vscodeThemePresets.abyss)["--vscode-editor-background"], "#000c18ff");
+  assertEquals(resolveThemeVariables(vscodeThemePresets["quiet-light"])["--vscode-editor-background"], "#f5f5f5ff");
+});
+
+Deno.test("matching imported workbench colors preserves Visual Studio identity without losing custom edits", () => {
+  const { name, type, colors } = vscodeThemePresets["visual-studio-dark"];
+  const legacy = { name, type, colors: Object.fromEntries(Object.entries(colors).reverse()) };
+  assertEquals(presetFor({ mode: null, vscodeThemeJson: JSON.stringify(legacy) }), "visual-studio-dark");
+  const edited = { ...legacy, preset: "visual-studio-dark", colors: { ...colors, foreground: "#321" } };
+  assertEquals(presetFor({ mode: null, vscodeThemeJson: JSON.stringify(edited) }), "custom");
 });
 
 Deno.test("theme application clears obsolete VS Code, window and HC variables", () => {

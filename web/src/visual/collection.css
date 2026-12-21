@@ -29,6 +29,25 @@
   cursor: pointer;
 }
 
+/* Spend spare width on hierarchy, not the last readable part of a title.
+   Unlike a margin, the indent can yield to the disclosure, label and badge. */
+.rvis-collection .workbench-collection-row[role="treeitem"]::before {
+  content: "";
+  flex: 0 1000 min(40%, calc(var(--space-indent) * var(--collection-depth)));
+}
+
+.rvis-collection .workbench-collection-disclosure {
+  margin-inline-start: 0;
+}
+
+.rvis-collection .workbench-collection-icon {
+  flex-shrink: 1;
+}
+
+.rvis-collection .workbench-collection-label {
+  min-width: min(25%, 2lh);
+}
+
 .rvis-collection .workbench-collection-row[aria-disabled="true"] {
   opacity: var(--opacity-disabled);
   cursor: default;
@@ -57,6 +76,8 @@
 
 .rvis-collection .workbench-collection-badge {
   box-sizing: border-box;
+  flex-shrink: 1;
+  margin-inline-start: min(4%, var(--space-3));
   border: var(--border-width) solid var(--vscode-contrastBorder, transparent);
 }
 

@@ -59,7 +59,10 @@
     {
       "type": "CollectionSnapshotMessage",
       "viewId": "scene.tree",
-      "snapshot": { "id": "scene.tree", "label": "Scene", "state": "Empty", "rows": [] }
+      "snapshot": {
+        "id": "scene.tree", "label": "Scene", "state": "Ready", "scope": "scene:1",
+        "rowActivation": true, "rows": [{ "id": "cube-1", "title": "Hero" }]
+      }
     },
     {
       "type": "PropertyPanelMessage",
@@ -168,6 +171,7 @@
     { "type": "WorkbenchUndoRedoMessage", "operation": "undo" },
     { "type": "WorkbenchPropertyChangeMessage", "viewId": "inspector.properties", "fieldId": "name", "value": "Hero", "draft": "Hero" },
     { "type": "WorkbenchCollectionInteractionMessage", "viewId": "scene.tree", "rowId": "cube-1", "expandToggle": false },
+    { "type": "WorkbenchCollectionInteractionMessage", "viewId": "scene.tree", "rowId": "cube-1", "scope": "scene:1", "activate": true },
     { "type": "WorkbenchSelectionUpdateMessage", "primary": "cube-1", "objects": ["cube-1"] },
     { "type": "WorkbenchTimelineCommandMessage", "command": "seek", "timeFlicks": 141120000 },
     { "type": "WorkbenchStreamOverrideMessage", "object": "cube-1", "property": "size", "value": 4.0 },

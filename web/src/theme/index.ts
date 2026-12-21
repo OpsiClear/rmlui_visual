@@ -6,6 +6,7 @@ export type {
   ThemeAppearanceStatus,
   ThemeContextValue,
   ThemeMode,
+  ThemePreset,
   VSCodeThemeConfig,
 } from "./types.ts";
 
@@ -17,6 +18,7 @@ export {
 
 export {
   APPEARANCE_PREFERENCES_STORAGE_KEY,
+  appearanceForPreset,
   type AppearancePreferences,
   createAppearancePreferencesStorageKey,
   createInitialAppearancePreferences,
@@ -43,6 +45,7 @@ export {
   clearThemeColors,
   colorKeyToCssVar,
   fetchVSCodeTheme,
+  fetchVSCodeThemeWithIncludes,
   getVSCodeDefaultColors,
   loadVSCodeThemeFromFile,
   mergeWithDefaults,
@@ -53,6 +56,7 @@ export {
 
 export {
   dark2026,
+  findBuiltinColorTheme,
   getDefaultVSCodeTheme,
   getVSCodeThemePreset,
   highContrastDark,

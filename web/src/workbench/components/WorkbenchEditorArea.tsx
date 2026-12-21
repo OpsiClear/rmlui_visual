@@ -71,8 +71,7 @@ function EditorGroup(props: EditorTreeProps & { group: EditorGroupLeaf }) {
     // Only a host that explicitly disallows secondary views can omit the group commands.
     const tab = group.tabs[0];
     return tab.closable === false && controls.canRenderSecondary?.(tab) === false &&
-      store.editorGroups().kind === "leaf" && !store.editorToolbar() &&
-      !store.describeAction("local.editor.reopenClosed")?.status.visible;
+      store.editorGroups().kind === "leaf" && !store.editorToolbar();
   });
   const regionLabel = createMemo(() => {
     if (!props.hideSingleEditorTab || !fixedEditor() || floating()) return;
@@ -134,7 +133,8 @@ function EditorGroup(props: EditorTreeProps & { group: EditorGroupLeaf }) {
       <Show when={showTabs() || !selected()}>
         <EditorTabStrip
           store={store} group={props.group} panelId={panelId} controls={controls}
-          toolbar={toolbar()} compact={compact()} fixedEditor={fixedEditor()} view={view()}
+          toolbar={toolbar()} compact={compact()} view={view()}
+          fixedEditor={fixedEditor() && !store.describeAction("local.editor.reopenClosed")?.status.visible}
         />
       </Show>
       <Show when={props.group.breadcrumbs.length || crumbs().length}>

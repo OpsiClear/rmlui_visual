@@ -19,7 +19,6 @@ import type {
 } from "../../session/timelineTypes.ts";
 
 export const SEEK_FENCE_TIMEOUT_MS = 800;
-export const PLAYBACK_OPTIMISM_TIMEOUT_MS = 1200;
 export const CONTROL_OPTIMISM_TIMEOUT_MS = 1200;
 export const CONTROL_VALUE_EPSILON = 1e-6;
 

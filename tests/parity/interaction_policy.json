@@ -1,0 +1,35 @@
+{
+  "docks": [
+    {"name":"two-fit", "viewport":888, "rail":48, "scale":1, "primary":0.4, "secondary":0.38, "swapped":false, "visible":[true,true]},
+    {"name":"two-short", "viewport":887.999, "rail":48, "scale":1, "primary":0.4, "secondary":0.38, "swapped":false, "visible":[true,false]},
+    {"name":"one-fit", "viewport":588, "rail":48, "scale":1, "primary":0.43, "secondary":0.32, "swapped":true, "visible":[false,true]},
+    {"name":"one-short", "viewport":587.999, "rail":48, "scale":1, "primary":0.2, "secondary":0.22, "swapped":true, "visible":[false,false]},
+    {"name":"fractional-fit", "viewport":976.8, "rail":52.8, "scale":1.1, "primary":0.42, "secondary":0.4, "swapped":true, "visible":[true,true]},
+    {"name":"fractional-short", "viewport":976.799, "rail":52.8, "scale":1.1, "primary":0.42, "secondary":0.4, "swapped":true, "visible":[true,false]},
+    {"name":"fractional-mobile", "viewport":646.8, "rail":52.8, "scale":1.1, "primary":null, "secondary":0.41, "swapped":false, "visible":[false,true]},
+    {"name":"mobile-boundary", "viewport":960, "rail":60, "scale":1.25, "primary":0.37, "secondary":0.26, "swapped":false, "visible":[true,false]},
+    {"name":"wide-right", "viewport":1431.25, "rail":60, "scale":1.25, "primary":0.33, "secondary":0.24, "swapped":true, "visible":[true,true]},
+    {"name":"panel-fit", "viewport":1320, "rail":0, "scale":1.1, "panel":0.3, "primary":0.3, "secondary":0.3, "swapped":false, "visible":[true,true]},
+    {"name":"panel-short", "viewport":1319.997, "rail":0, "scale":1.1, "panel":0.3, "primary":0.3, "secondary":0.3, "swapped":false, "visible":[true,false]},
+    {"name":"panel-clamp", "viewport":1400, "rail":0, "scale":1.25, "panel":0.95, "primary":0.4, "secondary":0.4, "swapped":true, "visible":[false,false]},
+    {"name":"narrow", "viewport":260, "rail":48, "scale":1, "primary":0.38, "secondary":0.31, "swapped":false, "visible":[false,false]}
+  ],
+  "activate": [
+    {"args":[false,false], "expected":false}, {"args":[false,true], "expected":false},
+    {"args":[true,false], "expected":false}, {"args":[true,true], "expected":true}
+  ],
+  "route": [
+    {"args":[false,false,false,false], "expected":0}, {"args":[true,false,false,false], "expected":1},
+    {"args":[false,true,false,false], "expected":2}, {"args":[false,true,true,false], "expected":3},
+    {"args":[false,false,false,true], "expected":2}
+  ],
+  "retry": [
+    {"args":[true,4999.99], "expected":false}, {"args":[true,5000], "expected":true},
+    {"args":[true,5000.01], "expected":true}, {"args":[false,5001], "expected":false}
+  ],
+  "submit": [
+    {"args":[false,false,false,true], "expected":true}, {"args":[true,false,false,false], "expected":false},
+    {"args":[false,true,false,false], "expected":false}, {"args":[false,false,true,true], "expected":false},
+    {"args":[false,false,true,false], "expected":true}
+  ]
+}

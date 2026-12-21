@@ -64,6 +64,7 @@ export const TimelinePlaybackBar: Component = () => {
             type="button"
             class="rvis-toolbar-button"
             onClick={() => ctx.requestPlayback(!ctx.displayPlaying())}
+            disabled={!ctx.displayPlaying() && props.canPlay?.() === false}
             data-active={ctx.displayPlaying() || undefined}
             aria-pressed={ctx.displayPlaying()}
             aria-label={ctx.displayPlaying() ? "Pause" : "Play"}

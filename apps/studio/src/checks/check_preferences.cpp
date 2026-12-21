@@ -65,18 +65,22 @@ void check_transfer(Studio& studio, const std::filesystem::path& directory) {
         local.edit(workspace, false, scale_setting, "90%").empty() && remote.create_profile("Portable") &&
         remote.set(&Values::centered_layout, true) && remote.set(&Values::status_bar_visible, false) &&
         remote.set(&Values::enable_preview, false) && remote.set(&Values::zoom, 1.3f) &&
+        remote.set(&Values::theme, "quiet-light") && local.edit(workspace, false, theme_setting, "abyss").empty() &&
         remote.edit(user, true, zoom_in, "Ctrl+Shift+F11").empty() &&
         remote.edit(workspace, false, scale_setting, "150%").empty(), "Transfer: could not prepare local and remote profiles");
     remote.manage(Command::Export, source.u8string());
     local.manage(Command::Import, source.u8string());
     StudioPreferences reopened(destination, studio.actions);
     check(reopened.profile() == "Portable" && reopened.values().zoom == .9f && reopened.values().centered_layout &&
+        reopened.values().theme_override == BuiltinTheme::Abyss &&
         !reopened.values().status_bar_visible && !reopened.values().enable_preview &&
         reopened.shortcut(zoom_in) == "Ctrl+Shift+F11", "Transfer: import lost tabs, layout, shortcuts or the active workspace");
     reopened.set_workspace("other");
-    check(reopened.values().zoom == 1.3f, "Transfer: a remote workspace was imported as the user layer");
+    check(reopened.values().zoom == 1.3f && reopened.values().theme_override == BuiltinTheme::QuietLight,
+        "Transfer: the imported theme or zoom was lost under a local workspace override");
     local.manage(Command::Restore);
     check(local.profile() == "Default" && local.values().hidden_tools == StudioPreferences::Ids{"toolbar.local"} &&
+        local.values().theme_override == BuiltinTheme::Abyss &&
         local.values().zoom == .9f && local.shortcut(zoom_in) == "Ctrl+=",
         "Transfer: restore failed to recover a migrated legacy profile without changing the workspace");
     PortablePreferences conflict;
@@ -214,6 +218,21 @@ void check_appearance(Studio& studio, const std::filesystem::path& file) {
     studio.window_content_scale.reset();
     studio.frame.scale = 1;
     draw_once(studio);
+    studio.run_ui_action("studio.ui.settings");
+    draw_once(studio);
+    answer(studio, U"Color Theme");
+    choose(studio, ":value/4");
+    press_key(studio.window, GLFW_KEY_ESCAPE);
+    draw_once(studio);
+    check(workbench.theme_label() == "Dark+" && prefs.values().theme == "dark-plus",
+        "Settings: selecting Dark+ lost its identity before opening the Color Theme picker");
+    run_from_palette(studio, U"Color Theme");
+    answer(studio, U"Tomorrow Night Blue");
+    draw_once(studio);
+    check(workbench.theme_type() == ColorThemeType::Dark && workbench.theme_label() == "Tomorrow Night Blue" &&
+        theme_color(studio, "editor.background") == *parse_theme_color("#002451") &&
+        StudioPreferences(file, studio.actions).values().theme_override == BuiltinTheme::TomorrowNightBlue,
+        "Profiles: selecting another dark palette did not update and persist its own colors");
     studio.run_ui_action("studio.ui.color-theme");
     draw_once(studio);
     choose(studio, "hc-dark");

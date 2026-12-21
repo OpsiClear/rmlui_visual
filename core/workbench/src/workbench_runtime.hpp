@@ -54,7 +54,8 @@ double relative_luminance(std::uint32_t rgb);
 
 struct ActiveTheme {
     ResolvedColors colors;
-    ColorThemeType type = ColorThemeType::Dark;
+    ColorThemeType type;
+    std::string_view label;
 };
 
 ActiveTheme active_theme(const ColorTheme* host, const ColorCustomizations& customizations, const Frame& frame);

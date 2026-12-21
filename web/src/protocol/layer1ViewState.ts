@@ -44,6 +44,9 @@ export function applyLayer1ViewMessage(
       return { ...state, jobs: { ...state.jobs, [jobs.viewId]: jobs } };
     }
     case "DialogStateMessage": {
+      const current = state.dialog;
+      if (current && (msg.open || msg.id) &&
+        (msg.id === current.id ? msg.revision < current.revision : !msg.open)) return state;
       const { type: _type, ...dialog } = msg;
       return { ...state, dialog: dialog.open ? dialog : null };
     }

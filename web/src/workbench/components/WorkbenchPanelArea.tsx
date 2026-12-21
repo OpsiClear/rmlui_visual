@@ -133,7 +133,7 @@ export function WorkbenchPanelArea(
     : undefined
   );
   const actions = () => (
-    <div class="workbench-header-actions workbench-panel-actions">
+    <div class="workbench-header-actions">
       <button
         type="button"
         class="workbench-icon-button workbench-panel-maximize"

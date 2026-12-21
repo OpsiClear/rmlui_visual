@@ -10,6 +10,7 @@ const baselines = new URL("../../tests/parity/screenshots/", import.meta.url);
 const diffs = new URL("../build/workbench-diffs/", import.meta.url);
 const nativeCapture = Deno.env.get("RMLUI_VISUAL_NATIVE_PNG");
 const exportImages = Deno.env.get("RMLUI_VISUAL_SCREENSHOTS") === "1";
+const graphOnly = Deno.args.includes("--node-graph");
 
 async function command(
   cdp: CdpClient,
@@ -159,9 +160,9 @@ try {
     "--font-render-hinting=none",
     "--disable-lcd-text",
     "--disable-gpu",
-    pathToFileURL(html).href,
+    pathToFileURL(html).href + (graphOnly ? "#node-graph" : ""),
   ], run);
-  console.log("Chromium workbench UI parity passed");
+  console.log(graphOnly ? "Chromium node graph interactions passed" : "Chromium workbench UI parity passed");
 } finally {
   await Deno.remove(dir, { recursive: true });
 }

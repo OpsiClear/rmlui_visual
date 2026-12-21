@@ -4,6 +4,8 @@
   "active": "Review Δ",
   "profiles": [
     { "name": "Default", "user": {}, "bindings": {} },
+    { "name": "Legacy", "user": {}, "bindings": {}, "theme": "dracula" },
+    { "name": "Paper", "user": {}, "bindings": {}, "theme": "quiet-light" },
     {
       "name": "Review Δ",
       "user": {

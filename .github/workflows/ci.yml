@@ -80,6 +80,9 @@ jobs:
         with:
           name: browser-workbench-diffs
           path: web/build/workbench-diffs/
+      - name: Cache browser interaction dependencies for offline CTest
+        working-directory: web
+        run: deno check scripts/checkInteractionPolicy.ts scripts/checkInteractionViews.ts scripts/interactionViews.tsx
       - name: Check native workbench against the reviewed image and live browser capture
         if: ${{ !cancelled() }}
         env:
@@ -90,7 +93,8 @@ jobs:
           cmake -S . -B build-ui -DCMAKE_BUILD_TYPE=Release -DGLFW_BUILD_WAYLAND=OFF \
             -DRMLUI_VISUAL_BUILD_EXAMPLE=ON -DRMLUI_VISUAL_INSTALL=OFF -DRMLUI_VISUAL_BUILD_TESTS=ON \
             -DRMLUI_VISUAL_BUILD_WORKBENCH=ON -DRMLUI_VISUAL_REQUIRE_ATK=ON
-          cmake --build build-ui --parallel 4 --target text_engine_test icons_test workbench_views_test editor_views_test window_accessibility_linux_test rmlui_visual_example
+          cmake --build build-ui --parallel 4 --target text_engine_test icons_test workbench_views_test editor_views_test window_accessibility_linux_test interaction_view_test rmlui_visual_example
+          xvfb-run -a ctest --test-dir build-ui -R '^interaction_view_parity$' --no-tests=error --output-on-failure
           ctest --test-dir build-ui -R '^text_engine_parity$' --no-tests=error --verbose
           ctest --test-dir build-ui -R '^symbol_parity$' --no-tests=error --verbose
           env -u NO_AT_BRIDGE xvfb-run -a dbus-run-session -- ctest --test-dir build-ui -R '^window_accessibility_linux$' --no-tests=error --verbose

@@ -220,6 +220,7 @@ Deno.test("File dialogs associate the filter with the field and reject stale, co
     await press("Enter");
     assert.match(document.querySelector('[role="alert"]')!.textContent!, /Try again/);
     assert.equal(revised.value, "edited.bin");
+    assert.equal(document.activeElement, write, "an immediate failure preserves explicit action focus");
     connected = true;
     await press("Enter");
     assert.deepEqual(sent.map((item) => [item.revision, item.selectedPath]), [[2, "edited.bin"], [2, "edited.bin"]]);

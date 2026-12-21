@@ -32,6 +32,8 @@ export const DESIGN_METRIC_TOKENS: Record<string, string> = {
   "--line-editor-tab": "33px",
   "--size-rail": "48px",
   "--size-rail-compact": "36px",
+  "--size-rail-labeled": "80px",
+  "--size-rail-labeled-item": "60px",
   "--line-rail": "46px",
   "--size-pointer-target": "24px",
   "--size-touch-target": "44px",

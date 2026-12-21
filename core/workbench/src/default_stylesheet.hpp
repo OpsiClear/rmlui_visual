@@ -2,9 +2,11 @@
 
 namespace rmlui_visual {
 
-// These sheets read colors only from the theme sheet's --vscode-<id> variables, each part the ID VS Code uses for its
-// counterpart, and sizes only from the metric tokens in design_tokens.cpp. Register a color ID or add a token instead
-// of writing a literal, and scope high-contrast rules by hc-black, hc-light or contrast instead of .light rules.
+// These sheets read colors only from the theme sheet's --vscode-<id> variables,
+// each part the ID VS Code uses for its counterpart, and sizes only from the
+// metric tokens in design_tokens.cpp. Register a color ID or add a token
+// instead of writing a literal, and scope high-contrast rules by hc-black,
+// hc-light or contrast instead of .light rules.
 inline constexpr char icon_stylesheet[] = R"rcss(
 /* Material Symbols icons from "$(name)" tokens. The line height equals the icon size. */
 .icon { display: inline-block; vertical-align: middle; font-family: "Material Symbols"; font-size: var(--size-icon-s); line-height: var(--size-icon-s);
@@ -151,7 +153,8 @@ body.contrast .workbench-view-header.editor-tabs.dimmed button { opacity: 1; }
 .workbench-view-header button.dirty .tab-modified { display: block; margin-left: var(--space-1); }
 .workbench-view-header button.view-tab .icon, .workbench-view-header button.view-close .icon {
     flex-shrink: 0; pointer-events: none; }
-)rcss" R"rcss(
+)rcss"
+                                                 R"rcss(
 .workbench-view-header .tab-group-anchor { display: none; position: relative; flex: 0 0 0; width: 0;
     height: var(--size-toolbar-separator); pointer-events: none; focus: none; }
 .workbench-view-header.panel .mixed-tabs .tab-group-anchor { display: block; }
@@ -319,8 +322,8 @@ body:not(.contrast) .workbench-collection.tree:not(.focused) .collection-row.sel
 .workbench-collection.focused .collection-row.selected:focus {
     border-color: var(--vscode-list-focusAndSelectionOutline); }
 /* A tree's indent and twisty, an icon slot, the label with its description, then a badge at the end. */
-.workbench-collection .collection-line { display: flex; align-items: center; width: 100%; height: 100%; }
-.workbench-collection .collection-indent { display: block; flex: 0 0 var(--space-indent); }
+.workbench-collection .collection-line { display: flex; align-items: center; width: 100%; height: 100%; pointer-events: none; }
+.workbench-collection .collection-indent { display: block; flex: 0 1 var(--space-indent); }
 /* Borrow the leading inset for the disclosure. Let it cover the row's own focus border, not the next row. */
 .workbench-collection.tree .collection-row { padding-left: 0; overflow: visible; }
 .workbench-collection .collection-disclosure { display: flex; align-items: center; justify-content: center;
@@ -341,10 +344,10 @@ body:not(.contrast) .workbench-collection.tree:not(.focused) .collection-row.sel
 .workbench-collection .collection-detail.detail-hidden { display: none; }
 /* A block label gives each line the full width remaining after the fixed slots, even for unbroken text. */
 .workbench-collection .collection-row.multiline { line-height: var(--line-body); }
-.workbench-collection .multiline .collection-indent { flex-shrink: 1; }
-.workbench-collection .multiline .collection-label { display: block; flex: 1 1 0; min-width: var(--size-icon-s); }
+.workbench-collection.tree .collection-label, .workbench-collection .multiline .collection-label {
+    flex: 1 1 0; min-width: var(--size-icon-s); }
+.workbench-collection .multiline .collection-label { display: block; }
 .workbench-collection .multiline .collection-detail { margin-left: 0; }
-.workbench-collection .multiline .collection-badge { max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
 .workbench-collection .collection-row.wrapped { height: auto; min-height: var(--size-row);
     padding-top: var(--space-1); padding-bottom: var(--space-1); }
 .workbench-collection .wrapped .collection-line { height: auto; }
@@ -356,10 +359,13 @@ body:not(.contrast) .workbench-collection.tree:not(.focused) .collection-row.sel
 .workbench-collection .collection-progress span { display: block; height: 100%;
     background-color: var(--vscode-progressBar-background); }
 .workbench-collection .collection-progress .indeterminate { width: 24%; margin-left: 38%; }
-.workbench-collection .collection-badge { display: block; flex-shrink: 0; margin-left: var(--space-3); padding: 0 var(--space-2);
+/* A flex badge measures its text before the cap. Let long counts yield to the label and disclosure. */
+.workbench-collection .collection-badge { display: flex; justify-content: center; max-width: 40%;
+    margin-left: var(--space-3); padding: 0 var(--space-2);
     min-width: var(--size-badge); box-sizing: border-box; border-radius: var(--radius-badge); font-size: var(--font-caption);
     line-height: var(--line-badge); text-align: center; border: var(--border-width) var(--vscode-contrastBorder);
     background-color: var(--vscode-badge-background); color: var(--vscode-badge-foreground); pointer-events: none; }
+.workbench-collection .collection-badge span { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .workbench-collection .collection-status { padding: var(--space-3); font-size: var(--font-body); line-height: var(--line-body);
     word-break: break-word; border-width: var(--border-width); border-color: transparent; tab-index: auto; }
 .workbench-collection .collection-status:not(:only-child) { display: block; box-sizing: border-box;
@@ -398,7 +404,8 @@ body .workbench-collection button.collection-empty-action:disabled {
     border-color: var(--vscode-panel-border); decorator: none; cursor: unavailable; }
 )rcss";
 
-// The built-in rail and host documents share navigation cues and badges, independent of their layout.
+// The built-in rail and host documents share navigation cues and badges,
+// independent of their layout.
 inline constexpr char activity_stylesheet[] = R"rcss(
 .activity button { position: relative; border-width: 0; border-radius: 0; background-color: transparent;
     color: var(--vscode-activityBar-inactiveForeground); }
@@ -438,6 +445,19 @@ body.contrast .activity .activity-badge { decorator: none; background-color: var
 .activity.horizontal .activity-badge, .activity.compact .activity-badge {
     right: var(--space-1); top: auto; bottom: var(--space-1); min-width: var(--size-badge-s);
     height: var(--size-badge-s); border-radius: var(--radius-badge-s); line-height: var(--line-badge-s); }
+.activity .activity-label { display: none; }
+.activity.labeled { width: var(--size-rail-labeled); }
+.activity.labeled .activity-views button { height: var(--size-rail-labeled-item); padding-top: var(--space-3);
+    align-items: flex-start; font-size: var(--size-icon-l); line-height: var(--size-icon-l); white-space: nowrap; }
+.activity.labeled .activity-views .control-icon { top: var(--space-3); bottom: auto; margin: 0 auto; }
+.activity.labeled .activity-badge { top: var(--space-3); right: var(--space-icon); max-width: 25%;
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.activity.labeled .activity-label { display: block; position: absolute; bottom: var(--space-3);
+    left: var(--space-icon); right: var(--space-icon); height: var(--line-tight); line-height: var(--line-tight);
+    font-size: var(--font-small); font-weight: normal; text-align: center; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; pointer-events: none; focus: none; }
+.activity button:not(.selected):not(:hover):not(:disabled) .activity-label {
+    color: var(--workbench-contrast-activity-label); }
 #tooltip.activity-tooltip { padding: var(--space-2) var(--space-3); max-width: var(--size-popup-max);
     box-sizing: border-box; word-break: break-word;
     font-size: var(--font-small); line-height: var(--line-body); color: var(--vscode-editorHoverWidget-foreground);
@@ -487,11 +507,11 @@ button:disabled { opacity: var(--opacity-disabled); cursor: unavailable; }
 .activity.horizontal .icon, .activity.compact .icon, .activity.horizontal .control-icon, .activity.compact .control-icon {
     width: var(--size-icon-m); height: var(--size-icon-m); font-size: var(--size-icon-m); line-height: var(--size-icon-m); }
 #tooltip { display: none; position: absolute; box-sizing: border-box; padding: var(--space-2) var(--space-3);
-    max-width: var(--size-popup-max); line-height: var(--line-tight); word-break: break-word;
+    max-width: var(--size-popup-max); line-height: var(--line-tight); word-break: break-word; white-space: pre-wrap;
     font-size: var(--font-small); background-color: var(--vscode-editorHoverWidget-background);
     color: var(--vscode-editorHoverWidget-foreground);
     border: var(--border-width) var(--vscode-editorHoverWidget-border); border-radius: var(--radius-hover);
     pointer-events: none; filter: var(--vscode-shadow-lg); }
 )rcss";
 
-}
+} // namespace rmlui_visual

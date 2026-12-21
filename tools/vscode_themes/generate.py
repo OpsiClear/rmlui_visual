@@ -6,10 +6,11 @@
 
 Usage: uv run tools/vscode_themes/generate.py <vscode-checkout> <output-directory> [--web-output <dir>] [--check]
    or: uv run tools/vscode_themes/generate.py --from-cpp <cpp-dir> --web-output <dir> [--check]
+   or: uv run tools/vscode_themes/generate.py --from-cpp <cpp-dir> --fetch-themes [--web-output <dir>] [--check]
 
-The checkout holds VS Code at tag 1.148.0. A shallow, sparse clone of src/vs and extensions/theme-defaults is enough.
-The run writes vscode_color_registry.cpp and vscode_builtin_themes.cpp into the output directory. It reads the
-checkout as data and never runs its code. An ID or a construct it cannot translate fails the run, which names it.
+A checkout at tag 1.148.0 needs src/vs and the extensions in builtins.json. --from-cpp alone regenerates web
+data offline. Add --fetch-themes to update the C++ themes from the pinned Microsoft sources without checking
+out src/vs or changing the C++ registry. All upstream files are read as data; none of their code is executed.
 """
 
 from __future__ import annotations
@@ -21,8 +22,11 @@ import math
 import posixpath
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
+from urllib.request import urlopen
 
 TAG = "1.148.0"
 COMMIT = "661626d0e72f97806550790a98fb87116c9db825"
@@ -31,14 +35,8 @@ REGISTRY_FILE = "vscode_color_registry.cpp"
 THEMES_FILE = "vscode_builtin_themes.cpp"
 COLOR_UTILS = "src/vs/platform/theme/common/colorUtils.ts"
 COLOR_CLASS = "src/vs/base/common/color.ts"
-THEME_PACKAGE = "extensions/theme-defaults"
-# The BuiltinTheme value, the C++ function that builds it and the theme's path in the theme-defaults package.
-BUILTIN_THEMES = (
-    ("Dark2026", "dark_2026", "./themes/2026-dark.json"),
-    ("Light2026", "light_2026", "./themes/2026-light.json"),
-    ("HighContrastDark", "high_contrast_dark", "./themes/hc_black.json"),
-    ("HighContrastLight", "high_contrast_light", "./themes/hc_light.json"),
-)
+BUILTINS = Path(__file__).with_name("builtins.json")
+LICENSE = Path(__file__).resolve().parents[2] / "third_party/vscode/LICENSE.txt"
 UI_THEME_TYPES = {"vs": "Light", "vs-dark": "Dark", "hc-black": "HighContrastDark", "hc-light": "HighContrastLight"}
 # colorThemeData.ts drops a theme color whose value is this string.
 DEFAULT_COLOR_CONFIG_VALUE = "default"
@@ -1146,20 +1144,51 @@ def js_truthy(value: object) -> bool:
 # ---- Built-in themes, loaded as colorThemeData.ts's _loadColorTheme does
 
 
-def load_theme_file(package: Path, rel: str, colors: dict[str, tuple], translator: Translator,
+@dataclass(frozen=True)
+class Builtin:
+    builtin: str
+    preset: str
+    package: str
+    contribution: str
+    native: str | None = None
+    id: str | None = None
+
+    @property
+    def function(self) -> str:
+        return self.preset.replace("-", "_")
+
+    @property
+    def key(self) -> str:
+        return self.builtin[0].lower() + self.builtin[1:]
+
+
+def read_builtins() -> list[Builtin]:
+    specs = [Builtin(**entry) for entry in json.loads(BUILTINS.read_text(encoding="utf-8"))]
+    names, ids = set(), set()
+    for spec in specs:
+        choices = {spec.preset, spec.native or spec.preset, spec.id or spec.preset}
+        if spec.key in names or ids.intersection(choices):
+            raise GenerateError(f"{BUILTINS.name}: duplicate name or ID for {spec.builtin}")
+        names.add(spec.key)
+        ids.update(choices)
+    return specs
+
+
+def load_theme_file(document: Callable[[str], dict], package: str, rel: str, colors: dict[str, tuple],
                     chain: tuple[str, ...] = ()) -> None:
-    where = f"{THEME_PACKAGE}/{rel}"
+    rel = posixpath.normpath(rel)
+    where = f"{package}/{rel}"
+    if rel == ".." or rel.startswith(("../", "/")) or "\\" in rel or ":" in rel:
+        raise GenerateError(f"{where}: expected a package-relative path")
     if rel in chain:
         raise GenerateError(f"{where} includes itself")
-    content = parse_jsonc((package / rel).read_text(encoding="utf-8"), where)
-    if not isinstance(content, dict):
-        raise GenerateError(f"{where}: a color theme must be an object")
+    content = document(where)
     include = content.get("include")
     if js_truthy(include):
         if not isinstance(include, str):
             raise GenerateError(f"{where}: include must be a path")
-        target = posixpath.normpath(posixpath.join(posixpath.dirname(rel), include))
-        load_theme_file(package, target, colors, translator, chain + (rel,))
+        target = posixpath.join(posixpath.dirname(rel), include)
+        load_theme_file(document, package, target, colors, chain + (rel,))
     if isinstance(content.get("settings"), list):
         raise GenerateError(f"{where}: TextMate settings themes are not supported")
     theme_colors = content.get("colors")
@@ -1171,41 +1200,68 @@ def load_theme_file(package: Path, rel: str, colors: dict[str, tuple], translato
             if color == DEFAULT_COLOR_CONFIG_VALUE:
                 colors.pop(color_id, None)
             elif isinstance(color, str):
-                colors[color_id] = translator.from_hex(color)
+                # Color.fromHex falls back to Color.red for an unparseable string.
+                colors[color_id] = parse_hex(color) or make_rgba(255, 0, 0)
 
 
 @dataclass(frozen=True)
 class Theme:
-    value: str
-    function: str
+    spec: Builtin
     label: str
     type: str
     colors: dict[str, tuple]
 
 
-def load_themes(root: Path, translator: Translator) -> list[Theme]:
-    package = root / THEME_PACKAGE
-    manifest = parse_jsonc((package / "package.json").read_text(encoding="utf-8"), f"{THEME_PACKAGE}/package.json")
-    strings = parse_jsonc((package / "package.nls.json").read_text(encoding="utf-8"),
-                          f"{THEME_PACKAGE}/package.nls.json")
-    contributions = {entry.get("path"): entry for entry in manifest["contributes"]["themes"]}
+def fetch_pinned(path: str) -> str:
+    with urlopen(f"https://raw.githubusercontent.com/microsoft/vscode/{COMMIT}/{path}", timeout=30) as response:
+        return response.read().decode("utf-8")
+
+
+def load_themes(read: Callable[[str], str], specs: list[Builtin]) -> list[Theme]:
+    if read("LICENSE.txt").splitlines() != LICENSE.read_text(encoding="utf-8").splitlines():
+        raise GenerateError("VS Code LICENSE.txt differs from third_party/vscode/LICENSE.txt")
+
+    @cache
+    def document(path: str) -> dict:
+        content = parse_jsonc(read(path), path)
+        if not isinstance(content, dict):
+            raise GenerateError(f"{path}: expected an object")
+        return content
+
+    contributions = {}
+    for name in dict.fromkeys(spec.package for spec in specs):
+        path = f"extensions/{name}/package.json"
+        manifest = document(path)
+        if manifest.get("name") != name or manifest.get("publisher") != "vscode" or manifest.get("license") != "MIT":
+            raise GenerateError(f"{path}: expected Microsoft's MIT-licensed {name} extension")
+        for entry in manifest["contributes"]["themes"]:
+            key = (name, entry["id"])
+            if key in contributions:
+                raise GenerateError(f"{path}: duplicate theme {entry['id']}")
+            contributions[key] = entry
+
     themes = []
-    for value, function, path in BUILTIN_THEMES:
-        entry = contributions.get(path)
+    for spec in specs:
+        package = f"extensions/{spec.package}"
+        entry = contributions.pop((spec.package, spec.contribution), None)
         if entry is None:
-            raise GenerateError(f"{THEME_PACKAGE}/package.json does not contribute {path}")
+            raise GenerateError(f"{package}/package.json does not contribute {spec.contribution}")
+        path = entry["path"]
         ui_theme = entry.get("uiTheme") or "vs-dark"
         if ui_theme not in UI_THEME_TYPES:
-            raise GenerateError(f"{path}: unknown uiTheme {ui_theme}")
+            raise GenerateError(f"{package}/{path}: unknown uiTheme {ui_theme}")
         label = entry.get("label") or posixpath.basename(path)
         placeholder = re.fullmatch(r"%(.+)%", label)
         if placeholder:
-            if placeholder.group(1) not in strings:
-                raise GenerateError(f"{THEME_PACKAGE}/package.nls.json has no {placeholder.group(1)}")
-            label = strings[placeholder.group(1)]
+            strings = document(f"{package}/package.nls.json")
+            if placeholder[1] not in strings:
+                raise GenerateError(f"{package}/package.nls.json has no {placeholder[1]}")
+            label = strings[placeholder[1]]
         colors: dict[str, tuple] = {}
-        load_theme_file(package, posixpath.normpath(path), colors, translator)
-        themes.append(Theme(value, function, label, UI_THEME_TYPES[ui_theme], colors))
+        load_theme_file(document, package, path, colors)
+        themes.append(Theme(spec, label, UI_THEME_TYPES[ui_theme], colors))
+    if contributions:
+        raise GenerateError(f"{BUILTINS.name} omits themes: {', '.join(name for _, name in contributions)}")
     return themes
 
 
@@ -1340,14 +1396,18 @@ def themes_source(themes: list[Theme]) -> str:
             if text is None:
                 raise GenerateError(f"{theme.label}: {color_id} has no exact hexadecimal form")
             entries.append(f'        {{"{color_id}", "{text}"}},')
-        functions.append(f"""ColorTheme {theme.function}() {{
-    return make_theme("{theme.label}", ColorThemeType::{theme.type}, {{
+        functions.append(f"""const ColorTheme& {theme.spec.function}() {{
+    static const ColorTheme theme = make_theme({json.dumps(theme.label)}, ColorThemeType::{theme.type}, {{
 """ + "\n".join(entries) + """
     });
+    return theme;
 }""")
-    built = ", ".join(f"{theme.function}()" for theme in themes)
-    cases = "\n".join(f"    case BuiltinTheme::{theme.value}: return themes[{index}];"
-                      for index, theme in enumerate(themes))
+    catalog = "\n".join(f'        {{BuiltinTheme::{theme.spec.builtin}, "{theme.spec.preset}", '
+                        f'{json.dumps(theme.label)}}},' for theme in themes)
+    aliases = "\n".join(f'    if (id == "{alias}") return BuiltinTheme::{theme.spec.builtin};'
+                        for theme in themes for alias in dict.fromkeys((theme.spec.native, theme.spec.id)) if alias)
+    cases = "\n".join(f"    case BuiltinTheme::{theme.spec.builtin}: return {theme.spec.function}();"
+                      for theme in themes)
     return f"""{HEADER}
 #include <rmlui_visual/color_theme.hpp>
 
@@ -1372,8 +1432,21 @@ ColorTheme make_theme(const char* label, ColorThemeType type,
 
 }}
 
+const std::vector<BuiltinThemeInfo>& builtin_color_themes() {{
+    static const std::vector<BuiltinThemeInfo> themes = {{
+{catalog}
+    }};
+    return themes;
+}}
+
+std::optional<BuiltinTheme> find_builtin_color_theme(std::string_view id) {{
+{aliases}
+    for (const auto& info : builtin_color_themes())
+        if (info.id == id) return info.theme;
+    return std::nullopt;
+}}
+
 const ColorTheme& builtin_color_theme(BuiltinTheme theme) {{
-    static const ColorTheme themes[] = {{{built}}};
     switch (theme) {{
 {cases}
     }}
@@ -1445,12 +1518,14 @@ class CppReader:
         return (name, *args)
 
 
-def load_cpp(root: Path) -> tuple[dict[str, tuple], list[Theme]]:
+def load_cpp_registry(root: Path) -> dict[str, tuple]:
     source = (root / REGISTRY_FILE).read_text(encoding="utf-8")
+    if not source.startswith(HEADER):
+        raise GenerateError(f"{root / REGISTRY_FILE}: expected the generated VS Code {TAG} registry at {COMMIT}")
     registry = {}
     for match in re.finditer(r'\bregistry\.add\(\s*("(?:[^"\\]|\\.)*")\s*,', source):
         color_id = json.loads(match[1])
-        reader = CppReader(source[match.end():])
+        reader = CppReader(source[match.end():source.find(";", match.end()) + 1])
         defaults = reader.value()
         reader.take(")")
         reader.take(";")
@@ -1461,31 +1536,35 @@ def load_cpp(root: Path) -> tuple[dict[str, tuple], list[Theme]]:
         registry[color_id] = defaults
     if not registry:
         raise GenerateError(f"{root / REGISTRY_FILE}: no registry entries")
+    return registry
+
+
+def load_cpp(root: Path) -> tuple[dict[str, tuple], list[Theme]]:
+    registry = load_cpp_registry(root)
     source = (root / THEMES_FILE).read_text(encoding="utf-8")
     themes = []
-    for value, function, _ in BUILTIN_THEMES:
-        match = re.search(r'ColorTheme\s+' + function + r'\(\)\s*\{\s*return make_theme\(\s*'
-                          r'("[^"\n]*"),\s*ColorThemeType::(\w+),\s*', source)
+    for spec in read_builtins():
+        match = re.search(r'const ColorTheme& ' + spec.function + r'\(\)\s*\{\s*'
+                          r'static const ColorTheme theme = make_theme\(\s*'
+                          r'("(?:[^"\\]|\\.)*"),\s*ColorThemeType::(\w+),\s*', source)
         if not match:
-            raise GenerateError(f"Missing C++ theme function: {function}")
-        reader = CppReader(source[match.end():])
+            raise GenerateError(f"Missing C++ theme function: {spec.function}")
+        reader = CppReader(source[match.end():source.find(";", match.end()) + 1])
         colors = {color_id: parse_hex(color) for color_id, color in reader.value()}
         reader.take(")")
         reader.take(";")
-        themes.append(Theme(value, function, json.loads(match[1]), match[2], colors))
+        themes.append(Theme(spec, json.loads(match[1]), match[2], colors))
     return registry, themes
 
 
 WEB_TYPES = {"Dark": "dark", "Light": "light", "HighContrastDark": "hc", "HighContrastLight": "hcLight"}
-WEB_THEMES = (("dark2026", "dark-2026"), ("light2026", "light-2026"),
-              ("highContrastDark", "hc-black"), ("highContrastLight", "hc-light"))
 
 
 def web_expr(value: tuple) -> dict:
     kind = value[0]
     result = {"kind": kind}
     if kind == "literal":
-        result["color"] = dict(zip(("r", "g", "b", "a"), value[1:]))
+        result["color"] = dict(zip(("r", "g", "b", "a"), value[1:], strict=True))
     elif kind == "reference":
         result["id"] = value[1]
     elif kind in ("darken", "lighten", "transparent", "opacity"):
@@ -1559,24 +1638,32 @@ export interface ColorRegistryEntry {
 }
 
 """
-    entries = [{"id": key, "defaults": dict(zip(WEB_TYPES.values(), map(web_expr, registry[key])))}
+    entries = [{"id": key, "defaults": dict(zip(WEB_TYPES.values(), map(web_expr, registry[key]), strict=True))}
                for key in sorted(registry)]
     registry_ts = header + types + "export const VSCODE_COLOR_REGISTRY: readonly ColorRegistryEntry[] = " + ts_data(entries) + ";\n\n"
     registry_ts += ("export const VSCODE_COLOR_IDS: readonly string[] = VSCODE_COLOR_REGISTRY\n"
                     "  .map((entry) => entry.id);\n")
     data = {}
-    for theme, (key, theme_id) in zip(themes, WEB_THEMES):
-        data[key] = {"id": theme_id, "label": theme.label, "type": WEB_TYPES[theme.type],
-                     "colors": {key: hex_text(color) for key, color in sorted(theme.colors.items())}}
-    themes_ts = header + """export interface BuiltinColorThemeData {
+    for theme in themes:
+        spec = theme.spec
+        data[spec.key] = {"id": spec.id or spec.preset, "preset": spec.preset, "builtin": spec.builtin,
+                          "label": theme.label, "type": WEB_TYPES[theme.type],
+                          "colors": {key: hex_text(color) for key, color in sorted(theme.colors.items())}}
+    presets = "\n".join(f'    | "{theme.spec.preset}"' for theme in themes)
+    builtins = "\n".join(f'    | "{theme.spec.builtin}"' for theme in themes)
+    themes_ts = header + f"""export interface BuiltinColorThemeData {{
   id: string;
+  preset:
+{presets};
+  builtin:
+{builtins};
   label: string;
   type: "dark" | "light" | "hc" | "hcLight";
   colors: Record<string, string>;
-}
+}}
 
 export const VSCODE_BUILTIN_THEMES: Record<
-  "dark2026" | "light2026" | "highContrastDark" | "highContrastLight",
+  Uncapitalize<BuiltinColorThemeData["builtin"]>,
   BuiltinColorThemeData
 > = """ + ts_data(data) + ";\n"
     return {"vscodeColorRegistry.generated.ts": registry_ts, "vscodeBuiltinThemes.generated.ts": themes_ts}
@@ -1623,16 +1710,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("checkout", nargs="?", type=Path, help=f"a checkout of VS Code at tag {TAG}")
     parser.add_argument("output", nargs="?", type=Path, help="the directory that receives the generated .cpp files")
     parser.add_argument("--from-cpp", type=Path, help="read the generated C++ sources instead of a checkout")
+    parser.add_argument("--fetch-themes", action="store_true",
+                        help="refresh themes in --from-cpp from the pinned VS Code extensions on GitHub")
     parser.add_argument("--web-output", type=Path, help="directory for generated TypeScript")
     parser.add_argument("--check", action="store_true", help="check outputs without writing")
     args = parser.parse_args(argv)
     try:
         listed = read_ids(IDS)
+        outputs = {}
         if args.from_cpp:
             if args.checkout:
                 raise GenerateError("--from-cpp cannot be combined with a checkout")
-            registry, themes = load_cpp(args.from_cpp)
+            if args.fetch_themes:
+                registry = load_cpp_registry(args.from_cpp)
+                themes = load_themes(fetch_pinned, read_builtins())
+                outputs[args.from_cpp / THEMES_FILE] = themes_source(themes)
+            else:
+                registry, themes = load_cpp(args.from_cpp)
         else:
+            if args.fetch_themes:
+                raise GenerateError("--fetch-themes requires --from-cpp")
             if not args.checkout or (not args.output and not args.web_output):
                 raise GenerateError("provide checkout and output, or --from-cpp and --web-output")
             root = args.checkout.resolve()
@@ -1641,8 +1738,7 @@ def main(argv: list[str] | None = None) -> int:
             translator = Translator(program)
             registrations, unknown = discover(program, translator, root)
             registry = collect(listed, registrations, translator, unknown)
-            themes = load_themes(root, translator)
-        outputs = {}
+            themes = load_themes(lambda path: (root / path).read_text(encoding="utf-8"), read_builtins())
         if args.output:
             if not args.output.is_dir():
                 raise GenerateError(f"{args.output} is not a directory")
@@ -1657,13 +1753,15 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     drifted = False
     for path, text in outputs.items():
+        encoded = text.encode("utf-8")
+        if path.is_file() and path.read_bytes() == encoded:
+            continue
         if args.check:
-            if not path.is_file() or path.read_bytes() != text.encode("utf-8"):
-                print(f"generate.py: drifted or missing: {path}", file=sys.stderr)
-                drifted = True
+            print(f"generate.py: drifted or missing: {path}", file=sys.stderr)
+            drifted = True
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8", newline="\n")
+            path.write_bytes(encoded)
     print(f"{len(listed)} listed IDs, {len(registry)} registered with the IDs their defaults depend on")
     for theme in themes:
         print(f"{theme.label}: {len(theme.colors)} colors")

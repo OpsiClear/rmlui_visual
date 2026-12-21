@@ -1,9 +1,11 @@
 #include <rmlui_visual/dialog_overlay.hpp>
+#include <rmlui_visual/workbench_policy.hpp>
 
 #include "icon_markup.hpp"
 #include "view_elements.hpp"
 
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/ElementInstancer.h>
 #include <RmlUi/Core/Input.h>
 
 #include <algorithm>
@@ -13,23 +15,43 @@
 namespace rmlui_visual {
 
 struct DialogOverlay::Impl final : Rml::EventListener {
+    enum class Result { Ready, Sending, Sent, Failed };
+    static constexpr auto retry_message = "Could not confirm the response. Try again.";
+
+    // A host can publish the state just once. Drive the deadline from the RmlUi frame, not the next host update.
+    struct Panel final : Rml::Element {
+        using Rml::Element::Element;
+        Impl* owner = nullptr;
+        void OnUpdate() override { owner->check_deadline(); }
+        void OnLayout() override {
+            // A disabled input cannot take focus until its computed properties have been updated.
+            if (auto* target = std::exchange(owner->retry_focus, nullptr)) target->Focus(true);
+        }
+    };
+
     view_elements::Root root;
     Respond respond;
+    std::function<double()> now_ms;
     DialogState state;
-    bool answered = false;
-    std::chrono::steady_clock::time_point submit_time{};
+    Result result = Result::Ready;
+    double sent_at = 0;
+    int held_keys = 0;
     Rml::ElementFormControlInput* input = nullptr;
     Rml::Element* message = nullptr;
+    Rml::Element* error = nullptr;
+    Rml::Element* retry_focus = nullptr;
     Rml::ObserverPtr<Rml::Element> previous_focus;
     std::vector<Rml::Element*> focusable;
     std::string primary, control_prefix;
 
-    Impl(Rml::Element& parent, Respond callback) : root(parent, "rv-dialog-overlay"), respond(std::move(callback)) {
+    Impl(Rml::Element& parent, Respond callback, std::function<double()> clock)
+        : root(parent, "rv-dialog-overlay"), respond(std::move(callback)), now_ms(std::move(clock)) {
         root->SetProperty("display", "none");
         root->SetAttribute("tabindex", "0");
         root->SetAttribute("role", "dialog");
         root->SetAttribute("aria-modal", "true");
         root->AddEventListener("keydown", this, true);
+        root->AddEventListener("keyup", this, true);
         root->AddEventListener("click", this);
     }
 
@@ -50,16 +72,27 @@ struct DialogOverlay::Impl final : Rml::EventListener {
     }
 
     void update(const DialogState& next) {
-        if (!root || (next.open == state.open && next.id == state.id && next.revision == state.revision)) return;
+        if (!root) return;
+        if (!next.open && !next.id.empty() && state.open && next.id != state.id) return;
+        if (next.id == state.id) {
+            if ((next.open || !next.id.empty()) && next.revision < state.revision) return;
+            if (next.revision == state.revision && next.open == state.open) {
+                check_deadline();
+                return;
+            }
+        }
         const bool was_open = state.open;
         state = next;
-        answered = false;
+        result = Result::Ready;
+        retry_focus = error = nullptr;
+        root->SetAttribute("aria-busy", "false");
         view_elements::clear(*root);
         focusable.clear();
         primary.clear();
         input = nullptr;
         message = nullptr;
         if (!state.open) {
+            held_keys = 0;
             root->SetProperty("display", "none");
             restore_focus();
             return;
@@ -70,7 +103,13 @@ struct DialogOverlay::Impl final : Rml::EventListener {
         root->RemoveProperty("display");
         root->SetAttribute("aria-label", state.title);
         control_prefix = "host/dialog/" + state.id + "/" + std::to_string(view_elements::next_overlay_session());
-        auto& panel = *view_elements::append(*root, "div", "rv-dialog");
+        static Rml::ElementInstancerGeneric<Panel> instancer;
+        auto element = instancer.InstanceElement(root.get(), "div", {});
+        element->SetInstancer(&instancer);
+        auto& panel = static_cast<Panel&>(*element);
+        panel.owner = this;
+        panel.SetClass("rv-dialog", true);
+        root->AppendChild(std::move(element));
         view_elements::append(panel, "div", "rv-dialog-title", state.title);
         auto& body = *view_elements::append(panel, "div", "rv-dialog-body");
         message = view_elements::append(body, "div", "rv-dialog-message", state.message);
@@ -126,61 +165,114 @@ struct DialogOverlay::Impl final : Rml::EventListener {
         return control_prefix + "/action/" + element->GetAttribute<Rml::String>("data-dialog-action", "");
     }
 
-    void submit(std::string action = {}) {
-        if (!state.open || !respond || answered) return;
-        answered = true;
-        submit_time = std::chrono::steady_clock::now();
+    bool pending() const { return result == Result::Sending || result == Result::Sent; }
+
+    void unlock_for_retry(Rml::Element* target) {
+        result = Result::Failed;
+        root->SetAttribute("aria-busy", "false");
+        for (auto* element : focusable) {
+            element->RemoveAttribute("disabled");
+            if (element != input) element->SetPseudoClass("disabled", false);
+        }
+        error = view_elements::append(*message->GetParentNode(), "div", "rv-dialog-error", retry_message);
+        error->SetAttribute("role", "alert");
+        error->SetClass("rv-dialog-hint", true);
+        error->SetProperty("color", "var(--vscode-errorForeground)");
+        if (target && !target->Focus(true)) retry_focus = target;
+    }
+
+    void check_deadline() {
+        if (result != Result::Sent) return;
+        const double elapsed = now_ms() - sent_at;
+        if (design::dialog_can_retry(pending(), elapsed)) unlock_for_retry(input ? input : root.get());
+        else root->GetContext()->RequestNextUpdate((design::dialog_retry_ms - elapsed) / 1000.);
+    }
+
+    void submit(std::string action = {}, bool repeated = false, bool implicit = false) {
+        if (!state.open || !respond || !design::dialog_can_submit(pending(), repeated, result == Result::Failed, implicit))
+            return;
         DialogResponse response;
         response.dialog_id = state.id;
         response.action_id = std::move(action);
         response.cancelled = response.action_id.empty() || response.action_id == "cancel";
         if (input && state.kind == DialogKind::Prompt) response.input_text = input->GetValue();
         if (input && state.kind == DialogKind::File) response.selected_path = input->GetValue();
-        for (auto* element : focusable) element->SetAttribute("disabled", "");
+        result = Result::Sending;
+        retry_focus = nullptr;
+        const auto session = message->GetObserverPtr();
+        auto* focused = root->GetContext()->GetFocusElement();
+        const auto source = belongs_to(focused, root.get()) ? focused->GetObserverPtr() : root->GetObserverPtr();
+        root->SetAttribute("aria-busy", "true");
         root->Focus(true);
+        if (!session) return;
+        if (error) {
+            error->GetParentNode()->RemoveChild(error);
+            error = nullptr;
+        }
+        for (auto* element : focusable) {
+            element->SetAttribute("disabled", "");
+            if (element != input) element->SetPseudoClass("disabled", true);
+        }
         auto callback = respond;
-        callback(response);
+        try {
+            callback(response);
+        } catch (...) {
+            if (session) unlock_for_retry(source.get());
+            throw;
+        }
+        // A synchronous response may already have closed, replaced or destroyed this overlay.
+        if (!session) return;
+        result = Result::Sent;
+        sent_at = now_ms();
+        root->GetContext()->RequestNextUpdate(design::dialog_retry_ms / 1000.);
     }
 
-    bool recovery_ready() const {
-        return answered && std::chrono::steady_clock::now() - submit_time >= std::chrono::seconds(5);
-    }
-
-    void unlock_for_retry() {
-        answered = false;
-        for (auto* element : focusable) element->RemoveAttribute("disabled");
+    static int command_key(int key) {
+        switch (key) {
+        case Rml::Input::KI_ESCAPE: return 1;
+        case Rml::Input::KI_RETURN: return 2;
+        case Rml::Input::KI_NUMPADENTER: return 4;
+        case Rml::Input::KI_SPACE: return 8;
+        default: return 0;
+        }
     }
 
     void ProcessEvent(Rml::Event& event) override {
         if (!state.open) return;
+        check_deadline();
         if (event.GetType() == "click") {
-            if (auto* button = view_elements::find_target(event, root.get(), "data-dialog-action"))
+            if (event.GetParameter<int>("button", 0) != 0) return;
+            if (auto* button = view_elements::find_target(event, root.get(), "data-dialog-action")) {
+                event.StopPropagation();
                 submit(button->GetAttribute<Rml::String>("data-dialog-action", ""));
-            else if (event.GetTargetElement() == root.get()) {
-                if (recovery_ready()) unlock_for_retry();
+            } else if (event.GetTargetElement() == root.get()) {
+                event.StopPropagation();
                 submit();
             }
             return;
         }
         const int key = event.GetParameter<int>("key_identifier", 0);
-        if (answered) {
-            if (key == Rml::Input::KI_ESCAPE && recovery_ready()) {
-                event.StopPropagation();
-                unlock_for_retry();
-                submit();
-                return;
-            }
+        const int bit = command_key(key);
+        if (event.GetType() == "keyup") {
+            held_keys &= ~bit;
+            return;
+        }
+        // RmlUi forwards auto-repeat as another keydown, without a repeat flag.
+        const bool repeated = (held_keys & bit) != 0 || event.GetParameter<bool>("repeat", false);
+        held_keys |= bit;
+        if (pending()) {
             event.StopPropagation();
             return;
         }
         if (key == Rml::Input::KI_ESCAPE) {
             event.StopPropagation();
-            submit();
+            submit({}, repeated);
         } else if (key == Rml::Input::KI_RETURN || key == Rml::Input::KI_NUMPADENTER || key == Rml::Input::KI_SPACE) {
             auto* button = view_elements::find_target(event, root.get(), "data-dialog-action");
-            if (!button && (key == Rml::Input::KI_SPACE || primary.empty())) return;
+            if (!button && key == Rml::Input::KI_SPACE) return;
             event.StopPropagation();
-            submit(button ? button->GetAttribute<Rml::String>("data-dialog-action", "") : primary);
+            if (button) submit(button->GetAttribute<Rml::String>("data-dialog-action", ""), repeated);
+            else if (!primary.empty()) submit(primary, repeated, true);
         } else if (key == Rml::Input::KI_TAB && !focusable.empty()) {
             event.StopPropagation();
             const auto current = std::find(focusable.begin(), focusable.end(), event.GetTargetElement());
@@ -195,7 +287,11 @@ struct DialogOverlay::Impl final : Rml::EventListener {
 };
 
 DialogOverlay::DialogOverlay(Rml::Element& parent, Respond callback)
-    : impl_(std::make_unique<Impl>(parent, std::move(callback))) {}
+    : DialogOverlay(parent, std::move(callback), [] {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }) {}
+DialogOverlay::DialogOverlay(Rml::Element& parent, Respond callback, std::function<double()> now_ms)
+    : impl_(std::make_unique<Impl>(parent, std::move(callback), std::move(now_ms))) {}
 DialogOverlay::~DialogOverlay() = default;
 void DialogOverlay::update(const DialogState& state) { impl_->update(state); }
 
@@ -214,6 +310,9 @@ void DialogOverlay::describe_accessibility(AccessibilityFrame& frame, float rati
     if (focus == p.root.get()) frame.focused = owner;
     frame.controls.emplace_back(owner + "/message", owner, p.state.message, AccessibleRole::Status,
         intersect(clip, element_rect(p.message, ratio))).live = true;
+    if (p.error)
+        frame.controls.emplace_back(owner + "/error", owner, Impl::retry_message, AccessibleRole::Status,
+            intersect(clip, element_rect(p.error, ratio))).live = true;
     for (auto* element : p.focusable) {
         const bool edit = element == p.input;
         auto& control = frame.controls.emplace_back(p.control_id(element), owner,
@@ -222,7 +321,7 @@ void DialogOverlay::describe_accessibility(AccessibilityFrame& frame, float rati
         control.enabled = control.focusable = !element->HasAttribute("disabled") && (edit || p.respond);
         if (edit) {
             control.value = p.input->GetValue();
-            control.read_only = p.answered;
+            control.read_only = p.pending();
             if (p.state.kind == DialogKind::File) control.help = p.state.filters;
         } else {
             control.invokable = control.enabled;
@@ -235,9 +334,10 @@ void DialogOverlay::describe_accessibility(AccessibilityFrame& frame, float rati
 bool DialogOverlay::accessibility_request(const AccessibilityRequest& request) {
     auto& p = *impl_;
     if (!p.state.open || !p.root || !p.root->IsVisible(true)) return false;
+    p.check_deadline();
     if (request.id == "host/dialog/" + p.state.id)
         return request.action == AccessibleAction::Focus && p.root->Focus(true);
-    if (p.answered) return false;
+    if (p.pending()) return false;
     for (auto* element : p.focusable) {
         if (request.id != p.control_id(element) || element->HasAttribute("disabled")) continue;
         if (element != p.input && !p.respond) return false;

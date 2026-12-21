@@ -2,11 +2,154 @@
 #include <rmlui_visual/search_text.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
 
 namespace rmlui_visual {
+
+void CollectionFacets::reset(std::size_t size, std::vector<CollectionFacet> facets) {
+    if (size && facets.empty()) throw std::invalid_argument("A nonempty collection requires a facet");
+    std::vector<Axis> axes;
+    axes.reserve(facets.size());
+    for (auto& facet : facets) {
+        if (facet.id.empty() || facet.id.find(':') != std::string::npos ||
+                std::any_of(axes.begin(), axes.end(), [&](const Axis& axis) { return axis.id == facet.id; }))
+            throw std::invalid_argument("Collection facet IDs must be nonempty, unique and without a colon");
+        if (!facet.key || !facet.display) throw std::invalid_argument("A collection facet requires key and display");
+
+        auto& axis = axes.emplace_back();
+        axis.id = std::move(facet.id);
+        axis.label = std::move(facet.label);
+        axis.codes.reserve(size);
+        std::unordered_map<std::string_view, std::size_t> codes;
+        for (std::size_t i = 0; i < size; ++i) {
+            const auto key = facet.key(i);
+            const auto [at, added] = codes.try_emplace(key, axis.values.size());
+            if (added) {
+                if (at->second > std::numeric_limits<std::uint32_t>::max())
+                    throw std::length_error("Too many distinct collection facet values");
+                auto& value = axis.values.emplace_back();
+                value.id = axis.id + ':';
+                value.id += key;
+                value.label = facet.display(i);
+            }
+            axis.codes.push_back(static_cast<std::uint32_t>(at->second));
+        }
+    }
+    axes_ = std::move(axes);
+    grouping_ = 0;
+    refine();
+}
+
+void CollectionFacets::refine() {
+    misses_.clear();
+    for (const auto& axis : axes_) {
+        if (!axis.selected) continue;
+        if (misses_.empty()) misses_.resize(axis.codes.size());
+        for (std::size_t i = 0; i < axis.codes.size(); ++i)
+            if (axis.codes[i] != *axis.selected && misses_[i] < 2) ++misses_[i];
+    }
+
+    choices_.clear();
+    if (!misses_.empty()) choices_.push_back({"facet:clear", "Clear filters"});
+    for (std::size_t i = 0; i < axes_.size(); ++i) {
+        auto& axis = axes_[i];
+        axis.group_choice = choices_.size();
+        choices_.push_back({"facet:group:" + axis.id, "Group by " + axis.label, {}, {}, i == grouping_});
+    }
+    for (auto& axis : axes_) {
+        for (auto& value : axis.values) {
+            value.matches = 0;
+            value.choice.reset();
+        }
+        std::size_t available = 0;
+        for (std::size_t i = 0; i < axis.codes.size(); ++i) {
+            const auto code = axis.codes[i];
+            // A row failing just one filter still counts toward alternatives on that axis.
+            if (!misses_.empty() && misses_[i] &&
+                    !(misses_[i] == 1 && axis.selected && *axis.selected != code)) continue;
+            if (++axis.values[code].matches == 1) ++available;
+        }
+        if (!axis.selected && available < 2) continue;
+        const auto category = "Filter by " + axis.label;
+        for (std::size_t i = 0; i < axis.values.size(); ++i) {
+            auto& value = axis.values[i];
+            const bool checked = axis.selected == i;
+            if (!value.matches && !checked) continue;
+            value.choice = choices_.size();
+            choices_.push_back({"facet:filter:" + value.id, value.label, category,
+                std::to_string(value.matches) + (value.matches == 1 ? " match" : " matches"), checked});
+        }
+    }
+    regroup();
+}
+
+void CollectionFacets::regroup() {
+    groups_.clear();
+    if (axes_.empty()) return;
+    const auto& axis = axes_[grouping_];
+    const auto size = axis.codes.size();
+    std::vector<std::size_t> slots(axis.values.size(), size);
+    for (std::size_t i = 0; i < size; ++i) {
+        if (!misses_.empty() && misses_[i]) continue;
+        const auto code = axis.codes[i];
+        auto& slot = slots[code];
+        if (slot == size) {
+            const auto& value = axis.values[code];
+            slot = groups_.size();
+            groups_.push_back({value.id, value.label, {}});
+            groups_.back().indices.reserve(value.matches);
+        }
+        groups_[slot].indices.push_back(i);
+    }
+}
+
+CollectionRow CollectionFacets::control() const {
+    CollectionRow row{"facet:control", "Filter & group\xe2\x80\xa6"};
+    for (const auto& axis : axes_) {
+        if (!axis.selected) continue;
+        const auto& value = axis.values[*axis.selected];
+        if (row.badge.empty()) row.badge = std::to_string(value.matches) + "/" + std::to_string(axis.codes.size());
+        else row.detail += " \xc2\xb7 ";
+        row.detail += value.label;
+    }
+    return row;
+}
+
+bool CollectionFacets::apply(std::string_view id) {
+    if (!misses_.empty() && id == "facet:clear") {
+        clear();
+        return true;
+    }
+    for (std::size_t i = 0; i < axes_.size(); ++i) {
+        auto& axis = axes_[i];
+        if (choices_[axis.group_choice].id == id) {
+            if (grouping_ == i) return true;
+            choices_[axes_[grouping_].group_choice].checked = false;
+            grouping_ = i;
+            choices_[axis.group_choice].checked = true;
+            regroup();
+            return true;
+        }
+        for (std::size_t j = 0; j < axis.values.size(); ++j) {
+            const auto& value = axis.values[j];
+            if (!value.choice || choices_[*value.choice].id != id) continue;
+            if (axis.selected == j) axis.selected.reset();
+            else axis.selected = j;
+            refine();
+            return true;
+        }
+    }
+    return false;
+}
+
+void CollectionFacets::clear() {
+    if (misses_.empty()) return;
+    for (auto& axis : axes_) axis.selected.reset();
+    refine();
+}
 
 CollectionTree::CollectionTree(std::string id, bool row_actions, bool row_activation)
     : id_(std::move(id)), row_actions_(row_actions), row_activation_(row_activation) {

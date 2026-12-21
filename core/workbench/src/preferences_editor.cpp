@@ -148,6 +148,27 @@ void PreferencesEditor::profile_result(Workbench& workbench, const Row& item, co
     }
 }
 
+std::optional<std::string_view> PreferencesEditor::choice_label(const SettingDefinition& item, std::string_view choice) {
+    if (item.id == theme_setting) {
+        if (choice == contract::theme_system) return "System";
+        // Hosts with a System option choose a mode, not a specific built-in palette.
+        if ((choice == contract::theme_dark || choice == contract::theme_light) &&
+                std::find(item.choices.begin(), item.choices.end(), contract::theme_system) != item.choices.end())
+            return choice == contract::theme_dark ? "Dark" : "Light";
+        if (const auto theme = find_builtin_color_theme(choice))
+            return builtin_color_themes().at(static_cast<std::size_t>(*theme)).label;
+    }
+    if (choice == "on") return "On";
+    if (choice == "off") return "Off";
+    if (choice == "normal") return "Normal";
+    if (choice == "shrink") return "Shrink";
+    if (choice == "compact") return "Compact";
+    if (choice == "default" && item.id == density_setting) return "Default";
+    if (choice == "top") return "Top";
+    if (choice == "center") return "Center";
+    return {};
+}
+
 float PreferencesEditor::present(Workbench& workbench, const Rect& bounds, const Settings& values,
         const Settings& keys, const Translate& translate, const Format& format, const ShortcutLabel& label,
         bool close_button) {
@@ -158,8 +179,8 @@ float PreferencesEditor::present(Workbench& workbench, const Rect& bounds, const
         return 0;
     }
     const auto text = [&](std::string_view title) { return translate ? translate(title) : std::string(title); };
-    const auto caption = [&](std::string_view id, const SettingValue& value) {
-        if (format) if (auto custom = format(id, value)) return std::move(*custom);
+    const auto caption = [&](const SettingDefinition& item, const SettingValue& value) {
+        if (format) if (auto custom = format(item.id, value)) return std::move(*custom);
         if (const auto number = std::get_if<double>(&value)) {
             std::ostringstream out;
             out.imbue(std::locale::classic());
@@ -167,22 +188,7 @@ float PreferencesEditor::present(Workbench& workbench, const Rect& bounds, const
             return out.str();
         }
         const auto& choice = std::get<std::string>(value);
-        if (id == theme_setting) {
-            if (choice == contract::theme_dark) return text("Dark");
-            if (choice == contract::theme_light) return text("Light");
-            if (choice == contract::theme_system) return text("System");
-            return text(builtin_color_theme(choice == contract::theme_hc_dark ?
-                BuiltinTheme::HighContrastDark : BuiltinTheme::HighContrastLight).label);
-        }
-        if (!shortcuts_) {
-            if (choice == "on") return text("On");
-            if (choice == "off") return text("Off");
-            if (choice == "normal") return text("Normal");
-            if (choice == "shrink") return text("Shrink");
-            if (choice == "compact") return text("Compact");
-            if (choice == "top") return text("Top");
-            if (choice == "center") return text("Center");
-        }
+        if (!shortcuts_) if (const auto title = choice_label(item, choice)) return text(*title);
         return choice.empty() ? text("Unassigned") : choice;
     };
     const auto& model = shortcuts_ ? keys : values;
@@ -201,8 +207,8 @@ float PreferencesEditor::present(Workbench& workbench, const Rect& bounds, const
     };
     const auto describe = [&](const SettingDefinition& item) {
         const auto* overridden = model.override_value(scope_, item.id);
-        auto current = caption(item.id, overridden ? *overridden : model.inherited(scope_, item.id));
-        auto effective = shortcuts_ && label ? caption(item.id, label(item.id)) : caption(item.id, model.value(item.id));
+        auto current = caption(item, overridden ? *overridden : model.inherited(scope_, item.id));
+        auto effective = shortcuts_ && label ? caption(item, label(item.id)) : caption(item, model.value(item.id));
         std::string detail = current;
         if (!overridden) detail += " · " + text(user ? "Default value" : "Inherited value");
         else detail += " · " + text("Modified");
@@ -246,7 +252,7 @@ float PreferencesEditor::present(Workbench& workbench, const Rect& bounds, const
                 add(":remove", text("Remove Shortcut"), {}, !std::get<std::string>(choice).empty());
             } else {
                 const auto add_choice = [&](SettingValue value) {
-                    auto name = caption(focused->id, value);
+                    auto name = caption(*focused, value);
                     add(":value/" + std::to_string(items_.size()), std::move(name), {}, true, std::move(value));
                 };
                 if (focused->range) {

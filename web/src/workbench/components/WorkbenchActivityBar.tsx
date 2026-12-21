@@ -14,7 +14,7 @@ import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { accessibleIconName } from "../../icons/iconNames.ts";
 import { hasOpenKeyboardDialog, isPlainKeyboardShortcut } from "../../utils/keyboardEventUtils.ts";
 import type { ViewArea } from "../types.ts";
-import HoverTooltip from "../ui/HoverTooltip.tsx";
+import HoverTooltip, { toolHint } from "../ui/HoverTooltip.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import { createDockDrag } from "./dockDrag.ts";
 
@@ -62,12 +62,14 @@ export function WorkbenchActivityBar(props: {
   /** A declared theme toggle takes the utility slot instead of the Settings dialog launcher. */
   themeAction?: string;
   settingsAction?: string;
+  toolHelp?: Readonly<Record<string, string>>;
   onReveal?: (area: ViewArea) => void;
 }) {
   const { store } = props;
   const position = createMemo(store.activityBarPosition);
   const horizontal = () => position() === "Top" || position() === "Bottom";
   const compact = createMemo(() => position() === "Side" && store.preferences.values().compactRail);
+  const labeled = createMemo(() => store.activityBarLabels && !props.inline && position() === "Side" && !compact());
   const iconSize = createMemo<"md" | "lg">(() => horizontal() || compact() ? "md" : "lg");
   const ids = createMemo<string[]>(() => activityContainerIds(store), [], { equals: sameOrder });
   // Metadata can move buttons without changing the list or its viewport. Only
@@ -132,7 +134,9 @@ export function WorkbenchActivityBar(props: {
       const item = buttons.get(tabStop());
       if (item) reveal(item);
     };
-    createEffect(on([ids, primarySelection, position, compact, separatorBefore], showCurrent));
+    // Enlarging the labels changes the row pitch even if the list itself doesn't resize.
+    const labelSize = createMemo(() => labeled() ? store.preferences.values().textSize : 0);
+    createEffect(on([ids, primarySelection, position, compact, separatorBefore, labelSize], showCurrent));
     const observer = new ResizeObserver(showCurrent);
     observer.observe(list);
     onCleanup(() => {
@@ -187,9 +191,10 @@ export function WorkbenchActivityBar(props: {
       const action = target() && store.describeAction(target());
       return action && action.status.enabled ? action.definition.shortcut : undefined;
     });
+    const description = () => props.toolHelp?.[id] ?? props.toolHelp?.[target()];
     const hint = createMemo(() => {
-      const label = shortcut() ? `${title()} (${shortcut()})` : title();
-      return badge() ? `${label} (${alert() ? "Warning: " : ""}${badge()})` : label;
+      const label = toolHint(title(), shortcut());
+      return toolHint(badge() ? `${label} (${alert() ? "Warning: " : ""}${badge()})` : label, undefined, description());
     });
     const badgeId = createUniqueId();
     const current = () => primarySelection() === id;
@@ -212,6 +217,8 @@ export function WorkbenchActivityBar(props: {
           classList={{ active: current() }}
           data-container-id={id}
           aria-label={title()}
+          aria-description={description()}
+          aria-keyshortcuts={shortcut()?.replace("Ctrl+", "Control+")}
           aria-current={current() ? "true" : undefined}
           aria-expanded={current()}
           aria-describedby={badge() ? badgeId : undefined}
@@ -227,6 +234,9 @@ export function WorkbenchActivityBar(props: {
         >
           <span class="workbench-activity-indicator" aria-hidden="true" />
           <WorkbenchIcon name={name()} size={iconSize()} />
+          <Show when={labeled()}>
+            <span class="workbench-activity-label" aria-hidden="true">{title()}</span>
+          </Show>
           <Show when={badge()}>
             <span id={badgeId} class="workbench-activity-badge" classList={{ alert: alert() }}>
               {badge()}
@@ -255,6 +265,7 @@ export function WorkbenchActivityBar(props: {
           "workbench-activity-bar--top": position() === "Top",
           "workbench-activity-bar--bottom": position() === "Bottom",
           "workbench-activity-bar--compact": compact(),
+          "workbench-activity-bar--labeled": labeled(),
           "workbench-activity-bar--right": position() === "Side" && store.sideBarPosition() === "Right",
         }}
       >
@@ -279,8 +290,8 @@ export function WorkbenchActivityBar(props: {
             {(action) => {
               const title = createMemo(() => accessibleIconName(action().definition.title, action().definition.id));
               const hint = () => {
-                const { shortcut } = action().definition;
-                return action().status.disabledReason || (shortcut ? `${title()} (${shortcut})` : title());
+                const { id, shortcut } = action().definition;
+                return toolHint(title(), shortcut, action().status.disabledReason || props.toolHelp?.[id]);
               };
               return (
                 <HoverTooltip text={hint()} popup="only">
@@ -289,7 +300,7 @@ export function WorkbenchActivityBar(props: {
                     class="workbench-activity-item"
                     disabled={!action().status.enabled}
                     aria-label={props.themeAction ? title() : "Settings"}
-                    aria-description={hint()}
+                    aria-description={action().status.disabledReason || hint()}
                     aria-keyshortcuts={action().definition.shortcut?.replace("Ctrl+", "Control+")}
                     aria-haspopup={props.themeAction ? undefined : "dialog"}
                     aria-pressed={props.themeAction ? action().status.checked : undefined}

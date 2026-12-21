@@ -1,10 +1,14 @@
 import {
   assertEquals,
-  assertMatch,
   assertRejects,
   assertThrows,
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { fetchVSCodeThemeWithIncludes, parseThemeJson } from "./VSCodeTheme.ts";
+import {
+  fetchVSCodeTheme,
+  fetchVSCodeThemeWithIncludes,
+  loadVSCodeThemeFromFile,
+  parseThemeJson,
+} from "./VSCodeTheme.ts";
 
 Deno.test("parseThemeJson preserves strings while stripping JSONC syntax", () => {
   const theme = parseThemeJson(String.raw`{
@@ -46,14 +50,26 @@ Deno.test("parseThemeJson preserves defaults and rejects malformed JSONC", () =>
   assertThrows(() => parseThemeJson("{} /* unfinished"), SyntaxError);
 });
 
+Deno.test("standalone JSONC imports normalize VS Code kinds and reject unresolved includes", async () => {
+  const file = new File(['\uFEFF{/*palette*/"type":"hc-light","colors":{"foreground":"#123",},}'], "mine.jsonc");
+  assertEquals(await loadVSCodeThemeFromFile(file), {
+    name: "Imported Theme", type: "hcLight", colors: { foreground: "#123" },
+  });
+  assertThrows(() => parseThemeJson('{"type":"unsupported"}'), Error, "Unsupported theme type");
+  assertThrows(() => parseThemeJson('{"include":false}'), Error, "nonempty path");
+  await assertRejects(
+    () => loadVSCodeThemeFromFile(new File(['{"include":"base.json"}'], "child.json")),
+    Error,
+    "without a URL",
+  );
+});
+
 async function withThemeResponses(
   responses: Record<string, string>,
-  run: (requests: string[], warnings: string[]) => Promise<void>,
+  run: (requests: string[]) => Promise<void>,
 ): Promise<void> {
   const originalFetch = globalThis.fetch;
-  const originalWarn = console.warn;
   const requests: string[] = [];
-  const warnings: string[] = [];
 
   try {
     globalThis.fetch = (input) => {
@@ -66,11 +82,9 @@ async function withThemeResponses(
           : new Response(body),
       );
     };
-    console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
-    await run(requests, warnings);
+    await run(requests);
   } finally {
     globalThis.fetch = originalFetch;
-    console.warn = originalWarn;
   }
 }
 
@@ -83,16 +97,16 @@ Deno.test("loads a relative include chain with the child colors taking precedenc
     [child]: `{
       "name": "Child", "type": "light",
       "include": "../base.json", // inherit from the parent
-      "colors": { "editor.background": "#fff", },
+      "colors": { "editor.background": "#fff", "input.border": "default", },
     }`,
     [parent]: `{
       "name": "Parent", "type": "dark", "include": "./grandparent.json",
       "colors": { "editor.background": "#222", "editor.foreground": "#333" }
     }`,
     [grandparent]: `{
-      "colors": { "editor.foreground": "#aaa", "focusBorder": "#00f" }
+      "colors": { "editor.foreground": "#aaa", "focusBorder": "#00f", "input.border": "#000" }
     }`,
-  }, async (requests, warnings) => {
+  }, async (requests) => {
     assertEquals(await fetchVSCodeThemeWithIncludes(child), {
       name: "Child",
       type: "light",
@@ -103,7 +117,6 @@ Deno.test("loads a relative include chain with the child colors taking precedenc
       },
     });
     assertEquals(requests, [child, parent, grandparent]);
-    assertEquals(warnings, []);
   });
 });
 
@@ -113,7 +126,7 @@ Deno.test("resolves relative and root-relative theme paths and preserves queries
     "themes/base.json": '{"colors":{"focusBorder":"#00f"}}',
     "/themes/sub/child.json": '{"include":"../base.json?version=2"}',
     "/themes/base.json?version=2": '{"colors":{"focusBorder":"#0f0"}}',
-  }, async (requests, warnings) => {
+  }, async (requests) => {
     assertEquals(
       (await fetchVSCodeThemeWithIncludes("themes/child.json")).colors,
       { focusBorder: "#00f" },
@@ -128,7 +141,6 @@ Deno.test("resolves relative and root-relative theme paths and preserves queries
       "/themes/sub/child.json",
       "/themes/base.json?version=2",
     ]);
-    assertEquals(warnings, []);
   });
 });
 
@@ -138,35 +150,38 @@ Deno.test("stops cyclic includes before fetching the same theme again", async ()
     "b.json":
       '{"include":"./sub/../a.json#alias","colors":{"editor.background":"#222","focusBorder":"#00f"}}',
     "self.json": '{"include":"./self.json","colors":{"focusBorder":"#0f0"}}',
-  }, async (requests, warnings) => {
-    assertEquals((await fetchVSCodeThemeWithIncludes("a.json")).colors, {
-      "editor.background": "#111",
-      "focusBorder": "#00f",
-    });
-    assertEquals((await fetchVSCodeThemeWithIncludes("self.json")).colors, {
-      focusBorder: "#0f0",
-    });
+  }, async (requests) => {
+    for (const file of ["a.json", "self.json"]) {
+      await assertRejects(() => fetchVSCodeThemeWithIncludes(file), Error, "Cyclic theme include");
+    }
     assertEquals(requests, ["a.json", "b.json", "self.json"]);
-    assertEquals(warnings.length, 2);
-    assertMatch(warnings[0], /Cyclic theme include: a\.json/);
-    assertMatch(warnings[1], /Cyclic theme include: self\.json/);
   });
 });
 
-Deno.test("keeps child colors when an include fails and rejects a failed root fetch", async () => {
+Deno.test("a missing or unsupported include cannot silently apply a partial palette", async () => {
   await withThemeResponses({
     "child.json": '{"include":"missing.json","colors":{"focusBorder":"#00f"}}',
-  }, async (requests, warnings) => {
-    assertEquals((await fetchVSCodeThemeWithIncludes("child.json")).colors, {
-      focusBorder: "#00f",
-    });
+    "unsupported.json": '{"include":"file:///elsewhere.json"}',
+  }, async (requests) => {
+    await assertRejects(() => fetchVSCodeTheme("child.json"), Error, "without a URL");
+    for (const file of ["child.json", "missing.json"]) {
+      await assertRejects(() => fetchVSCodeThemeWithIncludes(file), Error, "Failed to fetch theme: 404 Not Found");
+    }
     await assertRejects(
-      () => fetchVSCodeThemeWithIncludes("missing.json"),
+      () => fetchVSCodeThemeWithIncludes("unsupported.json"),
       Error,
-      "Failed to fetch theme: 404 Not Found",
+      "Unsupported theme include URL",
     );
-    assertEquals(requests, ["child.json", "missing.json", "missing.json"]);
-    assertEquals(warnings.length, 1);
-    assertMatch(warnings[0], /Failed to fetch theme: 404 Not Found/);
+    assertEquals(requests, ["child.json", "child.json", "missing.json", "missing.json", "unsupported.json"]);
+  });
+});
+
+Deno.test("bounds noncyclic include chains", async () => {
+  const files = Object.fromEntries(Array.from({ length: 17 }, (_, index) =>
+    [`${index}.json`, JSON.stringify({ include: `${index + 1}.json` })]
+  ));
+  await withThemeResponses(files, async (requests) => {
+    await assertRejects(() => fetchVSCodeThemeWithIncludes("0.json"), Error, "exceed 16 levels");
+    assertEquals(requests.at(-1), "16.json");
   });
 });

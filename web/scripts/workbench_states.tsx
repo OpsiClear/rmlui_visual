@@ -18,6 +18,18 @@ function point(element: HTMLElement): [number, number] {
   return [box.x + box.width / 2, box.y + box.height / 2];
 }
 
+export function contrastRatio(ink: number[], paper: number[], opacity = 1) {
+  function luminance(alpha: number) {
+    const linear = (i: number) => {
+      const s = (paper[i] + alpha * (ink[i] - paper[i])) / 255;
+      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * linear(0) + 0.7152 * linear(1) + 0.0722 * linear(2);
+  }
+  const a = luminance(opacity * (ink[3] ?? 1)) + 0.05, b = luminance(0) + 0.05;
+  return Math.max(a, b) / Math.min(a, b);
+}
+
 async function checkTheme(name: keyof typeof fixture.themes, theme: string) {
   function expect(label: string, expected: unknown, actual: unknown) {
     const want = JSON.stringify(expected), got = JSON.stringify(actual);
@@ -53,15 +65,7 @@ async function checkTheme(name: keyof typeof fixture.themes, theme: string) {
     paper: number[],
     opacity = 1,
   ) {
-    function luminance(alpha: number) {
-      const linear = (i: number) => {
-        const s = (paper[i] + alpha * (ink[i] - paper[i])) / 255;
-        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-      };
-      return 0.2126 * linear(0) + 0.7152 * linear(1) + 0.0722 * linear(2);
-    }
-    const a = luminance(opacity * (ink[3] ?? 1)) + 0.05, b = luminance(0) + 0.05;
-    const ratio = Math.max(a, b) / Math.min(a, b);
+    const ratio = contrastRatio(ink, paper, opacity);
     if (!(ratio >= minimumContrast[kind])) {
       throw new Error(
         `web ${name} ${label} ${kind} contrast: expected >= ${minimumContrast[kind]}:1, ` +
@@ -525,8 +529,11 @@ export async function check_states() {
   const { width, height } = fixture.viewport;
   await viewport(width, height);
   try {
-    for (const [key, theme] of Object.entries(VSCODE_BUILTIN_THEMES)) {
-      const name = key[0].toUpperCase() + key.slice(1) as keyof typeof fixture.themes;
+    // The pixel fixture defines one contrast reference per VS Code theme kind.
+    const themes = Object.values(VSCODE_BUILTIN_THEMES);
+    for (const name of Object.keys(fixture.themes) as (keyof typeof fixture.themes)[]) {
+      const theme = themes.find((entry) => entry.builtin === name);
+      if (!theme) throw new Error(`Missing reference theme ${name}`);
       await checkTheme(name, JSON.stringify(theme));
     }
   } finally {

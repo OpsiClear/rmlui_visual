@@ -17,6 +17,7 @@ ColorDefaults same(const ColorValue& value) { return {value, value, value, value
 // Each ID lists its dark, light, high-contrast dark and high-contrast light defaults, in that order.
 ColorRegistry make_registry() {
     ColorRegistry registry;
+    registry.add("actionBar.toggledBackground", same(reference("inputOption.activeBackground")));
     registry.add("activityBar.activeBorder", {reference("activityBar.foreground"), reference("activityBar.foreground"),
             reference("contrastBorder"), reference("contrastBorder")});
     registry.add("activityBar.activeFocusBorder", {no_color(), no_color(), no_color(), hex("#b5200d")});
@@ -68,6 +69,9 @@ ColorRegistry make_registry() {
     registry.add("charts.purple", {hex("#b180d7"), hex("#652d90"), hex("#b180d7"), hex("#652d90")});
     registry.add("charts.red", same(reference("editorError.foreground")));
     registry.add("charts.yellow", same(reference("editorWarning.foreground")));
+    registry.add("checkbox.background", same(reference("dropdown.background")));
+    registry.add("checkbox.border", same(reference("dropdown.border")));
+    registry.add("checkbox.foreground", same(reference("dropdown.foreground")));
     registry.add("commandCenter.activeBackground", {transparent(hex("#ffffff"), 0.08), transparent(hex("#000000"),
             0.08), reference("menubar.selectionBackground"), reference("menubar.selectionBackground")});
     registry.add("commandCenter.activeBorder", {transparent(reference("titleBar.activeForeground"), 0.3),
@@ -125,6 +129,11 @@ ColorRegistry make_registry() {
     registry.add("input.placeholderForeground", {transparent(reference("foreground"), 0.5),
             transparent(reference("foreground"), 0.5), transparent(reference("foreground"), 0.7),
             transparent(reference("foreground"), 0.7)});
+    registry.add("inputOption.activeBackground", {transparent(reference("focusBorder"), 0.4),
+            transparent(reference("focusBorder"), 0.2), hex("#00000000"), hex("#00000000")});
+    registry.add("inputValidation.errorBackground", {hex("#5a1d1d"), hex("#f2dede"), hex("#000000"), hex("#ffffff")});
+    registry.add("inputValidation.errorBorder", {hex("#be1100"), hex("#be1100"), reference("contrastBorder"),
+            reference("contrastBorder")});
     registry.add("keybindingLabel.background", {rgba(128, 128, 128, 0.17), hex("#dddddd66"), hex("#00000000"),
             hex("#00000000")});
     registry.add("keybindingLabel.border", {hex("#33333399"), hex("#cccccc66"), hex("#6fc3df"),
@@ -241,6 +250,8 @@ ColorRegistry make_registry() {
     registry.add("tab.inactiveBackground", {hex("#2d2d2d"), hex("#ececec"), no_color(), no_color()});
     registry.add("tab.inactiveForeground", {transparent(reference("tab.activeForeground"), 0.5),
             transparent(reference("tab.activeForeground"), 0.7), hex("#ffffff"), hex("#292929")});
+    registry.add("textLink.activeForeground", {hex("#3794ff"), hex("#006ab1"), hex("#21a6ff"), hex("#0f4a85")});
+    registry.add("textLink.foreground", {hex("#3794ff"), hex("#006ab1"), hex("#21a6ff"), hex("#0f4a85")});
     registry.add("titleBar.activeBackground", {hex("#3c3c3c"), hex("#dddddd"), hex("#000000"), hex("#ffffff")});
     registry.add("titleBar.activeForeground", {hex("#cccccc"), hex("#333333"), hex("#ffffff"), hex("#292929")});
     registry.add("titleBar.border", {no_color(), no_color(), reference("contrastBorder"), reference("contrastBorder")});

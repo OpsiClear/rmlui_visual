@@ -29,7 +29,6 @@ class Transport {
     // A seek or a new range while playing anchors again at the next advance(), which has the clock.
     bool anchor_pending_ = false;
 
-    bool exact_range() const;
     Time first_time() const;
     Time last_time() const;
     // The start of the frame that holds the time, never before the range's start. Exact rates only.
@@ -46,6 +45,8 @@ public:
     // not exact keeps the range for seeks but pauses playback. While playing, a new range anchors playback again.
     void set_range(std::optional<SequenceRange> range);
     const std::optional<SequenceRange>& range() const;
+    // Play and frame commands require a valid range with whole flicks per frame.
+    bool exact_range() const;
     Time playhead() const;
     bool playing() const;
     bool loop() const;

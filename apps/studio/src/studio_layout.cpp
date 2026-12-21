@@ -86,6 +86,7 @@ void leave_zen(StudioHost& studio, StudioLayout& ui, bool restore_focus) {
 void reset_layout(StudioHost& studio, StudioLayout& ui) {
     exit_studio_zen(studio, ui);
     studio.layout.restore(ui.defaults);
+    studio.controller.layout_state().set_sidebar_preference(SideBarPreference::Automatic);
     studio.layout.set_container_available(agent_view, false);
     studio.controller.set_editor_maximized(false);
     studio.controller.reset_editor_sizes();

@@ -17,6 +17,8 @@ class DialogOverlay {
 public:
     using Respond = std::function<void(const DialogResponse&)>;
     DialogOverlay(Rml::Element& parent, Respond on_response);
+    // Supply a monotonic millisecond clock when the host controls UI time.
+    DialogOverlay(Rml::Element& parent, Respond on_response, std::function<double()> now_ms);
     ~DialogOverlay();
     void update(const DialogState& state);
     // An open modal replaces the controls behind it in the host frame.

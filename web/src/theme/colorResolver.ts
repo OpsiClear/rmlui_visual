@@ -272,9 +272,6 @@ export function resolveColorRegistry(
 export const WEB_COMPAT_COLOR_FALLBACKS: Readonly<
   Record<string, readonly string[]>
 > = {
-  "checkbox.background": ["input.background"],
-  "checkbox.foreground": ["dropdown.foreground"],
-  "checkbox.border": ["dropdown.border"],
   "dropdown.listBackground": ["dropdown.background"],
   "statusBar.hoverBackground": ["statusBarItem.hoverBackground"],
   "keybindingTable.rowsBackground": ["list.hoverBackground"],
@@ -282,9 +279,6 @@ export const WEB_COMPAT_COLOR_FALLBACKS: Readonly<
   "activityBar.hoverBackground": ["toolbar.hoverBackground"],
   "activityBar.hoverForeground": ["activityBar.foreground"],
   "widget.shadow": [],
-  "inputValidation.errorBackground": [],
-  "inputValidation.errorBorder": ["editorError.foreground"],
-  "textLink.foreground": ["focusBorder"],
   "textCodeBlock.background": ["editorWidget.background"],
   "textPreformat.foreground": ["foreground"],
   "symbolIcon.fileForeground": ["foreground"],
@@ -357,9 +351,6 @@ export function resolveThemeVariablesFromResolved(
     if (id === "widget.shadow") {
       fallback = hc ? "transparent" : light ? "#00000029" : "#00000024";
     }
-    if (id === "inputValidation.errorBackground") {
-      fallback = light ? "#f2dede" : "#5a1d1d";
-    }
     for (const candidate of candidates) {
       const found = shown(candidate);
       if (found) {
@@ -417,12 +408,13 @@ export function resolveThemeVariablesFromResolved(
   role("property-border", "input.border", "input.background", 3, "icon.foreground");
   role("property-thumb", "progressBar.background", "sideBar.background", 3, "focusBorder");
   role("property-focus", "focusBorder", "input.background", 3, "input.foreground");
-  role("checkbox-border", "checkbox.border", colors["checkbox.background"] ? "checkbox.background" : "input.background", 3, "icon.foreground");
+  role("checkbox-border", "checkbox.border", "checkbox.background", 3, "icon.foreground");
   role("checkbox-mark", "button.foreground", "button.background", 4.5);
   role("checkbox-hover-mark", "button.foreground", "button.hoverBackground", 4.5);
   role("button-border", "button.secondaryBorder", "button.secondaryBackground", 3, "descriptionForeground");
   role("panel-action-border", "panel.border", "panel.background", 3, "descriptionForeground");
   role("activity-separator", "descriptionForeground", "activityBar.background", 3, "activityBar.foreground");
+  role("activity-label", "activityBar.inactiveForeground", "activityBar.background", 4.5, "activityBar.foreground");
   const panel = panelColor.opaque(editor);
   role("timeline-clip", "editor.foreground", "charts.blue", 4.5, undefined, panel);
   role("timeline-clip-muted", "editor.foreground", "disabledForeground", 4.5, undefined, panel);

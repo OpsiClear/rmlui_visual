@@ -13,7 +13,6 @@
 #include <cstddef>
 #include <iterator>
 #include <optional>
-#include <set>
 #include <stdexcept>
 
 namespace rmlui_visual {
@@ -152,6 +151,7 @@ void append_view_colors(std::string& css, const ResolvedColors& colors, bool hig
         css += ";\n";
     };
     role("activity-separator", "descriptionForeground", "activityBar.background", 3, "activityBar.foreground");
+    role("activity-label", "activityBar.inactiveForeground", "activityBar.background", 4.5, "activityBar.foreground");
     role("input-border", "input.border", "input.background", 3, "descriptionForeground");
     role("placeholder", "input.placeholderForeground", "input.background", 4.5, "descriptionForeground");
     role("property-label", "descriptionForeground", "sideBar.background", 4.5, "sideBar.foreground");
@@ -160,13 +160,7 @@ void append_view_colors(std::string& css, const ResolvedColors& colors, bool hig
     role("property-border", "input.border", "input.background", 3, "icon.foreground");
     role("property-thumb", "progressBar.background", "sideBar.background", 3, "focusBorder");
     role("property-focus", "focusBorder", "input.background", 3, "input.foreground");
-    // These legacy theme IDs are not part of the registered VS Code defaults.
-    const bool checkbox_surface = colors.count("checkbox.background") != 0;
-    css += "    --vscode-checkbox-background: " +
-        (checkbox_surface ? css_color(color("checkbox.background")) : "var(--vscode-input-background)") + ";\n";
-    if (colors.count("checkbox.border"))
-        css += "    --vscode-checkbox-border: " + css_color(color("checkbox.border")) + ";\n";
-    role("checkbox-border", "checkbox.border", checkbox_surface ? "checkbox.background" : "input.background", 3, "icon.foreground");
+    role("checkbox-border", "checkbox.border", "checkbox.background", 3, "icon.foreground");
     role("checkbox-mark", "button.foreground", "button.background", 4.5);
     role("checkbox-hover-mark", "button.foreground", "button.hoverBackground", 4.5);
     role("button-border", "button.secondaryBorder", "button.secondaryBackground", 3, "descriptionForeground");
@@ -194,10 +188,8 @@ std::string design_tokens_stylesheet(const ResolvedColors& colors, ColorThemeTyp
     if (layers) append_tokens(css, shadow_tokens);
     else
         for (const auto& token : shadow_tokens) css += "    " + std::string(token.name) + ": none;\n";
-    const auto& registry_ids = vscode_color_registry().ids();
-    std::set<std::string_view> emitted;
-    for (const auto& id : registry_ids) {
-        emitted.insert(id);
+    const auto& registry = vscode_color_registry();
+    for (const auto& id : registry.ids()) {
         const auto found = colors.find(id);
         std::string value = "#00000000";
         if (found != colors.end()) value = css_color(found->second);
@@ -205,18 +197,10 @@ std::string design_tokens_stylesheet(const ResolvedColors& colors, ColorThemeTyp
             value = "var(" + color_variable(shown) + ")";
         css += "    " + color_variable(id) + ": " + value + ";\n";
     }
-    emitted.insert("checkbox.background");
-    emitted.insert("checkbox.border");
     for (const auto& [id, value] : colors) {
-        if (emitted.insert(id).second)
+        if (!registry.contains(id))
             css += "    " + color_variable(id) + ": " + css_color(value) + ";\n";
     }
-    if (!emitted.count("inputValidation.errorBackground"))
-        css += "    --vscode-inputValidation-errorBackground: var(--vscode-editorWidget-background);\n";
-    if (!emitted.count("inputValidation.errorBorder"))
-        css += "    --vscode-inputValidation-errorBorder: var(--vscode-errorForeground);\n";
-    if (!emitted.count("textLink.foreground"))
-        css += "    --vscode-textLink-foreground: var(--vscode-focusBorder);\n";
     append_view_colors(css, colors, high_contrast);
     if (high_contrast) append_color_references(css, contrast_tokens);
     // VS Code's window controls: a 10 % white hover fill, 10 % black in light themes, and a red close button.

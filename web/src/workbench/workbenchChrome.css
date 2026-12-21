@@ -383,6 +383,9 @@
   border-right: 0;
   border-left: var(--activity-border-width) solid var(--vscode-activityBar-border);
 }
+.workbench-activity-bar--labeled {
+  width: var(--side-rail-width, var(--size-rail-labeled));
+}
 .workbench-activity-bar--compact,
 .workbench-activity-bar--horizontal {
   --activity-size: var(--size-rail-compact);
@@ -435,6 +438,30 @@
 .workbench-activity-bar--horizontal .workbench-activity-item {
   width: var(--activity-size);
   height: 100%;
+}
+.workbench-activity-bar--labeled .workbench-activity-item[data-container-id] {
+  flex-direction: column;
+  justify-content: space-between;
+  height: var(--size-rail-labeled-item);
+  padding: var(--space-3) var(--space-icon);
+  /* Swipe the labels to scroll; the glyph remains a two-axis drag handle. */
+  touch-action: pan-y pinch-zoom;
+}
+.workbench-activity-bar--labeled [data-container-id] > .workbench-icon {
+  touch-action: none;
+}
+.workbench-activity-label {
+  flex: none;
+  width: 100%;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-small);
+  line-height: var(--line-tight);
+}
+.workbench-activity-item:not(:hover, .active) .workbench-activity-label {
+  color: var(--workbench-contrast-activity-label);
 }
 .workbench-activity-item:is(:hover, .active, [aria-pressed="true"]) {
   color: var(--vscode-activityBar-foreground);
@@ -503,6 +530,15 @@
   color: var(--vscode-activityBarBadge-foreground);
   background-color: var(--vscode-activityBarBadge-background);
   background-clip: padding-box;
+}
+.workbench-activity-bar--labeled .workbench-activity-badge {
+  /* Keep the badge in the outer gutter even when a scrollbar claims part of it. */
+  --badge-limit: min(25%, calc((100% - var(--size-icon-l)) / 2 - var(--space-icon)));
+  top: var(--space-3);
+  right: var(--space-icon);
+  min-width: min(var(--size-badge), var(--badge-limit));
+  max-width: var(--badge-limit);
+  padding-inline: var(--border-width);
 }
 .workbench-activity-badge.alert {
   color: var(--vscode-activityWarningBadge-foreground);
@@ -627,14 +663,17 @@
     order: 1;
   }
 }
-/* Keep the real controls in layout and in the tab order. Revealing them
-   must not move the menu or change which tabs fit. */
-@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) and
-    (forced-colors: none) and (prefers-contrast: no-preference) {
-  :root:not(.contrast, .hc-black, .hc-light) .app-shell--editor-toolbar
-    > .app-workspace-area:not(.app-workspace-area--inset-sidebars) > :not(.app-side-drawer)
-    :is(.workbench-sidebar-header, .workbench-panel-header):has(> .workbench-sidebar-layout):not(:hover, :focus-within)
-    :is(.workbench-sidebar-toggle, .workbench-panel-actions) {
+/* On desktops (including touch laptops), reveal shortcuts on hover or
+   keyboard focus, not lingering pointer focus. Keep their space and tab stops.
+   The Panel's own Maximize and Close commands are permanent. */
+@media (hover: hover) and (pointer: fine) and (forced-colors: none) and (prefers-contrast: no-preference) {
+  :root:not(.contrast, .hc-black, .hc-light, [data-vscode-theme-kind^="vscode-high-contrast"])
+    :is(
+      .app-shell--editor-toolbar > .app-workspace-area:not(.app-workspace-area--inset-sidebars)
+        > :not(.app-side-drawer) .workbench-sidebar-header:has(> .workbench-sidebar-layout),
+      .workbench-editor-tabs.quiet-actions
+    ):not(:hover, :has(:focus:not([data-workbench-focus="pointer"])))
+    :is(.workbench-sidebar-toggle, .workbench-editor-actions) {
     opacity: 0;
   }
 }
@@ -778,11 +817,11 @@
   max-width: var(--sidebar-action-limit);
 }
 .app-shell--editor-toolbar > .app-workspace-area:not(.app-workspace-area--inset-sidebars)
-  > :not(.app-side-drawer) > .workbench-sidebar > .workbench-sidebar-header:has(> .workbench-sidebar-tabs) {
+  > :not(.app-side-drawer) > .workbench-sidebar > .workbench-sidebar-header:has(> .workbench-sidebar-layout) {
   padding-inline: clamp(0px, (100% - var(--size-control)) / 2, var(--space-3));
   /* Let tabs use the Close slot. Keep the layout menu and the measured
      tab budget stationary whether or not the shortcut fits. */
-  & .workbench-sidebar-toggle {
+  &:has(> .workbench-sidebar-tabs) .workbench-sidebar-toggle {
     position: relative;
     margin-inline-start: calc(-1 * min(var(--size-control), var(--sidebar-action-limit)));
   }
@@ -1715,7 +1754,7 @@ body:has(.app-top-bar-area:not([hidden]) > .workbench-titlebar:not(.workbench-ti
 .workbench-hover-popup[data-activity-edge] > .workbench-tooltip {
   min-width: 0;
   line-height: var(--line-body);
-  white-space: normal;
+  white-space: pre-wrap;
   border-radius: 0;
   box-shadow: none;
 }
@@ -1853,6 +1892,15 @@ body:has(.app-top-bar-area:not([hidden]) > .workbench-titlebar:not(.workbench-ti
   .workbench-panel-content
 )::-webkit-scrollbar-thumb:active {
   background: var(--vscode-scrollbarSlider-activeBackground);
+}
+
+@media screen and (forced-colors: none) {
+  :where(.workbench-sidebar :is(.workbench-view-container, .workbench-view-content))::-webkit-scrollbar-thumb {
+    background-color: var(--wb-frame-sideBar-scrollbar-fill, var(--vscode-scrollbarSlider-background));
+  }
+  :where(.workbench-panel-area :is(.workbench-view-container, .workbench-view-content))::-webkit-scrollbar-thumb {
+    background-color: var(--wb-frame-panel-scrollbar-fill, var(--vscode-scrollbarSlider-background));
+  }
 }
 
 /* Standalone views use the default body em per tight line. The shell

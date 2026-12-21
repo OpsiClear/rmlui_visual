@@ -30,7 +30,7 @@ export interface TimelineKeyboardContext {
   readonly workbenchStore?: WorkbenchStore;
   readonly props: Pick<
     TimelineController,
-    "visible" | "duration" | "deleteLaneSegment"
+    "visible" | "duration" | "canPlay" | "deleteLaneSegment"
   >;
   readonly timelineRootElement: () => HTMLDivElement | undefined;
   readonly selectedLaneSegment: Accessor<
@@ -94,6 +94,7 @@ export function bindTimelineKeyboard(ctx: TimelineKeyboardContext, doc: Document
         target,
       })
     ) return;
+    if (event.code === "Space" && !ctx.displayPlaying() && ctx.props.canPlay?.() === false) return;
     const store = ctx.workbenchStore;
     if (store) {
       if (store.quickPick() || store.dialog()?.open) return;

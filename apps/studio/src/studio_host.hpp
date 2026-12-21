@@ -185,6 +185,7 @@ struct StudioShown {
     std::uint64_t evaluated = 0;
     std::uint64_t stream_revision = 0, agent_revision = 0;
     std::string alert, layout, pending_focus;
+    SideBarPreference sidebar_preference = SideBarPreference::Automatic;
     bool light = false;
     float scale = 1;
     std::optional<ContrastColors> contrast;

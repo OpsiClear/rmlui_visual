@@ -2,7 +2,7 @@
 # requires-python = ">=3.10"
 # dependencies = []
 # ///
-"""Generate the native and web composition primitives from the same expressions."""
+"""Generate native and web layout and interaction policies from the same expressions."""
 
 import re
 import sys
@@ -24,6 +24,11 @@ RECORDS = {
     "Projection": "double title, double micro, double padding, double title_height, double line_height, double section_gap, int level",
     "CardPlan": "int capacity, bool show_title, bool show_tag, bool show_subtitle, double top, double title_height, double line_height, double section_gap",
 }
+WORKBENCH_SCALE = "editor_minimum, panel_bounds, sidebar_max_share, sidebar_min_share"
+WORKBENCH_RECORDS = {
+    "DockLayout": "bool mobile, bool can_dock, double minimum_canvas, double budget, double primary_width, double secondary_width",
+    "SidebarLimits": "double minimum, double maximum",
+}
 
 
 def fields(declarations):
@@ -33,7 +38,7 @@ def fields(declarations):
         yield kind, name, default
 
 
-def source(cpp):
+def source(cpp, records, scale, definitions):
     # Only the spelling of scalar types, math intrinsics and record returns differs.
     # Function bodies use scalar locals, so no intermediate arrays/objects are needed.
     tab = "    " if cpp else "  "
@@ -42,21 +47,22 @@ def source(cpp):
                  "#include <algorithm>", "#include <cmath>", "#include <cstddef>", "",
                  "namespace rmlui_visual::design {", ""]
     else:
-        lines = [NOTICE, "", f'import {{ {SCALE} }} from "./designScale.ts";', "",
+        lines = [NOTICE, "", f'import {{ {scale} }} from "./designScale.ts";', "",
                  "// Pass a previous result as the optional final argument to reuse its storage.", ""]
 
+    ts = {"int": "number", "double": "number", "bool": "boolean"}
+
     def declaration(kind, name, default):
-        ts = {"int": "number", "double": "number", "bool": "boolean"}
         typed = f"{kind} {name}" if cpp else f"{name}: {ts.get(kind, kind)}"
         return typed + (" = " + default if default else "")
 
-    for record, members in RECORDS.items():
+    for record, members in records.items():
         lines.append(("struct " if cpp else "export interface ") + record + " {")
         lines.extend(tab + declaration(*field) + ";" for field in fields(members))
         lines.extend(["};" if cpp else "}", ""])
 
     def syntax(code):
-        code = re.sub(r"\b(abs|ceil|floor|max|min|sqrt)\(", ("std::" if cpp else "Math.") + r"\1(", code)
+        code = re.sub(r"\b(abs|ceil|floor|max|min|round|sqrt)\(", ("std::" if cpp else "Math.") + r"\1(", code)
         if cpp:
             return (code.replace("const ", "const auto ").replace("let i =", "std::size_t i =")
                     .replace("let ", "auto ").replace("slots.length", "slots.size()"))
@@ -65,12 +71,12 @@ def source(cpp):
     def fn(result, name, parameters, *values, body="", note=""):
         if note:
             lines.extend("// " + line for line in note.splitlines())
-        record = result in RECORDS
+        record = result in records
         args = [declaration(*field) for field in fields(parameters)]
         if record and not cpp:
             args.append(f"out: {result} = {{}} as {result}")
         prefix = f"inline {result} {name}" if cpp else f"export function {name}"
-        suffix = "" if cpp else ": " + {"int": "number", "double": "number"}.get(result, result)
+        suffix = "" if cpp else ": " + ts.get(result, result)
         args_text = ", ".join(args)
         if len(prefix + args_text + suffix) > 110:
             args_text = "\n" + indent(",\n".join(args), tab) + "\n"
@@ -81,7 +87,7 @@ def source(cpp):
         if record and cpp:
             lines.append(tab + "return {" + ", ".join(expressions) + "};")
         elif record:
-            pairs = zip(fields(RECORDS[result]), expressions, strict=True)
+            pairs = zip(fields(records[result]), expressions, strict=True)
             lines.extend(f"{tab}out.{member} = {value};" for (_, member, _), value in pairs)
             lines.append(tab + "return out;")
         else:
@@ -91,10 +97,82 @@ def source(cpp):
             lines.append(f"{tab}return {value};")
         lines.extend(["}", ""])
 
-    def constant(name, value):
-        prefix = "inline constexpr double" if cpp else "export const"
+    def constant(name, value, kind="double"):
+        prefix = f"inline constexpr {kind}" if cpp else "export const"
         lines.append(f"{prefix} {name} = {value};")
 
+    definitions(lines, constant, fn)
+    if cpp:
+        lines.append("} // namespace rmlui_visual::design")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def workbench_policy(lines, constant, fn):
+    constant("dialog_retry_ms", "5000", "int")
+    constant("mobile_breakpoint", "768.0")
+    constant("desktop_canvas_minimum", "400.0")
+    constant("mobile_canvas_minimum", "320.0")
+    constant("sidebar_fit_width", "220.0")
+    lines.append("")
+    fn("bool", "activate_row", "bool enabled, bool double_or_enter", "enabled && double_or_enter")
+    fn("bool", "dialog_can_retry", "bool pending, double elapsed_ms", "pending && elapsed_ms >= dialog_retry_ms")
+    fn("bool", "dialog_can_submit", "bool pending, bool repeated, bool failed, bool implicit",
+       "!pending && !repeated && !(failed && implicit)",
+       note="After a timeout only an explicit choice may resubmit the dialog.")
+    fn("int", "route_update", "bool both_moved, bool one_moved, bool preserve_end, bool blocked",
+       "both_moved ? 1 : one_moved ? (preserve_end ? 3 : 2) : blocked ? 2 : 0",
+       note="0 keep, 1 translate, 2 clear, 3 adjust the moved endpoint. Test obstruction only for stationary routes.")
+
+    fn("double", "dock_pixels", "double value", "round(value * 1000) / 1000",
+       note="Compare and allocate at the same precision, before device-pixel snapping.")
+    fn("double", "side_panel_width", "double available, double requested, double zoom, bool maximized, double minimum_editor = editor_minimum",
+       "min(available, dock_pixels(width))", body="""
+        const limits = panel_bounds(available, zoom, false, minimum_editor);
+        const width = maximized ? limits.maximized : min(limits.maximum, max(limits.minimum, requested));
+       """)
+    fn("double", "sidebar_width", "double room, double budget, double requested",
+       "dock_pixels(max(0.0, min(budget, min(room * sidebar_max_share, max(room * sidebar_min_share, requested)))))",
+       note="The fit threshold admits a dock; it is not a floor on an explicitly resized width.")
+    fn("SidebarLimits", "sidebar_limits", "double dock, double budget, double other, bool trailing",
+       "sidebar_width(room, available, 0.0)", "sidebar_width(room, available, room)", body="""
+        const occupied = dock_pixels(other);
+        const room = dock_pixels(dock) - (trailing ? occupied : 0.0);
+        const available = dock_pixels(budget) - occupied;
+       """, note="Resize from the displayed split without stealing the other track or the canvas.")
+    fn("DockLayout", "dock_layout",
+       "double viewport, double dock, double zoom, double sash, bool primary, bool secondary, double primary_request, double secondary_request, bool swapped, int preferred = -1, double minimum_editor = editor_minimum, double fixed_sidebar_minimum = -1.0",
+       "mobile", "can_dock", "minimum_canvas", "budget", "swapped ? right : left", "swapped ? left : right",
+       body="""
+        const responsive = fixed_sidebar_minimum < 0;
+        const mobile = responsive && dock_pixels(viewport) < dock_pixels(mobile_breakpoint * zoom);
+        const canvas = mobile ? mobile_canvas_minimum : desktop_canvas_minimum;
+        const minimum_canvas = dock_pixels((responsive ? max(minimum_editor, canvas) : minimum_editor) * zoom);
+        const track = (responsive ? sidebar_fit_width : fixed_sidebar_minimum) * zoom + sash;
+        const width = dock_pixels(dock);
+        const can_dock = width >= dock_pixels(minimum_canvas + track);
+        const both_fit = !mobile && width >= dock_pixels(minimum_canvas + 2 * track);
+        const prefer_secondary = secondary && (!primary || preferred == 2 || (preferred < 0 && mobile));
+        const single = can_dock && preferred != 0;
+        const show_primary = primary && (both_fit || (single && !prefer_secondary));
+        const show_secondary = secondary && (both_fit || (single && prefer_secondary));
+        const count = (show_primary ? 1 : 0) + (show_secondary ? 1 : 0);
+        const budget = dock_pixels(max(0.0, width - minimum_canvas - count * sash));
+
+        // Restore the physical left first. The right's share is relative to what remains.
+        let left = (swapped ? show_secondary : show_primary)
+            ? sidebar_width(width, budget, swapped ? secondary_request : primary_request) : 0.0;
+        let right = (swapped ? show_primary : show_secondary)
+            ? sidebar_width(width - left, budget, swapped ? primary_request : secondary_request) : 0.0;
+        if (dock_pixels(left + right) > budget) {
+            left = dock_pixels(min(left, max(budget / 2, budget - right)));
+            right = dock_pixels(budget - left);
+        }
+       """, note="Dock excludes the rail and any side-positioned Panel. All requests and the extra sash are in pixels.\n"
+                 "Preferred when only one fits: -1 automatic, 0 neither, 1 primary, 2 secondary.\n"
+                 "Fixed-layout hosts can supply their own logical sidebar and editor admission widths.")
+
+
+def visual_layout(lines, constant, fn):
     lines.append("// Natural graph scale. Projection never changes a measured world-space rectangle.")
     constant("focus_zoom", "1.0")
     lines.append("")
@@ -256,15 +334,14 @@ def source(cpp):
         const line = min_line + fraction * (preferred_line - min_line);
         const rule = show_subtitle || capacity > 0 ? min_rule + fraction * (preferred_rule - min_rule) : 0.0;
        """, note="Width is the inner text span; height includes vertical margins. Supply readable candidates.\nPriority: title, subtitle (or first field), remaining fields, then tag. level_cap is only\nfor explicit LOD overrides. A fitted fallback title may supply its own world-space line.")
-    if cpp:
-        lines.append("} // namespace rmlui_visual::design")
-    return "\n".join(lines).rstrip() + "\n"
 
 
 def generate():
     return {
-        "core/model/include/rmlui_visual/visual_layout.hpp": source(True),
-        "web/src/theme/generated/visualLayout.ts": source(False),
+        "core/model/include/rmlui_visual/visual_layout.hpp": source(True, RECORDS, SCALE, visual_layout),
+        "web/src/theme/generated/visualLayout.ts": source(False, RECORDS, SCALE, visual_layout),
+        "core/model/include/rmlui_visual/workbench_policy.hpp": source(True, WORKBENCH_RECORDS, WORKBENCH_SCALE, workbench_policy),
+        "web/src/theme/generated/workbenchPolicy.ts": source(False, WORKBENCH_RECORDS, WORKBENCH_SCALE, workbench_policy),
     }
 
 

@@ -1,0 +1,89 @@
+{
+  "graph": {
+    "scene": {
+      "width": 1024,
+      "height": 680,
+      "groups": [
+        {"id":"outer", "label":"Frame", "shape":"frame", "x":170, "y":35, "width":456, "height":240, "headerHeight":36},
+        {"id":"inner", "label":"Nested", "shape":"backdrop", "groupId":"outer", "x":200, "y":80, "width":340, "height":162, "headerHeight":36}
+      ],
+      "nodes": [
+        {"id":"a", "label":"A", "groupId":"inner", "x":240, "y":136, "width":96, "height":56},
+        {"id":"b", "label":"B", "groupId":"inner", "x":410, "y":150, "width":104, "height":56},
+        {"id":"left", "label":"Left", "x":20, "y":316, "width":108, "height":68},
+        {"id":"right", "label":"Right", "x":816, "y":316, "width":120, "height":68}
+      ],
+      "edges": [
+        {"id":"fixed", "source":"left", "target":"right", "route":"orthogonal",
+          "points":[{"x":128,"y":350},{"x":161,"y":350},{"x":161,"y":316},{"x":720,"y":316},{"x":720,"y":350},{"x":816,"y":350}]},
+        {"id":"inside", "source":"a", "target":"b", "route":"orthogonal",
+          "points":[{"x":336,"y":164},{"x":374,"y":164},{"x":374,"y":178},{"x":410,"y":178}]},
+        {"id":"crossing", "source":"b", "target":"right", "route":"orthogonal",
+          "points":[{"x":514,"y":178},{"x":690,"y":178},{"x":690,"y":350},{"x":816,"y":350}]},
+        {"id":"timeline", "source":"left", "target":"a", "route":"timeline",
+          "points":[{"x":128,"y":350},{"x":154,"y":350},{"x":154,"y":164},{"x":240,"y":164}]},
+        {"id":"loose", "source":"b", "target":"outside", "route":"orthogonal",
+          "points":[{"x":514,"y":170},{"x":700,"y":170},{"x":700,"y":64},{"x":920,"y":64}]}
+      ],
+      "guides": [
+        {"kind":"bar", "nodeId":"a", "x":278, "y":205, "x2":0, "y2":0, "width":20, "height":34},
+        {"kind":"end", "nodeId":"b", "x":462, "y":206, "x2":462, "y2":222, "width":14, "height":14},
+        {"kind":"end", "nodeId":"right", "x":872, "y":384, "x2":872, "y2":403, "width":14, "height":14}
+      ]
+    },
+    "gestures": [
+      {"name":"cross-and-clear", "group":"outer", "grab":[590,248], "moves":[[12,0],[24,146],[28,248]], "cancel":false,
+        "fixedAuthored":[true,false,true,true], "settledA":[268,384], "pick":[316,470]},
+      {"name":"cancel-on-obstacle", "group":"outer", "grab":[618,496], "moves":[[12,0],[16,-102]], "cancel":true,
+        "fixedAuthored":[true,false,true], "settledA":[268,384]},
+      {"name":"commit-on-obstacle", "group":"outer", "grab":[618,496], "moves":[[12,0],[16,-102]], "cancel":false,
+        "fixedAuthored":[true,false,false], "settledA":[284,282]},
+      {"name":"move-again", "group":"outer", "grab":[634,394], "moves":[[-12,0],[-44,-146]], "cancel":false,
+        "fixedAuthored":[false,false,false], "settledA":[240,136]}
+    ]
+  },
+  "collection": {
+    "snapshot": {
+      "id":"nav", "label":"Navigation", "scope":"project", "state":"Ready", "rowActivation":true,
+      "selectedIds":["folder"], "primaryId":"folder",
+      "rows":[
+        {"id":"folder", "title":"Folder", "depth":0},
+        {"id":"file", "title":"File", "depth":0},
+        {"id":"missing", "title":"Missing", "depth":0, "disabledReason":"Unavailable"}
+      ]
+    },
+    "steps": [
+      {"row":"file", "click":1, "events":["select:file"]},
+      {"publish":"file", "events":[]},
+      {"row":"file", "click":2, "events":["activate:file"]},
+      {"key":"Home", "events":[]},
+      {"key":"Enter", "events":["activate:folder"]},
+      {"key":" ", "events":["select:folder"]},
+      {"row":"missing", "click":1, "events":[]},
+      {"row":"missing", "click":2, "events":[]},
+      {"key":"Enter", "events":[]},
+      {"key":" ", "events":[]},
+      {"publish":"folder", "rowActivation":false, "events":[]},
+      {"row":"file", "click":1, "events":["select:file"]},
+      {"row":"file", "click":2, "events":["select:file"]},
+      {"key":"Enter", "events":["select:file"]}
+    ]
+  },
+  "dialog": {
+    "state": {
+      "id":"save", "kind":"prompt", "open":true, "revision":7, "title":"Save", "message":"Name",
+      "promptValue":"Draft", "placeholder":"", "filters":"", "defaultPath":"", "fileMode":"openFile",
+      "actions":[{"id":"apply", "label":"Apply", "primary":true, "destructive":false}]
+    },
+    "steps": [
+      {"edit":"Edited", "locked":false, "responses":0},
+      {"input":"Enter", "locked":true, "responses":1},
+      {"input":"click", "locked":true, "responses":1},
+      {"wait":4999, "locked":true, "responses":1},
+      {"wait":2, "locked":false, "responses":1},
+      {"input":"Enter", "locked":false, "responses":1},
+      {"input":"click", "locked":true, "responses":2},
+      {"input":"click", "locked":true, "responses":2}
+    ]
+  }
+}

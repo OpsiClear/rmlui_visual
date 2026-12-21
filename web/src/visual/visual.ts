@@ -1,14 +1,36 @@
+export {
+  type BuiltinColorThemeData,
+  VSCODE_BUILTIN_THEMES,
+} from "../theme/generated/vscodeBuiltinThemes.generated.ts";
+export { findBuiltinColorTheme } from "../theme/themes/vscode/index.ts";
+export {
+  fetchVSCodeThemeWithIncludes,
+  loadVSCodeThemeFromFile,
+  parseThemeJson,
+  type VSCodeTheme,
+  type VSCodeThemeColors,
+} from "../theme/VSCodeTheme.ts";
+export { type ColorCustomizations, resolveThemeVariables } from "../theme/colorResolver.ts";
+export type { ThemeMode } from "../theme/types.ts";
 export { mountWorkbench } from "./application.tsx";
 export type {
   MountedWorkbench,
+  OpenEditorOptions,
   RevealOptions,
   WorkbenchSlots,
 } from "./application.tsx";
 export { createWorkbenchController } from "./controller.ts";
 export type * from "./controller.ts";
 export type { ActionContext } from "../workbench/types.ts";
-export { createNodeGraphViewport } from "../modules/node_graph/index.ts";
-export type * from "../modules/node_graph/index.ts";
+export { attachToolHelp, type ToolHelp } from "../workbench/ui/HoverTooltip.tsx";
+export { createNodeGraphViewport, type NodeContextAction, type NodeGraphViewportOptions } from "./nodeGraph.tsx";
+export type * from "../modules/node_graph/types.ts";
+export { createCollectionFacets } from "./collectionFacets.ts";
+export type {
+  CollectionFacet,
+  CollectionFacetGroup,
+  CollectionFacets,
+} from "./collectionFacets.ts";
 export { mountCollection, mountStatusBar } from "./collection.tsx";
 export type {
   CollectionInteractionEvent,

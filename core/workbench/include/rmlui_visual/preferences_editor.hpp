@@ -17,6 +17,9 @@ public:
     using ShortcutLabel = std::function<std::string(std::string_view)>;
     using ProfileEdit = std::function<std::string(PreferenceCommand, std::string_view)>;
 
+    // Share the settings editor's display labels with standalone pickers. Otherwise show the choice verbatim.
+    static std::optional<std::string_view> choice_label(const SettingDefinition&, std::string_view choice);
+
     void open(Workbench&, bool shortcuts = false, std::string notice = {});
     void close(Workbench&);
     bool active() const { return active_; }

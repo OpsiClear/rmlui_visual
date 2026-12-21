@@ -520,6 +520,8 @@ struct Notes {
         title.labels = {"Find draft", "Search", "Command Palette", "Commands"};
         title.menus = menu_bar;
         WorkbenchInsets insets{workbench.place_title_bar(title), 0, status_height * frame.scale};
+        // This fixed three-list editor has no overlay drawers or graph canvas.
+        insets.fixed_sidebar_minimum = 96;
         const auto position = layout.activity_bar_position();
         workbench.set_activity_position(position, layout.sidebar_position());
         const bool strip = sidebar_mode && (position == ActivityBarPosition::Side || position == ActivityBarPosition::Bottom);
@@ -1882,10 +1884,11 @@ void verify_workbench_layout(Workbench& workbench) {
     const auto equal = [](float a, float b) { return std::abs(a - b) < 1.f; };
     const auto right = [](Rect rect) { return rect.x + rect.width; };
     const auto bottom = [](Rect rect) { return rect.y + rect.height; };
-    WorkbenchLayout slots({20, 40, 800, 600}, {48, 46, 26});
+    WorkbenchLayout slots({20, 40, 920, 600}, {48, 46, 26});
     slots.restore_sidebars(.25f, .30f);
     slots.place_panel(PanelAlignment::FullWidth, 210);
-    check(equal(right(slots.activity_bar), slots.work_area.x) && equal(bottom(slots.command_bar), slots.editor.y) &&
+    check(slots.primary_sidebar.width > 0 && slots.secondary_sidebar.width > 0 &&
+        equal(right(slots.activity_bar), slots.work_area.x) && equal(bottom(slots.command_bar), slots.editor.y) &&
         equal(right(slots.primary_sidebar), slots.editor.x) && equal(right(slots.editor), slots.secondary_sidebar.x) &&
         equal(slots.panel.x, slots.work_area.x) && equal(bottom(slots.primary_sidebar), slots.panel.y) &&
         equal(bottom(slots.panel), slots.status_bar.y), "Shared regions overlap at a nonzero host origin");

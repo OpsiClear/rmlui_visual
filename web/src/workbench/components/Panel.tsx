@@ -14,7 +14,7 @@ import { Portal } from "solid-js/web";
 import HoverTooltip from "../ui/HoverTooltip.tsx";
 import { IconLabel } from "../../icons/WorkbenchIcon.tsx";
 import { accessibleIconName } from "../../icons/iconNames.ts";
-import { MIN_SIDEBAR_WIDTH_PX } from "../layout/responsiveLayout.ts";
+import { sidebar_fit_width } from "../../theme/generated/workbenchPolicy.ts";
 import "../layout/AppLayout.css";
 
 export interface PanelProps {
@@ -229,7 +229,7 @@ const Panel: Component<PanelProps> = (props) => {
           onResize={props.onResize!}
           onReset={props.onReset}
           width={props.width}
-          minWidth={props.minWidth ?? MIN_SIDEBAR_WIDTH_PX}
+          minWidth={props.minWidth ?? sidebar_fit_width}
           maxWidth={props.maxWidth ?? 800}
         />
       </Show>

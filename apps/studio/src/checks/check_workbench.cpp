@@ -421,6 +421,24 @@ void check_theme(Studio& studio) {
     studio.preferences.set(&StudioPreferenceValues::density, "default");
     draw(studio);
 #endif
+    studio.preferences.set(&StudioPreferenceValues::theme, "dark-plus");
+    draw(studio);
+    check(workbench.theme_label() == "Dark+" && theme_class("vs-dark"), "Theme: Dark+ was not selected");
+    expect("Theme: the visible content did not follow a dark-to-dark switch");
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+    check(update_studio_web_theme(published, workbench) && published.label == "Dark+" &&
+        published.colors.at("editor.background") == theme_color(studio, "editor.background"),
+        "Web theme: same-mode changes lost their label or resolved colors");
+#endif
+    studio.preferences.set(&StudioPreferenceValues::theme, "visual-studio-dark");
+    draw(studio);
+    check(workbench.theme_label() == "Dark (Visual Studio)", "Theme: identical colors hid a distinct selection");
+#ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
+    check(update_studio_web_theme(published, workbench) && published.label == "Dark (Visual Studio)",
+        "Web theme: an identical palette retained the old selection's name");
+#endif
+    studio.preferences.edit(SettingScope::User, false, theme_setting, {});
+    draw(studio);
     studio.frame.light = true;
     check(studio.frame_needed(), "Theme: a theme change did not ask for a frame");
     draw(studio);
@@ -434,7 +452,8 @@ void check_theme(Studio& studio) {
 #endif
     studio.frame.contrast = ContrastColors{0x000000, 0xffffff, 0x1aebff, 0x000000, 0x3ff23f};
     draw(studio);
-    check(theme_class("hc-black"), "Theme: the content body does not carry hc-black alone in a dark high contrast");
+    check(theme_class("hc-black") && workbench.theme_label() == builtin_color_theme(BuiltinTheme::HighContrastDark).label,
+        "Theme: a dark system contrast palette did not override the light theme and its label");
     studio.frame.contrast.reset();
     studio.frame.light = false;
     draw(studio);

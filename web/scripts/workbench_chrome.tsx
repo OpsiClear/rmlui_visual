@@ -89,7 +89,9 @@ async function exercise(width: number, scale: number, metrics: typeof fixture.st
           statusBarHeight="var(--size-divided-row)"
           topBar={<TopPanel compact={shell.state().presentation.viewportMode === "mobile"} />}
           activityBarPosition={store.activityBarPosition()}
-          activityBar={<WorkbenchActivityBar store={store} />}
+          activityBar={<WorkbenchActivityBar store={store} toolHelp={{
+            explorer: "Browse files, folders and tags across all projects in the current workspace.",
+          }} />}
           leftPanel={
             <Show when={shell.primaryVisible()}>
               <LeftPanel
@@ -368,6 +370,9 @@ async function exercise(width: number, scale: number, metrics: typeof fixture.st
       separate("destination help and editable filter", box(element('.workbench-hover-popup [role="tooltip"]'), false),
         box(element('.app-left-panel-area [aria-label="Filter files"]')));
       await key("ArrowUp");
+      const description = element('.workbench-hover-popup [role="tooltip"]');
+      expect("full destination description", true, description.innerText.includes("current workspace."));
+      separate("destination description and editor", box(description, false), box(element(".app-canvas-area"), false));
       await key("Escape");
       if (checkPairs) {
         focused(activity);

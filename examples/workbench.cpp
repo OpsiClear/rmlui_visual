@@ -195,6 +195,25 @@ void verify_models() {
         }
     }
     {
+        ViewLayout views({{"Primary", ViewArea::PrimarySideBar}, {"Secondary", ViewArea::SecondarySideBar}});
+        views.set_sidebar_position(SideBarPosition::Right);
+        const auto saved = views.serialize();
+        const auto place = [&](float width) {
+            return WorkbenchLayout::compose({12, 0, width, 600}, {}, views, 1.1f);
+        };
+        const auto exact = place(924);
+        check(exact.primary_sidebar.width == 242 && exact.secondary_sidebar.width == 242 &&
+            exact.editor.width == 440 && exact.secondary_sidebar.x == 12 &&
+            exact.primary_sidebar.x == exact.editor.x + exact.editor.width,
+            "fractional zoom hid a dock or reversed the physical edges");
+        check(exact.apply_sash_delta(views, "sash.primary", -20, 1.1f) && views.serialize() == saved,
+            "dragging beyond the canvas reserve replaced a saved width");
+        const auto narrow = place(923);
+        check(narrow.primary_sidebar.width > 0 && narrow.secondary_sidebar.width == 0 &&
+            place(593).primary_sidebar.width == 0 && views.serialize() == saved,
+            "a constrained workspace squeezed the editor or forgot a dock");
+    }
+    {
         QuickPick pick;
         std::vector<CommandContribution> commands{{"needle", "Needle"}, {"spare", "Spare"}, {"match", "Needle"}};
         pick.update("", commands);

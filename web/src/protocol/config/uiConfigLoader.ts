@@ -1,6 +1,7 @@
 import { batch } from "solid-js";
 import type { ColorCustomizations } from "../../theme/colorResolver.ts";
 import { VSCODE_BUILTIN_THEMES } from "../../theme/generated/vscodeBuiltinThemes.generated.ts";
+import { fetchVSCodeThemeWithIncludes } from "../../theme/VSCodeTheme.ts";
 import { listEditorGroups, type PrimaryViewportView } from "../../workbench/editorGroups.ts";
 import type {
   ActionContext,
@@ -15,8 +16,10 @@ import type { DocumentStore } from "../documentStore.ts";
 import {
   parseUiConfig,
   resolveUiConfigContributions,
+  type UiBuiltinThemeId,
   type UiConfig,
   type UiThemeConfig,
+  uiThemeColorReader,
 } from "./uiConfigSchema.ts";
 
 export function buildViewLayoutFromUiConfig(
@@ -41,12 +44,9 @@ export function buildViewLayoutFromUiConfig(
   return { layout, diagnostics };
 }
 
-const builtinKeys = {
-  Dark2026: "dark2026",
-  Light2026: "light2026",
-  HighContrastDark: "highContrastDark",
-  HighContrastLight: "highContrastLight",
-} as const;
+const builtinKeys = Object.fromEntries(
+  Object.entries(VSCODE_BUILTIN_THEMES).map(([key, data]) => [data.builtin, key]),
+) as Record<UiBuiltinThemeId, keyof typeof VSCODE_BUILTIN_THEMES>;
 const builtinByType = {
   dark: "dark2026",
   light: "light2026",
@@ -62,17 +62,20 @@ export function resolveUiConfigTheme(themeConfig: UiThemeConfig): {
   const builtinKey = themeConfig.builtin
     ? builtinKeys[themeConfig.builtin]
     : builtinByType[themeConfig.type ?? "dark"];
-  const base = VSCODE_BUILTIN_THEMES[builtinKey];
+  const builtin = VSCODE_BUILTIN_THEMES[builtinKey];
+  const file = themeConfig.loadedTheme;
+  const colors = file?.colors ?? builtin.colors;
+  // A successfully loaded VS Code file replaces the built-in, not the registry
+  // defaults. Inline config and user customizations apply to either source.
   return {
-    builtinKey,
+    builtinKey: file ? undefined : builtinKey,
     themeJson: JSON.stringify({
-      name: base.label,
-      type: base.type,
-      colors: {
-        ...base.colors,
-        ...themeConfig.themeJson?.colors,
-        ...themeConfig.inlineColors,
-      },
+      name: file?.name ?? builtin.label,
+      preset: file ? undefined : builtin.preset,
+      type: file ? themeConfig.type ?? file.type : builtin.type,
+      colors: themeConfig.themeJson?.colors || themeConfig.inlineColors
+        ? { ...colors, ...themeConfig.themeJson?.colors, ...themeConfig.inlineColors }
+        : colors,
     }),
     colorCustomizations: Object.fromEntries(
       Object.entries(themeConfig.colorCustomizations ?? {}).map((
@@ -343,6 +346,22 @@ export function detectStandaloneBootConfig(options: {
   };
 }
 
+/** Resolve relative to the config that supplied the path, not the page URL. */
+export async function loadUiConfigThemeFile(
+  path: string,
+  baseUrl: string,
+  signal: AbortSignal,
+  diagnostics: string[],
+) {
+  try {
+    const file = await fetchVSCodeThemeWithIncludes(new URL(path, baseUrl).href, signal);
+    file.colors = uiThemeColorReader(diagnostics)(file.colors, "UI config.theme.path.colors");
+    return file;
+  } catch (error) {
+    if (!signal.aborted) diagnostics.push("Could not load UI theme: " + String(error));
+  }
+}
+
 /** Resolve browser-hosted config and optional external theme before the shell mounts. */
 export async function loadStandaloneUiConfig(
   boot: StandaloneBootConfig,
@@ -368,32 +387,8 @@ export async function loadStandaloneUiConfig(
     }
   }
   if (config.theme?.path) {
-    try {
-      const response = await fetch(new URL(config.theme.path, configUrl), {
-        signal,
-      });
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      const parsed = parseUiConfig({
-        schemaVersion: 1,
-        theme: { themeJson: await response.json() },
-      });
-      diagnostics.push(...parsed.diagnostics);
-      if (!parsed.config) throw new Error(parsed.error);
-      config = {
-        ...config,
-        theme: {
-          ...config.theme,
-          themeJson: {
-            colors: {
-              ...parsed.config.theme?.themeJson?.colors,
-              ...config.theme.themeJson?.colors,
-            },
-          },
-        },
-      };
-    } catch (error) {
-      diagnostics.push("Could not load UI theme: " + String(error));
-    }
+    const loadedTheme = await loadUiConfigThemeFile(config.theme.path, configUrl, signal, diagnostics);
+    if (loadedTheme) config = { ...config, theme: { ...config.theme, loadedTheme } };
   }
   return { config, diagnostics };
 }

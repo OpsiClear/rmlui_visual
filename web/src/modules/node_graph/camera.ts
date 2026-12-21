@@ -30,7 +30,7 @@ export function overview(bounds: GraphRect, width: number, height: number, paddi
   };
 }
 
-const canvasMinScale = 1e-6, maxZoom = 4;
+const canvasMinScale = 1e-6, maxZoom = 4, fitCeiling = 1.35;
 // Keep projected coordinates and grid indices within whole-pixel precision at any zoom.
 const coordinateLimit = 2 ** 52 / maxZoom;
 
@@ -53,16 +53,28 @@ export class GraphNavigation {
   private minZoom = 0.1;
   constructor(private readonly padding = 48) {}
 
-  fit(bounds: GraphRect, immediate: boolean) {
+  private framing(bounds: GraphRect) {
     if (!(bounds.width > 0 && bounds.height > 0) || !Number.isFinite(this.padding)) return;
     // In narrow splits leave at least half of each axis for the diagram.
     const pad = Math.min(Math.max(8, this.padding), Math.min(this.width, this.height) / 4);
     const goal = overview(bounds, this.width, this.height, pad);
-    if (!validCenter(goal.x, goal.y)) return;
+    if (validCenter(goal.x, goal.y)) return goal;
+  }
+
+  zoomToNode(bounds: GraphRect) {
+    const goal = this.framing(bounds);
+    if (!goal) return false;
+    // Keep a closer manual zoom if the entire node still fits.
+    return this.restoreCamera(goal.x, goal.y, Math.min(goal.zoom, Math.max(this.view.zoom, fitCeiling)));
+  }
+
+  fit(bounds: GraphRect, immediate: boolean) {
+    const goal = this.framing(bounds);
+    if (!goal) return;
     this.autoFit = true;
     this.target = null;
     if (!(this.width > 0 && this.height > 0)) return;
-    goal.zoom = clamp(goal.zoom, canvasMinScale, 1.35);
+    goal.zoom = clamp(goal.zoom, canvasMinScale, fitCeiling);
     this.minZoom = zoomFloor(goal.zoom);
     if (goal.x === this.view.x && goal.y === this.view.y && goal.zoom === this.view.zoom) return;
     if (immediate) Object.assign(this.view, goal);

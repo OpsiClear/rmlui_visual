@@ -88,8 +88,36 @@
   background-color: var(--vscode-sideBar-background);
 }
 
-.rvis-application-toolbar > .workbench-titlebar-text-action {
+.rvis-application-toolbar .workbench-titlebar-text-action {
   width: auto;
   padding-inline: var(--space-2);
   white-space: nowrap;
+}
+
+.workbench-tooltip.rvis-node-help {
+  font: var(--font-body) / var(--line-body) var(--workbench-font-family);
+  padding: var(--space-3);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.rvis-node-help > strong {
+  display: block;
+  font-size: var(--font-card-body);
+  line-height: var(--line-detail);
+}
+
+.rvis-node-help > :is(.rvis-node-meta, .rvis-node-hint) {
+  font-size: var(--font-small);
+}
+
+.rvis-node-help > .rvis-node-details {
+  margin-top: var(--space-2);
+  tab-size: 4;
+}
+
+.rvis-node-help > .rvis-node-hint {
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: var(--border-width) solid var(--vscode-editorHoverWidget-border);
 }

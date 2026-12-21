@@ -81,6 +81,9 @@ export function createTimelineControllerBridge(
     get timeReceiptTimestamp() {
       return source()?.timeReceiptTimestamp;
     },
+    get canPlay() {
+      return source()?.canPlay;
+    },
     get extrapolateTime() {
       return source()?.extrapolateTime;
     },

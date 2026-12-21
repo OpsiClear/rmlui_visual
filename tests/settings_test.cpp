@@ -3,6 +3,7 @@
 #include "check.hpp"
 
 #ifdef PORTABLE_PREFERENCES_FIXTURE
+#include <rmlui_visual/color_theme.hpp>
 #include <rmlui_visual/portable_preferences.hpp>
 
 #include <chrono>
@@ -127,6 +128,12 @@ void portable_schema() {
         "Capture exported a private extension setting or an effective workspace override");
 
     Settings basic(appearance_settings()), empty_keys({});
+    Settings workbench(workbench_appearance_settings());
+    check(restored.profiles.at("Paper").apply(workbench, empty_keys) == 0 &&
+        workbench.value(theme_setting) == SettingValue{"quiet-light"}, "Shared palette did not activate natively");
+    check(restored.profiles.at("Legacy").apply(workbench, empty_keys) == 1 &&
+        !workbench.override_value(user, theme_setting) && restored.profiles.at("Legacy").theme == "dracula",
+        "Web-only palette must remain portable without becoming a native override");
     basic.set(user, theme_setting, "system");
     basic.set(user, scale_setting, 1.375);
     exported.current().theme = "light-2026";
@@ -149,6 +156,23 @@ void portable_schema() {
         invalid(header + R"({"name":"Default","user":{},"bindings":{"edit.undo":"F6"}}]})") &&
         invalid(header + item + R"(],"workspace":{"private":true}})"),
         "A malformed, ambiguous, reserved or host-specific payload was accepted");
+}
+
+void portable_builtin_themes() {
+    Settings settings(workbench_appearance_settings()), keys({});
+    for (const auto& builtin : builtin_color_themes()) {
+        PortableProfile imported;
+        imported.theme = builtin.id;
+        check(imported.apply(settings, keys) == 0 &&
+            find_builtin_color_theme(std::get<std::string>(settings.value(theme_setting))) == builtin.theme,
+            "Imported palette was unavailable or activated a different built-in");
+        Settings reopened(workbench_appearance_settings());
+        check(reopened.restore(user, settings.serialize(user)), "Saved native theme could not be reopened");
+        PortablePreferences exported;
+        exported.current().capture(reopened, keys);
+        const auto saved = parse_portable_preferences(write_portable_preferences(exported));
+        check(saved.current().theme == builtin.id, "Native choice lost its canonical preset ID on export");
+    }
 }
 
 void portable_conflict() {
@@ -212,6 +236,7 @@ int main() {
         {"reserved definitions", reserved_definitions},
 #ifdef PORTABLE_PREFERENCES_FIXTURE
         {"portable profile contract", portable_schema},
+        {"portable built-in themes", portable_builtin_themes},
         {"non-destructive sync", portable_conflict},
 #endif
     });

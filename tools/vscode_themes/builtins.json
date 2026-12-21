@@ -1,0 +1,21 @@
+[
+  {"builtin": "Dark2026", "preset": "dark-2026", "package": "theme-defaults", "contribution": "Dark 2026", "native": "dark"},
+  {"builtin": "Light2026", "preset": "light-2026", "package": "theme-defaults", "contribution": "Light 2026", "native": "light"},
+  {"builtin": "HighContrastDark", "preset": "high-contrast-dark", "package": "theme-defaults", "contribution": "Default High Contrast", "id": "hc-black", "native": "hc-dark"},
+  {"builtin": "HighContrastLight", "preset": "high-contrast-light", "package": "theme-defaults", "contribution": "Default High Contrast Light", "id": "hc-light", "native": "hc-light"},
+  {"builtin": "DarkPlus", "preset": "dark-plus", "package": "theme-defaults", "contribution": "Dark+"},
+  {"builtin": "LightPlus", "preset": "light-plus", "package": "theme-defaults", "contribution": "Light+"},
+  {"builtin": "DarkModern", "preset": "dark-modern", "package": "theme-defaults", "contribution": "Dark Modern"},
+  {"builtin": "LightModern", "preset": "light-modern", "package": "theme-defaults", "contribution": "Light Modern"},
+  {"builtin": "VisualStudioDark", "preset": "visual-studio-dark", "package": "theme-defaults", "contribution": "Visual Studio Dark"},
+  {"builtin": "VisualStudioLight", "preset": "visual-studio-light", "package": "theme-defaults", "contribution": "Visual Studio Light"},
+  {"builtin": "Abyss", "preset": "abyss", "package": "theme-abyss", "contribution": "Abyss"},
+  {"builtin": "KimbieDark", "preset": "kimbie-dark", "package": "theme-kimbie-dark", "contribution": "Kimbie Dark"},
+  {"builtin": "Monokai", "preset": "monokai", "package": "theme-monokai", "contribution": "Monokai"},
+  {"builtin": "MonokaiDimmed", "preset": "monokai-dimmed", "package": "theme-monokai-dimmed", "contribution": "Monokai Dimmed"},
+  {"builtin": "QuietLight", "preset": "quiet-light", "package": "theme-quietlight", "contribution": "Quiet Light"},
+  {"builtin": "Red", "preset": "red", "package": "theme-red", "contribution": "Red"},
+  {"builtin": "SolarizedDark", "preset": "solarized-dark", "package": "theme-solarized-dark", "contribution": "Solarized Dark"},
+  {"builtin": "SolarizedLight", "preset": "solarized-light", "package": "theme-solarized-light", "contribution": "Solarized Light"},
+  {"builtin": "TomorrowNightBlue", "preset": "tomorrow-night-blue", "package": "theme-tomorrow-night-blue", "contribution": "Tomorrow Night Blue"}
+]

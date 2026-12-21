@@ -489,13 +489,15 @@ export function createLayer1Sender(sendMessage: (msg: unknown) => unknown) {
       viewId: string,
       rowId: string,
       expandToggle?: boolean,
-      options?: { ctrl?: boolean; shift?: boolean },
+      options?: { ctrl?: boolean; shift?: boolean; activate?: boolean; scope?: string },
     ) =>
-      send({
+      expandToggle && options?.activate ? false : send({
         type: "WorkbenchCollectionInteractionMessage",
         viewId,
         rowId,
         ...(expandToggle === undefined ? {} : { expandToggle }),
+        ...(options?.activate ? { activate: true } : {}),
+        ...(options?.scope ? { scope: options.scope } : {}),
         ...(options?.ctrl ? { ctrl: true } : {}),
         ...(options?.shift ? { shift: true } : {}),
       }),
@@ -640,6 +642,15 @@ export function createLayer1ViewInteractions(
       if (!enabled()) return;
       sender.changeProperty(viewId, controlId, undefined, "");
     },
+    activateRow(viewId: string, rowId: string, ctrl = false, shift = false) {
+      if (!enabled()) return;
+      const collection = workbenchStore.collections()[viewId];
+      if (!collection?.rowActivation || collection.state !== "Ready") return;
+      const row = collection.rows.find((item) => item.id === rowId);
+      if (!row || row.disabledReason) return;
+      // Activation targets the cursor, not the current document or outliner selection.
+      sender.interactCollection(viewId, rowId, undefined, { activate: true, scope: collection.scope, ctrl, shift });
+    },
     interact(
       viewId: string,
       rowId: string,
@@ -684,6 +695,7 @@ export function createLayer1ViewInteractions(
         return;
       }
       sender.interactCollection(viewId, rowId, expandToggle || undefined, {
+        scope: workbenchStore.collections()[viewId]?.scope,
         ctrl: additive || undefined,
         shift: shift || undefined,
       });

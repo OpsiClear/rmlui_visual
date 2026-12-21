@@ -42,6 +42,8 @@ struct WebTimelineState {
     std::vector<std::int64_t> key_times_flicks;
     // Present for hosts sharing editable sequences. Independent of the scene selection.
     std::optional<WebSelectionState> selection = {};
+    // Omitted by hosts that do not publish playback availability.
+    std::optional<bool> can_play = {};
 };
 
 struct WebTimelineCommand {
@@ -67,6 +69,9 @@ struct WebJobCommand {
 struct WebCollectionInteraction {
     std::string view_id, row_id;
     bool expand_toggle = false, ctrl = false, shift = false;
+    // Enter or double-click on an opted-in row. Never combined with expand_toggle.
+    bool activate = false;
+    std::string scope = {};
 };
 
 // An optional, host-owned editor layout. Each tab binds an independent document
@@ -173,6 +178,7 @@ struct WebBridgeHost {
         std::string_view draft)> on_property_change;
     std::function<void(std::string_view view_id, std::string_view row_id, bool expand_toggle)>
         on_collection_interaction;
+    // Takes precedence over on_collection_interaction, which cannot represent activation.
     std::function<void(const WebCollectionInteraction&)> on_collection_event;
     std::function<void()> on_layout_changed;
     std::function<void(std::uint64_t client_id, const std::vector<std::uint8_t>& msgpack_bytes)> on_custom_message;

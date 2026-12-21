@@ -94,6 +94,30 @@ void reader(Json* out) {
     check(plan(1.5, box.height).capacity == count, "Magnification hid Reader metrics");
 }
 
+void inspector_vectors(Json* out) {
+    const double caption = base_length("--font-caption");
+    const double row = base_length("--size-row");
+    const double axis_gap = base_length("--space-1");
+    const double padding = base_length("--space-2");
+    const auto fits = [&](double available, double axis, double target, bool keyed) {
+        const double edit = field_width(axis, axis_gap, padding, stroke, target);
+        check(edit - axis - axis_gap - 2 * (padding + stroke) >= target,
+            "The inline axis consumed the edit's minimum hit target");
+        const double component = edit + (keyed ? target : 0);
+        const bool single_row = vector_fits(available, 3, component, axis_gap);
+        if (out) {
+            (*out)["field_width"].push_back({{axis, axis_gap, padding, stroke, target}, edit});
+            (*out)["vector_fits"].push_back({{available, 3, component, axis_gap}, single_row});
+        }
+        return single_row;
+    };
+    check(fits(256, caption, row, true), "Keyed XYZ controls stacked in a desktop inspector");
+    check(fits(220, caption, row, false) && !fits(220, caption, row, true),
+        "The inspector did not reserve the key buttons when deciding whether to stack XYZ");
+    check(!fits(256, 1.5 * caption, row, true) && !fits(256, caption, touch_target, true),
+        "Enlarged text or touch targets crowded the XYZ edits");
+}
+
 void density(Json* out) {
     const auto length = [&](const char* name, bool compact, double scale) {
         const double base = base_length(name);
@@ -130,6 +154,7 @@ int main(int argc, char** argv) {
         Json* out = argc == 2 && std::string_view(argv[1]) == "--capture" ? &records : nullptr;
         labels(out);
         reader(out);
+        inspector_vectors(out);
         density(out);
         if (out) std::cout << records << '\n';
         return 0;

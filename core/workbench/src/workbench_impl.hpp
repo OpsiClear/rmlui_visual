@@ -86,6 +86,7 @@ struct Workbench::Impl final : Rml::EventListener {
     std::vector<Rml::Element*> activity_buttons;
     bool activity_supplied = false;
     void style_rail(Rml::Element& element) const;
+    void reveal_activity() const;
     void sync_activity(bool blocked);
     void navigate_activity(CollectionNavigation direction);
     Rml::Element* activity_at(float x, float y) const;
@@ -227,6 +228,7 @@ struct Workbench::Impl final : Rml::EventListener {
     ColorCustomizations color_customizations;
     ResolvedColors theme_colors;
     ColorThemeType theme_type = ColorThemeType::Dark;
+    std::string theme_label;
     // The design tokens, and what hosts put first in their content documents: the tokens and the icon rule.
     std::string theme_sheet, content_sheet;
     bool use_theme(const Frame& next);

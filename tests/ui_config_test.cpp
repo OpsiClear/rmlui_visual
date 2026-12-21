@@ -526,6 +526,7 @@ int main(int argc, char** argv) {
             field.value_json = "null";
             auto& scene = *original.view_bindings.at("scene.tree").collection;
             scene.empty_action = CollectionEmptyAction{"reload", "Reload", false};
+            scene.row_activation = true;
             scene.rows[1].progress = CollectionProgress{1, 2};
             scene.gallery = CollectionGallery{"Assets", "Filter assets", "Images", "Information",
                 {{"", "Camera"}, {"Type", "Lens"}}, {{"camera", 1, 1, {0, 127, 255, 64}}}, {{"camera", "lens zoom"}}};
@@ -540,7 +541,8 @@ int main(int argc, char** argv) {
             const auto& config = *parsed.config;
             check(serialize_ui_config_json(config) == json, "serialization is stable after parsing");
             const auto& parsed_scene = *config.view_bindings.at("scene.tree").collection;
-            check(parsed_scene.rows == scene.rows && parsed_scene.empty_action == scene.empty_action, "collection round trip");
+            check(parsed_scene.rows == scene.rows && parsed_scene.empty_action == scene.empty_action &&
+                parsed_scene.row_activation, "collection rows, actions and activation round trip");
             check(parsed_scene.gallery == scene.gallery && parsed_scene.activity_badge == "3" &&
                 parsed_scene.activity_badge_alert, "collection gallery and activity round trip");
             const auto& parsed_field = config.view_bindings.at("inspector.properties").fields.at(2);
@@ -550,16 +552,17 @@ int main(int argc, char** argv) {
                 config.theme.customizations == original.theme.customizations, "theme round trip");
         }},
         {"resolve_builtin_themes", [] {
-            const BuiltinTheme themes[] = {BuiltinTheme::Dark2026, BuiltinTheme::Light2026,
-                BuiltinTheme::HighContrastDark, BuiltinTheme::HighContrastLight};
             UiConfig config;
-            for (const auto builtin : themes) {
-                config.theme.builtin = builtin;
-                const auto& base = builtin_color_theme(builtin);
-                const auto resolved = resolve_ui_config_theme(config);
+            for (const auto& builtin : builtin_color_themes()) {
+                config.theme.builtin = builtin.theme;
+                const auto parsed = load_ui_config_json(serialize_ui_config_json(config));
+                check(parsed.config && parsed.config->theme.builtin == builtin.theme, "built-in survives configuration round trip");
+                const auto& base = builtin_color_theme(builtin.theme);
+                const auto resolved = resolve_ui_config_theme(*parsed.config);
                 check(resolved.label == base.label && resolved.type == base.type &&
                     resolved.colors == resolve_colors(vscode_color_registry(), base), "built-in resolves using its own type");
             }
+            config.theme.builtin = BuiltinTheme::MonokaiDimmed;
             const auto inline_color = *parse_theme_color("#10203080");
             const auto customized = *parse_theme_color("#405060");
             config.theme.inline_colors["editor.background"] = inline_color;
@@ -590,6 +593,16 @@ int main(int argc, char** argv) {
             diagnostics.clear();
             check(resolve_ui_config_theme(config, &diagnostics).type == ColorThemeType::Light &&
                 !diagnostics.empty(), "missing external theme falls back");
+            const auto with_builtin = load_ui_config_json(R"({
+                "schemaVersion": 1, "theme": {"builtin": "QuietLight", "path": "missing.json"}
+            })", base);
+            check(with_builtin.config && with_builtin.config->theme.builtin == BuiltinTheme::QuietLight,
+                "configuration selects the named built-in");
+            diagnostics.clear();
+            const auto fallback = resolve_ui_config_theme(*with_builtin.config, &diagnostics);
+            check(!diagnostics.empty() && fallback.type == ColorThemeType::Light &&
+                fallback.label == builtin_color_theme(BuiltinTheme::QuietLight).label,
+                "missing external theme falls back to the configured palette, not the default mode");
         }},
         {"defaults_and_errors", [] {
             const auto minimal = load_ui_config_json(R"({"schemaVersion":1})");

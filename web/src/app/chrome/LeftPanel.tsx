@@ -23,7 +23,7 @@ export default function LeftPanel(props: LeftPanelProps) {
   const store = viewer.workbenchStore;
   const debug = useUiDebugLabel();
 
-  const tabs = createAreaTabs(store, "PrimarySideBar");
+  const tabs = createAreaTabs(store, "PrimarySideBar", "title");
   const toggleLabel = () => props.expanded ? "Close Primary Side Bar" : "Expand Primary Side Bar";
   const edge = () => store.sideBarPosition() === "Left" ? "right" : "left";
 

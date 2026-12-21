@@ -46,12 +46,6 @@
 .workbench-editor-tabs.under-toolbar .workbench-editor-tab:first-child:not(.pinned) > .workbench-editor-tab-label {
   padding-inline-start: calc(var(--space-3) - var(--workbench-dock-start, 0px));
 }
-@media (hover: hover) and (not (any-pointer: coarse)) and (forced-colors: none) and (prefers-contrast: no-preference) {
-  :root:not(.contrast, .hc-black, .hc-light, [data-vscode-theme-kind^="vscode-high-contrast"])
-    .workbench-editor-tabs.quiet-actions:not(:hover, :focus-within) > .workbench-editor-actions {
-    opacity: 0;
-  }
-}
 .workbench-editor-tab-label {
   touch-action: none;
   user-select: none;

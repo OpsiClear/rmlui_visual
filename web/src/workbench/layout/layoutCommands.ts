@@ -11,14 +11,28 @@ import type { LayoutButton } from "../components/chromeVisibility.ts";
 export interface LayoutCommandBindings {
   toggles?: Partial<Record<LayoutButton["area"], string>>;
   controls?: readonly LayoutButton[];
+  compactRail?: string;
   activity?: Partial<Record<ActivityBarPosition, string>>;
   zen?: { enter: string; exit: string };
+}
+
+export function compactRailCommand(store: WorkbenchStore, sideAction?: string) {
+  const checked = () => store.activityBarPosition() === "Side" && store.preferences.values().compactRail;
+  function invoke() {
+    const enable = !checked();
+    if (store.activityBarPosition() !== "Side") {
+      if (sideAction) {
+        if (!store.invokeAction(sideAction)) return;
+      } else store.setActivityBarPosition("Side");
+    }
+    store.preferences.setEffective("compactRail", enable);
+  }
+  return { checked, invoke };
 }
 
 export function useLayoutCommands(store: WorkbenchStore, bindings: LayoutCommandBindings = {}) {
   const { preferences, zenMode, setZenMode } = store;
   const [customizing, setCustomizing] = createSignal(false);
-  const compact = () => store.activityBarPosition() === "Side" && preferences.values().compactRail;
 
   function resetSetting(key: "compactRail" | "centeredLayout" | "statusBarVisible" | "quickInput") {
     const scope = preferences.has(key, "workspace") ? "workspace" : "user";
@@ -77,14 +91,10 @@ export function useLayoutCommands(store: WorkbenchStore, bindings: LayoutCommand
   register("status", "Toggle Status Bar", () => {
     preferences.setEffective("statusBarVisible", !preferences.values().statusBarVisible);
   }, () => preferences.values().statusBarVisible);
-  register("compactRail", "Toggle Compact Side Rail", () => {
-    const enable = !compact();
-    if (store.activityBarPosition() !== "Side") {
-      if (bindings.activity?.Side) store.invokeAction(bindings.activity.Side);
-      else store.setActivityBarPosition("Side");
-    }
-    preferences.setEffective("compactRail", enable);
-  }, compact);
+  if (!bindings.compactRail) {
+    const compact = compactRailCommand(store, bindings.activity?.Side);
+    register("compactRail", "Toggle Compact Side Rail", compact.invoke, compact.checked);
+  }
   for (const position of SIDE_BAR_POSITIONS) {
     register("sidebar." + position, "Move Primary Side Bar " + position,
       () => store.setSideBarPosition(position), () => store.sideBarPosition() === position);

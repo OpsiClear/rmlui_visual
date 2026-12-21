@@ -1,4 +1,5 @@
 add_library(rmlui_visual_node_graph STATIC
+  src/node_graph_overlay.cpp
   src/node_graph_renderer.cpp
   src/node_graph_theme.cpp
   src/node_graph_view.cpp)

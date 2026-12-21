@@ -147,6 +147,8 @@ void HeaderMount::sync(bool blocked) {
         }
         apply_state(button, {}, {item.title, item.enabled && !blocked, item.selected, true}, true,
             item.is_command() ? item.command_role : ToolbarRole::Legacy);
+        const auto tool = item.is_command() ? item.command_id() : item.container_tab();
+        if (!tool.empty()) button->SetAttribute("data-tool", std::string(tool));
         if (!item.container_tab().empty()) {
             // The active view alone carries the selection accent when both levels share a row.
             const bool hint = item.selected && std::any_of(items.begin(), items.end(), [&](const auto& tab) {
@@ -561,6 +563,7 @@ void ActionBarMount::sync(bool blocked) {
     for (std::size_t i = 0; i < items.size(); ++i) {
         const auto& item = items[i];
         apply_state(buttons[i], {}, {item.label, item.enabled && !blocked, item.selected, true}, true, item.role);
+        buttons[i]->SetAttribute("data-tool", item.id);
         if (!item.enabled && !item.disabled_reason.empty())
             buttons[i]->SetAttribute("data-help", item.label + " · " + item.disabled_reason);
         else if (!item.glyph.empty() && item.glyph != item.label)
@@ -692,6 +695,7 @@ void TitleBarMount::sync_layout(const Options& options, const std::vector<State>
         const auto& state = states[index];
         auto& last = layout_states[i];
         auto* button = layout_buttons[i];
+        if (force) button->SetAttribute("data-tool", control.id);
         if (force || last.title_dock != state.title_dock) {
             const auto glyph = state.title_dock ? dock_glyph(*state.title_dock) : std::string_view(control.glyph);
             const bool toggle = control.toolbar.role == ToolbarRole::Toggle;

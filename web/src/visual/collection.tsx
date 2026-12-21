@@ -10,6 +10,7 @@ import {
 import { render } from "solid-js/web";
 import { accessibleIconName, stripIcons } from "../icons/iconNames.ts";
 import { IconLabel, WorkbenchIcon } from "../icons/WorkbenchIcon.tsx";
+import { activate_row } from "../theme/generated/workbenchPolicy.ts";
 import type {
   CollectionRow,
   CollectionSnapshot,
@@ -34,7 +35,9 @@ export interface CollectionMountOptions {
   snapshot?: CollectionSnapshot;
   /** Derive parent/child ordering, depths, and branch disclosure client-side. */
   autoTree?: boolean;
-  /** Enter opens the row like a double click. Space still selects it. */
+  /** Default activation policy for snapshots without rowActivation.
+   * When enabled, Enter and double click open; Space and click still select.
+   */
   rowActivation?: boolean;
   rowAttributes?: (
     row: CollectionRow,
@@ -87,14 +90,62 @@ function defaultMessage(snapshot: CollectionSnapshot): string {
   return "No items.";
 }
 
+function indexCollection(snapshot: CollectionSnapshot, autoTree: boolean) {
+  const byId = new Map<string, CollectionRow>();
+  const children = snapshot.tree && autoTree
+    ? new Map<string, CollectionRow[]>()
+    : undefined;
+  let parentsFirst = true;
+  for (const row of snapshot.rows) {
+    if (!row.id || byId.has(row.id)) {
+      throw new Error("Collection row IDs must be nonempty and unique");
+    }
+    if (snapshot.tree && parentsFirst && row.parent && !byId.has(row.parent)) {
+      parentsFirst = false;
+    }
+    byId.set(row.id, row);
+    if (children) {
+      const parent = row.parent ?? "";
+      const siblings = children.get(parent);
+      if (siblings) siblings.push(row);
+      else children.set(parent, [row]);
+    }
+  }
+
+  // Validate before projection: a cycle has no root, and collapsed branches
+  // need not be visited at all. Parent-first rows cannot contain a cycle.
+  if (!parentsFirst) {
+    const visited = new Map<string, string>();
+    for (const row of snapshot.rows) {
+      let id = row.parent;
+      while (id) {
+        const start = visited.get(id);
+        if (start === row.id) {
+          throw new Error("Collection hierarchy contains a cycle");
+        }
+        if (start) break;
+        const parent = byId.get(id);
+        if (!parent) throw new Error("Collection parent is missing");
+        visited.set(id, row.id);
+        id = parent.parent;
+      }
+    }
+  }
+  return { snapshot, byId, children };
+}
+
 export function mountCollection(
   container: HTMLElement,
   options: CollectionMountOptions = {},
 ): MountedCollection {
   const autoTree = Boolean(options.autoTree);
-  const [snapshot, setSnapshot] = createSignal<CollectionSnapshot>(
-    options.snapshot ?? emptySnapshot,
+  const [indexed, setIndexed] = createSignal(
+    indexCollection(options.snapshot ?? emptySnapshot, autoTree),
   );
+  const snapshot = () => indexed().snapshot;
+  const byId = () => indexed().byId;
+  const rowActivation = (snap: CollectionSnapshot) =>
+    snap.rowActivation ?? options.rowActivation ?? false;
   const [overrides, setOverrides] = createSignal<ReadonlyMap<string, boolean>>(
     new Map(),
   );
@@ -103,16 +154,14 @@ export function mountCollection(
   >(undefined);
   const [focusedId, setFocusedId] = createSignal<string | undefined>(undefined);
 
-  const branchIds = createMemo<ReadonlySet<string>>(() => {
-    const snap = snapshot();
+  const branchIds = createMemo(() => {
+    const { snapshot: snap, children } = indexed();
+    if (children) return children;
     const branches = new Set<string>();
     if (!snap.tree) return branches;
-    if (autoTree) {
-      const present = new Set(snap.rows.map((row) => row.id));
+    if (snap.filtering) {
       for (const row of snap.rows) {
-        if (row.parent && present.has(row.parent)) {
-          branches.add(row.parent);
-        }
+        if (row.parent) branches.add(row.parent);
       }
     } else {
       for (const row of snap.rows) {
@@ -134,27 +183,11 @@ export function mountCollection(
       }));
     }
 
-    const byId = new Map<string, CollectionRow>();
-    for (const row of snap.rows) byId.set(row.id, row);
-
-    const collapseOverrides = overrides();
     const out: ResolvedRow[] = [];
-
-    if (autoTree) {
-      const children = new Map<string, CollectionRow[]>();
-      const roots: CollectionRow[] = [];
-      for (const row of snap.rows) {
-        if (row.parent && byId.has(row.parent)) {
-          let list = children.get(row.parent);
-          if (!list) {
-            list = [];
-            children.set(row.parent, list);
-          }
-          list.push(row);
-        } else {
-          roots.push(row);
-        }
-      }
+    const children = indexed().children;
+    if (children) {
+      const collapseOverrides = overrides();
+      const roots = children.get("")!;
       const stack: { row: CollectionRow; depth: number }[] = [];
       for (let i = roots.length - 1; i >= 0; i--) {
         stack.push({ row: roots[i], depth: 0 });
@@ -164,9 +197,8 @@ export function mountCollection(
         const kids = children.get(current.row.id);
         const isBranch = Boolean(kids && kids.length > 0);
         const expanded = isBranch
-          ? (collapseOverrides.get(current.row.id) ??
-            current.row.expanded ??
-            true)
+          ? snap.filtering || (collapseOverrides.get(current.row.id) ??
+            current.row.expanded ?? true)
           : undefined;
         out.push({
           row: current.row,
@@ -183,20 +215,30 @@ export function mountCollection(
       return out;
     }
 
+    if (snap.filtering) {
+      const branches = branchIds();
+      return snap.rows.map((row) => ({
+        row,
+        depth: row.depth ?? 0,
+        expanded: branches.has(row.id) ? true : undefined,
+        isBranch: branches.has(row.id),
+      }));
+    }
+
+    const source = byId();
     const hiddenCache = new Map<string, boolean>();
-    const path = new Set<string>();
+    const path: string[] = [];
     for (const row of snap.rows) {
       let parentId = row.parent;
       let hidden = false;
-      while (parentId && byId.has(parentId)) {
+      while (parentId) {
         const cached = hiddenCache.get(parentId);
         if (cached !== undefined) {
           hidden = cached;
           break;
         }
-        if (path.has(parentId)) break;
-        path.add(parentId);
-        const parentRow = byId.get(parentId)!;
+        path.push(parentId);
+        const parentRow = source.get(parentId)!;
         if (parentRow.expanded === false) {
           hidden = true;
           break;
@@ -204,7 +246,7 @@ export function mountCollection(
         parentId = parentRow.parent;
       }
       for (const ancestorId of path) hiddenCache.set(ancestorId, hidden);
-      path.clear();
+      path.length = 0;
       if (hidden) continue;
       out.push({
         row,
@@ -243,32 +285,43 @@ export function mountCollection(
     return { ids: new Set<string>(), primaryId: undefined };
   });
 
+  const visibleIndex = createMemo(() => {
+    const index = new Map<string, number>();
+    resolvedRows().forEach(({ row }, i) => index.set(row.id, i));
+    return index;
+  });
+
+  function visibleAncestor(id: string | undefined, source = byId()) {
+    const visible = visibleIndex();
+    for (let remaining = source.size; id && remaining >= 0; remaining--) {
+      if (visible.has(id)) return id;
+      id = source.get(id)?.parent;
+    }
+  }
+
   const tabStopId = createMemo<string | undefined>(() => {
     const rows = resolvedRows();
     if (rows.length === 0) return undefined;
-    const current = focusedId();
-    if (current && rows.some((entry) => entry.row.id === current)) {
-      return current;
-    }
+    const current = visibleAncestor(focusedId());
+    if (current) return current;
     const sel = selectionState();
-    if (sel.primaryId && rows.some((entry) => entry.row.id === sel.primaryId)) {
-      return sel.primaryId;
-    }
-    const firstSelected = rows.find((entry) => sel.ids.has(entry.row.id));
-    return firstSelected?.row.id ?? rows[0].row.id;
+    return visibleAncestor(sel.primaryId) ??
+      rows.find((entry) => sel.ids.has(entry.row.id))?.row.id ?? rows[0].row.id;
   });
 
   const rowElements = new Map<string, HTMLDivElement>();
+  let firstClick: string | undefined;
 
   function toggleBranch(id: string): boolean {
     const snap = snapshot();
-    if (!snap.tree || !branchIds().has(id)) return false;
-    const row = snap.rows.find((item) => item.id === id);
+    if (!snap.tree || snap.filtering || !branchIds().has(id)) return false;
+    const row = byId().get(id);
     if (!row || row.disabledReason) return false;
     if (autoTree) {
-      const current = overrides().get(id) ?? row.expanded ?? true;
+      const initial = row.expanded ?? true;
       const next = new Map(overrides());
-      next.set(id, !current);
+      if ((next.get(id) ?? initial) === initial) next.set(id, !initial);
+      else next.delete(id);
       setOverrides(next);
     }
     options.onInteract?.({ action: "toggle", row });
@@ -315,7 +368,7 @@ export function mountCollection(
       return {
         rows,
         ids: rows.map(({ row }) => row.id),
-        hadFocus: listEl?.contains(container.ownerDocument.activeElement),
+        hadFocus: container.contains(container.ownerDocument.activeElement),
       };
     });
 
@@ -324,12 +377,14 @@ export function mountCollection(
       scheduleFit();
       const doc = container.ownerDocument;
       if (
-        hadFocus && doc.activeElement === doc.body && listEl?.isConnected &&
-        !listEl.closest('[hidden], [inert], [aria-hidden="true"]')
+        hadFocus &&
+        (doc.activeElement === doc.body ||
+          container.contains(doc.activeElement)) &&
+        container.isConnected &&
+        !container.closest('[hidden], [inert], [aria-hidden="true"]')
       ) {
-        listEl.querySelector<HTMLElement>('[tabindex="0"]')?.focus({
-          preventScroll: true,
-        });
+        const target = container.querySelector<HTMLElement>('[tabindex="0"]');
+        if (target !== doc.activeElement) target?.focus();
       }
     });
 
@@ -348,12 +403,29 @@ export function mountCollection(
       scheduleFit();
     }
 
+    function choose(
+      row: CollectionRow,
+      doubleOrEnter: boolean,
+      event: MouseEvent | KeyboardEvent,
+    ) {
+      if (row.disabledReason) return;
+      options.onInteract?.({
+        action: activate_row(rowActivation(snapshot()), doubleOrEnter)
+          ? "activate"
+          : "select",
+        row,
+        additive: event.ctrlKey || event.metaKey,
+        shift: event.shiftKey,
+      });
+    }
+
     function handleKeyDown(event: KeyboardEvent, entry: ResolvedRow) {
+      firstClick = undefined;
       // Modified arrows belong to the workbench (notably Back and Forward).
       if (event.isComposing || event.altKey) return;
       const rows = resolvedRows();
-      const index = rows.findIndex((item) => item.row.id === entry.row.id);
-      if (index < 0) return;
+      const index = visibleIndex().get(entry.row.id);
+      if (index === undefined) return;
       let target: string | undefined;
       switch (event.key) {
         case "ArrowUp":
@@ -372,30 +444,21 @@ export function mountCollection(
           if (!snapshot().tree) return;
           if (entry.isBranch && entry.expanded === false) {
             toggleBranch(entry.row.id);
-          } else if (rows[index + 1]?.row.parent === entry.row.id) {
-            target = rows[index + 1].row.id;
+          } else if (entry.isBranch) {
+            target = rows[index + 1]?.row.parent === entry.row.id
+              ? rows[index + 1].row.id
+              : rows.find(({ row }) => row.parent === entry.row.id)?.row.id;
           }
           break;
         case "ArrowLeft":
           if (!snapshot().tree) return;
-          if (entry.isBranch && entry.expanded === true) {
-            toggleBranch(entry.row.id);
-          } else {
+          if (!entry.expanded || !toggleBranch(entry.row.id)) {
             target = entry.row.parent;
           }
           break;
         case "Enter":
         case " ":
-          if (!entry.row.disabledReason) {
-            options.onInteract?.({
-              action: event.key === "Enter" && options.rowActivation
-                ? "activate"
-                : "select",
-              row: entry.row,
-              additive: event.ctrlKey || event.metaKey,
-              shift: event.shiftKey,
-            });
-          }
+          choose(entry.row, event.key === "Enter", event);
           break;
         default:
           return;
@@ -407,7 +470,7 @@ export function mountCollection(
     return (
       <div class="rvis-collection">
         <Show
-          when={snapshot().state === "Ready" && resolvedRows().length > 0}
+          when={display().rows.length > 0}
           fallback={
             <div
               class="workbench-view-empty"
@@ -437,7 +500,7 @@ export function mountCollection(
                 const row = () => entry().row;
                 const isSelected = () => selectionState().ids.has(id);
                 const attrs = createMemo(() =>
-                  options.rowAttributes?.(row(), isSelected()),
+                  options.rowAttributes?.(row(), isSelected())
                 );
                 const rowClass = () => {
                   const extra = attrs()?.className;
@@ -477,15 +540,23 @@ export function mountCollection(
                         appliedDatasetKeys = nextKeys;
                       });
                       onCleanup(() => {
+                        if (firstClick === id) firstClick = undefined;
                         rowElements.delete(id);
                       });
                     }}
                     class={rowClass()}
-                    data-row-layout={row().layout === "Inline" ? undefined : row().layout}
+                    style={{
+                      "--collection-depth": Math.min(32, entry().depth),
+                    }}
+                    data-row-layout={row().layout === "Inline"
+                      ? undefined
+                      : row().layout}
                     role={snapshot().tree ? "treeitem" : "option"}
                     aria-selected={isSelected()}
                     aria-disabled={row().disabledReason ? true : undefined}
-                    aria-expanded={snapshot().tree ? entry().expanded : undefined}
+                    aria-expanded={snapshot().tree
+                      ? entry().expanded
+                      : undefined}
                     aria-level={snapshot().tree ? entry().depth + 1 : undefined}
                     aria-posinset={snapshot().tree ? undefined : index() + 1}
                     aria-setsize={snapshot().tree
@@ -497,34 +568,22 @@ export function mountCollection(
                     onKeyDown={(event) => handleKeyDown(event, entry())}
                     onClick={(event) => {
                       event.currentTarget.focus();
-                      if (row().disabledReason) return;
-                      options.onInteract?.({
-                        action: "select",
-                        row: row(),
-                        additive: event.ctrlKey || event.metaKey,
-                        shift: event.shiftKey,
-                      });
-                    }}
-                    onDblClick={(event) => {
-                      const target = event.target as HTMLElement | null;
-                      if (target?.closest(".workbench-collection-disclosure")) {
-                        return;
-                      }
-                      if (row().disabledReason) return;
-                      options.onInteract?.({
-                        action: "activate",
-                        row: row(),
-                      });
+                      // Dispatch on the second click, not again on dblclick.
+                      // Its target may have changed after a provider refresh.
+                      const double = event.detail === 2 && firstClick === id;
+                      const item = row();
+                      firstClick = event.detail === 1 && !item.disabledReason
+                        ? id
+                        : undefined;
+                      choose(item, double, event);
                     }}
                   >
                     <Show when={snapshot().tree}>
                       <span
                         class="workbench-collection-disclosure"
                         aria-hidden="true"
-                        style={{
-                          "--collection-depth": Math.min(32, entry().depth),
-                        }}
-                        title={entry().expanded === undefined
+                        title={snapshot().filtering ||
+                            entry().expanded === undefined
                           ? undefined
                           : entry().expanded
                           ? "Collapse"
@@ -532,6 +591,7 @@ export function mountCollection(
                         onClick={(event) => {
                           if (entry().expanded === undefined) return;
                           event.stopPropagation();
+                          firstClick = undefined;
                           rowElements.get(id)?.focus();
                           toggleBranch(id);
                         }}
@@ -601,7 +661,12 @@ export function mountCollection(
                           <span
                             style={{
                               width: progress().total
-                                ? `${Math.min(1, progress().completed / progress().total) * 100}%`
+                                ? `${
+                                  Math.min(
+                                    1,
+                                    progress().completed / progress().total,
+                                  ) * 100
+                                }%`
                                 : undefined,
                             }}
                           />
@@ -623,30 +688,85 @@ export function mountCollection(
 
   return {
     update(next: CollectionSnapshot) {
+      const incoming = indexCollection(next, autoTree);
       // Pruning disclosure state against the old rows can temporarily hide
       // a focused child that is still visible in the incoming snapshot.
+      const previous = snapshot();
+      const sameView = previous.id === next.id && previous.scope === next.scope;
+      if (!sameView || rowActivation(previous) !== rowActivation(next)) {
+        firstClick = undefined;
+      }
+      const oldRows = resolvedRows(), oldSource = byId();
+      const cursor = focusedId(), oldPrimary = selectionState().primaryId;
       batch(() => {
-        setSnapshot(next);
-        if (next.selectedIds !== undefined || next.primaryId !== undefined) {
+        setIndexed(incoming);
+        if (
+          !sameView || next.selectedIds !== undefined ||
+          next.primaryId !== undefined
+        ) {
           setSelectionOverride(undefined);
         }
-        if (!autoTree || !next.tree) return;
         const current = overrides();
-        if (!current.size) return;
-        const branches = branchIds();
-        let kept: Map<string, boolean> | undefined;
-        for (const id of current.keys()) {
-          if (branches.has(id)) continue;
-          kept ??= new Map(current);
-          kept.delete(id);
+        if (!sameView) {
+          if (current.size) setOverrides(new Map());
+          setFocusedId(undefined);
+          return;
         }
-        if (kept) setOverrides(kept);
+        if (current.size && !next.filtering && next.state === "Ready") {
+          const branches = branchIds();
+          let kept: Map<string, boolean> | undefined;
+          for (const id of current.keys()) {
+            if (branches.has(id)) continue;
+            kept ??= new Map(current);
+            kept.delete(id);
+          }
+          if (kept) setOverrides(kept);
+        }
+        if (!cursor) return;
+        if (
+          oldPrimary !== selectionState().primaryId &&
+          !container.contains(container.ownerDocument.activeElement)
+        ) {
+          setFocusedId(undefined);
+          return;
+        }
+        if (!resolvedRows().length || visibleIndex().has(cursor)) return;
+        // Providers may omit a collapsed subtree entirely. Follow its old
+        // parent chain before looking for a surviving neighbour.
+        let fallback = visibleAncestor(cursor) ??
+          visibleAncestor(cursor, oldSource);
+        if (!fallback) {
+          const at = oldRows.findIndex(({ row }) => row.id === cursor);
+          const visible = visibleIndex();
+          for (
+            let d = 1;
+            at >= 0 && (at + d < oldRows.length || at >= d);
+            d++
+          ) {
+            const after = oldRows[at + d]?.row.id,
+              before = oldRows[at - d]?.row.id;
+            if (after && visible.has(after)) {
+              fallback = after;
+              break;
+            }
+            if (before && visible.has(before)) {
+              fallback = before;
+              break;
+            }
+          }
+        }
+        setFocusedId(fallback);
       });
     },
-    setSelection(ids: readonly string[], primaryId?: string) {
-      setSelectionOverride({
-        ids: new Set(ids),
-        primaryId: primaryId ?? ids.at(-1),
+    setSelection(ids: readonly string[], primaryId = ids.at(-1)) {
+      batch(() => {
+        if (
+          primaryId !== selectionState().primaryId &&
+          !container.contains(container.ownerDocument.activeElement)
+        ) {
+          setFocusedId(undefined);
+        }
+        setSelectionOverride({ ids: new Set(ids), primaryId });
       });
     },
     toggle: toggleBranch,
@@ -663,10 +783,10 @@ export function mountStatusBar(
   );
 
   const leftItems = createMemo(() =>
-    items().filter((item) => item.alignment === "left" && !item.hidden),
+    items().filter((item) => item.alignment === "left" && !item.hidden)
   );
   const rightItems = createMemo(() =>
-    items().filter((item) => item.alignment === "right" && !item.hidden),
+    items().filter((item) => item.alignment === "right" && !item.hidden)
   );
 
   function renderItem(item: StatusBarEntry) {

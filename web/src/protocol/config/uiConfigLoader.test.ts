@@ -7,6 +7,8 @@ import {
 // @deno-types="npm:solid-js@^1.9.10"
 import { createRoot, createSignal } from "npm:solid-js@^1.9.10/dist/solid.js";
 import { VSCODE_BUILTIN_THEMES } from "../../theme/generated/vscodeBuiltinThemes.generated.ts";
+import { parseThemeJson, mergeWithDefaults } from "../../theme/VSCodeTheme.ts";
+import { UI_BUILTIN_THEMES } from "../generated/contracts.ts";
 import { listEditorGroups } from "../../workbench/editorGroups.ts";
 import { createWorkbenchStore } from "../../workbench/workbenchStore.ts";
 import {
@@ -272,6 +274,7 @@ Deno.test("gallery JSON round-trips byte arrays and normalizes omitted search", 
           label: "Assets",
           rows: [{ id: "camera", title: "Camera" }],
           activityBadge: "1",
+          rowActivation: true,
           gallery: {
             details: [["", "Camera"], ["Type", "Lens"]],
             thumbnails: [{ row: "camera", width: 1, height: 1, rgba: pixels }],
@@ -290,6 +293,10 @@ Deno.test("gallery JSON round-trips byte arrays and normalizes omitted search", 
   const json = JSON.parse(serializeUiConfig(result.config));
   assertEquals(json.views.assets.collection.gallery.thumbnails[0].rgba, pixels);
   assertEquals(parseUiConfig(json).config, result.config);
+  assertEquals(json.views.assets.collection.rowActivation, true);
+  json.views.assets.collection.rowActivation = "false";
+  assert(!parseUiConfig(json).config);
+  assertThrows(() => serializeUiConfig(json));
 });
 
 Deno.test("config layout preserves member order, policy, stacking, and positions", () => {
@@ -370,16 +377,13 @@ Deno.test("top Panel and bottom Activity Bar survive config and layout snapshot 
 });
 
 Deno.test("config theme layers built-ins, inline colors, and registry defaults", () => {
-  for (
-    const [builtin, key, type] of [
-      ["Dark2026", "dark2026", "dark"],
-      ["Light2026", "light2026", "light"],
-      ["HighContrastDark", "highContrastDark", "hc"],
-      ["HighContrastLight", "highContrastLight", "hcLight"],
-    ] as const
-  ) {
+  const entries = Object.entries(VSCODE_BUILTIN_THEMES);
+  assertEquals(entries.map(([, theme]) => theme.builtin), [...UI_BUILTIN_THEMES]);
+  for (const [key, source] of entries) {
+    const { config, error } = parseUiConfig({ schemaVersion: 1, theme: { builtin: source.builtin } });
+    assert(config?.theme, error);
     const theme = resolveUiConfigTheme({
-      builtin,
+      ...config.theme,
       themeJson: { colors: { "statusBar.foreground": "#000" } },
       inlineColors: { "statusBar.foreground": "#fff" },
       colorCustomizations: {
@@ -389,10 +393,12 @@ Deno.test("config theme layers built-ins, inline colors, and registry defaults",
     });
     assertEquals(theme.builtinKey, key);
     const json = JSON.parse(theme.themeJson!);
-    assertEquals(json.type, type);
+    assertEquals(json.type, source.type);
+    assertEquals(json.name, source.label);
+    assertEquals(json.preset, source.preset);
     assertEquals(json.colors["statusBar.foreground"], "#fff");
     assertEquals(json.colors, {
-      ...VSCODE_BUILTIN_THEMES[key].colors,
+      ...source.colors,
       "statusBar.foreground": "#fff",
     });
     assertEquals(theme.colorCustomizations, {
@@ -645,6 +651,72 @@ Deno.test("standalone detection supports URL, embedded JSON, and global config w
     detectStandaloneBootConfig({ defaults, search: search + "&standalone=1" }).standalone,
     true,
   );
+});
+
+Deno.test("standalone JSONC themes replace the builtin before inline and customization layers", async () => {
+  const configUrl = "https://example.test/app/config/workbench.json";
+  const childUrl = "https://example.test/app/themes/sub/child.jsonc";
+  const parentUrl = "https://example.test/app/themes/base.json";
+  const theme = {
+    builtin: "Red", path: "../themes/sub/child.jsonc", type: "light",
+    themeJson: { colors: { foreground: "#444", "statusBar.foreground": "#555" } },
+    inlineColors: { "statusBar.foreground": "#666" },
+    colorCustomizations: { foreground: "#777" },
+  };
+  const files: Record<string, string> = {
+    [configUrl]: JSON.stringify({ schemaVersion: 1, theme }),
+    [childUrl]: `{
+      "include": "../base.json", // relative to the theme, not the config
+      "name": "Day", "type": "vs-dark",
+      "colors": { "focusBorder": "#222", "editor.background": "default", "foreground": "#333", },
+    }`,
+    [parentUrl]: `{
+      /* parent */ "colors": { "editor.background": "#111", "focusBorder": "#111", "button.background": "#abc" }
+    }`,
+  };
+  const boot = detectStandaloneBootConfig({ defaults, search: "?config=config/workbench.json" });
+  const { signal } = new AbortController();
+  const requests: string[] = [];
+  const original = globalThis.fetch;
+  try {
+    globalThis.fetch = (input, options) => {
+      assert(options?.signal === signal);
+      requests.push(String(input));
+      return Promise.resolve(new Response(files[String(input)]));
+    };
+    const baseUrl = "https://example.test/app/";
+    const { config, diagnostics } = await loadStandaloneUiConfig(boot, baseUrl, signal);
+    assertEquals(diagnostics, []);
+    assertEquals(requests, [configUrl, childUrl, parentUrl]);
+    assertEquals(JSON.parse(serializeUiConfig(config)).theme, theme);
+    const resolved = resolveUiConfigTheme(config.theme!);
+    assertEquals(resolved.builtinKey, undefined);
+    const palette = parseThemeJson(resolved.themeJson!);
+    assertEquals(palette, {
+      name: "Day", type: "light",
+      colors: {
+        "button.background": "#abc", focusBorder: "#222",
+        foreground: "#444", "statusBar.foreground": "#666",
+      },
+    });
+    const colors = mergeWithDefaults(palette.colors, palette.type, resolved.colorCustomizations);
+    assertEquals(colors.foreground, "#777777ff");
+    assertEquals(colors["editor.background"], "#ffffffff");
+
+    for (const [invalid, message] of [
+      ['{"include":"./child.jsonc#again"}', /Cyclic theme include/],
+      ['{"type":"neon"}', /Unsupported theme type/],
+    ] as const) {
+      files[childUrl] = invalid;
+      const fallback = await loadStandaloneUiConfig(boot, baseUrl, signal);
+      assertMatch(fallback.diagnostics[0], message);
+      const result = resolveUiConfigTheme(fallback.config.theme!);
+      assertEquals(result.builtinKey, "red");
+      assertEquals(parseThemeJson(result.themeJson!).colors["editor.background"], "#390000");
+    }
+  } finally {
+    globalThis.fetch = original;
+  }
 });
 
 Deno.test("unavailable standalone configs fall back to the requesting host", async () => {

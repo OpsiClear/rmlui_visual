@@ -24,6 +24,20 @@ void VisibleContainersTracker::reconcile(const ViewLayout& layout, bool chrome_s
     }
 }
 
+void VisibleContainersTracker::present_sidebars(bool primary, bool secondary) {
+    const auto project = [&](ViewArea area, bool shown) {
+        auto& stats = occupancy_[dock_area_index(area)];
+        stats.constrained = stats.visible && !shown;
+        stats.visible = stats.visible && shown;
+    };
+    project(ViewArea::PrimarySideBar, primary);
+    project(ViewArea::SecondarySideBar, secondary);
+    if (!primary) {
+        last_activity_plan_.show_inline_bar = false;
+        for (auto& item : last_activity_plan_.items) item.selected = false;
+    }
+}
+
 const RegionOccupancy& VisibleContainersTracker::occupancy(ViewArea area) const {
     const std::size_t idx = dock_area_index(area);
     return idx < dock_area_count ? occupancy_[idx] : empty_occupancy_;

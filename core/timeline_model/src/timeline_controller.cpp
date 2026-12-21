@@ -143,7 +143,7 @@ void TimelineController::seek_for_edit(Time time) {
 
 ActionStatus TimelineController::transport_status(bool needs_exact_rate) const {
     if (index_->sequence().empty() || !transport_.range()) return disabled(text(no_sequence_reason));
-    if (needs_exact_rate && !exact(transport_.range()->rate)) return disabled(text(inexact_rate_reason));
+    if (needs_exact_rate && !transport_.exact_range()) return disabled(text(inexact_rate_reason));
     return {};
 }
 

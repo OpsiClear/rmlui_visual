@@ -22,6 +22,7 @@ import {
 import "./AppLayout.css";
 import "./layoutControls.css";
 import { resolveWorkspaceGrid } from "./shellLayoutState.ts";
+import { dismissHover } from "../ui/HoverTooltip.tsx";
 
 // ============================================================================
 // Types
@@ -284,7 +285,11 @@ const AppShell: Component<AppShellProps> = (props) => {
         previous instanceof HTMLElement && previous.isConnected &&
         !hasOpenKeyboardDialog() &&
         (panel.contains(document.activeElement) || document.activeElement === document.body)
-      ) previous.focus({ preventScroll: true });
+      ) {
+        previous.focus({ preventScroll: true });
+        // Restoring focus after a drawer transition is not a fresh request for help.
+        dismissHover(previous);
+      }
     });
   }));
 

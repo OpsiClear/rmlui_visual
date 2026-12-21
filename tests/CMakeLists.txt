@@ -22,6 +22,10 @@ add_executable(table_test table_test.cpp)
 target_link_libraries(table_test PRIVATE rmlui_visual::model)
 add_test(NAME table COMMAND table_test)
 
+add_executable(collection_test collection_test.cpp)
+target_link_libraries(collection_test PRIVATE rmlui_visual::model)
+add_test(NAME collection COMMAND collection_test)
+
 add_executable(quick_pick_test quick_pick_test.cpp)
 target_link_libraries(quick_pick_test PRIVATE rmlui_visual::model)
 add_test(NAME quick_pick COMMAND quick_pick_test)
@@ -80,6 +84,19 @@ if(RMLUI_VISUAL_BUILD_DAWN)
   target_link_libraries(gpu_dawn_test PRIVATE rmlui_visual::gpu_dawn RmlUi::Core glfw)
   add_test(NAME gpu_dawn COMMAND gpu_dawn_test "${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf")
   set_tests_properties(gpu_dawn PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
+add_executable(interaction_policy_test interaction_policy_test.cpp)
+target_link_libraries(interaction_policy_test PRIVATE rmlui_visual::model nlohmann_json::nlohmann_json)
+target_compile_definitions(interaction_policy_test PRIVATE
+  "RMLUI_VISUAL_INTERACTION_CASES=\"${CMAKE_CURRENT_SOURCE_DIR}/parity/interaction_policy.json\"")
+if(RMLUI_VISUAL_DENO_EXECUTABLE)
+  add_test(NAME interaction_policy_parity
+    COMMAND "${RMLUI_VISUAL_DENO_EXECUTABLE}" run --no-config --cached-only
+      "--allow-run=$<TARGET_FILE:interaction_policy_test>" "${PROJECT_SOURCE_DIR}/web/scripts/checkInteractionPolicy.ts"
+      "$<TARGET_FILE:interaction_policy_test>")
+else()
+  add_test(NAME interaction_policy COMMAND interaction_policy_test)
 endif()
 
 if(TARGET rmlui_visual::workbench)
@@ -256,6 +273,36 @@ if(TARGET rmlui_visual::workbench)
   target_compile_definitions(node_graph_test PRIVATE
     "RMLUI_VISUAL_TEST_FONT=\"${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf\"")
   add_test(NAME node_graph COMMAND node_graph_test)
+
+  add_executable(interaction_view_test interaction_view_test.cpp)
+  target_link_libraries(interaction_view_test PRIVATE rmlui_visual::node_graph rmlui_visual::workbench
+    glfw OpenGL::GL RmlUi::Core nlohmann_json::nlohmann_json)
+  target_compile_definitions(interaction_view_test PRIVATE
+    "RMLUI_VISUAL_INTERACTION_CASES=\"${CMAKE_CURRENT_SOURCE_DIR}/parity/interaction_views.json\""
+    "RMLUI_VISUAL_TEST_FONT=\"${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf\"")
+  # Do not make a native-only checkout install browser packages or fetch them during CTest.
+  if(DEFINED ENV{BROWSER_BIN})
+    set(RMLUI_VISUAL_TEST_BROWSER "$ENV{BROWSER_BIN}")
+  else()
+    find_program(RMLUI_VISUAL_TEST_BROWSER
+      NAMES google-chrome chromium chromium-browser microsoft-edge chrome msedge "Google Chrome" "Microsoft Edge"
+      PATHS "C:/Program Files/Google/Chrome/Application" "C:/Program Files (x86)/Microsoft/Edge/Application"
+        "C:/Program Files/Microsoft/Edge/Application" "/Applications/Google Chrome.app/Contents/MacOS"
+        "/Applications/Microsoft Edge.app/Contents/MacOS")
+  endif()
+  if(RMLUI_VISUAL_DENO_EXECUTABLE AND RMLUI_VISUAL_TEST_BROWSER
+      AND EXISTS "${PROJECT_SOURCE_DIR}/web/node_modules/solid-js"
+      AND EXISTS "${PROJECT_SOURCE_DIR}/web/node_modules/@kobalte/core"
+      AND EXISTS "${PROJECT_SOURCE_DIR}/web/node_modules/vite"
+      AND EXISTS "${PROJECT_SOURCE_DIR}/web/node_modules/vite-plugin-solid")
+    add_test(NAME interaction_view_parity
+      COMMAND "${RMLUI_VISUAL_DENO_EXECUTABLE}" run -A --cached-only scripts/checkInteractionViews.ts
+        "$<TARGET_FILE:interaction_view_test>")
+    set_tests_properties(interaction_view_parity PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/web"
+      ENVIRONMENT "BROWSER_BIN=${RMLUI_VISUAL_TEST_BROWSER}" TIMEOUT 60)
+  else()
+    add_test(NAME interaction_view COMMAND interaction_view_test)
+  endif()
 
   # The diagnostics scene drawn on OpenGL and on Dawn in one process, compared. It exits 77 without a Vulkan adapter.
   if(RMLUI_VISUAL_BUILD_DAWN)

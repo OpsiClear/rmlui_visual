@@ -17,6 +17,8 @@ enum class PanelAlignment { FullWidth, EditorWidth, Left, Right };
 enum class PanelPosition { Bottom, Left, Right, Top };
 enum class ActivityBarPosition { Side, Top, Hidden, Bottom };
 enum class SideBarPosition { Left, Right };
+// Temporary choice when the workspace has room for only one sidebar.
+enum class SideBarPreference { Automatic = -1, Neither, Primary, Secondary };
 
 constexpr bool horizontal_panel(PanelPosition position) {
     return position == PanelPosition::Bottom || position == PanelPosition::Top;

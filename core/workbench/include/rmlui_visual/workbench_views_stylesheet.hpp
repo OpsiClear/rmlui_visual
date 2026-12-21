@@ -104,7 +104,7 @@ inline constexpr char workbench_views_stylesheet[] = R"rcss(
 .rv-table-pane { display: flex; flex-direction: column; background-color: var(--vscode-panel-background); }
 .rv-table-pane .rv-table { flex: 1 0 auto; height: auto; min-width: 0; overflow: hidden; }
 )rcss"
-R"rcss(
+                                                     R"rcss(
 .rv-table { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .rv-table-toolbar {
     display: flex;
@@ -392,7 +392,7 @@ button.rv-table-cell:focus { border-color: var(--vscode-focusBorder); }
     white-space: nowrap;
 }
 )rcss"
-R"rcss(
+                                                     R"rcss(
 .rv-job-heading strong { flex: 1 1 var(--size-control); font-weight: normal; }
 .rv-job-heading button {
     margin-left: auto;
@@ -435,7 +435,7 @@ R"rcss(
 body.contrast .rv-job, body.contrast .rv-job-progress, body.contrast .rv-job-fill { decorator: none; }
 .rv-job-error { display: block; margin-top: var(--space-2); color: var(--vscode-errorForeground); white-space: pre-wrap; }
 )rcss"
-R"rcss(
+                                                     R"rcss(
 .rv-agent {
     display: flex;
     flex-direction: column;
@@ -721,7 +721,45 @@ R"rcss(
 .rv-agent button:focus, .rv-agent-picker select:focus, .rv-agent-log:focus, .rv-agent-description:focus,
 .rv-agent-preview:focus, .rv-agent-compose.focused { border-color: var(--vscode-focusBorder); }
 )rcss"
-R"rcss(
+                                                     R"rcss(
+
+.rv-node-focus {
+    position: absolute;
+    box-sizing: border-box;
+    border: var(--border-indicator) var(--vscode-focusBorder);
+    border-radius: var(--radius);
+    pointer-events: none;
+    focus: none;
+}
+.rv-node-details {
+    position: absolute;
+    z-index: 999;
+    display: block;
+    box-sizing: border-box;
+    overflow: auto;
+    padding: var(--space-3) var(--space-4);
+    border: var(--border-width) var(--vscode-editorHoverWidget-border);
+    border-radius: var(--radius-hover);
+    background-color: var(--vscode-editorHoverWidget-background);
+    color: var(--vscode-editorHoverWidget-foreground);
+    filter: var(--vscode-shadow-lg);
+    font-size: var(--font-body);
+    line-height: var(--line-body);
+    white-space: pre-wrap;
+    word-break: break-word;
+    pointer-events: auto;
+    drag: block;
+}
+.rv-node-details-title { display: block; font-weight: bold; }
+.rv-node-details-body { display: block; margin-top: var(--space-2); }
+.rv-node-details-hint {
+    display: block;
+    padding-top: var(--space-2);
+    margin-top: var(--space-3);
+    border-top: var(--border-width) var(--vscode-editorHoverWidget-border);
+    font-size: var(--font-small);
+}
+.hc-black .rv-node-details, .hc-light .rv-node-details { filter: none; }
 
 .rv-dialog-overlay, .rv-context-overlay {
     display: block;

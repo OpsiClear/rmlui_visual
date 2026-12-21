@@ -25,9 +25,17 @@ import {
   projectAnimation,
   readTracks,
   type Track,
+  validTime,
 } from "./layer1AnimationGraph.ts";
 
 export const FLICKS_PER_SECOND = 705_600_000;
+
+// Older hosts send only the rational rate. Match exact(FrameRate), including its int64 product limit.
+function legacyExactRate(numerator: number, denominator: number) {
+  if (!Number.isSafeInteger(numerator) || !Number.isSafeInteger(denominator)) return false;
+  const flicks = BigInt(FLICKS_PER_SECOND) * BigInt(denominator);
+  return flicks < (1n << 63n) && flicks % BigInt(numerator) === 0n;
+}
 
 export interface Layer1TimelineKeyInfo {
   id: string;
@@ -151,7 +159,7 @@ export function createLayer1TimelineController(
     string | null
   >(null);
 
-  const activeState = () => {
+  const activeState = timelineField(() => {
     if (!deps.websocketConnected() || !deps.layer1State.hasLayer1Session()) {
       return null;
     }
@@ -159,14 +167,22 @@ export function createLayer1TimelineController(
     if (
       !tl ||
       tl.sequenceId === "" ||
+      !validTime(tl.startFlicks) ||
+      !validTime(tl.durationFlicks) ||
       tl.durationFlicks <= 0 ||
+      !validTime(tl.startFlicks + tl.durationFlicks) ||
       tl.rateNumerator <= 0 ||
       tl.rateDenominator <= 0
     ) {
       return null;
     }
     return tl;
-  };
+  });
+
+  const canPlay = timelineField(() => {
+    const tl = activeState();
+    return tl !== null && (tl.canPlay ?? legacyExactRate(tl.rateNumerator, tl.rateDenominator));
+  });
 
   // Document snapshots/patches replace the graph. Playback and selection
   // messages replace only timeline state and must not rebuild the editor.
@@ -307,6 +323,7 @@ export function createLayer1TimelineController(
       return tl ? (tl.timeFlicks - tl.startFlicks) / FLICKS_PER_SECOND : 0;
     },
     playing: timelineField(() => activeState()?.playing ?? false),
+    canPlay,
     extrapolateTime: () => false,
     markers: timelineField(() => {
       const tl = activeState();
@@ -470,8 +487,12 @@ export function createLayer1TimelineController(
         });
       }
     },
-    play: () => deps.layer1Sender.timelineCommand("play"),
-    pause: () => deps.layer1Sender.timelineCommand("pause"),
+    play: () => {
+      if (canPlay()) deps.layer1Sender.timelineCommand("play");
+    },
+    pause: () => {
+      if (activeState()) deps.layer1Sender.timelineCommand("pause");
+    },
     seek: (seconds: number) => {
       const tl = activeState();
       if (!tl || !Number.isFinite(seconds)) return;

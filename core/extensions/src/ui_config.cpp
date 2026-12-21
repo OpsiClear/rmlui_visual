@@ -435,6 +435,7 @@ CollectionSnapshot read_collection(const Json& json, std::vector<std::string>& d
     collection.multiple = json.value("multiple", false);
     collection.scope = string_or_empty(json, "scope");
     collection.row_actions = json.value("rowActions", false);
+    collection.row_activation = json.value("rowActivation", false);
     if (const auto action = json.find("emptyAction"); action != json.end()) {
         collection.empty_action = CollectionEmptyAction{action->at("id").get<std::string>(),
             action->at("label").get<std::string>(), action->value("enabled", true)};
@@ -680,6 +681,7 @@ Json ui_config_detail::write_collection(const CollectionSnapshot& collection, Pi
         {"message", collection.message}, {"rows", write_array(collection.rows, write_row)}, {"tree", collection.tree},
         {"filtering", collection.filtering}, {"multiple", collection.multiple}, {"scope", collection.scope},
         {"rowActions", collection.row_actions}};
+    if (collection.row_activation) json["rowActivation"] = true;
     if (const auto& action = collection.empty_action)
         json["emptyAction"] = {{"id", action->id}, {"label", action->label}, {"enabled", action->enabled}};
     if (!collection.selected_ids.empty()) json["selectedIds"] = collection.selected_ids;
@@ -722,19 +724,25 @@ ViewLayout build_view_layout(const UiConfig& config) {
 
 ColorTheme resolve_ui_config_theme(const UiConfig& config, std::vector<std::string>* diagnostics) {
     const auto& settings = config.theme;
-    ColorTheme theme = builtin_color_theme(settings.builtin.value_or(default_builtin(settings.type)));
+    ColorThemeLoad loaded;
     if (!settings.path.empty()) {
         const auto path = std::filesystem::u8path(settings.path);
-        auto loaded = load_color_theme(path, settings.type, path.stem().u8string());
+        loaded = load_color_theme(path, settings.type, path.stem().u8string());
         if (diagnostics) {
             diagnostics->insert(diagnostics->end(), loaded.diagnostics.begin(), loaded.diagnostics.end());
             if (!loaded.error.empty()) diagnostics->push_back(loaded.error);
         }
-        if (loaded.theme) theme = std::move(*loaded.theme);
     }
+    if (!loaded.theme) {
+        const auto& builtin = builtin_color_theme(settings.builtin ? *settings.builtin : default_builtin(settings.type));
+        if (settings.inline_colors.empty())
+            return {builtin.label, builtin.type, resolve_colors(vscode_color_registry(), builtin, settings.customizations)};
+        loaded.theme = builtin;
+    }
+    auto& theme = *loaded.theme;
     for (const auto& [id, color] : settings.inline_colors) theme.colors[id] = color;
     theme.colors = resolve_colors(vscode_color_registry(), theme, settings.customizations);
-    return theme;
+    return std::move(theme);
 }
 
 }

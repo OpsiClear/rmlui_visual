@@ -18,6 +18,7 @@ struct RegionOccupancy {
     std::size_t open_views = 0;
     bool has_selection = false;
     bool visible = false;
+    bool constrained = false;
 };
 
 struct ActivityBarPlan {
@@ -38,6 +39,8 @@ public:
     VisibleContainersTracker() = default;
 
     void reconcile(const ViewLayout& layout, bool chrome_suppressed = false);
+    // Apply the actual workspace geometry without changing the saved selection.
+    void present_sidebars(bool primary, bool secondary);
     const RegionOccupancy& occupancy(ViewArea area) const;
 
     bool has_views(const ViewLayout& layout, ViewArea area) const;

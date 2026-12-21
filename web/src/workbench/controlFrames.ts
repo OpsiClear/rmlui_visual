@@ -12,6 +12,16 @@ function over(ink: ThemeRgba, base: ThemeRgba) {
   return { r: blend("r"), g: blend("g"), b: blend("b"), a: (a + Math.round(base.a * (255 - a))) / 255 };
 }
 
+// Retained scrollbar geometry truncates the premultiplied ink before
+// blending it with the dock surface, rather than rounding the combined color.
+function scrollbarFill(ink: ThemeRgba | null, back: ThemeRgba | null) {
+  if (!ink || ink.a === 1 || !ink.a || back?.a !== 1) return;
+  const alpha = Math.round(ink.a * 255);
+  const channel = (c: "r" | "g" | "b") =>
+    Math.trunc(ink[c] * alpha / 255) + Math.round(back[c] * (255 - alpha) / 255);
+  return formatCssColor({ r: channel("r"), g: channel("g"), b: channel("b"), a: 1 });
+}
+
 function rasterize(
   context: CanvasRenderingContext2D, radius: number, border: number, squareLeft: boolean,
   back: ThemeRgba, edge: ThemeRgba, fill: ThemeRgba, end: ThemeRgba, solid: boolean, inset: boolean,
@@ -256,8 +266,10 @@ function watchFrameImages(
     frame("panel-loop", panel, "toolbar-activeBackground", undefined, "--radius-hover");
     frame("panel-input", panel, "input-background", "input-border", "--radius-s");
     frame("panel-dropdown", panel, "dropdown-background", "dropdown-border", "--radius-s");
+    const thumb = color("scrollbarSlider-background");
     for (const area of ["sideBar", "panel"]) {
       const back = color(`${area}-background`);
+      override(`--wb-frame-${area}-scrollbar-fill`, scrollbarFill(thumb, back));
       frame(`${area}-action`, back, "button-background", "button-border");
       frame(`${area}-action-hover`, back, "button-hoverBackground", "contrastActiveBorder");
       frame(`${area}-secondary`, back, "button-secondaryBackground");

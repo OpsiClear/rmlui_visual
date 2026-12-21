@@ -7,11 +7,10 @@
 
 import type { VSCodeTheme } from "../../VSCodeTheme.ts";
 
-// Import theme JSON files
-import monokaiColors from "./monokai.json" with { type: "json" };
-import solarizedDarkColors from "./solarized-dark.json" with { type: "json" };
-import solarizedLightColors from "./solarized-light.json" with { type: "json" };
-import { VSCODE_BUILTIN_THEMES } from "../../generated/vscodeBuiltinThemes.generated.ts";
+import {
+  type BuiltinColorThemeData,
+  VSCODE_BUILTIN_THEMES,
+} from "../../generated/vscodeBuiltinThemes.generated.ts";
 import draculaColors from "./dracula.json" with { type: "json" };
 import oneDarkProColors from "./one-dark-pro.json" with { type: "json" };
 import githubDarkColors from "./github-dark.json" with { type: "json" };
@@ -26,42 +25,37 @@ function cloneTheme(theme: unknown): VSCodeTheme {
   return structuredClone(theme) as VSCodeTheme;
 }
 
-/**
- * VS Code Dark (Visual Studio) theme
- */
-function builtinTheme(key: keyof typeof VSCODE_BUILTIN_THEMES): VSCodeTheme {
-  const data = VSCODE_BUILTIN_THEMES[key];
-  return cloneTheme({ ...data, name: data.label });
-}
-export const dark2026 = builtinTheme("dark2026");
-export const light2026 = builtinTheme("light2026");
-export const highContrastLight = builtinTheme("highContrastLight");
-export const vscodeDark = dark2026;
+// Keep the mutable preset colors separate from the source used by UI configs.
+const builtins = Object.values(VSCODE_BUILTIN_THEMES);
+const builtinPresets = Object.fromEntries<VSCodeTheme>(builtins.map((data) => [
+  data.preset,
+  { ...data, name: data.label, colors: { ...data.colors } },
+])) as Record<BuiltinColorThemeData["preset"], VSCodeTheme>;
 
-/**
- * VS Code Light (Visual Studio) theme
- */
+export const {
+  "dark-2026": dark2026,
+  "light-2026": light2026,
+  "high-contrast-light": highContrastLight,
+  "high-contrast-dark": highContrastDark,
+  monokai,
+  "solarized-dark": solarizedDark,
+  "solarized-light": solarizedLight,
+} = builtinPresets;
+export const vscodeDark = dark2026;
 export const vscodeLight = light2026;
 
-/**
- * Monokai theme
- */
-export const monokai: VSCodeTheme = cloneTheme(monokaiColors);
-
-/**
- * Solarized Dark theme
- */
-export const solarizedDark: VSCodeTheme = cloneTheme(solarizedDarkColors);
-
-/**
- * Solarized Light theme
- */
-export const solarizedLight: VSCodeTheme = cloneTheme(solarizedLightColors);
-
-/**
- * High Contrast Dark theme
- */
-export const highContrastDark: VSCodeTheme = builtinTheme("highContrastDark");
+/** Look up a portable preset, VS Code catalog ID or UI config builtin. */
+export function findBuiltinColorTheme(id: string): BuiltinColorThemeData | undefined {
+  // Older hosts used mode names and the original theme browser's card IDs.
+  switch (id) {
+    case "dark": return VSCODE_BUILTIN_THEMES.dark2026;
+    case "light": return VSCODE_BUILTIN_THEMES.light2026;
+    case "monokai-classic": return VSCODE_BUILTIN_THEMES.monokai;
+    case "solarized-dark-classic": return VSCODE_BUILTIN_THEMES.solarizedDark;
+    case "solarized-light-classic": return VSCODE_BUILTIN_THEMES.solarizedLight;
+  }
+  return builtins.find((data) => data.preset === id || data.id === id || data.builtin === id);
+}
 
 /**
  * Dracula theme
@@ -97,15 +91,9 @@ export const gruvboxDark: VSCodeTheme = cloneTheme(gruvboxDarkColors);
  * Map of all available VS Code theme presets
  */
 export const vscodeThemePresets = {
-  "dark-2026": dark2026,
-  "light-2026": light2026,
-  "high-contrast-light": highContrastLight,
-  "dark": vscodeDark,
-  "light": vscodeLight,
-  "monokai": monokai,
-  "solarized-dark": solarizedDark,
-  "solarized-light": solarizedLight,
-  "high-contrast-dark": highContrastDark,
+  ...builtinPresets,
+  dark: vscodeDark,
+  light: vscodeLight,
   "dracula": dracula,
   "one-dark-pro": oneDarkPro,
   "github-dark": githubDark,

@@ -46,7 +46,7 @@ import { ThemeProvider, useTheme } from "../theme/index.ts";
 import { createViewerAppearanceStorageScope } from "../theme/appearanceScope.ts";
 
 import { useViewer, ViewerProvider } from "../session/ViewerContext.tsx";
-import { NotificationProvider } from "../session/stores/index.ts";
+import { NotificationProvider } from "../session/stores/NotificationProvider.tsx";
 
 import { WebsocketMessageProducer } from "./WebsocketBridge.tsx";
 

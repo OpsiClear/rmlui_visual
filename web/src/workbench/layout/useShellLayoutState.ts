@@ -122,6 +122,7 @@ export function useShellLayoutState(options: UseShellLayoutStateOptions) {
     return resolveShellLayoutState({
       ...space,
       messageSource: options.messageSource,
+      activityBarLabels: store.activityBarLabels,
       sideBarPosition: store.sideBarPosition(),
       leftPanelVisibleFromTheme: options.primaryAvailable(),
       leftPanelExpanded: primary,
@@ -175,16 +176,6 @@ export function useShellLayoutState(options: UseShellLayoutStateOptions) {
   });
   onCleanup(() => store.setAreaControls({}));
 
-  function resizeSideBar(area: "PrimarySideBar" | "SecondarySideBar", width: number) {
-    const { workAreaWidthPx, leadingScale, trailingScale } = state();
-    const leading = (area === "PrimarySideBar") === (store.sideBarPosition() === "Left");
-    const scale = leading ? leadingScale : trailingScale;
-    // Save the center of the snapped pixel's interval so a one-pixel key
-    // step survives conversion back to a portable fraction and restoration.
-    const requested = scale === 1 ? width : (Math.round(width) + (leading ? 0.5 : -0.5)) / scale;
-    store.resizeSideBar(area, requested, workAreaWidthPx);
-  }
-
   return {
     state,
     sideBarSashPx,
@@ -202,7 +193,7 @@ export function useShellLayoutState(options: UseShellLayoutStateOptions) {
         ? `${store.panelExtent().fraction * 100}%`
         : toCssPixels(state().sidePanelWidthPx)
     ),
-    resizeLeftPanel: (width: number) => resizeSideBar("PrimarySideBar", width),
-    resizeRightPanel: (width: number) => resizeSideBar("SecondarySideBar", width),
+    resizeLeftPanel: (width: number) => store.resizeSideBar("PrimarySideBar", width, state().workAreaWidthPx),
+    resizeRightPanel: (width: number) => store.resizeSideBar("SecondarySideBar", width, state().workAreaWidthPx),
   };
 }

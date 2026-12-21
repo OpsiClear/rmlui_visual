@@ -1,7 +1,7 @@
 import * as design from "../../theme/generated/designScale.ts";
 import { project_dash } from "../../theme/generated/visualLayout.ts";
 import { clamp } from "./camera.ts";
-import type { LayoutGroup } from "./geometry.ts";
+import { barBounds, type LayoutGroup } from "./geometry.ts";
 import type { Paint } from "./paint.ts";
 import { groupHeaderBounds } from "./routing.ts";
 import type { GraphGrid, GraphGuide, GraphRect } from "./types.ts";
@@ -58,12 +58,21 @@ export function gridLayer(
   c.restore();
 }
 
-export function drawGroup(p: Paint, g: LayoutGroup, hovered = false, selected = false) {
+export function drawGroup(
+  p: Paint,
+  g: LayoutGroup,
+  hovered = false,
+  selected = false,
+) {
   const { ctx: c, palette, zoom, detail } = p;
   const { x, y, width: w, height: h, label, shape } = g;
   const role = g.color ?? "neutral";
   const group = palette.group(role);
-  const border = selected ? palette.selection : hovered ? palette.hover : group.border;
+  const border = selected
+    ? palette.selection
+    : hovered
+    ? palette.hover
+    : group.border;
   const headerFill = selected ? palette.selected : palette.groupHeader;
   if (g.dashed) {
     c.setLineDash([project_dash(5, zoom) / zoom, project_dash(4, zoom) / zoom]);
@@ -75,7 +84,9 @@ export function drawGroup(p: Paint, g: LayoutGroup, hovered = false, selected = 
     y,
     w,
     h,
-    shape === "frame" ? 0 : p.radius(lane ? design.inset / 2 : 2 * design.radius + design.unit / 2),
+    shape === "frame"
+      ? 0
+      : p.radius(lane ? design.inset / 2 : 2 * design.radius + design.unit / 2),
     group.fill,
     border,
     rim,
@@ -90,7 +101,14 @@ export function drawGroup(p: Paint, g: LayoutGroup, hovered = false, selected = 
     if (!title) return;
     p.groupHeaders.push({ x, y, width: column, height: h });
     if (detail.compact) {
-      p.line(x + column, y + rim, x + column, y + h - rim, palette.rule, p.stroke(1.1 * stroke));
+      p.line(
+        x + column,
+        y + rim,
+        x + column,
+        y + h - rim,
+        palette.rule,
+        p.stroke(1.1 * stroke),
+      );
     }
     p.ink(title, x + pad, y + h / 2, width);
     return;
@@ -99,11 +117,17 @@ export function drawGroup(p: Paint, g: LayoutGroup, hovered = false, selected = 
   p.groupHeaders.push(header);
   if (shape === "frame") {
     const required = (detail.micro + leading + 2 * stroke) / zoom;
-    const height = Math.min(h, clamp(required, header.height, header.height + gap));
+    const height = Math.min(
+      h,
+      clamp(required, header.height, header.height + gap),
+    );
     if (height * zoom < design.body + leading) return;
     const title = height >= required ? "micro" : "compact";
     if (!p.canCaption(g, label, w - 2 * pad, title)) return;
-    const tab = Math.min(w, Math.max(header.width, p.captionWidth(g, label, title) + 2 * pad));
+    const tab = Math.min(
+      w,
+      Math.max(header.width, p.captionWidth(g, label, title) + 2 * pad),
+    );
     header.width = tab;
     header.height = height;
     if (detail.compact) {
@@ -111,7 +135,8 @@ export function drawGroup(p: Paint, g: LayoutGroup, hovered = false, selected = 
       const rule = p.stroke(stroke);
       const side = w - tab > rim + rule / 2, base = h - height > rim + rule / 2;
       const left = x + rim, top = y + rim;
-      const right = x + (side ? tab : w - rim), bottom = y + (base ? height : h - rim);
+      const right = x + (side ? tab : w - rim),
+        bottom = y + (base ? height : h - rim);
       const cut = bottom - Math.min(2 * gap, (bottom - top) / 2);
       c.beginPath();
       c.moveTo(left, top);
@@ -141,37 +166,52 @@ export function drawGroup(p: Paint, g: LayoutGroup, hovered = false, selected = 
     const rule = p.stroke(stroke);
     const seam = h - height > rim + rule / 2;
     const bottom = seam ? height : h - rim;
-    p.box(x + rim, y + rim, w - 2 * rim, bottom - rim, Math.max(0, p.radius(2 * radius) - rim), headerFill);
+    p.box(
+      x + rim,
+      y + rim,
+      w - 2 * rim,
+      bottom - rim,
+      Math.max(0, p.radius(2 * radius) - rim),
+      headerFill,
+    );
     if (seam) {
       c.fillRect(x + rim, mid, w - 2 * rim, height / 2);
       p.line(x + rim, y + height, x + w - rim, y + height, palette.rule, rule);
     }
-    p.box(x + Math.max(gap, rim), y + height * 0.2, design.unit - stroke, height * 0.6,
-      p.radius(design.unit / 2), palette.ink(palette.color(role)));
-    if (g.count && detail.full && height * zoom >= detail.micro + leading + gap) {
+    p.box(
+      x + Math.max(gap, rim),
+      y + height * 0.2,
+      design.unit - stroke,
+      height * 0.6,
+      p.radius(design.unit / 2),
+      palette.ink(palette.color(role)),
+    );
+    if (
+      g.count && detail.full && height * zoom >= detail.micro + leading + gap
+    ) {
       p.badge(g, String(g.count), x + w - pad, mid, width - p.advance(title));
     }
   }
   const center = shape === "boundary";
-  p.ink(title, center ? x + w / 2 : x + pad, mid, width, center ? "center" : "left");
+  p.ink(
+    title,
+    center ? x + w / 2 : x + pad,
+    mid,
+    width,
+    center ? "center" : "left",
+  );
 }
-
-// Native tiny rounded corners have two chords per quadrant. Below this diameter
-// the one-device-pixel feather has no interior and the canvas draws a solid mark.
-const minRoundedDiameter = 1 / Math.cos(Math.PI / 8);
 
 function drawBar(p: Paint, d: GraphGuide, scale: number) {
   const { fill, border } = p.palette.bar(d.colorRole);
-  const w = Math.max(1, d.width), h = Math.max(1, d.height);
-  if (Math.min(w, h) * scale >= minRoundedDiameter) {
-    p.box(d.x, d.y, w, h, p.radius(2), fill, border, p.stroke(1.2));
-    return;
+  const rounded = barBounds(d, scale, p.barBox);
+  const { x, y, width, height } = p.barBox;
+  if (rounded) {
+    p.box(x, y, width, height, p.radius(2), fill, border, p.stroke(1.2));
+  } else {
+    p.ctx.fillStyle = border;
+    p.ctx.fillRect(x, y, width, height);
   }
-  const left = Math.round(d.x * scale), top = Math.round(d.y * scale);
-  const width = Math.max(1, Math.round((d.x + w) * scale) - left);
-  const height = Math.max(1, Math.round((d.y + h) * scale) - top);
-  p.ctx.fillStyle = border;
-  p.ctx.fillRect(left / scale, top / scale, width / scale, height / scale);
 }
 
 export function backgroundGuide(
@@ -194,7 +234,9 @@ export function backgroundGuide(
       const end = Math.max(y, y2);
       for (const h of p.groupHeaders) {
         if (h.y >= end) break;
-        if (x < h.x || x > h.x + h.width || h.y + h.height <= top || h.height <= 0) continue;
+        if (
+          x < h.x || x > h.x + h.width || h.y + h.height <= top || h.height <= 0
+        ) continue;
         if (top < h.y) p.line(x, top, x, h.y, palette.muted, pen);
         top = h.y + h.height;
       }
@@ -233,7 +275,16 @@ export function backgroundGuide(
     p.line(x, y, x2, y2, palette.edge, p.stroke(1.5));
     p.marker(d, { x: x2, y: y2 }, "open_arrow", palette.edge, 8 / p.zoom);
     if (detail.compact) {
-      p.caption(d, label, x2 + 2 * design.gap, y2, 148, "micro", "left", palette.secondary);
+      p.caption(
+        d,
+        label,
+        x2 + 2 * design.gap,
+        y2,
+        148,
+        "micro",
+        "left",
+        palette.secondary,
+      );
     }
   }
 }
@@ -253,7 +304,13 @@ export function foregroundGuide(p: Paint, d: GraphGuide) {
       end.x += dx * offset;
       end.y += dy * offset;
       p.line(from.x, from.y, tip.x, tip.y, palette.edge, p.stroke(1.5));
-      p.marker(from, tip, "open_arrow", palette.edge, Math.min(8 / p.zoom, length - trim));
+      p.marker(
+        from,
+        tip,
+        "open_arrow",
+        palette.edge,
+        Math.min(8 / p.zoom, length - trim),
+      );
     }
     if (initial) {
       p.dot(x, y, radius, palette.text);
@@ -267,7 +324,10 @@ export function foregroundGuide(p: Paint, d: GraphGuide) {
     p.marker(d, { x: x2, y: y2 }, "filled_arrow", color, 7 / p.zoom);
     if (label && detail.summary) {
       const mx = (x + x2) / 2, my = (y + y2) / 2;
-      const width = Math.min(design.card_max_width / 2, p.captionWidth(d, label, "micro") * p.zoom + design.inset) / p.zoom;
+      const width = Math.min(
+        design.card_max_width / 2,
+        p.captionWidth(d, label, "micro") * p.zoom + design.inset,
+      ) / p.zoom;
       const inner = width - 2 * design.gap / p.zoom;
       const height = (detail.micro + design.leading + design.gap) / p.zoom;
       const bottom = my - design.gap / p.zoom;

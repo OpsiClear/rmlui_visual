@@ -1,10 +1,6 @@
-import { logical_lengths, sidebar_max_share, sidebar_min_share } from "../../theme/generated/designScale.ts";
+import { logical_lengths } from "../../theme/generated/designScale.ts";
+import { dock_layout, dock_pixels } from "../../theme/generated/workbenchPolicy.ts";
 import type { SideBarPosition } from "../types.ts";
-
-export const MOBILE_LAYOUT_BREAKPOINT_PX = 768;
-export const MIN_CANVAS_WIDTH_PX = 400;
-export const MIN_CANVAS_WIDTH_MOBILE_PX = 320;
-export const MIN_SIDEBAR_WIDTH_PX = 220;
 
 export type SideBarChoice = "PrimarySideBar" | "SecondarySideBar" | "none";
 
@@ -46,10 +42,6 @@ export interface ResponsiveShellLayoutResult {
   showRightPanelExpandButton: boolean;
 }
 
-function roundPixels(value: number): number {
-  return Math.round(value * 1000) / 1000;
-}
-
 export function resolveThemePanelWidthPx(
   width: string,
   rootFontSizePx: number,
@@ -61,96 +53,58 @@ export function resolveThemePanelWidthPx(
     : width === "large"
     ? 24
     : 20;
-  return roundPixels(widthEm * rootFontSizePx);
+  return dock_pixels(widthEm * rootFontSizePx);
 }
 
 export function resolveActivityBarWidthPx(
   _rootFontSizePx: number,
   compact = false,
   zoom = 1,
+  labeled = false,
 ): number {
-  return (compact ? COMPACT_ACTIVITY_BAR_WIDTH_PX : ACTIVITY_BAR_WIDTH_PX) * zoom;
+  const width = compact ? COMPACT_ACTIVITY_BAR_WIDTH_PX
+    : labeled ? logical_lengths["--size-rail-labeled"] : ACTIVITY_BAR_WIDTH_PX;
+  return width * zoom;
 }
 
 export function toCssPixels(widthPx: number): string {
   return `${Math.max(0, widthPx)}px`;
 }
 
-export function sideBarsFit(
-  dockWidth: number, minimumCanvasWidth: number, zoom: number, sash: number, count = 1,
-) {
-  const minimumSidebar = MIN_SIDEBAR_WIDTH_PX * zoom + sash;
-  return roundPixels(dockWidth) >= roundPixels(minimumCanvasWidth + count * minimumSidebar);
+export function resolveDockLayout(input: ResponsiveShellLayoutInput) {
+  const preferred = input.preferredSideBar;
+  return dock_layout(
+    input.viewportWidthPx,
+    Math.max(0, input.viewportWidthPx - input.railWidthPx - (input.sidePanelWidthPx ?? 0)),
+    input.zoom ?? 1,
+    input.sideBarSashPx ?? 0,
+    input.leftPanelVisible && input.leftPanelExpanded,
+    input.rightPanelVisible && input.rightPanelExpanded,
+    input.leftPanelBaseWidthPx,
+    input.rightPanelBaseWidthPx,
+    input.sideBarPosition === "Right",
+    preferred === "PrimarySideBar" ? 1 : preferred === "SecondarySideBar" ? 2 : preferred === "none" ? 0 : -1,
+  );
 }
 
 export function resolveResponsiveShellLayout(
   input: ResponsiveShellLayoutInput,
+  dock = resolveDockLayout(input),
 ): ResponsiveShellLayoutResult {
-  const zoom = input.zoom ?? 1;
-  const viewportMode: ViewportMode = roundPixels(input.viewportWidthPx) <
-      roundPixels(MOBILE_LAYOUT_BREAKPOINT_PX * zoom)
-    ? "mobile"
-    : "desktop";
-  const minimumCanvasWidthPx = (viewportMode === "mobile"
-    ? MIN_CANVAS_WIDTH_MOBILE_PX
-    : MIN_CANVAS_WIDTH_PX) * zoom;
-  const sash = input.sideBarSashPx ?? 0;
-  const dockWidth = Math.max(
-    0,
-    input.viewportWidthPx - input.railWidthPx - (input.sidePanelWidthPx ?? 0),
-  );
-  const available = dockWidth - minimumCanvasWidthPx;
-  const primary = input.leftPanelVisible && input.leftPanelExpanded;
-  const secondary = input.rightPanelVisible && input.rightPanelExpanded;
-  // Compare in the same CSS pixel precision as the tracks. Subtracting the
-  // canvas first can otherwise hide a dock that fits exactly at fractional zoom.
-  const bothFit = viewportMode === "desktop" && sideBarsFit(dockWidth, minimumCanvasWidthPx, zoom, sash, 2);
-  const canDock = sideBarsFit(dockWidth, minimumCanvasWidthPx, zoom, sash);
-  // Never auto-cover the editor. Below one usable sidebar, only an explicit
-  // reveal gets a drawer; the stored layout remains intact for a wider window.
-  let preferred = input.preferredSideBar;
-  if (!canDock) {
-    if (!input.drawerRequested) preferred = "none";
-  } else if (
-    !preferred || (preferred === "PrimarySideBar" && !primary) ||
-    (preferred === "SecondarySideBar" && !secondary)
-  ) {
-    preferred = secondary && (!primary || viewportMode === "mobile")
-      ? "SecondarySideBar"
-      : "PrimarySideBar";
-  }
-  const mode = canDock ? "docked" : "drawer";
-  const leftPanelMode = primary && (bothFit || preferred === "PrimarySideBar") ? mode : "hidden";
-  const rightPanelMode = secondary && (bothFit || preferred === "SecondarySideBar") ? mode : "hidden";
-
-  // WorkbenchLayout restores the physical left first, then clamps the right
-  // to what remains. The responsive threshold decides *whether* to dock, not
-  // how wide an explicitly resized dock must be.
-  const swapped = input.sideBarPosition === "Right";
-  const primaryWidth = leftPanelMode === "docked" ? input.leftPanelBaseWidthPx : undefined;
-  const secondaryWidth = rightPanelMode === "docked" ? input.rightPanelBaseWidthPx : undefined;
-  const leftRequest = swapped ? secondaryWidth : primaryWidth;
-  const rightRequest = swapped ? primaryWidth : secondaryWidth;
-  const budget = available - (leftRequest === undefined ? 0 : sash) - (rightRequest === undefined ? 0 : sash);
-  let left = leftRequest === undefined ? 0
-    : Math.min(budget, dockWidth * sidebar_max_share, Math.max(dockWidth * sidebar_min_share, leftRequest));
-  const remaining = dockWidth - left;
-  let right = rightRequest === undefined ? 0
-    : Math.min(budget, remaining * sidebar_max_share, Math.max(remaining * sidebar_min_share, rightRequest));
-  if (bothFit && left + right > budget) {
-    left = Math.min(left, Math.max(budget / 2, budget - right));
-    right = budget - left;
-  }
-
+  // Only an explicit reveal in the current geometry may cover the editor.
+  const drawer = !dock.can_dock && input.drawerRequested ? input.preferredSideBar : undefined;
+  const leftPanelMode = dock.primary_width > 0 ? "docked"
+    : drawer === "PrimarySideBar" && input.leftPanelVisible && input.leftPanelExpanded ? "drawer" : "hidden";
+  const rightPanelMode = dock.secondary_width > 0 ? "docked"
+    : drawer === "SecondarySideBar" && input.rightPanelVisible && input.rightPanelExpanded ? "drawer" : "hidden";
   return {
-    viewportMode,
-    minimumCanvasWidthPx,
+    viewportMode: dock.mobile ? "mobile" : "desktop",
+    minimumCanvasWidthPx: dock.minimum_canvas,
     leftPanelMode,
-    leftPanelWidthPx: roundPixels(swapped ? right : left),
+    leftPanelWidthPx: dock.primary_width,
     rightPanelMode,
-    rightPanelWidthPx: roundPixels(swapped ? left : right),
-    showRightPanelExpandButton: input.rightPanelVisible &&
-      rightPanelMode === "hidden",
+    rightPanelWidthPx: dock.secondary_width,
+    showRightPanelExpandButton: input.rightPanelVisible && rightPanelMode === "hidden",
   };
 }
 

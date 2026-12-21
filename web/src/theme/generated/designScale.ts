@@ -100,6 +100,8 @@ export const logical_lengths: Readonly<Record<string, number>> = Object.freeze({
   "--size-quick-pick-separator": 30,
   "--size-rail": 48,
   "--size-rail-compact": 36,
+  "--size-rail-labeled": 80,
+  "--size-rail-labeled-item": 60,
   "--size-row": 25,
   "--size-scrollbar": 10,
   "--size-swatch": 8,
@@ -185,6 +187,7 @@ export function resolve_length(name: string, base: number, compact: boolean, tex
     case "--font-inset-body":
     case "--font-inset-caption":
       return base * text_size;
+    case "--size-rail-labeled-item":
     case "--size-tab-min":
     case "--size-tab-close":
     case "--size-menu-item":
@@ -225,7 +228,8 @@ export function resolve_length(name: string, base: number, compact: boolean, tex
 }
 
 export function field_width(axis: number, field_gap: number, input_inset: number, border: number, target: number): number {
-  return axis + field_gap + 2 * (input_inset + border) + 2 * target;
+  const content = axis > 0 ? Math.max(target, 3 * axis) : 2 * target;
+  return axis + field_gap + 2 * (input_inset + border) + content;
 }
 
 export function vector_fits(width: number, count: number, field: number, field_gap: number): boolean {

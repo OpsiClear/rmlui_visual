@@ -157,7 +157,7 @@ ActiveTheme active_theme(const ColorTheme* host, const ColorCustomizations& cust
     if (!frame.contrast) {
         const auto& theme = host ? *host :
             builtin_color_theme(frame.light ? BuiltinTheme::Light2026 : BuiltinTheme::Dark2026);
-        return {resolve_colors(vscode_color_registry(), theme, customizations), theme.type};
+        return {resolve_colors(vscode_color_registry(), theme, customizations), theme.type, theme.label};
     }
     const auto& palette = *frame.contrast;
     const auto& theme = builtin_color_theme(relative_luminance(palette.window) < 0.5 ?
@@ -167,7 +167,7 @@ ActiveTheme active_theme(const ColorTheme* host, const ColorCustomizations& cust
         const auto rgb = palette.*role;
         colors[id] = ThemeColor{double((rgb >> 16) & 0xff), double((rgb >> 8) & 0xff), double(rgb & 0xff), 1};
     }
-    return {resolve_colors(vscode_color_registry(), theme, colors), theme.type};
+    return {resolve_colors(vscode_color_registry(), theme, colors), theme.type, theme.label};
 }
 
 
@@ -411,6 +411,8 @@ std::vector<Rml::Element*> render_activity(Rml::Element* root, const std::vector
             if (item.badge_alert) markup += " alert";
             markup += "\" aria-hidden=\"true\">" + escaped(item.badge) + "</span>";
         }
+        if (options.activity_bar_labels)
+            markup += "<span class=\"activity-label\" aria-hidden=\"true\">" + escaped(item.title) + "</span>";
         markup += "<span class=\"focus-ring\" aria-hidden=\"true\" /></button>";
     }
     root->SetInnerRML(markup);

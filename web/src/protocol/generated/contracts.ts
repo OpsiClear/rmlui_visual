@@ -145,6 +145,21 @@ export const UI_BUILTIN_THEMES = [
   "Light2026",
   "HighContrastDark",
   "HighContrastLight",
+  "DarkPlus",
+  "LightPlus",
+  "DarkModern",
+  "LightModern",
+  "VisualStudioDark",
+  "VisualStudioLight",
+  "Abyss",
+  "KimbieDark",
+  "Monokai",
+  "MonokaiDimmed",
+  "QuietLight",
+  "Red",
+  "SolarizedDark",
+  "SolarizedLight",
+  "TomorrowNightBlue",
 ] as const;
 
 export const UI_THEME_TYPES = [

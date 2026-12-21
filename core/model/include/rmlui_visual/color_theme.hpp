@@ -82,7 +82,23 @@ ResolvedColors resolve_colors(const ColorRegistry& registry, const ColorTheme& t
 // The registered defaults of every VS Code color ID listed in tools/vscode_themes/color_ids.txt, and of every ID those
 // defaults refer to, as VS Code 1.148.0 registers them.
 const ColorRegistry& vscode_color_registry();
-enum class BuiltinTheme { Dark2026, Light2026, HighContrastDark, HighContrastLight };
+
+// Stable ordinal order shared with the UI configuration contract.
+enum class BuiltinTheme {
+    Dark2026, Light2026, HighContrastDark, HighContrastLight, DarkPlus, LightPlus, DarkModern, LightModern,
+    VisualStudioDark, VisualStudioLight, Abyss, KimbieDark, Monokai, MonokaiDimmed, QuietLight, Red,
+    SolarizedDark, SolarizedLight, TomorrowNightBlue
+};
+
+struct BuiltinThemeInfo {
+    BuiltinTheme theme;
+    std::string_view id; // Portable preset ID.
+    std::string_view label;
+};
+
+// In BuiltinTheme order. Lookup also accepts legacy dark, light, hc-dark, hc-black and hc-light IDs.
+const std::vector<BuiltinThemeInfo>& builtin_color_themes();
+std::optional<BuiltinTheme> find_builtin_color_theme(std::string_view id);
 // The theme's own colors after following its include chain, as VS Code 1.148.0 ships it.
 const ColorTheme& builtin_color_theme(BuiltinTheme theme);
 

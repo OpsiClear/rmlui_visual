@@ -43,6 +43,7 @@ sideBarSectionHeader.border
 icon.foreground
 toolbar.hoverBackground
 toolbar.activeBackground
+actionBar.toggledBackground
 
 # Panel
 panel.background
@@ -114,6 +115,15 @@ input.foreground
 input.border
 input.placeholderForeground
 widget.border
+
+# Form fields and links
+checkbox.background
+checkbox.border
+checkbox.foreground
+inputValidation.errorBackground
+inputValidation.errorBorder
+textLink.foreground
+textLink.activeForeground
 
 # Menus
 menu.background

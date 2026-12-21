@@ -40,6 +40,27 @@ export interface ColorRegistryEntry {
 
 export const VSCODE_COLOR_REGISTRY: readonly ColorRegistryEntry[] = [
   {
+    "id": "actionBar.toggledBackground",
+    "defaults": {
+      "dark": {
+        "kind": "reference",
+        "id": "inputOption.activeBackground",
+      },
+      "light": {
+        "kind": "reference",
+        "id": "inputOption.activeBackground",
+      },
+      "hc": {
+        "kind": "reference",
+        "id": "inputOption.activeBackground",
+      },
+      "hcLight": {
+        "kind": "reference",
+        "id": "inputOption.activeBackground",
+      },
+    },
+  },
+  {
     "id": "activityBar.activeBorder",
     "defaults": {
       "dark": {
@@ -1161,6 +1182,69 @@ export const VSCODE_COLOR_REGISTRY: readonly ColorRegistryEntry[] = [
       "hcLight": {
         "kind": "reference",
         "id": "editorWarning.foreground",
+      },
+    },
+  },
+  {
+    "id": "checkbox.background",
+    "defaults": {
+      "dark": {
+        "kind": "reference",
+        "id": "dropdown.background",
+      },
+      "light": {
+        "kind": "reference",
+        "id": "dropdown.background",
+      },
+      "hc": {
+        "kind": "reference",
+        "id": "dropdown.background",
+      },
+      "hcLight": {
+        "kind": "reference",
+        "id": "dropdown.background",
+      },
+    },
+  },
+  {
+    "id": "checkbox.border",
+    "defaults": {
+      "dark": {
+        "kind": "reference",
+        "id": "dropdown.border",
+      },
+      "light": {
+        "kind": "reference",
+        "id": "dropdown.border",
+      },
+      "hc": {
+        "kind": "reference",
+        "id": "dropdown.border",
+      },
+      "hcLight": {
+        "kind": "reference",
+        "id": "dropdown.border",
+      },
+    },
+  },
+  {
+    "id": "checkbox.foreground",
+    "defaults": {
+      "dark": {
+        "kind": "reference",
+        "id": "dropdown.foreground",
+      },
+      "light": {
+        "kind": "reference",
+        "id": "dropdown.foreground",
+      },
+      "hc": {
+        "kind": "reference",
+        "id": "dropdown.foreground",
+      },
+      "hcLight": {
+        "kind": "reference",
+        "id": "dropdown.foreground",
       },
     },
   },
@@ -2413,6 +2497,117 @@ export const VSCODE_COLOR_REGISTRY: readonly ColorRegistryEntry[] = [
           "id": "foreground",
         },
         "factor": 0.7,
+      },
+    },
+  },
+  {
+    "id": "inputOption.activeBackground",
+    "defaults": {
+      "dark": {
+        "kind": "transparent",
+        "value": {
+          "kind": "reference",
+          "id": "focusBorder",
+        },
+        "factor": 0.4,
+      },
+      "light": {
+        "kind": "transparent",
+        "value": {
+          "kind": "reference",
+          "id": "focusBorder",
+        },
+        "factor": 0.2,
+      },
+      "hc": {
+        "kind": "literal",
+        "color": {
+          "r": 0,
+          "g": 0,
+          "b": 0,
+          "a": 0.0,
+        },
+      },
+      "hcLight": {
+        "kind": "literal",
+        "color": {
+          "r": 0,
+          "g": 0,
+          "b": 0,
+          "a": 0.0,
+        },
+      },
+    },
+  },
+  {
+    "id": "inputValidation.errorBackground",
+    "defaults": {
+      "dark": {
+        "kind": "literal",
+        "color": {
+          "r": 90,
+          "g": 29,
+          "b": 29,
+          "a": 1.0,
+        },
+      },
+      "light": {
+        "kind": "literal",
+        "color": {
+          "r": 242,
+          "g": 222,
+          "b": 222,
+          "a": 1.0,
+        },
+      },
+      "hc": {
+        "kind": "literal",
+        "color": {
+          "r": 0,
+          "g": 0,
+          "b": 0,
+          "a": 1.0,
+        },
+      },
+      "hcLight": {
+        "kind": "literal",
+        "color": {
+          "r": 255,
+          "g": 255,
+          "b": 255,
+          "a": 1.0,
+        },
+      },
+    },
+  },
+  {
+    "id": "inputValidation.errorBorder",
+    "defaults": {
+      "dark": {
+        "kind": "literal",
+        "color": {
+          "r": 190,
+          "g": 17,
+          "b": 0,
+          "a": 1.0,
+        },
+      },
+      "light": {
+        "kind": "literal",
+        "color": {
+          "r": 190,
+          "g": 17,
+          "b": 0,
+          "a": 1.0,
+        },
+      },
+      "hc": {
+        "kind": "reference",
+        "id": "contrastBorder",
+      },
+      "hcLight": {
+        "kind": "reference",
+        "id": "contrastBorder",
       },
     },
   },
@@ -4567,6 +4762,88 @@ export const VSCODE_COLOR_REGISTRY: readonly ColorRegistryEntry[] = [
           "r": 41,
           "g": 41,
           "b": 41,
+          "a": 1.0,
+        },
+      },
+    },
+  },
+  {
+    "id": "textLink.activeForeground",
+    "defaults": {
+      "dark": {
+        "kind": "literal",
+        "color": {
+          "r": 55,
+          "g": 148,
+          "b": 255,
+          "a": 1.0,
+        },
+      },
+      "light": {
+        "kind": "literal",
+        "color": {
+          "r": 0,
+          "g": 106,
+          "b": 177,
+          "a": 1.0,
+        },
+      },
+      "hc": {
+        "kind": "literal",
+        "color": {
+          "r": 33,
+          "g": 166,
+          "b": 255,
+          "a": 1.0,
+        },
+      },
+      "hcLight": {
+        "kind": "literal",
+        "color": {
+          "r": 15,
+          "g": 74,
+          "b": 133,
+          "a": 1.0,
+        },
+      },
+    },
+  },
+  {
+    "id": "textLink.foreground",
+    "defaults": {
+      "dark": {
+        "kind": "literal",
+        "color": {
+          "r": 55,
+          "g": 148,
+          "b": 255,
+          "a": 1.0,
+        },
+      },
+      "light": {
+        "kind": "literal",
+        "color": {
+          "r": 0,
+          "g": 106,
+          "b": 177,
+          "a": 1.0,
+        },
+      },
+      "hc": {
+        "kind": "literal",
+        "color": {
+          "r": 33,
+          "g": 166,
+          "b": 255,
+          "a": 1.0,
+        },
+      },
+      "hcLight": {
+        "kind": "literal",
+        "color": {
+          "r": 15,
+          "g": 74,
+          "b": 133,
           "a": 1.0,
         },
       },

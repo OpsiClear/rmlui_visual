@@ -20,6 +20,7 @@ import {
 import {
   fetchVSCodeThemeWithIncludes,
   loadVSCodeThemeFromFile,
+  parseThemeJson,
   type VSCodeTheme,
 } from "../../theme/VSCodeTheme.ts";
 import WorkbenchDialog from "../../workbench/ui/WorkbenchDialog.tsx";
@@ -109,13 +110,14 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
     );
   });
 
+  const activePreset = createMemo(theme.themePreset);
   const appearance = createMemo(() => {
     const status = theme.appearanceStatus();
     const reset = status.hasUserVSCodeTheme || status.hasExplicitModePreference;
     const retained = reset && !status.usesLocalThemeOverride && !status.usesLocalModeOverride;
     const mode = theme.resolvedMode() === "light" ? "Light" : "Dark";
     const source = status.usesLocalThemeOverride
-      ? "Custom theme"
+      ? theme.themeName()
       : status.usesLocalModeOverride
       ? "Local mode"
       : status.source === "server-default"
@@ -137,16 +139,16 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
   });
 
   const applyTheme = async (
-    request: Promise<VSCodeTheme>,
+    request: () => VSCodeTheme | Promise<VSCodeTheme>,
     item?: CatalogTheme,
   ) => {
     setImportError("");
     setLoading(item ? `Loading ${item.name}…` : "Loading theme…");
     try {
-      const data = await request;
+      const data = await request();
       // A remote request can finish after the viewer dismissed this dialog.
       if (disposed || !props.open) return;
-      theme.setVSCodeTheme(data.colors, item?.type ?? data.type);
+      theme.setVSCodeTheme(data.colors, item?.type ?? data.type, item?.name ?? data.name);
       props.onOpenChange(false);
     } catch (error) {
       const name = item?.name ?? "theme";
@@ -242,8 +244,13 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
                     title={item.description}
                     aria-label={`Apply ${item.name} by ${item.author}`}
                     aria-disabled={busy()}
+                    aria-pressed={item.preset ? activePreset() === item.preset : undefined}
                     onClick={() => {
-                      if (!busy()) applyTheme(loadTheme(item.source), item);
+                      if (busy()) return;
+                      if (item.preset) {
+                        theme.setThemePreset(item.preset);
+                        props.onOpenChange(false);
+                      } else applyTheme(() => loadTheme(item.source), item);
                     }}
                   >
                     <span
@@ -283,7 +290,7 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
                 onSubmit={(event) => {
                   event.preventDefault();
                   if (urlInput().trim() && !busy()) {
-                    applyTheme(fetchVSCodeThemeWithIncludes(urlInput().trim()));
+                    applyTheme(() => fetchVSCodeThemeWithIncludes(urlInput().trim()));
                   }
                 }}
               >
@@ -337,13 +344,7 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
                 type="button"
                 class="rvis-button-base"
                 disabled={!jsonInput().trim()}
-                onClick={() => {
-                  if (theme.loadVSCodeTheme(jsonInput())) {
-                    props.onOpenChange(false);
-                  } else {
-                    setImportError("Could not parse the theme JSON.");
-                  }
-                }}
+                onClick={() => applyTheme(() => parseThemeJson(jsonInput()))}
               >
                 Apply theme
               </button>
@@ -360,7 +361,7 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
                     const file = e.currentTarget.files?.[0];
                     if (!file) return;
                     e.currentTarget.value = "";
-                    applyTheme(loadVSCodeThemeFromFile(file));
+                    applyTheme(() => loadVSCodeThemeFromFile(file));
                   }}
                 />
               </label>

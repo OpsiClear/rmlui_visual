@@ -4,7 +4,7 @@
 # ///
 """Generate native and web token tables and logical sizing rules.
 
-Use --check to include the companion layout and font-advance generators.
+Layout and workbench policies are generated together. --check also validates font advances.
 Optional calibration: uv run --with pyyaml tools/design_tokens/generate.py
     --check --profile ../design_rules/profiles/default.yaml
 """
@@ -254,7 +254,10 @@ def scale_functions(native, rules):
     dispatch.extend(["default:" if native else "  default:", "    return base;" if native else "        return base;", "}"])
     function("resolve_length", "\n".join(dispatch), name="std::string_view", base="double",
              compact="bool", text_size="double")
-    function("field_width", "return axis + field_gap + 2 * (input_inset + border) + 2 * target;",
+    # Inline axes need room for a short signed decimal (three caption ems), not
+    # two button widths in addition to the caption and the separate key slot.
+    function("field_width", """const content = axis > 0 ? max(target, 3 * axis) : 2 * target;
+return axis + field_gap + 2 * (input_inset + border) + content;""",
              axis="double", field_gap="double", input_inset="double", border="double", target="double")
     function("vector_fits", "return count * field + (count - 1) * field_gap <= width;", result="bool",
              width="double", count="double", field="double", field_gap="double")
@@ -383,8 +386,8 @@ def main():
     except (KeyError, ValueError, TypeError) as error:
         parser.error(f"Invalid design token or profile: {error}")
     failed = write_or_check(outputs.items(), args.check, "Generated design tokens drifted: {}")
+    failed |= layout.run(check=args.check)
     if args.check:
-        failed |= layout.run(check=True)
         # Only the font generator needs a separate environment with pinned fonttools.
         fonts = subprocess.run(["uv", "run", HERE / "font_advances.py", "--check"], cwd=ROOT)
         failed |= fonts.returncode != 0

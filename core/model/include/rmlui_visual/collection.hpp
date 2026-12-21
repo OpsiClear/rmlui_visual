@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
@@ -42,6 +43,59 @@ struct CollectionRow {
             progress == other.progress && badge == other.badge && disabled_reason == other.disabled_reason &&
             layout == other.layout;
     }
+};
+
+// Axis IDs are unique and colon-free. Key views are borrowed only during reset;
+// display is called once per distinct key, at its first source index.
+struct CollectionFacet {
+    std::string id, label;
+    std::function<std::string_view(std::size_t)> key;
+    std::function<std::string(std::size_t)> display;
+};
+
+struct CollectionFacetGroup {
+    std::string id, label;
+    std::vector<std::size_t> indices;
+};
+
+struct CollectionFacetChoice {
+    std::string id, title, category, detail;
+    bool checked = false;
+};
+
+// Filter one value per axis and group matching source indices in first-appearance order.
+// Reset starts on the first axis; clearing the filters retains the current grouping.
+class CollectionFacets {
+public:
+    void reset(std::size_t size, std::vector<CollectionFacet> facets);
+    const std::vector<CollectionFacetGroup>& groups() const { return groups_; }
+    const std::vector<CollectionFacetChoice>& choices() const { return choices_; }
+    CollectionRow control() const;
+    bool apply(std::string_view id);
+    void clear();
+
+private:
+    struct Value {
+        std::string id, label;
+        std::size_t matches = 0;
+        std::optional<std::size_t> choice;
+    };
+    struct Axis {
+        std::string id, label;
+        std::vector<std::uint32_t> codes;
+        std::vector<Value> values;
+        std::optional<std::size_t> selected;
+        std::size_t group_choice = 0;
+    };
+
+    void refine();
+    void regroup();
+
+    std::vector<Axis> axes_;
+    std::size_t grouping_ = 0;
+    std::vector<std::uint8_t> misses_;
+    std::vector<CollectionFacetGroup> groups_;
+    std::vector<CollectionFacetChoice> choices_;
 };
 
 struct CollectionEmptyAction {

@@ -172,6 +172,58 @@ int main(int argc, char** argv) {
             }
             check(threw && registry.contains("a") && registry.ids().size() == 1, "duplicate ID");
         }},
+        {"builtin_catalog_and_legacy_ids", [] {
+            const auto& catalog = builtin_color_themes();
+            check(catalog.size() == 19, "missing VS Code 1.148.0 color theme");
+            for (std::size_t i = 0; i < catalog.size(); ++i) {
+                const auto& entry = catalog[i];
+                check(!entry.id.empty() && static_cast<std::size_t>(entry.theme) == i &&
+                    find_builtin_color_theme(entry.id) == entry.theme, "unreachable or ambiguous theme preset");
+                const auto& theme = builtin_color_theme(entry.theme);
+                check(!entry.label.empty() && theme.label == entry.label, "catalog and theme labels differ");
+            }
+            check(find_builtin_color_theme("dark") == BuiltinTheme::Dark2026 &&
+                find_builtin_color_theme("light") == BuiltinTheme::Light2026 &&
+                find_builtin_color_theme("hc-dark") == BuiltinTheme::HighContrastDark &&
+                find_builtin_color_theme("hc-black") == BuiltinTheme::HighContrastDark &&
+                find_builtin_color_theme("hc-light") == BuiltinTheme::HighContrastLight,
+                "legacy native and high-contrast IDs");
+            check(!find_builtin_color_theme("") && !find_builtin_color_theme("custom"),
+                "unknown presets must not silently select a default");
+        }},
+        {"builtin_package_colors_and_includes", [] {
+            const auto& plus = builtin_color_theme(BuiltinTheme::DarkPlus);
+            const auto& classic = builtin_color_theme(BuiltinTheme::VisualStudioDark);
+            const auto& modern = builtin_color_theme(BuiltinTheme::DarkModern);
+            check(plus.label == "Dark+" && classic.label == "Dark (Visual Studio)" &&
+                plus.colors.at("editor.background") == hex("#1E1E1E") && plus.colors == classic.colors,
+                "Dark+ inherits Visual Studio colors but has a distinct identity");
+            check(modern.colors.at("editor.selectionHighlightBackground") == hex("#ADD6FF26") &&
+                modern.colors.at("editor.background") == hex("#1F1F1F"), "Dark Modern inherited and replaced colors");
+            const auto& quiet = builtin_color_theme(BuiltinTheme::QuietLight);
+            check(quiet.type == ColorThemeType::Light && quiet.colors.at("focusBorder") == hex("#9769dc"),
+                "Quiet Light uses its own light palette");
+            const auto& blue = builtin_color_theme(BuiltinTheme::TomorrowNightBlue);
+            check(blue.type == ColorThemeType::Dark && blue.label == "Tomorrow Night Blue" &&
+                blue.colors.at("editor.background") == hex("#002451") &&
+                blue.colors.at("list.hoverBackground") == hex("#ffffff30"), "Tomorrow Night Blue surfaces and alpha");
+        }},
+        {"sparse_themes_derive_workbench_colors", [] {
+            const auto& registry = vscode_color_registry();
+            const auto& abyss = builtin_color_theme(BuiltinTheme::Abyss);
+            const auto dark = resolve_colors(registry, abyss);
+            const auto light = resolve_colors(registry, builtin_color_theme(BuiltinTheme::QuietLight));
+            check(resolved(dark, "actionBar.toggledBackground") == "#596f9966" &&
+                resolved(light, "actionBar.toggledBackground") == "#9769dc33",
+                "selected actions use the theme's focus border at 40% dark or 20% light");
+            check(resolved(dark, "checkbox.background") == "#181f2fff" &&
+                resolved(light, "checkbox.border") == "#cececeff", "checkboxes inherit dropdown colors");
+            check(resolved(dark, "textLink.foreground") == "#3794ffff" &&
+                resolved(light, "textLink.activeForeground") == "#006ab1ff", "links use registered colors");
+            const auto customized = resolve_colors(registry, abyss, {{"inputOption.activeBackground", hex("#abc")}});
+            check(resolved(customized, "actionBar.toggledBackground") == "#aabbccff",
+                "customizing the active option also updates selected actions");
+        }},
         {"builtin_themes_match_vscode", [] {
             const auto dark = resolve_colors(vscode_color_registry(), builtin_color_theme(BuiltinTheme::Dark2026));
             const auto is = [&](const char* id, const char* hex) { return dark.at(id) == *parse_theme_color(hex); };

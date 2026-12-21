@@ -53,6 +53,7 @@ public:
     bool is_menu() const { return action == ViewHeaderAction::Menu || is_overflow(); }
     bool is_overflow() const { return action == ViewHeaderAction::Overflow; }
     bool is_command() const { return action == ViewHeaderAction::Command; }
+    std::string_view command_id() const { return is_command() ? target : std::string_view{}; }
     bool is_order_action() const { return action == ViewHeaderAction::Earlier || action == ViewHeaderAction::Later; }
     bool is_title() const { return action == ViewHeaderAction::Title; }
 };

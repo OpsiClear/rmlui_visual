@@ -115,6 +115,8 @@ export function createWorkbenchViewRenderer(
   function interact(viewId: string, interaction: CollectionInteraction) {
     if (interaction.type === "action") {
       store.invokeAction(interaction.id, actionContext(viewId, interaction.item));
+    } else if (interaction.type === "activate") {
+      live?.activateRow(viewId, interaction.id, interaction.additive, interaction.shift);
     } else {
       live?.interact(
         viewId,

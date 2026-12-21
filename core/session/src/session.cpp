@@ -293,6 +293,8 @@ bool Session::tick() {
     if (agent_) active = agent_->poll() || active;
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
     sync_web();
+    // A Play received after the controller tick still needs the next frame.
+    if (builtin_controllers_attached_ && timeline_.transport().playing()) return true;
 #endif
     return active;
 }
@@ -549,13 +551,14 @@ bool update_transport(WebTimelineState& state, const Transport& transport) {
         changed = true;
     };
     const auto& range = transport.range();
-    set(state.time_flicks, transport.playhead().flicks);
-    set(state.playing, transport.playing());
-    set(state.loop, transport.loop());
     set(state.start_flicks, range ? range->start.flicks : 0);
     set(state.duration_flicks, range ? range->duration.flicks : 0);
     set(state.rate_numerator, range ? range->rate.numerator : 24);
     set(state.rate_denominator, range ? range->rate.denominator : 1);
+    if (changed || !state.can_play.has_value()) set(state.can_play, transport.exact_range());
+    set(state.time_flicks, transport.playhead().flicks);
+    set(state.playing, transport.playing());
+    set(state.loop, transport.loop());
     return changed;
 }
 
@@ -602,7 +605,7 @@ bool same_timeline(const WebTimelineState& a, const WebTimelineState& b) {
     return a.sequence_id == b.sequence_id && a.time_flicks == b.time_flicks && a.start_flicks == b.start_flicks &&
         a.duration_flicks == b.duration_flicks && a.rate_numerator == b.rate_numerator &&
         a.rate_denominator == b.rate_denominator && a.playing == b.playing && a.loop == b.loop &&
-        a.selection.has_value() == b.selection.has_value() && (!a.selection ||
+        a.can_play == b.can_play && a.selection.has_value() == b.selection.has_value() && (!a.selection ||
             (a.selection->primary == b.selection->primary && a.selection->objects == b.selection->objects)) &&
         a.key_times_flicks == b.key_times_flicks;
 }
@@ -653,6 +656,7 @@ bool Session::start_web(WebBridgeOptions options, SessionWebHooks hooks, std::st
     host.layout = &layout_;
     host.evaluated = &evaluated_;
     host.on_wake = web_hooks_.on_wake;
+    host.on_collection_event = web_hooks_.on_collection_event;
     host.on_table_interaction = web_hooks_.on_table_interaction;
     host.on_job_command = web_hooks_.on_job_command;
     if (web_hooks_.share_agent) {
@@ -724,8 +728,10 @@ bool Session::start_web(WebBridgeOptions options, SessionWebHooks hooks, std::st
         if (!commit_inspector_property(field_id, draft)) properties_synced_ = false;
     };
     host.on_timeline_command = [this](const WebTimelineCommand& command) {
+        const bool playback = command.command == "play" || command.command == "pause";
         if (web_hooks_.on_timeline_command) {
             web_hooks_.on_timeline_command(command);
+            if (playback && web_running()) sync_timeline(true);
             return;
         }
         auto& timeline = web_timeline();
@@ -734,10 +740,18 @@ bool Session::start_web(WebBridgeOptions options, SessionWebHooks hooks, std::st
         } else if (command.command == "selectItems") {
             if (command.sequence_id == timeline.sequence() && command.selection)
                 select_timeline_items(document_, timeline, *command.selection);
-        } else if (command.command == "play") {
-            timeline.set_playing(true);
-        } else if (command.command == "pause") {
-            timeline.set_playing(false);
+        } else if (playback) {
+            const bool accepted = timeline.set_playing(command.command == "play");
+            if (!accepted) {
+                auto reason = timeline.action_status(play_pause_action).disabled_reason;
+                if (reason.empty()) {
+                    constexpr auto detached = "The timeline is not attached.";
+                    reason = translate_ ? translate_(detached) : detached;
+                }
+                timeline.report({false, std::move(reason), {}, {}});
+            }
+            // Reply in this poll, including a refused request that changed no transport fields.
+            sync_timeline(!accepted);
         } else if (command.command == "stop") {
             timeline.run_action(stop_action);
         } else if (command.command == "toggleLoop") {
@@ -853,13 +867,15 @@ void Session::sync_agent() {
     }
 }
 
-void Session::sync_timeline() {
+void Session::sync_timeline(bool force) {
     const auto revision = document_.revision();
     bool changed = timeline_doc_revision_ != revision;
     auto& state = synced_timeline_;
     if (web_hooks_.timeline_state) {
         auto next = web_hooks_.timeline_state();
-        if (!next || (!changed && same_timeline(state, *next))) return;
+        if (!next) return;
+        if (!web_hooks_.on_timeline_command && !web_timeline().transport().exact_range()) next->can_play = false;
+        if (!force && !changed && same_timeline(state, *next)) return;
         state = std::move(*next);
     } else {
         const auto& timeline = web_timeline();
@@ -884,7 +900,7 @@ void Session::sync_timeline() {
             state.selection.reset();
             changed = true;
         }
-        if (!changed) return;
+        if (!force && !changed) return;
     }
     bridge_->publish_timeline(state);
     timeline_doc_revision_ = revision;
@@ -943,9 +959,7 @@ void Session::sync_web() {
     } else {
         std::vector<UiStatusBarItemConfig> items;
         std::string alert;
-        if (builtin_controllers_attached_) {
-            if (const auto refusal = timeline_.take_refusal()) alert = refusal->reason;
-        }
+        if (const auto refusal = web_timeline().take_refusal()) alert = refusal->reason;
         if (!alert.empty()) items.push_back({"status.alert", alert, {}, {}, 200, false, true});
         items.push_back(
             {"status.document", undo_.modified() ? "Unsaved changes" : "Saved", {}, {}, 100, false, false});

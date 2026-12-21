@@ -1,16 +1,9 @@
-/**
- * VS Code Theme Catalog - Simplified
- *
- * Themes can be:
- * 1. JSON objects (bundled themes)
- * 2. URL strings (fetched from GitHub)
- *
- * No complex loading system - just use the source directly.
- */
-
-import { VSCODE_BUILTIN_THEMES } from "./generated/vscodeBuiltinThemes.generated.ts";
 import {
-  fetchVSCodeTheme,
+  type BuiltinColorThemeData,
+  VSCODE_BUILTIN_THEMES,
+} from "./generated/vscodeBuiltinThemes.generated.ts";
+import {
+  fetchVSCodeThemeWithIncludes,
   mergeWithDefaults,
   type VSCodeTheme,
 } from "./VSCodeTheme.ts";
@@ -19,19 +12,15 @@ import {
   dracula,
   githubDark,
   gruvboxDark,
-  highContrastDark,
-  highContrastLight,
-  monokai,
   nord,
   oneDarkPro,
-  solarizedDark,
-  solarizedLight,
-  vscodeDark,
-  vscodeLight,
+  vscodeThemePresets,
 } from "./themes/vscode/index.ts";
 
 export interface CatalogTheme {
   id: string;
+  /** Only Microsoft built-ins have a generated portable identity. */
+  preset?: BuiltinColorThemeData["preset"];
   name: string;
   author: string;
   type: "dark" | "light" | "hc" | "hcLight";
@@ -49,113 +38,36 @@ export interface CatalogTheme {
   tags: string[];
 }
 
-function builtinPreview(
-  key: keyof typeof VSCODE_BUILTIN_THEMES,
-): CatalogTheme["preview"] {
-  const theme = VSCODE_BUILTIN_THEMES[key];
-  const colors = {
-    ...mergeWithDefaults(theme.colors, theme.type),
-    ...theme.colors,
-  };
+function builtinEntry(data: BuiltinColorThemeData): CatalogTheme {
+  const { id, label, preset, type, colors } = data;
+  let defaults: VSCodeTheme["colors"] | undefined;
+  const color = (key: string) =>
+    colors[key] ?? (defaults ??= mergeWithDefaults(colors, type))[key]!;
+  const tags = ["official", "built-in", type === "light" || type === "hcLight" ? "light" : "dark"];
+  if (type === "hc" || type === "hcLight") tags.push("high-contrast", "accessibility");
+  if (data === VSCODE_BUILTIN_THEMES.dark2026 || data === VSCODE_BUILTIN_THEMES.light2026) {
+    tags.push("default", "modern");
+  }
   return {
-    background: colors["editor.background"]!,
-    foreground: colors["editor.foreground"]!,
-    accent: colors["focusBorder"]!,
-    secondary: colors["sideBar.background"]!,
+    id,
+    preset,
+    name: label,
+    author: "Microsoft",
+    type,
+    description: `${label} · Built into VS Code`,
+    source: vscodeThemePresets[preset],
+    preview: {
+      background: color("editor.background"),
+      foreground: color("editor.foreground"),
+      accent: color("focusBorder"),
+      secondary: color("sideBar.background"),
+    },
+    tags,
   };
 }
 
-/**
- * Curated catalog of VS Code themes
- * Official themes are bundled locally, community themes fetched from GitHub
- */
 export const vscodeThemeCatalog: CatalogTheme[] = [
-  // === OFFICIAL VS CODE THEMES (BUNDLED) ===
-  {
-    id: "dark-2026",
-    name: "Dark 2026",
-    author: "Microsoft",
-    type: "dark",
-    description: "VS Code 1.148.0 default dark theme",
-    source: vscodeDark,
-    preview: builtinPreview("dark2026"),
-    tags: ["official", "default", "modern", "dark"],
-  },
-  {
-    id: "light-2026",
-    name: "Light 2026",
-    author: "Microsoft",
-    type: "light",
-    description: "VS Code 1.148.0 default light theme",
-    source: vscodeLight,
-    preview: builtinPreview("light2026"),
-    tags: ["official", "default", "modern", "light"],
-  },
-  {
-    id: "hc-black",
-    name: "High Contrast Dark",
-    author: "Microsoft",
-    type: "hc",
-    description: "Maximum contrast dark theme for accessibility",
-    source: highContrastDark,
-    preview: builtinPreview("highContrastDark"),
-    tags: ["official", "accessibility", "high-contrast", "dark"],
-  },
-  {
-    id: "hc-light",
-    name: "High Contrast Light",
-    author: "Microsoft",
-    type: "hcLight",
-    description: "Maximum contrast light theme for accessibility",
-    source: highContrastLight,
-    preview: builtinPreview("highContrastLight"),
-    tags: ["official", "accessibility", "high-contrast", "light"],
-  },
-  {
-    id: "monokai-classic",
-    name: "Monokai",
-    author: "Microsoft",
-    type: "dark",
-    description: "Classic Monokai color scheme (bundled with VS Code)",
-    source: monokai,
-    preview: {
-      background: "#272822",
-      foreground: "#F8F8F2",
-      accent: "#F92672",
-      secondary: "#3E3D32",
-    },
-    tags: ["official", "classic", "dark"],
-  },
-  {
-    id: "solarized-dark-classic",
-    name: "Solarized Dark",
-    author: "Microsoft",
-    type: "dark",
-    description: "Solarized Dark theme (bundled with VS Code)",
-    source: solarizedDark,
-    preview: {
-      background: "#002B36",
-      foreground: "#839496",
-      accent: "#268BD2",
-      secondary: "#073642",
-    },
-    tags: ["official", "classic", "dark"],
-  },
-  {
-    id: "solarized-light-classic",
-    name: "Solarized Light",
-    author: "Microsoft",
-    type: "light",
-    description: "Solarized Light theme (bundled with VS Code)",
-    source: solarizedLight,
-    preview: {
-      background: "#FDF6E3",
-      foreground: "#657B83",
-      accent: "#268BD2",
-      secondary: "#EEE8D5",
-    },
-    tags: ["official", "classic", "light"],
-  },
+  ...Object.values(VSCODE_BUILTIN_THEMES).map(builtinEntry),
 
   // === COMMUNITY THEMES (BUNDLED) ===
   {
@@ -429,23 +341,6 @@ export const vscodeThemeCatalog: CatalogTheme[] = [
     tags: ["light", "atom"],
   },
   {
-    id: "quiet-light",
-    name: "Quiet Light",
-    author: "Microsoft",
-    type: "light",
-    description:
-      "A light, quiet, and comfortable color theme (bundled with VS Code)",
-    source:
-      "https://raw.githubusercontent.com/microsoft/vscode/main/extensions/theme-quietlight/themes/quietlight-color-theme.json",
-    preview: {
-      background: "#F5F5F5",
-      foreground: "#333333",
-      accent: "#4078F2",
-      secondary: "#E8E8E8",
-    },
-    tags: ["official", "light", "minimal", "soft"],
-  },
-  {
     id: "night-owl-light",
     name: "Night Owl Light",
     author: "Sarah Drasner",
@@ -490,7 +385,7 @@ export async function loadTheme(
   if (typeof source !== "string") return source;
 
   try {
-    return await fetchVSCodeTheme(source);
+    return await fetchVSCodeThemeWithIncludes(source);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Failed to load theme from ${source}: ${message}`, {

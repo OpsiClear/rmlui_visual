@@ -90,8 +90,23 @@ void Workbench::Impl::style_rail(Rml::Element& element) const {
     element.SetClass("bottom", activity_position == ActivityBarPosition::Bottom);
     element.SetClass("horizontal", horizontal_activity_bar(activity_position));
     element.SetClass("compact", activity_position == ActivityBarPosition::Side && compact_activity);
+    element.SetClass("labeled", options.activity_bar_labels && activity_position == ActivityBarPosition::Side && !compact_activity);
     element.SetClass("right", activity_position == ActivityBarPosition::Side && sidebar_position == SideBarPosition::Right);
     element.SetClass("hidden", activity_position == ActivityBarPosition::Hidden);
+}
+
+void Workbench::Impl::reveal_activity() const {
+    if (!rail_visible || !options.activity_bar_labels || !rail_element->IsClassSet("labeled") ||
+            !activity_element || activity_element->GetClientHeight() <= 0 ||
+            activity_element->GetScrollHeight() <= activity_element->GetClientHeight()) return;
+    auto* target = focused ? context->GetFocusElement() : nullptr;
+    if (!belongs_to(target, activity_element)) {
+        const auto active = std::find_if(activity_buttons.begin(), activity_buttons.end(),
+            [](auto* button) { return button->IsClassSet("selected"); });
+        if (active == activity_buttons.end()) return;
+        target = *active;
+    }
+    target->ScrollIntoView(Rml::ScrollAlignment::Adaptive);
 }
 
 void Workbench::Impl::sync_activity(bool blocked) {
@@ -117,6 +132,7 @@ void Workbench::set_activity_compact(bool compact) {
     p.invalidate_dock_surface(p.rail_element);
     p.style_rail(*p.rail_element);
     p.context->Update();
+    p.reveal_activity();
 }
 
 void Workbench::set_activity_position(ActivityBarPosition position, SideBarPosition sidebar) {
@@ -152,6 +168,11 @@ void Workbench::set_activity(const std::vector<ActivityItem>& items) {
             if (!valid_id(item.id) || !ids.insert(item.id).second || p.find_control(item.id))
                 throw std::invalid_argument("Invalid or duplicate activity ID: " + item.id);
     }
+    // Reordering or selecting a destination should reveal it; refreshing a badge should not undo a user's scroll.
+    bool reveal = !same_content && p.options.activity_bar_labels && (p.activities.size() != items.size() ||
+        !std::equal(p.activities.begin(), p.activities.end(), items.begin(), [](const auto& old, const auto& next) {
+            return old.id == next.id && old.separator_before == next.separator_before && old.selected == next.selected;
+        }));
     const bool restore = !same_content && p.focused && belongs_to(p.context->GetFocusElement(), p.activity_element);
     const auto previous = restore ? std::string(focused_control()) : std::string{};
     const bool keyboard = p.keyboard_navigation;
@@ -170,7 +191,12 @@ void Workbench::set_activity(const std::vector<ActivityItem>& items) {
         const bool selected = claim_activity(claimed, next.selected, next.expanded);
         if (same_content) {
             if (item.selected == selected && item.expanded == next.expanded && item.title == next.title) continue;
-            if (item.title != next.title) item.title = next.title;
+            if (item.title != next.title) {
+                item.title = next.title;
+                if (p.options.activity_bar_labels)
+                    child_with_class(p.activity_buttons[i], "activity-label")->SetInnerRML(escaped(item.title));
+            }
+            reveal |= item.selected != selected;
             item.expanded = next.expanded;
         }
         item.selected = selected;
@@ -180,6 +206,7 @@ void Workbench::set_activity(const std::vector<ActivityItem>& items) {
     if (!changed) return;
     p.context->Update();
     if (restore && !p.restore_button(previous, keyboard)) focus_section(Section::Activity, focus_origin());
+    if (reveal) p.reveal_activity();
 }
 
 void Workbench::place_rail(float x, float y, float height) {
@@ -217,6 +244,7 @@ void Workbench::place_rail(const Rect& bounds) {
     }
     p.context->Update();
     p.rail_placed_scale = scale;
+    p.reveal_activity();
 }
 
 float Workbench::place_toolbar(float x, float y, float width, std::string_view title, std::string_view overflow_label,

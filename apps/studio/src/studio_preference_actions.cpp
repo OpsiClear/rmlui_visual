@@ -55,23 +55,6 @@ bool system_reduced_motion() {
 #endif
 }
 
-BuiltinTheme theme_for(std::string_view value) {
-    if (value == contract::theme_hc_dark) return BuiltinTheme::HighContrastDark;
-    if (value == contract::theme_hc_light) return BuiltinTheme::HighContrastLight;
-    if (value == contract::theme_light) return BuiltinTheme::Light2026;
-    return BuiltinTheme::Dark2026;
-}
-
-std::optional<std::string> setting_label(std::string_view id, const SettingValue& choice) {
-    const auto& text = std::get<std::string>(choice);
-    if (id == theme_setting) return builtin_color_theme(theme_for(text)).label;
-    if (text == "on") return "On";
-    if (text == "off") return "Off";
-    if (text == "compact") return "Compact";
-    if (text == "default") return "Default";
-    return {};
-}
-
 std::string key_label(int key, int mods) {
     int held = mods & (GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SHIFT | GLFW_MOD_SUPER);
     if (key == GLFW_KEY_KP_ADD) key = GLFW_KEY_EQUAL;
@@ -118,7 +101,7 @@ bool StudioPreferences::editing(const Workbench& workbench) const {
 bool present_preferences(Studio& studio, const Rect& bounds) {
     auto& preferences = studio.preferences;
     if (!preferences.editing(studio.workbench)) return false;
-    preferences.editor_.present(studio.workbench, bounds, preferences.settings_, preferences.keys_, {}, setting_label,
+    preferences.editor_.present(studio.workbench, bounds, preferences.settings_, preferences.keys_, {}, {},
         [&](std::string_view id) { return std::string(preferences.shortcut(id)); });
     return true;
 }
@@ -211,8 +194,11 @@ void register_preference_actions(Studio& studio, bool load_preferences) {
             const auto& definition = *prefs.settings_.find(id);
             const auto& current = std::get<std::string>(prefs.settings_.value(id));
             std::vector<StudioPickItem> choices;
-            for (const auto& choice : definition.choices)
-                choices.push_back({choice, setting_label(id, choice).value_or(choice), {}, {}, true, choice == current});
+            choices.reserve(definition.choices.size());
+            for (const auto& choice : definition.choices) {
+                const auto label = PreferencesEditor::choice_label(definition, choice).value_or(choice);
+                choices.push_back({choice, std::string(label), {}, {}, true, choice == current});
+            }
             studio.open_picker(definition.title, std::move(choices), [&, id](std::string_view choice) {
                 const auto scope = prefs.settings_.override_value(SettingScope::Workspace, id) ?
                     SettingScope::Workspace : SettingScope::User;
@@ -270,9 +256,7 @@ void apply_preferences(Studio& studio) {
         frame.appearance.reduced_motion = reduced;
         set_reduced_motion(*studio.content, reduced);
     }
-    std::optional<BuiltinTheme> selected;
-    if (prefs.settings_.override_value(SettingScope::User, theme_setting) ||
-            prefs.settings_.override_value(SettingScope::Workspace, theme_setting)) selected = theme_for(values.theme);
+    const auto selected = values.theme_override;
     if (selected != prefs.applied_theme_) {
         std::shared_ptr<const ColorTheme> theme;
         if (selected) theme = std::shared_ptr<const ColorTheme>(theme, &builtin_color_theme(*selected));

@@ -123,6 +123,9 @@
     .workbench-activity-badge {
       --workbench-grid-em: var(--font-micro);
     }
+    .workbench-activity-label {
+      --workbench-grid-em: var(--font-small);
+    }
     .workbench-command-center,
     .workbench-editor-tab-label,
     .workbench-panel-tab,
@@ -138,6 +141,7 @@
         .workbench-command-center,
         .workbench-titlebar-text-action,
         .workbench-activity-badge,
+        .workbench-activity-label,
         .rvis-viewport3d-stats,
         .workbench-sidebar-title,
         .workbench-panel-header > span,

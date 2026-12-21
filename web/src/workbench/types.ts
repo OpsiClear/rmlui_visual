@@ -252,6 +252,8 @@ export interface CollectionSnapshot {
   multiple?: boolean;
   scope?: string;
   rowActions?: boolean;
+  /** Enter and double-click activate instead of selecting. */
+  rowActivation?: boolean;
   emptyAction?: CollectionEmptyAction;
   selectedIds?: string[];
   primaryId?: string;

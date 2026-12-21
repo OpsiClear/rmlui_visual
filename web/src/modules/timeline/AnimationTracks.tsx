@@ -43,11 +43,19 @@ import { FLICKS_PER_SECOND } from "./layer1TimelineController.ts";
 import { useTimelineBarContext } from "./TimelineBarContext.ts";
 import "./AnimationTracks.css";
 
+// TimelineScene's vertical coordinates, before TimelineView applies the row scale.
+const rowHeight = 20, trackHeight = 28, clipInset = 2;
+
 interface Row {
   track: AnimationTrack;
   target?: AnimationTarget;
   property?: AnimationProperty;
   disclosure?: string;
+  top: number;
+  height: number;
+  // Clip edges, or the shared center of the keys on a target/property row.
+  itemTop: number;
+  itemBottom: number;
 }
 
 interface Modifiers {
@@ -90,6 +98,8 @@ export function AnimationTracks(props: { animation: TimelineAnimation }) {
   const frame = (time: number) => time / grid().flicks;
   const frameText = (time: number) => String(Number(frame(time).toFixed(3)));
   const [size, setSize] = createSignal({ width: 0, left: 0, zoom: 1, density: 1 });
+  const [rowScale, setRowScale] = createSignal(1);
+  const rowDensity = createMemo(() => size().density);
   // Keep the whole sequence in view on resize until the user pans or zooms.
   const [navigation, setView] = createSignal<FrameView>();
   const view = createMemo(() => navigation() ?? fitFrames(grid(), size().width / size().zoom));
@@ -106,15 +116,30 @@ export function AnimationTracks(props: { animation: TimelineAnimation }) {
 
   const lines = createMemo(() => {
     const lines: Row[] = [];
+    // Snap absolute scene positions, not individual heights: otherwise the error
+    // accumulates down the stack and marquee selection drifts away from the ink.
+    const dpr = rowDensity(), scale = rowScale() * dpr;
+    const pixel = (dp: number) => Math.round(dp * scale) / dpr;
+    let y = 0, bottom = 0;
+    function add(track: AnimationTrack, disclosure?: string, target?: AnimationTarget, property?: AnimationProperty) {
+      const top = bottom, height = target ? rowHeight : trackHeight;
+      const itemTop = pixel(y + (target ? height / 2 : clipInset));
+      y += height;
+      bottom = pixel(y);
+      lines.push({
+        track, disclosure, target, property, top, height: bottom - top,
+        itemTop, itemBottom: target ? itemTop : pixel(y - clipInset),
+      });
+    }
     for (const track of tracks()) {
       const disclosure = track.targets.length ? JSON.stringify([track.id]) : undefined;
-      lines.push({ track, disclosure });
+      add(track, disclosure);
       if (!disclosure || collapsed().has(disclosure)) continue;
       for (const target of track.targets) {
         const key = JSON.stringify([track.id, target.id]);
-        lines.push({ track, target, disclosure: key });
+        add(track, key, target);
         if (collapsed().has(key)) continue;
-        for (const property of target.properties) lines.push({ track, target, property });
+        for (const property of target.properties) add(track, undefined, target, property);
       }
     }
     return lines;
@@ -144,16 +169,16 @@ export function AnimationTracks(props: { animation: TimelineAnimation }) {
     const ids = new Set<string>();
     const { zoom, density } = size();
     const { pixel } = axis();
-    let y = -rows.scrollTop;
+    const top = rect.top + rows.scrollTop, bottom = top + rect.height;
     for (const line of lines()) {
-      const height = (line.target ? 20 : 28) * zoom;
+      if (line.top > bottom) break;
       const marker = line.property ?? line.target;
-      const inset = marker ? height / 2 - 4.5 * zoom : 2 * zoom;
-      if (rect.top + rect.height >= y + inset && rect.top <= y + height - inset) {
+      const radius = marker ? 4.5 * zoom : 0;
+      if (bottom >= line.itemTop - radius && top <= line.itemBottom + radius) {
         if (marker) {
           for (const group of marker.markers) {
             const cx = pixel(frame(group.time));
-            if (cx + 4.5 * zoom < rect.left || cx - 4.5 * zoom > rect.left + rect.width) continue;
+            if (cx + radius < rect.left || cx - radius > rect.left + rect.width) continue;
             for (const key of group.keys) ids.add(key.id);
           }
         } else if (line.track.animation) {
@@ -164,8 +189,6 @@ export function AnimationTracks(props: { animation: TimelineAnimation }) {
           }
         }
       }
-      y += height;
-      if (y > rect.top + rect.height) break;
     }
     return [...ids];
   }
@@ -329,6 +352,14 @@ export function AnimationTracks(props: { animation: TimelineAnimation }) {
       let density = 0;
       const updateInk = () => {
         density = win.devicePixelRatio;
+        const zoom = Number(style.getPropertyValue("--workbench-zoom")) || 1;
+        // Restore the logical line height before the workbench rounds list rows
+        // and reserves at least one CSS pixel per border at reduced zoom.
+        const row = Number.parseFloat(style.getPropertyValue("--size-row"));
+        const natural = Number.parseFloat(style.getPropertyValue("--workbench-row-height")) || row;
+        const inset = (row - Number.parseFloat(style.getPropertyValue("--line-row"))) / Math.max(1, zoom);
+        // The native view stores its scale as a float before snapping half-pixel edges.
+        setRowScale(Math.fround(Math.max(1, (natural / zoom - inset) / rowHeight)) * zoom);
         trackEdges(body, style, density);
         setSize((prev) => prev.density === density ? prev : { ...prev, density });
       };
@@ -412,6 +443,7 @@ export function AnimationTracks(props: { animation: TimelineAnimation }) {
       data-drag={drag()?.item.kind}
       style={{
         "--animation-pixel": `${1 / size().density}px`,
+        "--animation-track": `${trackHeight * rowScale()}px`,
         "--animation-lines-from": `${axis().pixel(frame(start() - duration()))}px`,
         "--animation-lines-to": `${axis().pixel(frame(grid().end + duration()))}px`,
       }}
@@ -484,6 +516,11 @@ export function AnimationTracks(props: { animation: TimelineAnimation }) {
                 class="rvis-animation-row"
                 data-level={row().property ? "property" : row().target ? "object" : "track"}
                 data-muted={track().muted || undefined}
+                style={{
+                  height: `${row().height}px`,
+                  "--animation-item-top": `${row().itemTop - row().top}px`,
+                  "--animation-clip-height": row().target ? undefined : `${row().itemBottom - row().itemTop}px`,
+                }}
               >
                 <div class="rvis-animation-heading">
                   <Show when={row().disclosure} fallback={<span class="rvis-animation-icon" />}>

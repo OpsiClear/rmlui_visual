@@ -1,5 +1,6 @@
 import {
   type Component,
+  createEffect,
   createRoot,
   createSelector,
   createSignal,
@@ -9,11 +10,13 @@ import {
   onMount,
   Show,
 } from "solid-js";
-import { Portal } from "solid-js/web";
+import { Portal, render } from "solid-js/web";
+import { card_max_width, text_line } from "../../theme/generated/designScale.ts";
 import { observeViewport } from "./overlayViewport.ts";
 
 interface HoverSource {
-  wrapper: HTMLSpanElement;
+  wrapper: Element;
+  anchor: Element;
   text: string | undefined;
   popupOnly: boolean;
 }
@@ -40,7 +43,7 @@ export interface HoverContent {
 /** Include native title hints on controls which don't need a custom popup. */
 export function currentHover(focus: Element | null): HoverContent | undefined {
   const source = active();
-  const anchor = source?.wrapper.firstElementChild;
+  const anchor = source?.anchor;
   if (anchor && source?.text && (!focus || focus.ownerDocument === anchor.ownerDocument)) {
     return { anchor, text: source.text };
   }
@@ -52,32 +55,41 @@ export function currentHover(focus: Element | null): HoverContent | undefined {
 }
 
 /** Keep the measured popup on screen, including after text, density or zoom changes. */
-export function anchorHover(anchor: Element, popup: HTMLElement) {
+export function anchorHover(anchor: Element, popup: HTMLElement, bounds?: () => DOMRectReadOnly) {
   const doc = popup.ownerDocument;
   const view = doc.defaultView!;
   const viewport = view.visualViewport;
   const style = popup.style;
+  const rail = anchor.closest(".workbench-activity-bar");
+  const activity = rail !== null && popup.classList.contains("workbench-hover-popup");
+  const dock = activity ? rail.closest(".app-workspace-area")?.querySelector(":scope > .app-left-panel-area") : null;
   function place() {
     if (!popup.isConnected || anchor.ownerDocument !== doc) return;
     const x = viewport?.offsetLeft ?? 0;
     const y = viewport?.offsetTop ?? 0;
     const right = x + (viewport?.width ?? view.innerWidth);
     const bottom = y + (viewport?.height ?? view.innerHeight);
-    const rect = anchor.getBoundingClientRect();
+    const rect = bounds ? bounds() : anchor.getBoundingClientRect();
     // Leave the next rail destination clickable when the hover accepts pointer input.
-    const rail = anchor.closest(".workbench-activity-bar");
-    const side = rail && !rail.classList.contains("workbench-activity-bar--horizontal");
-    const toRight = right - rect.right >= rect.left - x;
+    const leftRoom = rect.left - x, rightRoom = right - rect.right;
     const above = rect.top - y, below = bottom - rect.bottom;
-    const activity = rail && popup.classList.contains("workbench-hover-popup");
+    const toRight = rightRoom >= leftRoom;
+    const horizontalRoom = Math.max(leftRoom, rightRoom);
+    const verticalRoom = Math.max(above, below);
+    const side = bounds
+      ? verticalRoom < 5 * text_line && horizontalRoom >= Math.min(card_max_width, (right - x) / 2)
+      : rail && !rail.classList.contains("workbench-activity-bar--horizontal");
     // Transparent padding bridges the gap so the pointer can enter and read the hint.
     if (activity) {
       const edge = side ? (toRight ? "left" : "right") : below >= above ? "top" : "bottom";
       if (popup.dataset.activityEdge !== edge) popup.dataset.activityEdge = edge;
     }
-    const room = side ? Math.max(right - rect.right, rect.left - x) : right - x;
+    // Wrap long rail descriptions inside the open primary dock. Focus can move
+    // through destinations without covering the adjacent editor's controls.
+    const dockWidth = side && dock ? dock.getBoundingClientRect().width : 0;
+    const room = side ? Math.min(horizontalRoom, dockWidth || horizontalRoom) : right - x;
     style.setProperty("--hover-width", `${Math.max(0, room)}px`);
-    style.setProperty("--hover-height", `${Math.max(0, side ? bottom - y : Math.max(above, below))}px`);
+    style.setProperty("--hover-height", `${Math.max(0, side ? bottom - y : verticalRoom)}px`);
     const { width, height } = popup.getBoundingClientRect();
     const left = side
       ? (toRight ? rect.right : rect.left - width)
@@ -96,6 +108,7 @@ export function anchorHover(anchor: Element, popup: HTMLElement) {
   const observer = new view.ResizeObserver(place);
   observer.observe(anchor);
   observer.observe(popup);
+  if (dock) observer.observe(dock);
   observeViewport(view, place);
   doc.addEventListener("scroll", place, true);
   place();
@@ -107,24 +120,47 @@ export function anchorHover(anchor: Element, popup: HTMLElement) {
   });
 }
 
-function Popup(props: {
+/** An item painted within a larger surface can supply its own live anchor rectangle. */
+export function HoverPopup(props: {
   anchor: Element;
   text: string;
   hide: () => void;
   leave: (event: MouseEvent) => void;
+  bounds?: () => DOMRectReadOnly;
+  class?: string;
+  children?: JSX.Element;
 }) {
   const id = createUniqueId();
   let popup!: HTMLDivElement;
   onMount(() => {
     const anchor = props.anchor;
-    anchorHover(anchor, popup);
+    if (props.bounds) {
+      // A painted item has no DOM trigger of its own. Join the same hover and
+      // accessible-view channel as native DOM controls for its visible lifetime.
+      const source = { wrapper: anchor, anchor, text: props.text, popupOnly: true };
+      setActive(source);
+      createEffect(() => {
+        if (!isActive(source)) props.hide();
+      });
+      onCleanup(() => {
+        if (active() === source) setActive(undefined);
+      });
+    }
+    anchorHover(anchor, popup, props.bounds);
     const doc = anchor.ownerDocument;
     const view = doc.defaultView!;
     const dismiss = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+      if (event.isComposing || event.defaultPrevented) return;
+      if (props.bounds && event.target === anchor && (event.key === "PageDown" || event.key === "PageUp") &&
+        !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        const content = popup.firstElementChild!;
+        const height = content.clientHeight;
+        if (content.scrollHeight <= height) return;
+        content.scrollTop += (event.key === "PageDown" ? 1 : -1) * Math.max(text_line, height - text_line);
+      } else if (event.key === "Escape") props.hide();
+      else return;
       event.preventDefault();
       event.stopPropagation();
-      props.hide();
     };
     const outside = (event: Event) => {
       const target = event.target as Node;
@@ -132,6 +168,7 @@ function Popup(props: {
     };
     // A pointer hover need not own keyboard focus. Escape dismisses only the top layer.
     view.addEventListener("keydown", dismiss, true);
+    view.addEventListener("resize", props.hide);
     view.addEventListener("blur", props.hide);
     view.addEventListener("pagehide", props.hide);
     doc.addEventListener("focusin", outside);
@@ -140,6 +177,7 @@ function Popup(props: {
     anchor.setAttribute("aria-describedby", previous ? `${previous} ${id}` : id);
     onCleanup(() => {
       view.removeEventListener("keydown", dismiss, true);
+      view.removeEventListener("resize", props.hide);
       view.removeEventListener("blur", props.hide);
       view.removeEventListener("pagehide", props.hide);
       doc.removeEventListener("focusin", outside);
@@ -153,11 +191,74 @@ function Popup(props: {
   });
   return (
     <div ref={popup} class="workbench-hover-popup" on:mouseout={props.leave}>
-      <div id={id} class="workbench-tooltip" role="tooltip" tabIndex={-1}>
-        {props.text}
+      <div id={id} class={props.class ? `workbench-tooltip ${props.class}` : "workbench-tooltip"} role="tooltip" tabIndex={-1}>
+        {props.children ?? props.text}
       </div>
     </div>
   );
+}
+
+const overlay = '[role="dialog"], [role="alertdialog"], [role="menu"]';
+
+/** Some hosts park their inactive dialogs in hidden DOM instead of unmounting. */
+export function hoverBlocked(anchor: Element) {
+  for (const layer of anchor.ownerDocument.querySelectorAll(overlay)) {
+    if (!layer.contains(anchor) && !layer.closest("[hidden], [data-closed]") &&
+      layer.checkVisibility?.({ visibilityProperty: true }) !== false) return true;
+  }
+  return false;
+}
+
+function hoverTrigger(source: HoverSource) {
+  const hide = () => {
+    if (active() === source) setActive(undefined);
+  };
+  // Closing an overlay can both restore focus and uncover a stationary pointer.
+  // Neither indicates a fresh request for help over the underlying controls.
+  let activated = false;
+  const suspend = () => {
+    activated = true;
+    hide();
+  };
+  const show = (event: MouseEvent | FocusEvent) => {
+    // display:contents has no own box. Only the innermost trigger owns the hint.
+    const target = event.target as Element;
+    const ref = source.wrapper;
+    if (!source.text || target.closest("[data-workbench-hover]") !== ref) return;
+    if (hoverBlocked(ref)) return;
+    const from = event.relatedTarget as Element | null;
+    if (event.type === "focusin") {
+      if (from?.closest?.(overlay) || (activated && !from) || !target.matches(":focus-visible")) return;
+    } else if (event.type === "mouseover" && (activated || from?.closest?.("[data-workbench-hover]") === ref)) {
+      return;
+    }
+    activated = false;
+    setActive(source);
+  };
+  const leave = (event: MouseEvent | FocusEvent) => {
+    const to = event.relatedTarget as Element | null;
+    if (to?.nodeType && (source.wrapper.contains(to) || to.closest?.(".workbench-hover-popup"))) return;
+    if (event.type === "focusout" && to?.closest?.(overlay)) return suspend();
+    if (event.type === "mouseout" && source.anchor.matches(":focus-visible")) return;
+    hide();
+  };
+  const move = (event: MouseEvent) => {
+    if (activated && !event.buttons && (event.movementX || event.movementY)) show(event);
+  };
+  const key = (event: KeyboardEvent) => {
+    if (event.key === "Escape" && !event.isComposing) hide();
+  };
+  onCleanup(hide);
+  const popup = () => (
+    <Show when={isActive(source) && source.text}>
+      {(text) => (
+        <Portal mount={source.wrapper.ownerDocument.body}>
+          <HoverPopup anchor={source.anchor} text={text()} hide={hide} leave={leave} />
+        </Portal>
+      )}
+    </Show>
+  );
+  return { show, move, leave, suspend, key, popup };
 }
 
 const HoverTooltip: Component<{
@@ -170,73 +271,83 @@ const HoverTooltip: Component<{
   let ref!: HTMLSpanElement;
   const source: HoverSource = {
     get wrapper() { return ref; },
+    get anchor() { return ref.firstElementChild!; },
     get popupOnly() { return props.popup === "only"; },
     get text() { return props.disabled ? undefined : props.text || undefined; },
   };
-  const hide = () => {
-    if (active() === source) setActive(undefined);
-  };
-  // Closing an overlay can both restore focus and uncover a stationary pointer.
-  // Neither indicates a fresh request for help over the underlying controls.
-  let activated = false;
-  const suspend = () => {
-    activated = true;
-    hide();
-  };
-  const overlay = '[role="dialog"], [role="alertdialog"], [role="menu"]';
-  const show = (event: MouseEvent | FocusEvent) => {
-    // display:contents has no own box. Only the innermost trigger owns the hint.
-    const target = event.target as Element;
-    if (!source.text || target.closest("[data-workbench-hover]") !== ref) return;
-    const openOverlay = ref.ownerDocument.querySelector(overlay);
-    if (openOverlay && !openOverlay.contains(ref)) return;
-    const from = event.relatedTarget as Element | null;
-    if (event.type === "focusin") {
-      if (from?.closest?.(overlay) || (activated && !from) || !target.matches(":focus-visible")) return;
-    } else if (event.type === "mouseover" && (activated || from?.closest?.("[data-workbench-hover]") === ref)) {
-      return;
-    }
-    activated = false;
-    setActive(source);
-  };
-  const leave = (event: MouseEvent | FocusEvent) => {
-    const to = event.relatedTarget as Element | null;
-    if (to?.nodeType && (ref.contains(to) || to.closest?.(".workbench-hover-popup"))) return;
-    if (event.type === "focusout" && to?.closest?.(overlay)) return suspend();
-    if (event.type === "mouseout" && ref.querySelector(":focus-visible")) return;
-    hide();
-  };
-  onCleanup(hide);
-
+  const trigger = hoverTrigger(source);
   return (
     <span
       ref={ref}
       data-workbench-hover={source.text}
-      on:mouseover={show}
-      on:mousemove={(event) => {
-        if (activated && !event.buttons && (event.movementX || event.movementY)) show(event);
-      }}
-      on:mouseout={leave}
-      on:pointerdown={suspend}
-      on:click={suspend}
-      on:contextmenu={suspend}
-      on:focusin={show}
-      on:focusout={leave}
-      on:keydown={(event) => {
-        if (event.key === "Escape" && !event.isComposing) hide();
-      }}
+      on:mouseover={trigger.show}
+      on:mousemove={trigger.move}
+      on:mouseout={trigger.leave}
+      on:pointerdown={trigger.suspend}
+      on:click={trigger.suspend}
+      on:contextmenu={trigger.suspend}
+      on:focusin={trigger.show}
+      on:focusout={trigger.leave}
+      on:keydown={trigger.key}
       style={{ display: "contents" }}
     >
       {props.children}
-      <Show when={isActive(source) && props.popup && source.text}>
-        {(text) => (
-          <Portal mount={ref.ownerDocument.body}>
-            <Popup anchor={ref.firstElementChild!} text={text()} hide={hide} leave={leave} />
-          </Portal>
-        )}
-      </Show>
+      <Show when={props.popup}>{trigger.popup()}</Show>
     </span>
   );
 };
+
+export interface ToolHelp {
+  label: string;
+  description?: string;
+  shortcut?: string;
+}
+
+export function toolHint(label: string, shortcut?: string, description?: string) {
+  const heading = shortcut ? `${label} (${shortcut})` : label;
+  return description && description !== label ? `${heading}\n${description}` : heading;
+}
+
+/** Give a host-owned icon control the workbench hover and keyboard treatment.
+ * The returned disposer restores the original attributes without moving the control. */
+export function attachToolHelp(target: HTMLElement, { label, description, shortcut }: ToolHelp) {
+  const doc = target.ownerDocument;
+  const text = toolHint(label, shortcut, description);
+  return render(() => {
+    const trigger = hoverTrigger({ wrapper: target, anchor: target, text, popupOnly: true });
+    const events = new doc.defaultView!.AbortController();
+    const options = { signal: events.signal };
+    const previous = new Map<string, string | null>();
+    for (const [key, value] of Object.entries({
+      "aria-label": label,
+      "aria-description": description,
+      "aria-keyshortcuts": shortcut?.replace("Ctrl+", "Control+"),
+      "data-workbench-hover": text,
+      title: null,
+    })) {
+      if (value === undefined) continue;
+      previous.set(key, target.getAttribute(key));
+      if (value === null) target.removeAttribute(key);
+      else target.setAttribute(key, value);
+    }
+    target.addEventListener("mouseover", trigger.show, options);
+    target.addEventListener("mousemove", trigger.move, options);
+    target.addEventListener("mouseout", trigger.leave, options);
+    target.addEventListener("pointerdown", trigger.suspend, options);
+    target.addEventListener("click", trigger.suspend, options);
+    target.addEventListener("contextmenu", trigger.suspend, options);
+    target.addEventListener("focusin", trigger.show, options);
+    target.addEventListener("focusout", trigger.leave, options);
+    target.addEventListener("keydown", trigger.key, options);
+    onCleanup(() => {
+      events.abort();
+      for (const [key, value] of previous) {
+        if (value === null) target.removeAttribute(key);
+        else target.setAttribute(key, value);
+      }
+    });
+    return trigger.popup();
+  }, doc.createDocumentFragment());
+}
 
 export default HoverTooltip;
