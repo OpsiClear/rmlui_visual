@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 
 namespace {
 
@@ -910,6 +911,48 @@ void canvas_text_align_center_right_zero_fallbacks() {
     check(h.log.empty(), "Canvas text align test logged no RmlUi errors");
 }
 
+void restore_view_supersedes_deferred_fit_and_preserves_selection() {
+    CanvasHarness h(1.0f, 1024, 680);
+    NodeGraphView view(h.body(), "restore_view");
+    prepare_body(h, view);
+    view.set_scene(make_sample_workflow_graph());
+    view.reset_zoom();
+    view.zoom_by(0.3125);
+    CanvasView saved = view.view();
+    saved.origin = {-317.125, 42.875};
+
+    view.set_scene(GraphScene{});
+    view.fit_view();
+    view.set_scene(make_sample_workflow_graph());
+    view.set_selection({"node:ksampler"});
+    view.fit_view();
+    view.restore_view(saved);
+    h.frame();
+    view.update();
+
+    const auto restored = [&] {
+        return view.view().origin.x == saved.origin.x && view.view().origin.y == saved.origin.y &&
+               view.view().scale_x == saved.scale_x && view.view().scale_y == saved.scale_y;
+    };
+    check(restored(), "The first layout keeps the exact pan and sub-unit zoom instead of fitting");
+    check(view.selection().size() == 1u && view.selection().front() == "node:ksampler",
+          "Restoring a camera does not clear the selected stage");
+
+    view.restore_view({{std::numeric_limits<double>::max(), 0.0}, 1.0, 1.0});
+    view.restore_view({{0.0, 0.0}, 0.0, 0.0});
+    view.restore_view({{0.0, 0.0}, 0.5, 1.0});
+    check(restored(), "An unusable camera cannot partially overwrite the restored view");
+
+    const auto center = saved.to_content({view.view_size().x / 2, view.view_size().y / 2});
+    h.body().SetProperty("width", "720dp");
+    h.frame();
+    view.update();
+    const auto after = view.view().to_content({view.view_size().x / 2, view.view_size().y / 2});
+    check(view.view().scale_x == saved.scale_x && std::abs(center.x - after.x) < 1e-6 &&
+              std::abs(center.y - after.y) < 1e-6,
+          "A resize after restoring a camera preserves its center instead of reactivating auto-fit");
+}
+
 void viewport_resize_preserves_world_center_and_paints_canvas_bg() {
     CanvasHarness h(1.0f, 1000, 680);
     NodeGraphView view(h.body(), "resize_center");
@@ -1085,6 +1128,7 @@ int main() {
         {"drag_node_keeps_static_waypoint_edges_connected", drag_node_keeps_static_waypoint_edges_connected},
         {"obstacle_avoiding_route_and_anchor_spreading", obstacle_avoiding_route_and_anchor_spreading},
         {"canvas_text_align_center_right_zero_fallbacks", canvas_text_align_center_right_zero_fallbacks},
+        {"restore_view_supersedes_deferred_fit_and_preserves_selection", restore_view_supersedes_deferred_fit_and_preserves_selection},
         {"viewport_resize_preserves_world_center_and_paints_canvas_bg", viewport_resize_preserves_world_center_and_paints_canvas_bg},
         {"node_graph_auto_refits_on_resize_and_paints_grid_after_unhide", node_graph_auto_refits_on_resize_and_paints_grid_after_unhide},
         {"group_drag_collapse_undo_redo_and_minimap", group_drag_collapse_undo_redo_and_minimap},

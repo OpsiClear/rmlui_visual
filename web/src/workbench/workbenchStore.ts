@@ -524,10 +524,10 @@ export function createWorkbenchStore(
     if (area === "Editor" || area === "Floating") return;
     const { checked, enabled } = areaToggleStatus(area);
     if (!enabled) return;
-    if (!checked && !layout.preferred(area)) {
-      const first = layout.containers(area, true)[0];
-      if (first) {
-        revealContainer(area, first);
+    if (!checked) {
+      const target = layout.areaToggleContainer(area);
+      if (target && !layout.preferredView(target)) {
+        revealContainer(area, target);
         return;
       }
     }
@@ -546,10 +546,10 @@ export function createWorkbenchStore(
     // A View command may reveal a closed panel. Publish its selection and extent in one host update.
     mutateLayout((layout) => {
       if (reveal) {
-        if (!layout.preferred("Panel")) {
-          const first = layout.containers("Panel", true)[0];
-          if (!first || !layout.revealContainer(first)) return false;
-        } else layout.setCollapsed("Panel", false);
+        const target = layout.areaToggleContainer("Panel");
+        if (!target) return false;
+        if (layout.preferredView(target)) layout.setCollapsed("Panel", false);
+        else if (!layout.revealContainer(target)) return false;
         presentArea("Panel");
       }
       layout.setExtent("Panel", { ...layout.extent("Panel"), maximized });
@@ -1158,6 +1158,7 @@ export function createWorkbenchStore(
       sideBarWidth("SecondarySideBar", availableWidth),
     panelExtent: () => readLayout().extent("Panel"),
     selectedContainer: (area: ViewArea) => readLayout().selectedContainer(area),
+    areaToggleContainer: (area: DockArea) => readLayout().areaToggleContainer(area),
     containersInArea: (area: ViewArea, populatedOnly = false) =>
       readLayout().containers(area, populatedOnly),
     containerArea: (id: string) => readLayout().containerArea(id),

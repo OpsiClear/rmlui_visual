@@ -46,7 +46,7 @@ export function ViewStack(props: {
     if (blocked()) return;
     const available = (id: string) => {
       const section = sections.get(id)!;
-      return section.getBoundingClientRect().height - (parseFloat(win.getComputedStyle(section).minHeight) || 0);
+      return section.getBoundingClientRect().height - (parseFloat(win.getComputedStyle(section).flexBasis) || 0);
     };
     const size = available(first) + available(second);
     if (size <= 0) return;

@@ -120,6 +120,13 @@
 .workbench-titlebar-right .workbench-titlebar-slot:empty {
   display: none;
 }
+.workbench-titlebar--layout-menu:not(.workbench-titlebar--compact) .workbench-titlebar-right {
+  padding-inline-end: var(--space-3);
+}
+.workbench-menubar-trigger.workbench-layout-menu-trigger {
+  gap: var(--space-1);
+  height: var(--titlebar-touch-height, var(--size-pointer-target));
+}
 .workbench-titlebar .workbench-titlebar-right .workbench-view-toggle {
   --dock-target: min(var(--titlebar-height), var(--workbench-control-size, var(--size-control)));
   width: var(--dock-target);

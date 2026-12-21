@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import type { Window as TestWindow } from "npm:happy-dom@20.8.9";
-import { mountWorkbench } from "./application.tsx";
+import { mountWorkbench, type WorkbenchSlots } from "./application.tsx";
+import { mountCollection } from "./collection.tsx";
 import type { WorkbenchManifest } from "./controller.ts";
 
 const application: WorkbenchManifest = {
@@ -32,6 +33,8 @@ const application: WorkbenchManifest = {
           placements: [{ surface: "toolbar" }], toolbar: { role: "toggle" },
         },
         { id: "find", title: "Find", shortcut: "Ctrl+P" },
+        { id: "back", title: "Back", shortcut: "Alt+Left" },
+        { id: "forward", title: "Forward", shortcut: "Alt+Right" },
         { id: "preview", title: "Preview", shortcut: "G", placements: [{ surface: "toolbar" }] },
       ],
       statusBar: [{ id: "run", text: "Preview file", alignment: "right", command: "preview" }],
@@ -53,11 +56,14 @@ const application: WorkbenchManifest = {
   },
 };
 
-function mount(width = 1360, manifest = application) {
+function mount(
+  width = 1360, manifest = application,
+  options: Pick<WorkbenchSlots, "layoutControlPresentation"> & { files?: HTMLElement } = {},
+) {
+  const { files = document.createElement("button"), layoutControlPresentation } = options;
   const root = document.createElement("div");
   Object.defineProperty(root, "clientWidth", { value: width });
   document.body.append(root);
-  const files = document.createElement("button");
   const info = document.createElement("input");
   const edit = document.createElement("textarea");
   const status = document.createElement("span");
@@ -67,8 +73,11 @@ function mount(width = 1360, manifest = application) {
   const commands: string[] = [];
   const modes: string[] = [];
   const app = mountWorkbench(manifest, {
-    root, views: { files, info, edit }, status, breadcrumbs, textRendering: "browser",
-    commands: { preview: () => commands.push("preview"), find: () => commands.push("find") },
+    root, views: { files, info, edit }, status, breadcrumbs, textRendering: "browser", layoutControlPresentation,
+    commands: {
+      preview: () => commands.push("preview"), find: () => commands.push("find"),
+      back: () => commands.push("back"), forward: () => commands.push("forward"),
+    },
     onThemeChange: (mode) => modes.push(mode),
   });
   function button(selector: string) {
@@ -132,6 +141,88 @@ Deno.test("mounted workbench moves live content through a menu, inline activity 
   }
 });
 
+Deno.test("Layout menu follows the visible container, command state and keyboard focus", async () => {
+  const { root, app, files, info, commands, button, cleanup } = mount(1360, application, { layoutControlPresentation: "menu" });
+  const menu = () => document.querySelector('[role="menu"][aria-label="Layout"]');
+  const entry = (id: string) => menu()?.querySelector<HTMLButtonElement>(`[data-menu-id="${id}"]`);
+  try {
+    const trigger = button('button[aria-label="Layout"]');
+    assert.equal(root.querySelector(".workbench-dock-toggle"), null);
+    trigger.focus();
+    assert.ok(press("ArrowDown"));
+    await Promise.resolve();
+    assert.equal(trigger.getAttribute("aria-expanded"), "true");
+    assert.ok(entry("toggle.panel")?.disabled);
+    const project = entry("toggle.files");
+    assert.ok(project && document.activeElement === project);
+    assert.equal(project.getAttribute("aria-label"), "Project");
+    assert.equal(project.getAttribute("role"), "menuitemcheckbox");
+    assert.equal(project.getAttribute("aria-checked"), "true");
+    assert.equal(project.getAttribute("aria-keyshortcuts"), "Control+B");
+    assert.ok(press("g"));
+    assert.deepEqual(commands, []);
+    assert.ok(press("Enter"));
+    assert.ok(!files.isConnected && !menu() && document.activeElement === trigger);
+    trigger.click();
+    await Promise.resolve();
+    assert.equal(entry("toggle.files")?.getAttribute("aria-checked"), "false");
+    assert.equal(entry("toggle.files")?.getAttribute("aria-label"), "Project");
+    assert.ok(press("Escape"));
+    assert.ok(!menu() && document.activeElement === trigger);
+    assert.ok(press("b", { ctrlKey: true }));
+    assert.ok(app.controller.dispatch("files.panel"));
+    trigger.click();
+    await Promise.resolve();
+    assert.equal(entry("toggle.panel")?.getAttribute("aria-label"), "Project");
+    assert.ok(entry("toggle.files")?.disabled);
+    assert.equal(entry("toggle.files")?.getAttribute("aria-label"), "Primary Side Bar");
+    assert.ok(press("Escape"));
+    assert.ok(app.controller.store.dockContainer("details", "Panel"));
+    assert.ok(app.controller.dispatch("toggle.panel"));
+    trigger.click();
+    await Promise.resolve();
+    const panel = entry("toggle.panel");
+    assert.ok(panel && panel.getAttribute("aria-checked") === "false");
+    assert.equal(panel.getAttribute("aria-label"), "Details");
+    panel.click();
+    assert.ok(info.closest(".app-workbench-panel-area"));
+    trigger.click();
+    await Promise.resolve();
+    assert.ok(press("End") && press("Enter"));
+    await Promise.resolve();
+    assert.equal(menu(), null);
+    assert.ok(document.querySelector('[role="dialog"] [aria-label="Primary Side Bar Menu Item"]'));
+    press("Escape");
+    await Promise.resolve();
+  } finally {
+    await cleanup();
+  }
+});
+
+Deno.test("Layout menu opens a compact drawer and dismisses before exiting Zen", async () => {
+  const { app, files, button, cleanup } = mount(280, application, { layoutControlPresentation: "menu" });
+  const primary = () => document.querySelector<HTMLButtonElement>('[role="menu"] [data-menu-id="toggle.files"]')!;
+  try {
+    const trigger = button('button[aria-label="Layout"]');
+    trigger.click();
+    await Promise.resolve();
+    assert.equal(primary().getAttribute("aria-checked"), "false");
+    assert.equal(primary().getAttribute("aria-label"), "Project");
+    primary().click();
+    assert.ok(files.closest(".app-side-drawer"));
+    assert.ok(press("Escape") && document.activeElement === trigger);
+    assert.ok(press("z", { ctrlKey: true, altKey: true }));
+    trigger.click();
+    await Promise.resolve();
+    assert.ok(primary().disabled);
+    assert.ok(press("Escape"));
+    assert.ok(app.controller.store.zenMode() && document.activeElement === trigger);
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+  } finally {
+    await cleanup();
+  }
+});
+
 Deno.test("contributed shortcuts follow button focus, defer to typing and share runtime command state", async () => {
   const { app, commands, modes, files, edit, button, cleanup } = mount();
   try {
@@ -164,6 +255,45 @@ Deno.test("contributed shortcuts follow button focus, defer to typing and share 
     await cleanup();
   }
 });
+
+for (const options of [{}, { rowActivation: true }]) {
+  const enter = options.rowActivation ? "activate" : "select";
+  Deno.test(`focused collection tree routes history and uses Enter to ${enter}`, async () => {
+    const { files, commands, cleanup } = mount(1360, application, { files: document.createElement("div") });
+    const tree = mountCollection(files, {
+      ...options, autoTree: true,
+      snapshot: {
+        id: "files", label: "Files", state: "Ready", tree: true,
+        rows: [
+          { id: "folder", title: "Folder", depth: 0 },
+          { id: "file", title: "File", parent: "folder", depth: 1 },
+        ],
+      },
+      onInteract: ({ action, row }) => commands.push(`${action}:${row.id}`),
+    });
+    const row = (level: number) => files.querySelector<HTMLElement>(`[role="treeitem"][aria-level="${level}"]`);
+    try {
+      row(1)!.focus();
+      assert.ok(press("ArrowLeft", { altKey: true }));
+      assert.ok(row(2));
+      assert.ok(press("ArrowLeft"));
+      assert.equal(row(2), null);
+      row(1)!.focus();
+      assert.ok(press("ArrowRight", { altKey: true }));
+      assert.equal(row(2), null);
+      assert.ok(press("ArrowRight"));
+      row(2)!.focus();
+      assert.ok(press("Enter"));
+      assert.ok(press(" "));
+      assert.deepEqual(commands, [
+        "back", "toggle:folder", "forward", "toggle:folder", `${enter}:file`, "select:file",
+      ]);
+    } finally {
+      tree.dispose();
+      await cleanup();
+    }
+  });
+}
 
 Deno.test("rail theme toggle shares the manifest command, shortcut and checked state without selecting a view", async () => {
   const { root, app, modes, button, cleanup } = mount();

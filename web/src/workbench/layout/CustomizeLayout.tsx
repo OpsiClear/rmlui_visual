@@ -39,6 +39,7 @@ function LayoutChoice<T extends string>(props: {
 export function CustomizeLayout(props: {
   store: WorkbenchStore;
   bindings?: LayoutCommandBindings;
+  layoutMenu?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -88,7 +89,7 @@ export function CustomizeLayout(props: {
               {title().commandCenter && <Toggle tool={commandCenterId} label="Command Center" />}
               {title().layoutControls && (
                 <For each={props.bindings?.controls ?? layoutButtons}>
-                  {({ id, label }) => <Toggle tool={id} label={`${label} Button`} />}
+                  {({ id, label }) => <Toggle tool={id} label={`${label} ${props.layoutMenu ? "Menu Item" : "Button"}`} />}
                 </For>
               )}
             </div>

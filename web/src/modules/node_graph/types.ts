@@ -166,6 +166,8 @@ export interface NodeGraphViewport {
   /** Read the workbench theme inherited by the canvas. */
   refreshTheme(): void;
   fit(immediate?: boolean): void;
+  /** Restore a saved center and zoom immediately, cancelling animation and auto-fit. */
+  restoreCamera(camera: GraphCamera): void;
   /** Reset zoom about the graph center. */
   setZoom(zoom: number): void;
   zoomBy(factor: number, at?: GraphPoint): void;

@@ -8,7 +8,8 @@
 
 namespace rmlui_visual {
 
-CollectionTree::CollectionTree(std::string id, bool row_actions) : id_(std::move(id)), row_actions_(row_actions) {
+CollectionTree::CollectionTree(std::string id, bool row_actions, bool row_activation)
+    : id_(std::move(id)), row_actions_(row_actions), row_activation_(row_activation) {
     if (id_.empty() || id_.find(':') != std::string::npos)
         throw std::invalid_argument("A collection requires a nonempty ID without a colon");
 }
@@ -98,6 +99,7 @@ std::shared_ptr<const CollectionSnapshot> CollectionTree::snapshot(std::string_v
     result->multiple = multiple;
     result->scope = scope;
     result->row_actions = row_actions_ && !result->scope.empty();
+    result->row_activation = row_activation_;
     std::vector<std::size_t> depths(root);
     if (query.empty() && collapsed_.empty()) result->rows.reserve(root);
     for (const auto i : order_) {

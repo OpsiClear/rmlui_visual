@@ -259,6 +259,7 @@ export function WorkbenchEditorArea(props: EditorAreaProps) {
   const drag = createEditorDrag(store, () => area, windows.detach);
   const controls: EditorControls = {
     toolbar,
+    get canRenderSecondary() { return props.canRenderSecondary; },
     focusEditor,
     floating: windows.floating,
     toggleWindow: windows.toggle,

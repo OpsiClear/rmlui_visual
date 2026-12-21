@@ -13,8 +13,8 @@ import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import type { ActionPresentation, MenuBarMenu } from "../types.ts";
 import HoverTooltip from "../ui/HoverTooltip.tsx";
-import { actionMenuItem, ContextMenu, MenuItems } from "../views/ContextMenu.tsx";
-import { type ChromeMenu, commandCenterId, type LayoutButton, layoutButtons } from "./chromeVisibility.ts";
+import { actionMenuItem, ContextMenu, type ContextMenuItem, MenuItems } from "../views/ContextMenu.tsx";
+import { type ChromeMenu, commandCenterId, createChromeMenu, type LayoutButton, layoutButtons } from "./chromeVisibility.ts";
 import "./titleBar.css";
 import { accessibleIconName } from "../../icons/iconNames.ts";
 
@@ -117,6 +117,59 @@ function MenuEntry(props: {
   );
 }
 
+function LayoutMenu(props: { store: WorkbenchStore; controls: readonly LayoutButton[] }) {
+  const menu = createChromeMenu();
+  function items() {
+    const entries: ContextMenuItem[] = [];
+    const hidden = props.store.preferences.values().hiddenTools;
+    for (const { id, area, label } of props.controls) {
+      if (hidden.includes(id)) continue;
+      const action = props.store.describeAction(id);
+      if (!action?.status.visible) continue;
+      const { enabled, checked, disabledReason } = action.status;
+      const target = props.store.areaToggleContainer(area);
+      entries.push({
+        id, enabled, checked, disabledReason, shortcut: action.definition.shortcut,
+        label: target ? accessibleIconName(props.store.containerTitle(target), label) : label,
+      });
+    }
+    const customize = props.store.describeAction("local.layout.customize");
+    if (customize?.status.visible) entries.push(actionMenuItem(customize, entries.length > 0));
+    return entries;
+  }
+  createEffect(() => {
+    if (menu.anchor() && (props.store.quickPick() || props.store.contextKeys().modalOpen)) menu.close();
+  });
+  return (
+    <div class="workbench-header-actions" ref={menu.region}>
+      <button
+        ref={menu.trigger}
+        type="button"
+        class="workbench-menubar-trigger workbench-layout-menu-trigger"
+        classList={{ open: !!menu.anchor() }}
+        aria-label="Layout"
+        aria-haspopup="menu"
+        aria-expanded={!!menu.anchor()}
+        onKeyDown={menu.keyDown}
+        onClick={() => menu.anchor() ? menu.close() : menu.open()}
+      >
+        <IconLabel text="Layout" />
+        <WorkbenchIcon name="expand_more" />
+      </button>
+      <Show when={menu.anchor()} keyed>
+        {(anchor) => (
+          <ContextMenu
+            anchor={anchor}
+            items={items()}
+            close={menu.close}
+            invokeAction={(id) => props.store.invokeAction(id)}
+          />
+        )}
+      </Show>
+    </div>
+  );
+}
+
 export function WorkbenchTitleBar(props: {
   store: WorkbenchStore;
   compact?: boolean;
@@ -125,6 +178,7 @@ export function WorkbenchTitleBar(props: {
   quickOpenAction?: ActionPresentation;
   quickOpenCaption?: string;
   layoutControls?: readonly LayoutButton[];
+  layoutMenu?: boolean;
   menuActions?: (surface: string) => readonly ActionPresentation[];
   leftSlot?: JSX.Element;
   rightSlot?: JSX.Element;
@@ -137,9 +191,17 @@ export function WorkbenchTitleBar(props: {
   // Host captions are file names, not icon markup.
   const caption = createMemo(() => props.store.documentTitle()?.replaceAll("$(", "\\$(") ?? config().title);
   const hidden = () => props.store.preferences.values().hiddenTools;
-  const controls = createMemo(() => (props.layoutControls ?? layoutButtons).filter(({ id }) =>
-    !hidden().includes(id) && props.store.describeAction(id)?.status.visible !== false
-  ));
+  const layoutControls = createMemo(() => {
+    const bar = config();
+    if (bar.visible && bar.layoutControls) return props.layoutControls ?? layoutButtons;
+  });
+  const icons = createMemo(() => {
+    if (props.layoutMenu || props.compact) return;
+    const excluded = hidden();
+    return layoutControls()?.filter(({ id }) =>
+      !excluded.includes(id) && props.store.describeAction(id)?.status.visible !== false
+    );
+  });
   // A host can nominate a view's reveal command in place of the stock layout
   // controls. Its button belongs here only while the view lives in the other dock.
   const layoutActions = createMemo(() => config().visible && !config().layoutControls
@@ -325,6 +387,7 @@ export function WorkbenchTitleBar(props: {
       classList={{
         "workbench-titlebar--compact": props.compact,
         "workbench-titlebar--menu-controls": props.menuControls,
+        "workbench-titlebar--layout-menu": props.layoutMenu,
         "workbench-titlebar--editor-toolbar": props.store.editorToolbar(),
       }}
     >
@@ -446,9 +509,9 @@ export function WorkbenchTitleBar(props: {
       </div>
       <div class="workbench-titlebar-end">
         <div class="workbench-titlebar-right" ref={right}>
-          <Show when={!props.compact && config().visible && config().layoutControls && controls().length}>
+          <Show when={icons()?.length}>
             <div class="workbench-header-actions" role="group" aria-label="Layout">
-              <For each={controls()}>
+              <For each={icons()}>
                 {(control) => {
                   const action = createMemo(() => props.store.describeAction(control.id));
                   const label = "Toggle " + control.label;
@@ -479,6 +542,9 @@ export function WorkbenchTitleBar(props: {
             </div>
           </Show>
           {props.rightSlot}
+          <Show when={props.layoutMenu && layoutControls()}>
+            {(controls) => <LayoutMenu store={props.store} controls={controls()} />}
+          </Show>
           <Show when={dockAction()}>
             {(action) => {
               const id = () => action().definition.id;

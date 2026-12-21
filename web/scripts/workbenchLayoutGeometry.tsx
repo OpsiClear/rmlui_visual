@@ -1,11 +1,13 @@
 import { Show } from "solid-js";
 import { render } from "solid-js/web";
 import { ThemeProvider, useTheme } from "../src/theme/ThemeProvider.tsx";
+import "../src/visual/application.css";
 import { EditorToolbar } from "../src/workbench/components/EditorToolbar.tsx";
 import { WorkbenchActivityBar } from "../src/workbench/components/WorkbenchActivityBar.tsx";
 import { WorkbenchEditorArea } from "../src/workbench/components/WorkbenchEditorArea.tsx";
 import { WorkbenchPanelArea } from "../src/workbench/components/WorkbenchPanelArea.tsx";
 import { WorkbenchQuickPick } from "../src/workbench/components/WorkbenchQuickPick.tsx";
+import { WorkbenchViewContainer } from "../src/workbench/components/WorkbenchViewContainer.tsx";
 import AppShell from "../src/workbench/layout/AppShell.tsx";
 import { COMPACT_ACTIVITY_BAR_WIDTH_PX } from "../src/workbench/layout/responsiveLayout.ts";
 import { useLayoutCommands } from "../src/workbench/layout/layoutCommands.ts";
@@ -144,7 +146,47 @@ async function checkEditorDocks(store: WorkbenchStore) {
   if (!store.panelCollapsed()) throw new Error("Web Close Panel did not close from the keyboard");
 }
 
+async function checkStackGeometry() {
+  const store = createWorkbenchStore();
+  const views = ["upper", "folded", "lower"];
+  const layout = new ViewLayout(views.map((id) => ({ id, defaultArea: "PrimarySideBar" as const })), [
+    { id: "tools", defaultArea: "PrimarySideBar", views, stacked: true },
+  ]);
+  layout.setStackFractions({ upper: 0.1, folded: 0.5, lower: 0.4 });
+  layout.setViewCollapsed("folded", true);
+  store.replaceLayout(layout);
+  let host!: HTMLDivElement;
+  const dispose = render(() => (
+    <div class="rvis-workbench-host" ref={host}>
+      <WorkbenchViewContainer store={store} containerId="tools" />
+    </div>
+  ), document.getElementById("root")!);
+  try {
+    const header = (id: string) => bounds(`.workbench-section-header[data-dock-view="${id}"]`);
+    const first = header("upper");
+    const row = Math.max(first.height, parseFloat(getComputedStyle(host).getPropertyValue("--size-pointer-target")));
+    const headers = views.length * first.height;
+    const extra = host.getBoundingClientRect().height - headers - 2 * row;
+    const split = header("folded").top;
+    near("stack expanded weight share", split - first.bottom, row + extra / 5);
+    const sash = bounds(".workbench-stack-sash");
+    if (sash.top !== split) throw new Error("Web stack: the sash consumed space above the next header");
+    const x = sash.left + sash.width / 2;
+    await mouse(x, split, "mousePressed");
+    await mouse(x, split + row);
+    await mouse(x, split + row, "mouseReleased");
+    near("stack drag across folded pane", header("folded").top, split + row);
+
+    host.style.height = `${headers + row}px`;
+    near("cramped upper body", header("folded").top - first.bottom, row / 2);
+    near("cramped lower body", host.getBoundingClientRect().bottom - header("lower").bottom, row / 2);
+  } finally {
+    dispose();
+  }
+}
+
 export async function checkLayoutGeometry() {
+  await checkStackGeometry();
   const initial = [innerWidth, innerHeight, devicePixelRatio] as const;
   await viewport(1440, 820);
   const store = createWorkbenchStore();

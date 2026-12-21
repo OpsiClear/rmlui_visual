@@ -24,10 +24,11 @@ void show_area(Rml::Element& root, std::optional<ViewArea> area) {
     root.SetClass("editor", area == ViewArea::Editor);
 }
 
-bool same_snapshot(const CollectionSnapshot& a, const CollectionSnapshot& b) {
+bool same_snapshot(const CollectionSnapshot& a, const CollectionSnapshot& b, bool selection_confirmed = false) {
     return a.id == b.id && a.label == b.label && a.state == b.state && a.message == b.message &&
         a.tree == b.tree && a.filtering == b.filtering && a.multiple == b.multiple && a.scope == b.scope &&
-        a.row_actions == b.row_actions && a.primary_id == b.primary_id && a.selected_ids == b.selected_ids &&
+        a.row_actions == b.row_actions && a.row_activation == b.row_activation &&
+        (selection_confirmed || (a.primary_id == b.primary_id && a.selected_ids == b.selected_ids)) &&
         a.empty_action == b.empty_action && a.rows == b.rows;
 }
 
@@ -115,12 +116,16 @@ void CollectionView::present(std::shared_ptr<const CollectionSnapshot> snapshot,
         throw std::invalid_argument("A collection requires a nonempty ID without a colon");
 
     auto* context = root_->GetContext();
-    if (snapshot_ && snapshot_ != snapshot && same_snapshot(*snapshot_, *snapshot)) snapshot = snapshot_;
+    // RmlUi recognizes a double-click by element identity. Keep the row mounted when the provider
+    // confirms the first click's selection, but retain the new primary ID for later updates.
+    if (snapshot_ && snapshot_ != snapshot &&
+            same_snapshot(*snapshot_, *snapshot, !snapshot->multiple && snapshot->primary_id == selected_))
+        snapshot_ = snapshot;
     const bool same_view = snapshot_ && snapshot_->id == snapshot->id && snapshot_->scope == snapshot->scope;
     const bool stable_scope = same_view && !snapshot->scope.empty();
     // Keep a pressed row mounted while its provider refreshes. Its scoped ID
     // still has to be present in the new projection when the click is delivered.
-    if (stable_scope && pointer_down_) snapshot = snapshot_;
+    if (stable_scope && press_ != Press::None) snapshot = snapshot_;
     const bool changed = snapshot_ != snapshot;
     const bool restore_focus = changed && owns(context->GetFocusElement());
     if (changed || !submitted) selection_changes_.clear();
@@ -146,10 +151,17 @@ void CollectionView::present(std::shared_ptr<const CollectionSnapshot> snapshot,
         if (const auto index = row_index(anchor))
             restore_scroll_ = float(*index) + scroll - float(top);
         if (interaction_) {
-            const bool current = interaction_->action == CollectionAction::ActivateEmpty ?
-                snapshot_->empty_action && snapshot_->empty_action->enabled && snapshot_->empty_action->id == interaction_->row :
-                ids.count(interaction_->row) != 0;
-            if (!stable_scope || !current) interaction_.reset();
+            const auto current = [&] {
+                if (interaction_->action == CollectionAction::ActivateEmpty)
+                    return snapshot_->empty_action && snapshot_->empty_action->enabled &&
+                        snapshot_->empty_action->id == interaction_->row;
+                if (interaction_->action == CollectionAction::Activate) {
+                    const auto index = row_index(interaction_->row);
+                    return snapshot_->row_activation && index && snapshot_->rows[*index].disabled_reason.empty();
+                }
+                return ids.count(interaction_->row) != 0;
+            };
+            if (!stable_scope || !current()) interaction_.reset();
         }
         if (!same_view) release_pointer();
         if (!same_view || (!snapshot_->tree && snapshot_->state == CollectionState::Empty)) {
@@ -249,6 +261,7 @@ void CollectionView::mount_row(std::size_t index) {
     element->SetClass("collection-row", true);
     element->SetAttribute("role", snapshot_->tree ? "treeitem" : "option");
     element->SetAttribute("aria-label", row.detail.empty() ? row.title : row.title + ", " + row.detail);
+    if (!row.disabled_reason.empty()) element->SetAttribute("aria-disabled", "true");
     if (snapshot_->tree) {
         element->SetAttribute("aria-level", std::to_string(row.depth + 1));
         if (row.expanded) element->SetAttribute("aria-expanded", *row.expanded ? "true" : "false");
@@ -445,34 +458,49 @@ void CollectionView::remember_cursor(std::size_t index) {
     if (item != items_.end()) item->second.element->SetProperty("tab-index", "auto");
 }
 
-bool CollectionView::handle(const Rml::Event& event) {
+void CollectionView::choose(const CollectionRow& row, CollectionAction action, bool ctrl, bool shift) {
+    interaction_ = CollectionInteraction{action, row.id, ctrl, shift, snapshot_->scope};
+    if (!snapshot_->multiple && selected_ != row.id) {
+        selected_ = row.id;
+        update_selection();
+    }
+}
+
+bool CollectionView::handle(Rml::Event& event) {
     const auto* target = event.GetTargetElement();
     const auto& type = event.GetType();
     if (!owns(target)) return false;
     if (empty_action_ && belongs_to(target, empty_action_)) {
-        if (type == "mousedown" && !blocked_ && snapshot_->empty_action->enabled) pointer_down_ = true;
+        if (type == "mousedown" && !blocked_ && snapshot_->empty_action->enabled) press_ = Press::Click;
         if (type == "click") activate_empty();
         return true;
     }
-    if (ready() && !blocked_ && (type == "focus" || type == "mousedown" || type == "click")) {
-        if (const auto index = item_index(target)) {
-            remember_cursor(*index);
-            if (type == "mousedown") pointer_down_ = true;
-            if (type == "click") {
-                const auto& id = snapshot_->rows[*index].id;
-                if (const auto* disclosure = items_.at(*index).disclosure; disclosure && belongs_to(target, disclosure)) {
-                    if (!snapshot_->filtering) interaction_ = CollectionInteraction{CollectionAction::ToggleBranch, id};
-                    return true;
-                }
-                interaction_ = CollectionInteraction{CollectionAction::Select, id,
-                    event.GetParameter<int>("ctrl_key", 0) != 0, event.GetParameter<int>("shift_key", 0) != 0};
-                if (!snapshot_->multiple && selected_ != id) {
-                    selected_ = id;
-                    update_selection();
-                }
-            }
-        }
+    if (!ready() || blocked_) return true;
+    const bool keyboard = type == "keydown" && snapshot_->row_activation;
+    if (!keyboard && type != "focus" && type != "mousedown" && type != "dblclick" && type != "click") return true;
+    const auto index = item_index(target);
+    if (!index) return true;
+    remember_cursor(*index);
+    if (type == "mousedown") press_ = Press::Click;
+    // RmlUi sends dblclick on the second press. Commit only on its matching click, not on a drag away.
+    if (type == "dblclick") press_ = Press::DoubleClick;
+    if (!keyboard && type != "click") return true;
+
+    auto action = press_ == Press::DoubleClick ? activation_action() : CollectionAction::Select;
+    if (keyboard) {
+        const auto key = event.GetParameter<int>("key_identifier", 0);
+        if (key == Rml::Input::KI_RETURN || key == Rml::Input::KI_NUMPADENTER) action = CollectionAction::Activate;
+        else if (key == Rml::Input::KI_SPACE) action = CollectionAction::Select;
+        else return true;
+        event.StopPropagation();
     }
+    const auto& row = snapshot_->rows[*index];
+    if (!row.disabled_reason.empty()) return true;
+    if (const auto* disclosure = items_.at(*index).disclosure; !keyboard && disclosure && belongs_to(target, disclosure)) {
+        if (!snapshot_->filtering) interaction_ = CollectionInteraction{CollectionAction::ToggleBranch, row.id};
+        return true;
+    }
+    choose(row, action, event.GetParameter<int>("ctrl_key", 0) != 0, event.GetParameter<int>("shift_key", 0) != 0);
     return true;
 }
 
@@ -526,6 +554,7 @@ bool CollectionView::focus(std::string_view control, bool keyboard, bool reveal)
 bool CollectionView::show_actions(const Rml::Element* target) {
     if (!ready() || blocked_ || !snapshot_->row_actions) return false;
     if (const auto index = item_index(target)) {
+        if (!snapshot_->rows[*index].disabled_reason.empty()) return false;
         interaction_ = CollectionInteraction{CollectionAction::ShowActions, snapshot_->rows[*index].id,
             false, false, snapshot_->scope};
         return true;
@@ -541,7 +570,7 @@ bool CollectionView::navigate(CollectionNavigation navigation, Rml::Element* foc
         if (!snapshot_->tree) return false;
         const auto& row = snapshot_->rows[next];
         const bool right = navigation == CollectionNavigation::Right;
-        if (row.expanded && *row.expanded != right && !snapshot_->filtering) {
+        if (row.expanded && *row.expanded != right && !snapshot_->filtering && row.disabled_reason.empty()) {
             interaction_ = CollectionInteraction{CollectionAction::ToggleBranch, row.id};
             return true;
         }
@@ -627,9 +656,9 @@ void CollectionView::describe_accessibility(AccessibilityFrame& frame, float rat
         auto& control = frame.controls.emplace_back(root + "/row/" + row.id, root, row.title,
             tree ? AccessibleRole::TreeItem : AccessibleRole::ListItem,
             intersect(element_rect(item.element, ratio), clip));
-        control.help = row.detail;
-        control.enabled = control.focusable = !blocked_;
-        control.invokable = true;
+        control.help = row.disabled_reason.empty() ? row.detail : row.disabled_reason;
+        control.focusable = !blocked_;
+        control.enabled = control.invokable = !blocked_ && row.disabled_reason.empty();
         control.selected = item.element->GetAttribute<Rml::String>("aria-selected", "false") == "true";
         if (!snapshot_->filtering) control.expanded = row.expanded;
         if (tree) control.level = static_cast<int>(row.depth + 1);
@@ -658,7 +687,8 @@ bool CollectionView::submit_accessibility(std::vector<AccessibilityRequest>& req
             if (prefix.empty() || request.id.compare(0, prefix.size(), prefix) != 0) continue;
             const auto id = std::string_view(request.id).substr(prefix.size());
             for (const auto& [index, item] : items_) {
-                if (snapshot_->rows[index].id != id) continue;
+                const auto& row = snapshot_->rows[index];
+                if (row.id != id || !row.disabled_reason.empty()) continue;
                 const bool selected = item.element->GetAttribute<Rml::String>("aria-selected", "false") == "true";
                 if (selected != add && std::find(selection_changes_.begin(), selection_changes_.end(), index) ==
                         selection_changes_.end()) {
@@ -701,14 +731,14 @@ bool CollectionView::accessibility_request(const AccessibilityRequest& request) 
         const auto& row = snapshot_->rows[index];
         if (id.substr(prefix.size()) != row.id) continue;
         if (request.action == AccessibleAction::Focus) return focus_item(index, true, true);
+        if (!row.disabled_reason.empty()) return false;
         if (request.action == AccessibleAction::Expand || request.action == AccessibleAction::Collapse) {
             if (!snapshot_->filtering && row.expanded && *row.expanded != (request.action == AccessibleAction::Expand))
                 interaction_ = CollectionInteraction{CollectionAction::ToggleBranch, row.id};
             return focus_item(index, true, true);
         }
         if (request.action != AccessibleAction::Invoke && request.action != AccessibleAction::Select) return false;
-        interaction_ = CollectionInteraction{CollectionAction::Select, row.id};
-        if (!snapshot_->multiple) select(row.id);
+        choose(row, request.action == AccessibleAction::Invoke ? activation_action() : CollectionAction::Select);
         return focus_item(index, true, true);
     }
     return false;

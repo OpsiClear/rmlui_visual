@@ -436,7 +436,7 @@ bool Workbench::reload() {
         if (!p.rail_visible) rail->SetProperty("display", "none");
         place(toolbar, p.toolbar, p.frame.framebuffer_scale);
         if (!p.toolbar_visible) toolbar->SetProperty("display", "none");
-        for (const char* event : {"click", "dblclick", "mousedown", "mouseover", "mouseout", "focus", "blur"})
+        for (const char* event : {"click", "dblclick", "mousedown", "mouseover", "mouseout", "focus", "blur", "keydown"})
             candidate->AddEventListener(event, &p);
         candidate->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
         status.attach(*candidate, p.frame);

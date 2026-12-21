@@ -49,6 +49,8 @@ export interface WorkbenchSlots {
   workspace?: string;
   /** Use the browser's own text rasterizer in hosts without the workbench WASM runtime. */
   textRendering?: "workbench" | "browser";
+  /** Group the title bar's dock toggles in a Layout menu instead of individual icons. */
+  layoutControlPresentation?: "menu" | "icons";
 }
 
 export interface RevealOptions {
@@ -106,6 +108,7 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
   const { store, ui } = controller;
   const { root, views } = slots;
   const bindings = layoutBindings(manifest);
+  const layoutMenu = slots.layoutControlPresentation === "menu";
   const { themeAction, quickOpenAction, breadcrumbHeight } = manifest.layout ?? {};
   const actions = ui.contributions?.actions ?? [];
   const contributed = new Set(actions.map(({ id }) => id));
@@ -316,6 +319,7 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
                 menuControls={store.menuControls()}
                 menuActions={menuActions}
                 layoutControls={bindings.controls}
+                layoutMenu={layoutMenu}
                 quickOpenAction={quickOpenAction ? store.describeAction(quickOpenAction) : undefined}
                 quickOpenCaption={store.titleBar().title}
               />
@@ -374,7 +378,10 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
           statusBarHeight={showStatus() ? "var(--workbench-statusbar-height, var(--size-row))" : "0px"}
           statusBar={<Show when={showStatus()}><ApplicationStatus store={store}>{slots.status}</ApplicationStatus></Show>}
         />
-        <CustomizeLayout store={store} bindings={bindings} open={commands.customizing()} onOpenChange={commands.setCustomizing} />
+        <CustomizeLayout
+          store={store} bindings={bindings} layoutMenu={layoutMenu}
+          open={commands.customizing()} onOpenChange={commands.setCustomizing}
+        />
         <WorkbenchSettings
           store={store}
           buttonShortcut={(id, button) => contributed.has(id) && root.contains(button)}

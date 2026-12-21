@@ -489,8 +489,12 @@ export class ViewLayout {
     return false;
   }
 
+  private firstPopulatedContainer(area: ViewArea) {
+    return this.region(area).containers.find((id) => this.populated(this.groups.get(id)!));
+  }
+
   hasViews(area: ViewArea): boolean {
-    return this.region(area).containers.some((id) => this.populated(this.groups.get(id)!));
+    return this.firstPopulatedContainer(area) !== undefined;
   }
 
   // Resolve in saved order, but crossing only dormant siblings is not a visible drop.
@@ -732,6 +736,11 @@ export class ViewLayout {
 
   selectedContainer(area: ViewArea): string {
     return this.collapsed(area) ? "" : this.preferredContainer(area);
+  }
+
+  // Collapsing a dock keeps its selection. Only reopen a closed view if none are open.
+  areaToggleContainer(area: ViewArea): string {
+    return this.preferredContainer(area) || this.firstPopulatedContainer(area) || "";
   }
 
   prefer(id: string): void {

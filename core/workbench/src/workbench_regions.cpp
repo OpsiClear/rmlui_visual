@@ -1187,8 +1187,10 @@ bool Workbench::select_collection_row(std::string_view row, std::string_view mou
 }
 
 std::optional<std::string> Workbench::take_collection_activation(std::string_view mount) {
-    auto interaction = take_collection_interaction(mount);
-    if (!interaction || interaction->action != CollectionAction::Select) return {};
+    const auto at = impl_->collections.find(mount);
+    if (at == impl_->collections.end()) return {};
+    auto interaction = at->second.take_interaction();
+    if (!interaction || interaction->action != at->second.activation_action()) return {};
     return std::move(interaction->row);
 }
 

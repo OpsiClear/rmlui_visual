@@ -89,9 +89,11 @@ struct CollectionSnapshot {
     std::optional<CollectionGallery> gallery;
     std::string activity_badge;
     bool activity_badge_alert = false;
+    // Report double-click and Enter as Activate instead of Select. Click and Space still select.
+    bool row_activation = false;
 };
 
-enum class CollectionAction { Select, ToggleBranch, ShowActions, ActivateEmpty };
+enum class CollectionAction { Select, ToggleBranch, ShowActions, ActivateEmpty, Activate };
 
 struct CollectionInteraction {
     CollectionAction action = CollectionAction::Select;
@@ -104,7 +106,7 @@ struct CollectionInteraction {
 // Projection includes the ancestors of a match and keeps collapse state while filtering.
 class CollectionTree {
 public:
-    explicit CollectionTree(std::string id, bool row_actions = false);
+    explicit CollectionTree(std::string id, bool row_actions = false, bool row_activation = false);
     void replace(std::vector<CollectionRow>);
     bool toggle(std::string_view id);
     std::shared_ptr<const CollectionSnapshot> snapshot(std::string_view filter, std::string_view label,
@@ -115,7 +117,7 @@ private:
     std::vector<CollectionRow> rows_;
     std::vector<std::size_t> parents_, order_;
     std::vector<bool> branches_;
-    bool row_actions_;
+    bool row_actions_, row_activation_;
     bool filtering_ = false;
     std::set<std::string, std::less<>> collapsed_;
     std::shared_ptr<const CollectionSnapshot> snapshot_;

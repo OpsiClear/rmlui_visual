@@ -27,12 +27,15 @@ class CollectionView {
     std::optional<ViewArea> area_;
     float row_height_ = 0;
     float detail_fit_width_ = -1.f;
-    bool visible_ = false, blocked_ = false, pointer_down_ = false;
+    enum class Press { None, Click, DoubleClick };
+    Press press_ = Press::None;
+    bool visible_ = false, blocked_ = false;
 
     bool ready() const { return snapshot_ && snapshot_->state == CollectionState::Ready; }
     float scroll_rows() const;
     void rebuild();
     void update_selection();
+    void choose(const CollectionRow&, CollectionAction, bool ctrl = false, bool shift = false);
     void fit_row_details(bool width_changed);
     std::optional<std::size_t> row_index(std::string_view id) const;
     std::optional<std::size_t> item_index(const Rml::Element* element) const;
@@ -62,8 +65,11 @@ public:
     // Sets the focused class, the :focus-within RmlUi lacks, while focus is inside the collection and the workbench is
     // active. Returns whether it changed.
     bool sync_focus(bool active);
-    bool handle(const Rml::Event&);
-    void release_pointer() { pointer_down_ = false; }
+    bool handle(Rml::Event&);
+    void release_pointer() { press_ = Press::None; }
+    CollectionAction activation_action() const {
+        return snapshot_->row_activation ? CollectionAction::Activate : CollectionAction::Select;
+    }
     bool focus_current(bool keyboard, bool reveal = true);
     bool focus(std::string_view control, bool keyboard, bool reveal = true);
     bool navigate(CollectionNavigation, Rml::Element* focus);

@@ -81,6 +81,35 @@ Deno.test("zoom anchors the pointer, suspends auto-fit through detach, and fit r
   close(nav.view, { x: 400, y: 250 });
 });
 
+Deno.test("restoring fractional pan and zoom cancels a different scene's animated and deferred fits", () => {
+  const nav = new GraphNavigation();
+  const first = { x: -700, y: 90, width: 1200, height: 400 };
+  const next = { x: 100, y: 50, width: 400, height: 300 };
+  nav.resize(696, 556, first);
+  nav.zoomBy(0.25);
+  nav.panTo(-317.125, 42.875);
+  const saved = { ...nav.view };
+
+  nav.fit(next, false);
+  nav.advance();
+  assert.notDeepEqual(nav.view, saved);
+  nav.restoreCamera(saved.x, saved.y, saved.zoom);
+  nav.advance();
+  assert.deepEqual(nav.view, saved);
+  nav.resize(0, 0, next);
+  nav.fit(next, true);
+  nav.restoreCamera(saved.x, saved.y, saved.zoom);
+  nav.resize(1024, 680, first);
+  assert.deepEqual(nav.view, saved);
+  close(project(nav.view, nav.width, nav.height, saved), { x: 512, y: 340 });
+
+  nav.restoreCamera(Number.MAX_VALUE, 0, 1);
+  nav.restoreCamera(0, NaN, 1);
+  nav.restoreCamera(0, 0, Infinity);
+  nav.restoreCamera(0, 0, 0);
+  assert.deepEqual(nav.view, saved);
+});
+
 // Record canvas ink at deterministic half-em advances, independent of the host's fonts.
 function record(zoom: number) {
   const runs: { text: string; x: number; y: number; size: number; width: number; clip?: number[] }[] = [];

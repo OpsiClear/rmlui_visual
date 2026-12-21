@@ -31,10 +31,9 @@
 }
 
 .workbench-view-container > .workbench-view-section.expanded {
-  /* One header and one content row stay usable even at the smallest weight. */
-  --section-minimum: calc(var(--size-row) + max(var(--size-row), var(--size-pointer-target)));
-  min-height: var(--section-minimum);
-  flex-basis: var(--section-minimum);
+  /* Like native ViewStack, reserve a header and one body row before weighting
+     the surplus. If the rows do not fit, shrink the bodies equally. */
+  flex: 0 1 calc(var(--size-row) + max(var(--size-row), var(--size-pointer-target)));
 }
 
 .workbench-view-section:has(> .workbench-section-actions) > .workbench-section-header {
@@ -60,8 +59,10 @@
 }
 
 .workbench-view-container > .workbench-stack-sash {
+  --sash-line: var(--workbench-border-width, var(--border-width));
   position: relative;
-  flex: 0 0 var(--workbench-border-width, var(--border-width));
+  flex: 0 0 var(--sash-line);
+  margin-block-end: calc(-1 * var(--sash-line));
 }
 
 .workbench-stack-sash::before {

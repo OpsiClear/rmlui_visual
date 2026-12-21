@@ -176,6 +176,11 @@ export function createNodeGraphViewport(options: NodeGraphViewportOptions): Node
       nav.fit(geometry.bounds, immediate);
       invalidate();
     },
+    restoreCamera({ x, y, zoom }) {
+      if (!nav.restoreCamera(x, y, zoom)) return;
+      endDrag();
+      invalidate();
+    },
     setZoom(zoom) {
       if (!geometry) return;
       nav.setZoom(geometry.bounds, zoom);

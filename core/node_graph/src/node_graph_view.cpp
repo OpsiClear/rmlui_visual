@@ -489,6 +489,22 @@ void NodeGraphView::fit_view(double padding_dp) {
     impl_->refresh_view();
 }
 
+void NodeGraphView::restore_view(const CanvasView& view) {
+    // Keep projected coordinates within the canvas's whole-pixel range even when zooming in.
+    const double limit = 0x1p52 / impl_->nav.max_scale;
+    if (!(std::abs(view.origin.x) < limit && std::abs(view.origin.y) < limit) ||
+        !std::isfinite(view.scale_x) || view.scale_x <= 0.0 || view.scale_x != view.scale_y) return;
+
+    const double scale = std::clamp(view.scale_x, impl_->nav.min_scale, impl_->nav.max_scale);
+    impl_->pending_fit = false;
+    impl_->auto_fit_active = false;
+    impl_->nav.pan.reset();
+    impl_->nav.pan_middle = false;
+    impl_->canvas.set_view({view.origin, scale, scale});
+    impl_->last_view_size = impl_->canvas.view_size();
+    impl_->refresh_view();
+}
+
 void NodeGraphView::reset_zoom() {
     impl_->pending_fit = false;
     impl_->auto_fit_active = false;

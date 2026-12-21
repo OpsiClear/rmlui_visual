@@ -95,6 +95,8 @@ public:
 
     void fit_view(double padding_dp = 44.0);
     void fit_selection_or_view(double padding_dp = 44.0);
+    // Restore a saved uniform view without refitting on layout or changing selection.
+    void restore_view(const CanvasView& view);
     void reset_zoom();
     void zoom_by(double factor);
     bool focus_node(std::string_view node_id, double min_scale = design::focus_zoom);

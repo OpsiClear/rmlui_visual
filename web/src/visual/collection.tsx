@@ -33,6 +33,8 @@ export interface CollectionMountOptions {
   snapshot?: CollectionSnapshot;
   /** Derive parent/child ordering, depths, and branch disclosure client-side. */
   autoTree?: boolean;
+  /** Enter opens the row like a double click. Space still selects it. */
+  rowActivation?: boolean;
   rowAttributes?: (
     row: CollectionRow,
     selected: boolean,
@@ -323,7 +325,8 @@ export function mountCollection(
     }
 
     function handleKeyDown(event: KeyboardEvent, entry: ResolvedRow) {
-      if (event.isComposing) return;
+      // Modified arrows belong to the workbench (notably Back and Forward).
+      if (event.isComposing || event.altKey) return;
       const rows = resolvedRows();
       const index = rows.findIndex((item) => item.row.id === entry.row.id);
       if (index < 0) return;
@@ -361,7 +364,9 @@ export function mountCollection(
         case " ":
           if (!entry.row.disabledReason) {
             options.onInteract?.({
-              action: "select",
+              action: event.key === "Enter" && options.rowActivation
+                ? "activate"
+                : "select",
               row: entry.row,
               additive: event.ctrlKey || event.metaKey,
               shift: event.shiftKey,

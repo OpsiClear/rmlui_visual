@@ -31,9 +31,8 @@
   min-height: 0;
 }
 
-/* Retain the native caption inset while space permits, without adding
-   non-functional window buttons to the browser's tab order. */
-.rvis-workbench-host .workbench-titlebar:not(.workbench-titlebar--compact) .workbench-titlebar-end::after {
+/* Only the desktop icon strip mirrors the native window control inset. */
+.rvis-workbench-host .workbench-titlebar:not(.workbench-titlebar--compact, .workbench-titlebar--layout-menu) .workbench-titlebar-end::after {
   content: "";
   flex: 0 1 calc(3 * var(--size-window-control));
 }
@@ -46,18 +45,6 @@
 /* Layout indicators retain the native caption contrast when unavailable. */
 .rvis-workbench-host .workbench-titlebar .workbench-dock-toggle:disabled {
   --opacity-disabled: var(--opacity-secondary);
-}
-
-/* As in ViewStack, reserve a header and two rows plus padding, then
-   distribute the remaining height by weight. The sash overlays the split. */
-.rvis-workbench-host .workbench-view-container > .workbench-view-section.expanded {
-  flex-basis: calc(3 * var(--size-row) + var(--space-3));
-  min-height: calc(3 * var(--size-row) + var(--space-3));
-  flex-shrink: 1;
-}
-
-.rvis-workbench-host .workbench-view-container > .workbench-stack-sash {
-  margin-block-end: calc(-1 * var(--workbench-border-width, var(--border-width)));
 }
 
 .rvis-workbench-host .workbench-breadcrumbs:has(> [hidden]:only-child) {

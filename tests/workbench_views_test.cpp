@@ -2786,6 +2786,78 @@ void controller_unified_regions_inline_bar_and_zen_mode() {
         "The saved expansion preference makes the returning provider physically visible");
 }
 
+void collection_separates_selection_from_activation() {
+    CanvasHarness h{1, 640, 480};
+    auto& wb = h.workbench();
+    CollectionTree tree("nav", false, true);
+    CollectionRow unavailable{"missing", "Missing"};
+    unavailable.disabled_reason = "Unavailable";
+    tree.replace({{"folder", "Folder"}, {"file", "File", {}, "folder"}, unavailable});
+    const Rect box{100, 100, 320, 180};
+    const auto snapshot = tree.snapshot("", "Navigation", "Empty", "No matches", false, "project");
+    wb.place_collection(snapshot, box, "nav");
+    const auto click = [&](Rect row) {
+        check(row.width > 0 && row.height > 0, "the collection target is visible");
+        const auto x = row.x + row.width / 2, y = row.y + row.height / 2;
+        wb.input({x, y, 0, true});
+        wb.input({x, y, 0, false, true});
+        return wb.take_collection_interaction("nav");
+    };
+    const auto file = wb.bounds(collection_control_id("nav", "file", "nav"));
+    const auto select = click(file);
+    check(select && select->action == CollectionAction::Select && select->row == "file" &&
+        wb.collection_selection("nav") == "file", "the first click selects the file without opening it");
+    auto confirmed = std::make_shared<CollectionSnapshot>(*snapshot);
+    confirmed->primary_id = "file";
+    confirmed->selected_ids = {"file"};
+    wb.place_collection(confirmed, box, "nav");
+    const auto open = click(file);
+    check(open && open->action == CollectionAction::Activate && open->row == "file" && open->scope == "project" &&
+        !wb.take_collection_interaction("nav"), "a double-click opens once across the provider's selection update");
+
+    const auto disclosure = wb.bounds(collection_disclosure_id("nav", "folder", "nav"));
+    for (int i = 0; i < 2; ++i) {
+        const auto toggle = click(disclosure);
+        check(toggle && toggle->action == CollectionAction::ToggleBranch && toggle->row == "folder" &&
+            wb.collection_selection("nav") == "file", "both clicks on a disclosure only toggle its branch");
+    }
+    Input key{-1, -1};
+    key.collection_navigation = CollectionNavigation::First;
+    wb.input(key);
+    key.collection_navigation = CollectionNavigation::None;
+    key.enter = true;
+    wb.input(key);
+    const auto enter = wb.take_collection_interaction("nav");
+    check(enter && enter->action == CollectionAction::Activate && enter->row == "folder" &&
+        enter->scope == "project", "Enter opens the keyboard cursor rather than the previous selection");
+    key.enter = false;
+    key.space = true;
+    wb.input(key);
+    const auto space = wb.take_collection_interaction("nav");
+    check(space && space->action == CollectionAction::Select && space->row == "folder", "Space still selects");
+
+    const auto disabled = wb.bounds(collection_control_id("nav", "missing", "nav"));
+    check(!click(disabled) && !click(disabled), "a disabled row neither selects nor opens on double-click");
+    key.space = false;
+    key.enter = true;
+    wb.input(key);
+    check(!wb.take_collection_interaction("nav") && wb.collection_selection("nav") == "folder",
+        "Enter on a disabled row leaves selection alone");
+
+    auto legacy = *confirmed;
+    legacy.row_activation = false;
+    wb.place_collection(legacy, box, "nav");
+    key.enter = false;
+    key.collection_navigation = CollectionNavigation::First;
+    wb.input(key);
+    key.collection_navigation = CollectionNavigation::None;
+    key.enter = true;
+    wb.input(key);
+    const auto legacy_enter = wb.take_collection_interaction("nav");
+    check(legacy_enter && legacy_enter->action == CollectionAction::Select && legacy_enter->row == "folder",
+        "turning off row activation restores Enter's selection behavior");
+}
+
 void collection_preserves_click_across_intervening_identical_shared_snapshot() {
     CanvasHarness h{1, 900, 600};
     auto& wb = h.workbench();
@@ -2873,6 +2945,7 @@ int main(int argc, char** argv) {
         {"controller container commands and provider policy", controller_container_commands_respect_provider_policy},
         {"controller layout command visibility", controller_layout_commands_follow_live_visibility},
         {"controller unified regions inline bar and zen mode", controller_unified_regions_inline_bar_and_zen_mode},
+        {"collection separates selection from activation", collection_separates_selection_from_activation},
         {"collection preserves click across intervening identical shared snapshot",
             collection_preserves_click_across_intervening_identical_shared_snapshot},
     });

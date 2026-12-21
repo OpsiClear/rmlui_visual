@@ -30,6 +30,10 @@ export function overview(bounds: GraphRect, width: number, height: number, paddi
   };
 }
 
+const minZoom = 0.1, maxZoom = 4;
+// Keep projected coordinates and grid indices within whole-pixel precision at any zoom.
+const coordinateLimit = 2 ** 52 / maxZoom;
+
 export class GraphNavigation {
   readonly view: GraphCamera = { x: 0, y: 0, zoom: 1 };
   autoFit = true;
@@ -58,17 +62,23 @@ export class GraphNavigation {
     if (this.autoFit) this.fit(bounds, true);
   }
 
+  restoreCamera(x: number, y: number, zoom: number) {
+    if (!(Math.abs(x) < coordinateLimit && Math.abs(y) < coordinateLimit) ||
+      !Number.isFinite(zoom) || zoom <= 0) return false;
+    this.panTo(x, y);
+    this.view.zoom = clamp(zoom, minZoom, maxZoom);
+    return true;
+  }
+
   setZoom(bounds: GraphRect, zoom: number) {
-    if (!Number.isFinite(zoom) || zoom <= 0) return;
-    this.panTo(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-    this.view.zoom = clamp(zoom, 0.1, 4);
+    this.restoreCamera(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, zoom);
   }
 
   zoomBy(factor: number, at?: GraphPoint) {
     if (!Number.isFinite(factor) || factor <= 0) return;
     this.autoFit = false;
     this.target = null;
-    const zoom = clamp(this.view.zoom * factor, 0.1, 4);
+    const zoom = clamp(this.view.zoom * factor, minZoom, maxZoom);
     if (at) {
       const d = 1 / this.view.zoom - 1 / zoom;
       this.view.x += (at.x - this.width / 2) * d;
