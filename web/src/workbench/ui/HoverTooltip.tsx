@@ -33,7 +33,8 @@ export function useHoverText(channel?: "status") {
 }
 
 export function dismissHover(target: Element) {
-  if (active()?.wrapper.contains(target)) setActive(undefined);
+  const source = active();
+  if (source && (source.wrapper.contains(target) || target.contains(source.wrapper))) setActive(undefined);
 }
 
 export interface HoverContent {

@@ -19,6 +19,7 @@ import {
   listEditorGroups,
   moveEditorTab,
   openEditorTab,
+  orientEditorGroups,
   pinEditorTabs,
   type PrimaryViewportView,
   reopenEditorTab,
@@ -56,6 +57,7 @@ import type {
 interface EditorControllerOptions {
   signal: typeof createSignal;
   initialPrimaryViewport?: boolean;
+  onSplitEditor?: (direction: "right" | "down") => void;
   documentModified: () => boolean;
   preferences: WorkbenchPreferences;
   viewKinds: () => Readonly<Record<string, string>>;
@@ -109,6 +111,12 @@ export function createEditorController(options: EditorControllerOptions) {
         parked = undefined;
         history = saved;
         return editors;
+      }
+      // A saved session can predate the host taking ownership of split commands.
+      if (options.onSplitEditor && model.root.kind === "split") {
+        for (const group of listEditorGroups(model)) {
+          if (!group.tabs.length) model = closeEditorGroup(model, group.id);
+        }
       }
       const next = selection(restoreEditorGroups(
         model, options.preferences.values().enablePreview, parked && previous.groups,
@@ -270,6 +278,10 @@ export function createEditorController(options: EditorControllerOptions) {
   }
 
   function split(orientation: SplitOrientation, groupId = read().active.id, moveTabId?: string) {
+    if (options.onSplitEditor && moveTabId === undefined) {
+      if (!options.blocked()) options.onSplitEditor(orientation === "horizontal" ? "right" : "down");
+      return;
+    }
     change((state) => splitEditorGroup(state, groupId, orientation, moveTabId));
     focusEditor();
   }
@@ -485,6 +497,7 @@ export function createEditorController(options: EditorControllerOptions) {
     }, (group, tab) => read().groups.length > 1 || canSplit(group, tab), tabShortcuts[name]);
   }
   for (const edge of ["left", "right", "up", "down"] as const) {
+    if (options.onSplitEditor && (edge === "right" || edge === "down")) continue;
     const label = edge[0].toUpperCase() + edge.slice(1);
     tabAction("split" + label, "Split " + label,
       (group, tab) => move(group.id, tab.id, { groupId: group.id, edge }),
@@ -539,6 +552,8 @@ export function createEditorController(options: EditorControllerOptions) {
     activateEditorTab: (groupId: string, tabId: string, mode?: EditorSelectionMode) =>
       change((state) => activateEditorTab(state, groupId, tabId, mode)),
     splitEditorGroup: split,
+    orientEditorGroups: (first: string, second: string, orientation: SplitOrientation) =>
+      change((state) => orientEditorGroups(state, first, second, orientation)),
     resizeEditorSplit: (id: string, ratio: number) =>
       change((state) => resizeEditorSplit(state, id, ratio), "resize"),
     setActiveEditorGroup: (id: string) => change((state) => setActiveEditorGroup(state, id)),

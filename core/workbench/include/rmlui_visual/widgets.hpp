@@ -69,6 +69,8 @@ struct EditorDropZone {
     // The editor body, excluding tab rows and other chrome. Headers have their own insertion targets.
     Rect bounds;
     bool allow_split = true;
+    // A lone non-copyable tab can accept another group's split, but cannot split its own group.
+    bool allow_self_split = true;
 };
 
 struct ContainerDropZone {

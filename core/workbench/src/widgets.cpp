@@ -35,7 +35,7 @@ void SashController::set_sashes(std::string_view mount, std::vector<SashDescript
     else mounts_.insert_or_assign(std::string(mount), std::move(sashes));
     if (active_) {
         const auto* s = find_by_id(active_->id);
-        if (!s || !s->enabled) active_.reset();
+        if (!s || !s->enabled || s->orientation != active_->orientation) clear_active();
     }
     if (!hovered_.empty()) {
         const auto* s = find_by_id(hovered_);
@@ -48,8 +48,7 @@ bool SashController::handle_pointer(float x, float y, bool down, bool up, bool c
         const bool was_active = active_.has_value();
         if (was_active && active_->moved)
             pending_.push_back({active_->id, -active_->total_delta, false, true});
-        active_.reset();
-        hovered_.clear();
+        clear_active();
         return was_active;
     }
 
@@ -58,6 +57,7 @@ bool SashController::handle_pointer(float x, float y, bool down, bool up, bool c
         if (std::isfinite(pos)) {
             const float delta = pos - active_->last_pos;
             if (std::abs(delta) > 0.01f) {
+                last_click_id_.clear(); // A quick second drag is not a double-click reset.
                 pending_.push_back({active_->id, delta, false, false});
                 active_->last_pos = pos;
                 active_->total_delta += delta;
@@ -108,6 +108,7 @@ SashCursor SashController::cursor() const {
 void SashController::clear_active() {
     active_.reset();
     hovered_.clear();
+    last_click_id_.clear();
 }
 
 }

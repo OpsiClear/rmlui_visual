@@ -234,8 +234,10 @@ export function createRunPainter(doc: Document, engine: TextEngine): RunPainter 
     const scroll = (!field || multiline) && (style.overflowY === "auto" || style.overflowY === "scroll") &&
       node.scrollHeight > node.clientHeight;
     const height = scroll ? node.scrollHeight - px(style.paddingTop) - px(style.paddingBottom) : bottom - y;
-    const wrap = (!field || multiline) && style.whiteSpace !== "pre" &&
-      (style.whiteSpace !== "nowrap" || node.hasAttribute("data-workbench-text-single"));
+    // Suppressing fallback wrapping turns normal into nowrap and pre-wrap
+    // into pre. Both must still be measured as wrappable on the next pass.
+    const wrap = (!field || multiline) && (node.hasAttribute("data-workbench-text-single") ||
+      (style.whiteSpace !== "pre" && style.whiteSpace !== "nowrap"));
     const ellipsis = !wrap && style.textOverflow === "ellipsis";
     const multi = wrap || (!field && !ellipsis && style.whiteSpace === "pre");
     const options: TextOptions = {

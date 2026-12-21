@@ -172,6 +172,16 @@ bool split_node(std::unique_ptr<Grid::Node>& node, std::string_view target, Orie
     return false;
 }
 
+Grid::Node* leaf_parent(Grid::Node* node, std::string_view leaf) {
+    if (!node || node->is_leaf) return nullptr;
+    for (auto& child : node->children) {
+        if (child->is_leaf) {
+            if (child->leaf_id == leaf) return node;
+        } else if (auto* parent = leaf_parent(child.get(), leaf)) return parent;
+    }
+    return nullptr;
+}
+
 bool remove_node(std::unique_ptr<Grid::Node>& node, std::string_view leaf) {
     if (!node || node->is_leaf) return false;
     for (std::size_t i = 0; i < node->children.size(); ++i) {
@@ -208,9 +218,12 @@ bool modify_sash(Grid::Node* node, std::string_view path, std::string_view targe
                 return true;
             }
             const float pair_total = sizes[i] + sizes[i + 1];
-            const float min_px = std::min(pair_total * 0.45f, std::max(1.f, min_leaf_size * scale));
-            const float next_a = std::clamp(sizes[i] + delta, min_px, std::max(min_px, pair_total - min_px));
-            const float next_b = std::max(1.f, pair_total - next_a);
+            const float min_px = std::max(1.f, min_leaf_size * scale);
+            // A drag that cannot move the divider must not overwrite the proportions used after a window resize.
+            if (pair_total <= 2 * min_px) return true;
+            const float next_a = std::clamp(sizes[i] + delta, min_px, pair_total - min_px);
+            if (next_a == sizes[i]) return true;
+            const float next_b = pair_total - next_a;
             const float pair_w = std::max(0.02f, node->weights[i] + node->weights[i + 1]);
             node->weights[i] = pair_w * (next_a / (next_a + next_b));
             node->weights[i + 1] = pair_w - node->weights[i];
@@ -343,6 +356,53 @@ bool Grid::split(std::string_view target_leaf, SplitDirection direction, std::st
         ? Orientation::Horizontal : Orientation::Vertical;
     const bool after = (direction == SplitDirection::Right || direction == SplitDirection::Down);
     return split_node(root_, target_leaf, orientation, after, new_leaf, ratio);
+}
+
+bool Grid::move_leaf(std::string leaf, std::string_view target_leaf, SplitDirection direction) {
+    if (leaf == target_leaf) return false;
+    auto* parent = leaf_parent(root_.get(), leaf);
+    if (!parent) return false;
+    const auto orientation = direction == SplitDirection::Left || direction == SplitDirection::Right
+        ? Orientation::Horizontal : Orientation::Vertical;
+    const bool after = direction == SplitDirection::Right || direction == SplitDirection::Down;
+    auto& children = parent->children;
+    auto& weights = parent->weights;
+    const auto find = [&](std::string_view id) {
+        return std::find_if(children.begin(), children.end(), [&](const auto& child) {
+            return child->is_leaf && child->leaf_id == id;
+        });
+    };
+    const auto sibling = find(target_leaf);
+    if (sibling == children.end())
+        return contains(target_leaf) && remove(leaf) && split(target_leaf, direction, std::move(leaf));
+
+    const auto from = find(leaf) - children.begin(), target = sibling - children.begin();
+    if (children.size() == 2) parent->orientation = orientation;
+    if (parent->orientation != orientation) {
+        // Turn two columns into rows (or vice versa) without changing the other siblings' shares.
+        const auto first = after ? target : from, second = after ? from : target;
+        auto pair = std::make_unique<Node>();
+        pair->is_leaf = false;
+        pair->orientation = orientation;
+        pair->weights = {weights[first], weights[second]};
+        pair->children.push_back(std::move(children[first]));
+        pair->children.push_back(std::move(children[second]));
+        children[target] = std::move(pair);
+        weights[target] += weights[from];
+        children.erase(children.begin() + from);
+        weights.erase(weights.begin() + from);
+        return true;
+    }
+    const auto before = target + (after ? 1 : 0);
+    if (from == before || from + 1 == before) return true;
+    const auto reorder = [&](auto& list) {
+        const auto at = list.begin() + from, to = list.begin() + before;
+        if (at < to) std::rotate(at, at + 1, to);
+        else std::rotate(to, at, at + 1);
+    };
+    reorder(children);
+    reorder(weights);
+    return true;
 }
 
 bool Grid::remove(std::string_view leaf_id) {

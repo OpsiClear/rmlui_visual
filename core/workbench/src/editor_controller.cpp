@@ -137,6 +137,31 @@ bool WorkbenchController::open_editor(std::string_view view) {
     return true;
 }
 
+bool WorkbenchController::open_editor_beside(std::string_view view, std::string_view beside, SplitDirection direction) {
+    const auto entry = views_.find(view), anchor = views_.find(beside);
+    if (entry == views_.end() || anchor == views_.end() || entry == anchor ||
+            entry->second.descriptor.default_area != ViewArea::Editor || editor_detached(view)) return false;
+    const auto& id = entry->first;
+    const auto target = editors_.location(anchor->first);
+    if (!target || companion_owner(editors_, id)) return false;
+    const auto source = editors_.location(id);
+    editors_.open(anchor->first);
+    if (!source) {
+        const auto created = editors_.split_group(*target, direction);
+        if (created == *target) return false;
+        editors_.focus(created);
+        editors_.open(id);
+        forget_closed_editor(id);
+    } else if (*source == *target) {
+        if (!editors_.split_with_tab(id, *target, direction)) return false;
+    } else {
+        if (!editors_.move_group(*source, *target, direction)) return false;
+        editors_.open(id);
+    }
+    select_editor();
+    return true;
+}
+
 bool WorkbenchController::preview_editor(std::string_view view) {
     const auto it = views_.find(view);
     if (it == views_.end() || it->second.descriptor.default_area != ViewArea::Editor || editor_detached(view))
@@ -373,8 +398,10 @@ bool WorkbenchController::apply_editor_close(std::string_view view, EditorClose 
     const auto group = *editors_.location(anchor);
     const auto& tabs = editors_.group(group).tabs;
     auto next = closing.begin();
+    bool closed_active = false;
     editors_.close_matching(group, 0, [&](const std::string& id, std::size_t position) {
         if (next == closing.end() || next->view.id != id) return false;
+        closed_active |= id == editors_.active();
         auto& target = *next++;
         visits_.forget(id);
         if (!remember || !target.recoverable) return true;
@@ -392,7 +419,7 @@ bool WorkbenchController::apply_editor_close(std::string_view view, EditorClose 
     }
     // Self-unregistering views without a live source must not evict recoverable tabs.
     while (closed_.size() > 20) closed_.pop_front();
-    select_editor(bulk);
+    select_editor(bulk || (remember && closed_active));
     return true;
 }
 
@@ -465,7 +492,8 @@ bool WorkbenchController::reopen_closed_editor() {
         if (!copy) return false;
         id = std::move(*copy);
     }
-    if (!saved.split || editors_.reopen_group(saved.group, std::move(*saved.split))) editors_.focus(saved.group);
+    if (!saved.split || (!editors_.active().empty() && editors_.reopen_group(saved.group, std::move(*saved.split))))
+        editors_.focus(saved.group);
     const auto& tabs = editors_.group(editors_.focused()).tabs;
     if (tabs.empty() && saved.locked) editors_.set_locked(editors_.focused(), true);
     if (!editors_.open(id)) return false;
@@ -554,9 +582,13 @@ bool WorkbenchController::dock_editor(std::string_view view) {
     auto entry = detached_.extract(it);
     const auto& id = entry.key();
     auto& saved = entry.mapped();
-    const bool restored = saved.split && editors_.reopen_group(saved.group, std::move(*saved.split));
-    if (!editors_.focus(saved.group) && saved.split)
+    // A recycled group number is not the returning editor's group. Never replace its new occupant or
+    // resurrect an empty split when the rest of the workspace has closed.
+    const bool restore_split = saved.split && !editors_.active().empty();
+    const bool restored = restore_split && editors_.reopen_group(saved.group, std::move(*saved.split));
+    if (restore_split && !restored)
         editors_.focus(editors_.split_group(editors_.focused(), SplitDirection::Right));
+    else editors_.focus(saved.group);
     const auto& tabs = editors_.group(editors_.focused()).tabs;
     if (tabs.empty() && saved.locked) editors_.set_locked(editors_.focused(), true);
     editors_.open(id);

@@ -2774,6 +2774,70 @@ void fixed_editor_uses_its_full_slot() {
         "without host focus the tab stays reachable");
 }
 
+void split_gestures_and_narrow_tab_close() {
+  DockReplay p;
+  auto &wb = p.wb;
+  ActionRegistry actions;
+  ContextKeyService keys;
+  WorkbenchController views{p.layout, actions, keys};
+  views.set_hide_single_editor_tab(true);
+  Rect left, right;
+  bool visible = false, focused = false, returned = false;
+  ViewPaneDescriptor canvas;
+  canvas.id = canvas.title = "Canvas";
+  canvas.default_area = ViewArea::Editor;
+  canvas.fixed_container = true;
+  canvas.on_layout = [&](const Rect &box) { left = box; };
+  canvas.on_focus = [&] {
+    returned = true;
+    return true;
+  };
+  views.register_view(std::move(canvas));
+  ViewPaneDescriptor detail;
+  detail.id = detail.title = "Detail";
+  detail.default_area = ViewArea::Editor;
+  detail.open_by_default = false;
+  detail.on_layout = [&](const Rect &box) { right = box; };
+  detail.on_visibility_changed = [&](bool shown) { visible = shown; };
+  detail.on_focus = [&] {
+    focused = visible && right.width > 0;
+    return focused;
+  };
+  views.register_view(std::move(detail));
+  constexpr Rect area{80, 50, 600, 400};
+  check(views.open_editor_beside("Detail", "Canvas", SplitDirection::Right),
+        "could not open the side editor");
+  views.place_editors(wb, area);
+  check(focused && left.x < right.x,
+        "a new editor received focus before it had visible content");
+  p.press(p.tab("workbench.editors.1", ViewHeaderAction::View, "Detail"));
+  check(wb.view_drag_active() && p.hover(right, .9f).width == 0,
+        "a non-copyable editor advertised a split of its only tab");
+  check(p.hover(left, .5f, .9f).height > 0,
+        "the fixed editor refused a drop from another group");
+  p.release(left, .5f, .9f);
+  views.dispatch(wb);
+  views.place_editors(wb, area);
+  check(right.y > left.y && right.x == left.x &&
+            views.editors().location("Detail") == 1 &&
+            wb.view_header_focused("workbench.editors.1"),
+        "an edge drop did not rotate the split and keep focus on its tab");
+
+  check(views.open_editor_beside("Detail", "Canvas", SplitDirection::Right),
+        "could not restore side-by-side placement");
+  views.place_editors(wb, {80, 50, 108, 400});
+  const auto close = view_header_id(ViewHeaderAction::EditorClose, "Detail");
+  check(wb.open_view_header_overflow("workbench.editors.1") &&
+            wb.quick_pick_bounds(close).height > 0,
+        "a narrow editor lost its only Close action");
+  wb.input_quick_pick({{}, {}, {QuickPickKey::End, QuickPickKey::Accept}});
+  views.dispatch(wb);
+  views.place_editors(wb, area);
+  check(!visible && returned && views.editors().active() == "Canvas" &&
+            left.width == area.width && left.height == area.height,
+        "closing the narrow editor failed to return focus and space to the canvas");
+}
+
 void docked_editors_share_pixel_edges() {
   CanvasHarness h{1, 1000, 500};
   h.set_size(1000, 500);
@@ -4732,6 +4796,7 @@ int main(int argc, char **argv) {
           {"native host surface isolation", native_host_surfaces_are_isolated},
           {"docked editor pixel edges", docked_editors_share_pixel_edges},
           {"single fixed editor slot", fixed_editor_uses_its_full_slot},
+          {"split gestures and narrow tab close", split_gestures_and_narrow_tab_close},
           {"retained Assistant mount",
            retained_assistant_survives_reload_and_routes_input},
           {"Assistant tool permissions",

@@ -239,6 +239,13 @@ of addressing the shell's internal DOM or CSS. Supply graph geometry, labels,
 styles and selection callbacks to the viewport; it handles fitting, panning,
 zooming, picking and drawing. Dispose mounted views when the host closes.
 
+If your app has a companion view instead of a document picker, set
+`layout.splitEditorActions` to `{ "right": "compare.right", "down": "compare.down" }`
+and contribute those commands. Have each command call
+`openEditor("comparison", { beside: "document", direction })` with your view
+IDs and `"right"` or `"down"`. This reuses the companion instead of opening
+an empty group. Omit the mapping for standard document splits.
+
 For an authored timeline edge, set `route: "timeline"` on that edge
 (`GraphEdgeStyle::TimelineStep` on desktop). A scene can contain both
 timeline and ordinary routes. Moving a group preserves internal bends and

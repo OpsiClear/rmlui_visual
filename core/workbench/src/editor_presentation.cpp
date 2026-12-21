@@ -77,6 +77,11 @@ void WorkbenchController::place_editors(Workbench& workbench, const Rect& area) 
     drops.reserve(editor_groups_.size());
     bodies.reserve(editor_groups_.size());
     std::vector<bool> placed(std::max(editor_mounts_, editors_.group_count()));
+    const auto hide_header = [&](const std::string& mount) {
+        if (tabless && pending_focus_view_.empty() && workbench.view_header_focused(mount))
+            request_focus(editors_.active());
+        workbench.hide_view_header(mount);
+    };
     for (auto& [group, box] : editor_groups_) {
         box = workbench.snap_bounds(box);
         placed[group] = true;
@@ -84,10 +89,9 @@ void WorkbenchController::place_editors(Workbench& workbench, const Rect& area) 
         const auto mount = editor_mount(group);
         const auto& tabs = editors_.group(group);
         float height = 0;
+        bool self_split = false;
         if (tabless || tabs.tabs.empty() || box.width <= 0 || box.height <= 0) {
-            if (tabless && pending_focus_view_.empty() && workbench.view_header_focused(mount))
-                request_focus(tabs.selected);
-            workbench.hide_view_header(mount);
+            hide_header(mount);
         } else {
             std::vector<EditorTab> strip;
             strip.reserve(tabs.tabs.size());
@@ -97,8 +101,10 @@ void WorkbenchController::place_editors(Workbench& workbench, const Rect& area) 
                 if (it == views_.end()) continue;
                 const auto& view = it->second.descriptor;
                 const bool pinned = editors_.pinned(id);
+                const auto targets = editors_.target_count(id);
+                if (id == tabs.selected) self_split = tabs.tabs.size() > targets || (targets == 1 && view.duplicate);
                 strip.push_back({id, view.title, id == tabs.selected, pinned, true, editors_.dirty(id),
-                    pinned_sizing_, split_rows && !pinned ? 2u : 1u, editors_.preview(id), editors_.target_count(id) > 1,
+                    pinned_sizing_, split_rows && !pinned ? 2u : 1u, editors_.preview(id), targets > 1,
                     editor_closable(id)});
             }
             std::vector<ViewHeaderItem> actions;
@@ -110,7 +116,7 @@ void WorkbenchController::place_editors(Workbench& workbench, const Rect& area) 
                 blocked_, std::move(actions)), box.x, box.y, box.width, box.height, mount, true);
         }
         const auto body = workbench.snap_bounds(workbench_view_body(box, height));
-        drops.push_back({mount, body, true});
+        drops.push_back({mount, body, true, self_split});
         workbench.set_editor_presentation(mount, body, group == editors_.focused(), dim_inactive_);
         if (!tabs.selected.empty() && body.width > 0 && body.height > 0) {
             if (const auto* second = editors_.companion(tabs.selected)) {
@@ -121,11 +127,10 @@ void WorkbenchController::place_editors(Workbench& workbench, const Rect& area) 
         }
     }
     for (std::size_t group = 0; group < editor_mounts_; ++group)
-        if (!placed[group]) workbench.hide_view_header(editor_mount(group));
+        if (!placed[group]) hide_header(editor_mount(group));
     workbench.set_editor_drop_zones(std::move(drops));
     workbench.place_sashes(editor_sash_mount, sashes);
     place_tab_menu(workbench);
-    flush_editor_focus(workbench, tabless);
 
     for (const auto& [view, body] : bodies) {
         const auto it = views_.find(view);
@@ -149,6 +154,8 @@ void WorkbenchController::place_editors(Workbench& workbench, const Rect& area) 
         const auto changed = it->second.descriptor.on_visibility_changed;
         changed(visible);
     }
+    // A newly visible host editor may only acquire keyboard focus once its content has been mounted.
+    flush_editor_focus(workbench, tabless);
 }
 
 void WorkbenchController::flush_editor_focus(Workbench& workbench, bool tabless) {
@@ -295,10 +302,8 @@ void WorkbenchController::dispatch_editors(Workbench& workbench) {
                 const auto& tabs = editors_.group(group).tabs;
                 const auto tab = std::find(tabs.begin(), tabs.end(), id);
                 if (tab == tabs.end()) continue;
-                if (closing) {
-                    const bool active = editors_.selected(*tab);
-                    if (close_selected_editors(*tab) && active) request_focus(editors_.active());
-                } else {
+                if (closing) close_selected_editors(*tab);
+                else {
                     editors_.open(*tab);
                     select_editor();
                 }

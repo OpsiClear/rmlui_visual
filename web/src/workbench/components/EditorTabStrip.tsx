@@ -6,7 +6,7 @@ import { canCloseEditorGroup, canCloseEditorSelection } from "../editorGroups.ts
 import type { EditorSelectionMode } from "../editorTabSelection.ts";
 import type { EditorGroupLeaf, EditorTabItem } from "../types.ts";
 import { ToolButton, toolHint } from "../ui/HoverTooltip.tsx";
-import { ContextMenu, type ContextMenuItem } from "../views/ContextMenu.tsx";
+import { actionMenuItem, ContextMenu, type ContextMenuItem } from "../views/ContextMenu.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import { type EditorToolbarModel, EditorToolbarRow, editorCloseAction } from "./EditorToolbar.tsx";
 import { nextTab, tabId, watchTabRow } from "./tabNavigation.ts";
@@ -83,6 +83,16 @@ export function EditorTabStrip(props: {
     }
   });
 
+  const splitCommands = store.splitEditorActions;
+  const splitRight = splitCommands ? createMemo(() => store.describeAction(splitCommands.right)) : undefined;
+  function addSplitCommands(items: MenuEntry[]) {
+    if (!splitCommands) return;
+    for (const id of [splitCommands.right, splitCommands.down]) {
+      const action = store.describeAction(id);
+      if (action?.status.visible) items.push({ ...actionMenuItem(action), run: () => store.invokeAction(id) });
+    }
+  }
+
   function tabMenu(tab: EditorTabItem, location: EditorMenu["location"], hosted: MenuEntry | undefined) {
     const groupId = props.group.id;
     const ctx = { scope: "local.editor", view: groupId, item: tab.id };
@@ -111,6 +121,7 @@ export function EditorTabStrip(props: {
     addCommands(tabCommands.pin);
     separateSection(pinStart);
     const moveStart = items.length;
+    addSplitCommands(items);
     addCommands(tabCommands.move);
     for (const [index, group] of store.editorLeaves().entries()) {
       if (group.id === groupId) continue;
@@ -148,15 +159,17 @@ export function EditorTabStrip(props: {
 
   function groupActions() {
     const { id, locked } = props.group;
-    const items: MenuEntry[] = [
+    const items: MenuEntry[] = [];
+    if (splitCommands) addSplitCommands(items);
+    else items.push(
       { id: "right", label: "Split Editor Right", icon: "splitscreen", run: () => store.splitEditorGroup("horizontal", id) },
       { id: "down", label: "Split Editor Down", run: () => store.splitEditorGroup("vertical", id) },
-      {
-        id: "lock",
-        label: locked ? "Unlock Editor Group" : "Lock Editor Group",
-        run: () => store.toggleEditorGroupLock(id),
-      },
-    ];
+    );
+    items.push({
+      id: "lock",
+      label: locked ? "Unlock Editor Group" : "Lock Editor Group",
+      run: () => store.toggleEditorGroupLock(id),
+    });
     const reopen = store.describeAction("local.editor.reopenClosed");
     if (reopen?.status.enabled) items.push({
       id: reopen.definition.id,
@@ -467,13 +480,17 @@ export function EditorTabStrip(props: {
           >
             <WorkbenchIcon name="search" />
           </ToolButton>
-          <ToolButton
-            class="workbench-icon-button"
-            aria-label="Split Editor Right"
-            onClick={() => store.splitEditorGroup("horizontal", props.group.id)}
-          >
-            <WorkbenchIcon name="splitscreen" />
-          </ToolButton>
+          <Show when={!splitRight || splitRight()?.status.visible}>
+            <ToolButton
+              class="workbench-icon-button"
+              aria-label={splitRight?.()?.definition.title ?? "Split Editor Right"}
+              aria-keyshortcuts={splitRight?.()?.definition.shortcut?.replace("Ctrl+", "Control+")}
+              disabled={splitRight?.()?.status.enabled === false}
+              onClick={() => store.splitEditorGroup("horizontal", props.group.id)}
+            >
+              <WorkbenchIcon name="splitscreen" />
+            </ToolButton>
+          </Show>
           <ToolButton
             class="workbench-icon-button"
             aria-label="More Editor Actions"

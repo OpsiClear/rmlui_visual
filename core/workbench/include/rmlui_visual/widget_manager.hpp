@@ -314,6 +314,8 @@ public:
     void place_editors(Workbench& workbench, const Rect& area);
     // Opens the view's tab in the focused group, or selects it where it is open.
     bool open_editor(std::string_view view);
+    // Show both tabs and focus view. If already in separate groups, reposition the group without reopening its tabs.
+    bool open_editor_beside(std::string_view view, std::string_view beside, SplitDirection direction);
     bool preview_editor(std::string_view view);
     bool keep_editor(std::string_view view);
     bool set_editor_dirty(std::string_view view, bool dirty);

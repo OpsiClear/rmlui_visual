@@ -32,7 +32,10 @@ std::vector<CommandContribution> overflow_entries(const HeaderMount& header) {
         for (std::size_t i = 0; i < header.items.size(); ++i) {
             const auto& item = header.items[i];
             const bool tab = !item.editor_tab().empty() || part_tab(item);
-            if ((tabs ? !tab : !item.is_command()) || !header.buttons[i]->IsClassSet("overflowed")) continue;
+            // In a narrow split even the active tab and its Close button can be entirely in overflow.
+            const bool active_close = i && !item.editor_close().empty() && header.items[i - 1].selected &&
+                header.items[i - 1].editor_tab() == item.editor_close();
+            if ((tabs ? !tab : !item.is_command() && !active_close) || !header.buttons[i]->IsClassSet("overflowed")) continue;
             CommandContribution entry{item.id, item.title, tabs ? "tabs" : "actions", {}, item.enabled};
             entry.disabled_reason = item.disabled_reason;
             entry.checked = tabs && item.selected;

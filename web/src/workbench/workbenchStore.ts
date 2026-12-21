@@ -62,6 +62,7 @@ export interface WorkbenchStoreOptions {
   ownsDockLayout?: boolean;
   activityBarLabels?: boolean;
   reservedShortcuts?: ReadonlySet<string>;
+  splitEditorActions?: Readonly<{ right: string; down: string }>;
   onLayoutChange?: LayoutListener;
   onActionInvoke?: ActionListener;
 }
@@ -842,20 +843,11 @@ export function createWorkbenchStore(
     }, () => mutateLayout((current) => current.setPanelAlignment(alignment)),
     () => panelChoice(readLayout().panelAlignment() === alignment, true));
   }
-  workbenchAction(
-    "splitEditorRight",
-    "Split Editor Right",
-    () => editors.splitEditorGroup("horizontal"),
-    3,
-    0,
-  );
-  workbenchAction(
-    "splitEditorDown",
-    "Split Editor Down",
-    () => editors.splitEditorGroup("vertical"),
-    3,
-    1,
-  );
+  const { splitEditorActions } = options;
+  if (!splitEditorActions) {
+    workbenchAction("splitEditorRight", "Split Editor Right", () => editors.splitEditorGroup("horizontal"), 3, 0);
+    workbenchAction("splitEditorDown", "Split Editor Down", () => editors.splitEditorGroup("vertical"), 3, 1);
+  }
 
   const viewFocus = new Map<string, () => void>();
   function bindViewFocus(id: string, focus: () => void) {
@@ -1075,6 +1067,7 @@ export function createWorkbenchStore(
   const editors = createEditorController({
     signal,
     initialPrimaryViewport: options.initialPrimaryViewport,
+    onSplitEditor: splitEditorActions ? (direction) => actions.api.invokeAction(splitEditorActions[direction]) : undefined,
     documentModified,
     viewKinds,
     preferences,
@@ -1146,6 +1139,7 @@ export function createWorkbenchStore(
   }
   return {
     ...editors,
+    splitEditorActions,
     preferences,
     layoutVersion,
     viewLayout: () => readLayout().clone(),
@@ -1309,6 +1303,15 @@ export function createWorkbenchStore(
     setLogs,
     ...quickInput,
     ...actions.api,
+    // Programmatic split requests share the contributed command's status and handler,
+    // without registering a second shortcut or command palette item.
+    invokeAction: splitEditorActions
+      ? (id: string, ctx?: ActionContext) => actions.api.invokeAction(
+        id === "workbench.action.splitEditorRight" ? splitEditorActions.right
+          : id === "workbench.action.splitEditorDown" ? splitEditorActions.down : id,
+        ctx,
+      )
+      : actions.api.invokeAction,
     addAction,
     removeAction,
   };

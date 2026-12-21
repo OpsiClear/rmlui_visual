@@ -1384,9 +1384,12 @@ void Workbench::input(const Input &input, const ViewLayout *views) {
             for (const auto &zone : p.editor_drop_zones) {
               if (!point_in(zone.bounds, input.x, input.y))
                 continue;
+              const bool own_group = zone.mount == editor.mount;
+              if (own_group && !zone.allow_self_split)
+                continue;
               const auto target = workbench_editor_drop_target(
                   zone.bounds, input.x, input.y, zone.allow_split);
-              if (target.center && zone.mount == editor.mount)
+              if (target.center && own_group)
                 continue;
               marker = target.preview;
               tab_drop = EditorTabGesture{

@@ -507,6 +507,31 @@ export function reopenEditorTab(state: EditorGroupsState, entry: ClosedEditor): 
   return openEditorTab(state, tab);
 }
 
+/** Reorient only the requested siblings, preserving live groups and their size shares. */
+export function orientEditorGroups(
+  state: EditorGroupsState,
+  firstId: string,
+  secondId: string,
+  orientation: SplitOrientation,
+): EditorGroupsState {
+  function orient(node: EditorSplitNode): EditorSplitNode {
+    if (node.kind === "leaf") return node;
+    const { first, second } = node;
+    if (first.id === firstId && second.id === secondId) {
+      return node.orientation === orientation ? node : { ...node, orientation };
+    }
+    if (first.id === secondId && second.id === firstId) {
+      return { ...node, orientation, first: second, second: first, ratio: 1 - node.ratio };
+    }
+    const left = orient(first);
+    if (left !== first) return { ...node, first: left };
+    const right = orient(second);
+    return right === second ? node : { ...node, second: right };
+  }
+  const root = orient(state.root);
+  return root === state.root ? state : { ...state, root };
+}
+
 export function splitEditorGroup(
   state: EditorGroupsState,
   groupId: string,

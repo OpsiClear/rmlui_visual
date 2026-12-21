@@ -40,6 +40,8 @@ public:
     std::vector<std::string> leaves() const;
 
     bool split(std::string_view target_leaf, SplitDirection direction, std::string new_leaf, float ratio = 0.5f);
+    // Move an existing leaf beside another. Reordering siblings and rotating a pair retain their weights.
+    bool move_leaf(std::string leaf, std::string_view target_leaf, SplitDirection direction);
     bool remove(std::string_view leaf_id);
     // Reinsert one saved leaf only if removing it accounted for the entire layout change.
     bool reopen_leaf(std::string_view leaf_id, Grid saved);

@@ -16,6 +16,7 @@ import {
   createWorkbenchStore,
   type WorkbenchSnapshot,
   type WorkbenchStore,
+  type WorkbenchStoreOptions,
 } from "../workbench/workbenchStore.ts";
 
 export type { WorkbenchSnapshot };
@@ -38,6 +39,8 @@ interface LayoutDefaults {
   toolHelp?: Readonly<Record<string, string>>;
   layoutControls?: readonly string[];
   quickOpenAction?: string;
+  /** Use contributed commands instead of opening empty editor groups. */
+  splitEditorActions?: WorkbenchStoreOptions["splitEditorActions"];
   themeAction?: string;
   /** Contributed command opening the built-in color theme picker. */
   colorThemeAction?: string;
@@ -233,8 +236,13 @@ export function createWorkbenchController(
     const key = shortcut && normalizeShortcut(shortcut);
     if (key) reservedShortcuts.add(key);
   }
+  const split = layout.splitEditorActions;
+  if (split !== undefined && (!split || split.right === split.down || !actions.has(split.right) || !actions.has(split.down))) {
+    throw new Error("splitEditorActions requires distinct registered right and down commands");
+  }
   const store = createWorkbenchStore({
     initialPrimaryViewport: false,
+    splitEditorActions: split,
     ownsDockLayout: true,
     activityBarLabels: layout.activityBarLabels,
     reservedShortcuts,

@@ -321,24 +321,25 @@ Deno.test("a fixed editor without a strip remains named and focusable, and resto
   }
 });
 
+const reviewApplication = {
+  ...application,
+  layout: { ...application.layout, hideSingleEditorTab: true },
+  ui: {
+    ...application.ui,
+    contributions: {
+      ...application.ui.contributions,
+      views: [...application.ui.contributions.views, {
+        id: "review", title: "Review", defaultArea: "Editor", openByDefault: false,
+      }],
+    },
+    views: { ...application.ui.views, review: { kind: "custom" } },
+  },
+};
+
 Deno.test("a secondary editor opens once, retains live slots and reports keyboard close and restore", async () => {
-  const { ui } = application;
   const review = document.createElement("button");
   const visible: ReadonlySet<string>[] = [];
-  const { app, root, edit, breadcrumbs, cleanup } = mount(1360, {
-    ...application,
-    layout: { ...application.layout, hideSingleEditorTab: true },
-    ui: {
-      ...ui,
-      contributions: {
-        ...ui.contributions,
-        views: [...ui.contributions.views, {
-          id: "review", title: "Review", defaultArea: "Editor", openByDefault: false,
-        }],
-      },
-      views: { ...ui.views, review: { kind: "custom" } },
-    },
-  }, {
+  const { app, root, edit, breadcrumbs, cleanup } = mount(1360, reviewApplication, {
     breadcrumbsFor: "edit",
     extraViews: { review },
     onShowingViews: (views) => visible.push(views),
@@ -370,6 +371,65 @@ Deno.test("a secondary editor opens once, retains live slots and reports keyboar
     const tree = app.controller.store.editorGroups();
     assert.ok(tree.kind === "split" && tree.orientation === "vertical");
     assert.equal(edit.value, "live draft");
+  } finally {
+    await cleanup();
+  }
+});
+
+Deno.test("host split commands reuse live editors across shortcuts, group menus and repeated clicks", async () => {
+  const { ui, layout } = reviewApplication;
+  const review = document.createElement("button");
+  const requests: string[] = [];
+  function split(direction: "right" | "down") {
+    requests.push(direction);
+    assert.ok(app.openEditor("review", { beside: "edit", direction, focus: true }));
+  }
+  const { app, root, edit, button, cleanup } = mount(1360, {
+    ...reviewApplication,
+    layout: { ...layout, splitEditorActions: { right: "review.right", down: "review.down" } },
+    ui: {
+      ...ui,
+      contributions: {
+        ...ui.contributions,
+        actions: [
+          ...ui.contributions.actions,
+          { id: "review.right", title: "Split Editor Right", shortcut: "Ctrl+\\", placements: [{ surface: "menubar.view" }] },
+          { id: "review.down", title: "Split Editor Down", shortcut: "Ctrl+Shift+\\", placements: [{ surface: "menubar.view" }] },
+        ],
+      },
+    },
+  }, {
+    extraViews: { review },
+    extraCommands: { "review.right": () => split("right"), "review.down": () => split("down") },
+  });
+  const { store } = app.controller;
+  try {
+    edit.value = "draft";
+    edit.closest<HTMLElement>(".workbench-editor-body")!.focus();
+    assert.ok(press("\\", { ctrlKey: true }));
+    const initial = store.editorGroups();
+    assert.ok(initial.kind === "split" && initial.orientation === "horizontal");
+    store.resizeEditorSplit(initial.id, 0.62);
+    const liveReview = review.closest(".workbench-editor-body");
+    button('[aria-label="More Editor Actions"]').click();
+    const down = document.querySelector<HTMLButtonElement>('[role="menuitem"][aria-label="Split Editor Down"]');
+    assert.ok(down);
+    down.click();
+    const stacked = store.editorGroups();
+    assert.ok(stacked.kind === "split" && stacked.orientation === "vertical");
+    assert.equal(stacked.ratio, 0.62);
+    assert.equal(review.closest(".workbench-editor-body"), liveReview);
+    const right = button('.workbench-editor-group.active [aria-label="Split Editor Right"]');
+    right.click();
+    right.click();
+    assert.equal(root.querySelectorAll(".workbench-editor-group").length, 2);
+    assert.equal(root.querySelector(".workbench-editor-start"), null);
+    assert.ok(press("|", { ctrlKey: true, shiftKey: true }));
+    assert.deepEqual(requests, ["right", "down", "right", "right", "down"]);
+    assert.equal(root.querySelector('[aria-label="Resize Editor Groups"]')?.getAttribute("aria-orientation"), "horizontal");
+    assert.equal(edit.value, "draft");
+    assert.ok(press("w", { ctrlKey: true }));
+    assert.ok(edit.isConnected && !review.isConnected && !root.querySelector(".workbench-editor-split"));
   } finally {
     await cleanup();
   }

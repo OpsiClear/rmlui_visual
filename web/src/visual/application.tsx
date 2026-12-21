@@ -31,6 +31,7 @@ import { useShellLayoutState } from "../workbench/layout/useShellLayoutState.ts"
 import type { QuickPickQuery } from "../workbench/quickPickProviders.ts";
 import type { ActionContext, ActionStatus, QuickPickPrompt } from "../workbench/types.ts";
 import { installWorkbenchText } from "../workbench/typography/dom.ts";
+import { dismissHover } from "../workbench/ui/HoverTooltip.tsx";
 import { WorkbenchAccessibility } from "../workbench/ui/WorkbenchAccessibility.tsx";
 import { useWorkbenchAppearance } from "../workbench/workbenchAppearance.ts";
 import { WorkbenchSettings } from "../workbench/WorkbenchSettings.tsx";
@@ -208,12 +209,13 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
         store.activateEditorTab(existing.group.id, existing.tab.id);
       }
       if (!beside) return;
+      const orientation = options.direction === "down" ? "vertical" : "horizontal";
       if (!existing || existing.group.id === beside.group.id) {
-        store.splitEditorGroup(options.direction === "down" ? "vertical" : "horizontal",
-          beside.group.id, existing?.tab.id ?? id);
+        store.splitEditorGroup(orientation, beside.group.id, existing?.tab.id ?? id);
+      } else if (options.direction) {
+        store.orientEditorGroups(beside.group.id, existing.group.id, orientation);
       }
       // Removing a tab from the middle of a stack can reveal a different neighbor.
-      // Always show the two requested slots, without moving an existing split.
       const maximized = store.maximizedEditorGroupId();
       if (maximized) store.toggleMaximizedEditorGroup(maximized);
       if (store.editorLeaves().find((group) => group.id === beside.group.id)?.activeTabId !== beside.tab.id) {
@@ -292,6 +294,9 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
         });
     }
     useWorkbenchAppearance(store);
+    if (store.splitEditorActions) {
+      createEffect(on(store.editorGroups, () => dismissHover(root), { defer: true }));
+    }
     if (slots.textRendering !== "browser") onCleanup(onEditorDocument(store, installWorkbenchText));
     const commands = useLayoutCommands(store, bindings);
     const activity = createMemo(controller.activity);

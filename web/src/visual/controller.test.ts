@@ -137,6 +137,34 @@ Deno.test("reopening a mount cannot revive a foreign view whose provider is clos
   assertFalse(store.containerAvailable("mount"));
 });
 
+Deno.test("host split commands replace default palette entries and discard legacy empty panes only", () => {
+  const legacy = createWorkbenchController(manifest());
+  assert(legacy.dispatch("workbench.action.splitEditorRight"));
+  assert(legacy.dispatch("workbench.action.splitEditorDown"));
+  const oldTree = legacy.store.editorGroups();
+  assertEquals(legacy.store.editorLeaves().length, 3);
+
+  const config = manifest();
+  const splitEditorActions = { right: "sheet.right", down: "sheet.down" };
+  config.ui.contributions.actions.push(
+    { id: "sheet.right", title: "Split Editor Right", placements: [{ surface: "menubar.view" }] },
+    { id: "sheet.down", title: "Split Editor Down", placements: [{ surface: "menubar.view" }] },
+  );
+  const { store, dispatch } = createWorkbenchController({
+    ...config, layout: { ...config.layout, splitEditorActions },
+  });
+  store.applyEditorSession({ root: oldTree, activeGroupId: legacy.store.activeEditorGroupId() });
+  assertEquals(store.editorLeaves().map((group) => group.activeTabId), ["sheet"]);
+  const invoked: string[] = [];
+  store.onActionInvoke((id) => invoked.push(id));
+  assert(dispatch("workbench.action.splitEditorDown"));
+  assertEquals(invoked, ["sheet.down"]);
+  assertEquals(store.editorGroups().kind, "leaf");
+  assert(dispatch("workbench.action.showCommands"));
+  store.setQuickPickQuery("Split Editor");
+  assertEquals(store.quickPick()!.results.map(({ item }) => item.id).sort(), ["sheet.down", "sheet.right"]);
+});
+
 Deno.test("registration rejects a string that would accidentally enable activity labels", () => {
   const config = manifest();
   Object.assign(config.layout, { activityBarLabels: "false" });

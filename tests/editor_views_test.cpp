@@ -540,6 +540,95 @@ int main() {
                 !controller.editor_detached("A") && !controller.dock_editor("A") && !closed,
                 "a detached editor survived unregistration");
         }},
+        {"explicit_placement_preserves_a_resized_group_and_its_live_tabs", [] {
+            Fixture f;
+            auto& controller = f.views;
+            const auto& groups = controller.editors();
+            auto first = editor_view("A", "Canvas");
+            first.fixed_container = true;
+            controller.register_view(std::move(first));
+            controller.register_view(editor_view("B", "Notes"));
+            auto detail = editor_view("C", "Detail");
+            detail.open_by_default = false;
+            int closes = 0;
+            detail.on_close = [&] { ++closes; };
+            controller.register_view(std::move(detail));
+            check(!controller.open_editor_beside("A", "A", SplitDirection::Right) &&
+                !controller.open_editor_beside("B", "C", SplitDirection::Right) &&
+                !controller.open_editor_beside("missing", "A", SplitDirection::Right) &&
+                groups.active() == "B" && groups.grid().leaf_count() == 1, "an invalid placement changed the workspace");
+            check(controller.open_editor_beside("C", "A", SplitDirection::Right) &&
+                groups.group(0).selected == "A" && groups.active() == "C" && controller.pending_focus() == "C" &&
+                controller.pin_editor("C", true) && controller.set_editor_dirty("C", true) &&
+                controller.set_editor_locked(1, true), "a new split failed to reveal both requested editors");
+            controller.register_view(editor_view("D", "Log"));
+            check(controller.move_editor("D", 1, true) && groups.location("D") == 1, "could not add a background tab");
+            Grid resized = groups.grid();
+            constexpr Rect area{0, 0, 900, 600};
+            check(resized.resize_sash("editor-grid:0", 100, area, 1) && controller.restore_editor_sizes(resized) &&
+                controller.set_editor_maximized(true) && controller.open_editor_beside("C", "A", SplitDirection::Right) &&
+                !groups.maximized() && groups.grid().serialize() == resized.serialize() && groups.active() == "C" &&
+                groups.group(0).selected == "A", "repeating an explicit split replaced a tab or reset its sash");
+            check(controller.open_editor_beside("C", "A", SplitDirection::Down) &&
+                groups.neighbor_group(SplitDirection::Up, area, 1) == 0 && groups.grid().leaf_count() == 2 &&
+                groups.group(1).tabs == std::vector<std::string>{"C", "D"} && groups.locked(1) &&
+                groups.dirty("C") && groups.pinned("C") && !closes && !controller.can_reopen_closed_editor(),
+                "rotating a group lost the original tabs, lock or live state");
+            check(controller.open_editor_beside("C", "A", SplitDirection::Right) &&
+                groups.grid().serialize() == resized.serialize() && controller.close_editor("C") &&
+                closes == 1 && controller.pending_focus() == "D", "rotation lost the sash or close lost keyboard focus");
+            check(controller.move_editor("D", -1, true) && controller.open_editor_beside("D", "A", SplitDirection::Down) &&
+                groups.group(0).selected == "A" && groups.active() == "D" && groups.grid().leaf_count() == 2,
+                "splitting a shared stack showed an unrelated neighbor instead of the anchor");
+        }},
+        {"docking_does_not_replace_a_recycled_group_or_reopen_an_empty_split", [] {
+            Fixture f;
+            auto& controller = f.views;
+            const auto& groups = controller.editors();
+            for (const auto* id : {"A", "B", "C"}) controller.register_view(editor_view(id, id));
+            check(controller.split_editor("C", SplitDirection::Right) && controller.detach_editor("C") &&
+                !controller.open_editor_beside("C", "A", SplitDirection::Down) &&
+                controller.split_editor("B", SplitDirection::Down) && controller.dock_editor("C") &&
+                groups.grid().leaf_count() == 3 && groups.group(1).selected == "B" && groups.active() == "C",
+                "docking commandeered a split created while the tab was floating");
+            check(controller.close_editor("B") && controller.detach_editor("C") && controller.close_editor("A") &&
+                controller.dock_editor("C") && groups.grid().leaf_count() == 1 && groups.active() == "C",
+                "docking into an empty workspace restored a blank group");
+            check(controller.open_editor_beside("A", "C", SplitDirection::Right) && controller.close_editor("A") &&
+                controller.unregister_view("C") && controller.reopen_closed_editor() && groups.active() == "A" &&
+                groups.grid().leaf_count() == 1, "reopening a tab restored a blank split");
+        }},
+        {"edge_drop_of_a_whole_stack_keeps_its_lock_and_neighbor_sizes", [] {
+            EditorGroups<std::string> groups;
+            for (const auto* id : {"A", "B", "C"}) groups.open(id);
+            constexpr Rect area{0, 0, 960, 600};
+            check(groups.split_with_tab("B", 0, SplitDirection::Right) &&
+                groups.split_with_tab("C", 1, SplitDirection::Right) && groups.focus(1) &&
+                groups.open("D") && groups.set_locked(1, true) && groups.select_all(1),
+                "three-column stack setup failed");
+            const float width = groups.layout_groups(area, 1).back().second.width;
+            check(groups.split_targets("D", 0, SplitDirection::Down) &&
+                groups.group(1).tabs == std::vector<std::string>{"B", "D"} && groups.locked(1) &&
+                groups.target_count("D") == 2 && groups.neighbor_group(SplitDirection::Up, area, 1) == 0 &&
+                std::abs(groups.layout_groups(area, 1).back().second.width - width) < 6,
+                "rotating a selected stack discarded its lock, selection or an unrelated column's share");
+        }},
+        {"constrained_sashes_retain_their_ratio_and_accept_consecutive_drags", [] {
+            Grid grid("a");
+            check(grid.split("a", SplitDirection::Right, "b", .3f), "sash setup failed");
+            const auto saved = grid.serialize();
+            check(grid.resize_sash("grid:0", 50, {0, 0, 80, 200}, 1) && grid.serialize() == saved,
+                "dragging an immovable divider overwrote the ratio used in a larger window");
+            SashController sashes;
+            sashes.set_sashes("tabs", {{"grid:0", Orientation::Vertical, {10, 0, 6, 100}, {13, 0, 1, 100}, true}});
+            for (int i = 0; i < 2; ++i) {
+                check(sashes.handle_pointer(12, 10, true, false, false, false) &&
+                    sashes.handle_pointer(14, 10, false, true, false, false), "the second drag became a reset");
+                const auto events = sashes.take_deltas();
+                check(events.size() == 1 && !events.front().reset && events.front().delta == 2,
+                    "a consecutive drag did not adjust the existing split");
+            }
+        }},
         {"a_single_tab_splits_through_its_duplicate", [] {
             Fixture f;
             int closed = 0;

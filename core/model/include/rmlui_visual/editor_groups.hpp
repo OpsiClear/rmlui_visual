@@ -391,7 +391,8 @@ public:
 
     bool split_targets(const Id& id, std::size_t target, SplitDirection dir) {
         if (!selection_.count(id)) return split_with_tab(id, target, dir);
-        if (!visible(target) || (target == focused_ && selection_.size() == group(target).tabs.size())) return false;
+        if (selection_.size() == group(focused_).tabs.size()) return move_group(focused_, target, dir);
+        if (!visible(target)) return false;
         const Id moving = id;
         const auto created = split_group(target, dir);
         return created != target && move_targets(moving, created);
@@ -472,29 +473,27 @@ public:
         return true;
     }
 
+    bool move_group(std::size_t source, std::size_t target, SplitDirection dir) {
+        if (!grid_.move_leaf(std::to_string(source), std::to_string(target), dir)) return false;
+        set_maximized(false);
+        focus(source);
+        ++decoration_revision_;
+        return true;
+    }
+
     bool split_with_tab(const Id& id, std::size_t target_group, SplitDirection dir) {
         const auto source = location(id);
-        if (!source || target_group >= groups_.size() || !grid_.contains(std::to_string(target_group))) return false;
-        if (*source == target_group && groups_[*source].tabs.size() < 2) return false;
-        Id moving = id;
-        std::size_t created = groups_.size();
-        for (std::size_t i = 0; i < groups_.size(); ++i) {
-            if (i != target_group && i != *source && groups_[i].tabs.empty() && !grid_.contains(std::to_string(i))) {
-                created = i;
-                break;
-            }
+        if (!source) return false;
+        if (*source == target_group) return split_group(target_group, dir, id) != target_group;
+        // Moving the entire group must not discard its lock, identity or user-adjusted size.
+        if (groups_[*source].tabs.size() == 1) {
+            if (!move_group(*source, target_group, dir)) return false;
+            keep_open(id);
+            return true;
         }
-        if (created == groups_.size()) groups_.emplace_back();
-        if (!grid_.split(std::to_string(target_group), dir, std::to_string(created))) return false;
-        set_maximized(false);
-        clear_selection();
-        keep_open(moving);
-        erase(groups_[*source], moving);
-        groups_[created].tabs.push_back(moving);
-        groups_[created].selected = std::move(moving);
-        if (groups_[*source].tabs.empty()) collapse_if_empty(*source);
-        focused_ = created;
-        return true;
+        const Id moving = id; // split_group can invalidate a borrowed ID.
+        const auto created = split_group(target_group, dir);
+        return created != target_group && move_tab(moving, created);
     }
 
     std::vector<std::pair<std::size_t, Rect>> layout_groups(Rect editor_rect, float scale,
