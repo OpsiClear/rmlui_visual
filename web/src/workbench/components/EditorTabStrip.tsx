@@ -54,21 +54,12 @@ export function EditorTabStrip(props: {
   controls: EditorControls;
   toolbar?: EditorToolbarModel;
   compact: boolean;
+  fixedEditor: boolean;
   view?: string;
 }) {
   const { store, controls } = props;
   const [menu, setMenu] = createSignal<EditorMenu>();
   const tabs = createMemo(() => props.group.tabs);
-  const fixedEditor = createMemo(() => {
-    const group = props.group;
-    if (group.tabs.length !== 1 || group.locked || props.toolbar) return false;
-    // Only an explicit single-view host opts out. Splitting would open an empty
-    // group, and there is no other editor to switch to or reopen.
-    const tab = group.tabs[0];
-    return tab.closable === false && controls.canRenderSecondary?.(tab) === false &&
-      store.editorGroups().kind === "leaf" && !store.editorToolbar() &&
-      !store.describeAction("local.editor.reopenClosed")?.status.visible;
-  });
   const selection = createMemo(() => {
     const ids = props.group.selectedTabIds;
     return ids && new Set(ids);
@@ -144,7 +135,7 @@ export function EditorTabStrip(props: {
       separateSection(settingsStart);
     }
     // The lone tab also owns the group's Reopen Last Editor Window command.
-    items.push(...controls.windowActions(groupId, fixedEditor() ? undefined : tab.id));
+    items.push(...controls.windowActions(groupId, props.fixedEditor ? undefined : tab.id));
     const bar = controls.toolbar(tab.id);
     const closeTarget = hosted && !batch && tab.kind === "viewport2d" && bar?.scope
       ? { tab: tab.id, owner: bar, scope: bar.scope } : undefined;
@@ -458,7 +449,7 @@ export function EditorTabStrip(props: {
         </div>
       </Show>
       <Show when={props.compact && props.toolbar} keyed>{renderToolbar}</Show>
-      <Show when={!props.toolbar && !fixedEditor()}>
+      <Show when={!props.toolbar && !props.fixedEditor}>
         <div class="workbench-editor-actions">
           <Show when={tabs().length > 1}>
             <button

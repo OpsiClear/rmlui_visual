@@ -34,6 +34,8 @@ export class GraphDetail {
   edgeLabel(edge: GraphEdge, links: LinkPresentation) {
     const { id, label, labelMode } = edge;
     if (!label || labelMode === "none" || !this.compact) return false;
+    // Explicitly labelled routes can reserve their own message lanes.
+    if (labelMode === "always" && edge.points && edge.points.length >= 2) return true;
     if (id === links.selected || id === links.hover) return true;
     if (links.active.size <= 10 && links.active.has(id)) return true;
     if (links.dense || !this.summary || labelMode === "focus") return false;

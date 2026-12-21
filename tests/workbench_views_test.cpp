@@ -8,6 +8,7 @@
 #include <rmlui_visual/table_pane.hpp>
 #include <rmlui_visual/table_view.hpp>
 #include <rmlui_visual/widget_manager.hpp>
+#include <rmlui_visual/workbench_manifest.hpp>
 #include <rmlui_visual/workbench_views_stylesheet.hpp>
 
 #include "../core/workbench/src/collection_view.hpp"
@@ -1770,6 +1771,85 @@ void assistant_requires_explicit_confirmation_to_skip_approvals() {
     check(!has("Approvals skipped") && !has("Restore approvals"), "restoring standard access clears the warning");
 }
 
+void fixed_editor_uses_its_full_slot() {
+    const auto loaded = load_workbench_manifest_json(R"({
+        "ui": {
+            "schemaVersion": 1,
+            "contributions": {"views": [
+                {"id":"canvas", "title":"Canvas", "defaultArea":"Editor", "fixedContainer":true, "openByDefault":true}
+            ]},
+            "views": {"canvas":{"kind":"custom"}}
+        },
+        "layout": {"layoutControls":[], "hideSingleEditorTab":true, "compoundEditorHeader":true, "breadcrumbHeight":64}
+    })");
+    check(loaded.manifest.has_value(), loaded.error.c_str());
+    WorkbenchRegistration registration{*loaded.manifest};
+    Options options;
+    registration.configure(options);
+    CanvasHarness h{1, 800, 500, std::move(options)};
+    auto& wb = h.workbench();
+    ViewLayout layout{{}};
+    ActionRegistry actions;
+    ContextKeyService keys;
+    WorkbenchController views{layout, actions, keys};
+    registration.register_workbench(views, actions);
+    Rect content;
+    int focused = 0;
+    registration.register_views(views, [&](ViewPaneDescriptor& view) {
+        view.on_layout = [&](const Rect& body) { content = body; };
+        view.on_focus = [&] { ++focused; return true; };
+        return true;
+    });
+    const Rect area{50, 40, 600, 350};
+    const auto place = [&] { views.place_editors(wb, area); };
+    const auto tabs = [&] { return wb.view_header_bounds("workbench.editors.0"); };
+    views.request_focus("canvas");
+    place();
+    check(tabs().height == 0 && focused == 1 && content.x == area.x && content.y == area.y &&
+        content.width == area.width && content.height == area.height, "a fixed canvas takes the full slot and focus");
+
+    const float row = loaded.manifest->layout.breadcrumb_height / 2;
+    const auto body = workbench_view_body(content, 2 * row);
+    wb.place_action_bar("tools", {area.x, area.y + row, area.width, row}, {
+        {"overview", "Overview", "", "", true, true, true, ToolbarRole::Choice},
+        {"fit", "Fit"}}, false, true);
+    wb.place_breadcrumbs("path", {area.x, area.y, area.width, row}, {{"home", "Home"}});
+    const auto fit = wb.bounds("action-bar:tools:fit"), home = wb.bounds(breadcrumb_control_id("path", "home"));
+    check(home.height >= 24 && home.y >= area.y && home.y + home.height <= area.y + row &&
+        fit.height >= 24 && fit.y >= area.y + row && fit.y + fit.height <= body.y &&
+        std::abs(fit.x + fit.width - area.x - area.width) < 1 && body.y == area.y + 64 && body.height == area.height - 64,
+        "two rows stay above the canvas and a right-aligned command reaches the slot edge");
+    AccessibilityFrame frame;
+    wb.describe_accessibility(frame);
+    const auto& choice = parity::semantics::node(frame, AccessibleRole::Button, "Overview");
+    const auto& command = parity::semantics::node(frame, AccessibleRole::Button, "Fit");
+    check(choice.checked == true && !choice.selected && !command.checked && !command.selected,
+        "header commands are buttons, with pressed state only on choices and toggles");
+    check(views.cycle_focus(wb, 1) && wb.focused_control() == breadcrumb_control_id("path", "home") &&
+        views.focus_region(wb) == WorkbenchRegion::Editor, "keyboard entry follows the compound header's visual order");
+
+    views.set_editor_dirty("canvas", true);
+    place();
+    check(tabs().height > 0 && content.y == area.y + tabs().height, "a modified fixed editor exposes its tab state");
+    views.set_editor_dirty("canvas", false);
+    ViewPaneDescriptor other;
+    other.id = other.title = "Other";
+    other.default_area = ViewArea::Editor;
+    views.register_view(std::move(other));
+    place();
+    check(tabs().height > 0 && wb.focus_view_header("workbench.editors.0"), "multiple editors retain a focusable strip");
+    check(views.split_editor("Other", SplitDirection::Right), "split the other editor");
+    place();
+    check(tabs().height > 0 && wb.view_header_bounds("workbench.editors.1").height > 0,
+        "both sides of a split retain their tab even with a single editor each");
+    views.unregister_view("Other");
+    place();
+    check(tabs().height == 0 && content.height == area.height, "closing the split restores the full fixed editor");
+    views.register_view(loaded.manifest->view("canvas"));
+    place();
+    check(tabs().height > 0 && wb.focus_view_header("workbench.editors.0"), "without host focus the tab stays reachable");
+}
+
 void docked_editors_share_pixel_edges() {
     CanvasHarness h{1, 800, 500};
     h.set_size(800, 500);
@@ -2903,6 +2983,7 @@ int main(int argc, char** argv) {
     return run_cases("workbench_views_test.cpp", {
         {"native host surface isolation", native_host_surfaces_are_isolated},
         {"docked editor pixel edges", docked_editors_share_pixel_edges},
+        {"single fixed editor slot", fixed_editor_uses_its_full_slot},
         {"retained Assistant mount", retained_assistant_survives_reload_and_routes_input},
         {"Assistant tool permissions", assistant_permissions_follow_live_registrations},
         {"Assistant dangerous access confirmation", assistant_requires_explicit_confirmation_to_skip_approvals},

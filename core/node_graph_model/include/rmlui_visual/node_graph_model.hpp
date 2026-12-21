@@ -34,7 +34,11 @@ enum class NodeCardStyle {
     Lollipop,
     StateBox,
     PartBox,
-    LifelineBox
+    LifelineBox,
+    FlowProcess,
+    FlowIO,
+    FlowSubprocess,
+    FlowStore
 };
 
 enum class NodeExecutionState { Idle, Running, Success, Warning, Error, Skipped };

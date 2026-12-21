@@ -5,6 +5,7 @@ import { text_width } from "../../theme/generated/fontAdvances.ts";
 import {
   actor_height, card_size, folder_tab_height, folder_tab_width, grid_ceil, group_size, line_box, lollipop_height,
   metric_width,
+  surface_width,
 } from "../../theme/generated/visualLayout.ts";
 import { clamp } from "./camera.ts";
 import { worldRadius } from "./detail.ts";
@@ -33,10 +34,14 @@ function rowWidth(line: string) {
   return metric_width(text_width(line.slice(0, split), body), text_width(line.slice(split + 1), body));
 }
 
+export function isFlowShape(shape: GraphNode["shape"]) {
+  return shape === "flow_process" || shape === "flow_io" || shape === "flow_subprocess" || shape === "flow_store";
+}
+
 function measureNode(n: GraphNode): GraphNode {
   const { shape } = n;
   const titleOnly = shape === "diamond" || shape === "oval" || shape === "figure" || shape === "lollipop" ||
-    shape === "lifeline" || shape === "timingBand";
+    shape === "lifeline" || shape === "timingBand" || isFlowShape(shape);
   const rail = (!shape || shape === "card") && !n.rows?.length;
   const sections = !titleOnly && !rail && shape !== "frame" && shape !== "hexagon" &&
     shape !== "box3d" && shape !== "pill" && shape !== "document" && shape !== "person";
@@ -60,10 +65,12 @@ function measureNode(n: GraphNode): GraphNode {
   const top = shape === "figure" ? actor_height : shape === "lollipop" ? lollipop_height :
     shape === "folder" ? folder_tab_height : shape === "frame" ? title + leading :
     shape === "box3d" ? inset - unit / 2 : shape === "person" ? title + leading + inset : 0;
-  const extra = shape === "hexagon" ? 2 * body : shape === "box3d" ? top : shape === "document" ? inset : rail ? gap : 0;
+  const extra = shape === "flow_io" || shape === "flow_subprocess" ? 2 * inset :
+    shape === "hexagon" ? 2 * body : shape === "box3d" ? top : shape === "document" ? inset : rail ? gap : 0;
   const size = card_size(text_width(n.label, title, true) + extra, support + extra, rows,
-    !!tag, !!subtitle, sections, split, n.badge ? text_width(n.badge, body) : 0);
+    !!tag, !!subtitle, sections, split, !titleOnly && n.badge ? text_width(n.badge, body) : 0);
   let { width } = size;
+  if (shape === "folder" && n.tag) width = Math.max(width, surface_width(text_width(n.tag, body)));
   if (shape === "diamond" || shape === "oval") {
     const t = line_box(title) / size.height;
     const span = shape === "diamond" ? 1 - t : Math.sqrt(1 - t * t);
@@ -201,7 +208,12 @@ function inside(n: GraphNode, p: GraphPoint, zoom: number) {
   if (shape === "diamond") return Math.abs(2 * x / w - 1) + Math.abs(2 * y / h - 1) <= 1;
   if (shape === "oval") return (2 * x / w - 1) ** 2 + (2 * y / h - 1) ** 2 <= 1;
   if (shape === "hexagon") return Math.min(x, w - x) >= Math.min(body, w / 2) * Math.abs(2 * y / h - 1);
-  if (shape === "folder") return y >= folder_tab_height || x <= folder_tab_width(w);
+  if (isFlowShape(shape)) {
+    if (shape !== "flow_io") return true;
+    const slant = Math.min(inset, w / 2), t = y / h;
+    return x >= slant * (1 - t) && w - x >= slant * t;
+  }
+  if (shape === "folder") return y >= folder_tab_height || x <= folder_tab_width(w, text_width(n.tag ?? "", body));
   if (shape === "document") return w - x + y >= Math.min(inset, w / 2, h / 2);
   if (shape === "compartments" || shape === "record" || shape === "part" ||
     shape === "profile" || shape === "component" || shape === "frame") return true;
@@ -270,10 +282,51 @@ export class GraphGeometry {
     return Math.max(node.y + node.height + 60, this.scene.height - 32);
   }
 
-  labelFits(box: GraphRect, placed: readonly GraphRect[]) {
-    for (const n of this.nodes) if (overlaps(box, n, 2 * gap)) return false;
-    for (const g of this.headers) if (overlaps(box, g, inset / 2)) return false;
-    for (const other of placed) if (overlaps(box, other, gap)) return false;
+  // Expand each obstacle by the half-label, then walk out of overlapping
+  // forbidden intervals on either side of the midpoint. On success the box
+  // receives the closest clear centre on this run, not on the endpoint chord.
+  labelFits(box: GraphRect, a: GraphPoint, b: GraphPoint, zoom: number,
+    projected: readonly GraphRect[], occupied: readonly number[]) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const pad = gap / zoom, headerPad = inset / (2 * zoom);
+    let before = 0.5, after = 0.5;
+    function block(x: number, y: number, right: number, bottom: number, margin: number) {
+      const left = x - margin - box.width / 2, top = y - margin - box.height / 2;
+      right += margin + box.width / 2;
+      bottom += margin + box.height / 2;
+      if (Math.max(a.x, b.x) <= left || Math.min(a.x, b.x) >= right ||
+        Math.max(a.y, b.y) <= top || Math.min(a.y, b.y) >= bottom) return;
+      let enter = -Infinity, leave = Infinity;
+      if (dx) {
+        enter = ((dx > 0 ? left : right) - a.x) / dx;
+        leave = ((dx > 0 ? right : left) - a.x) / dx;
+      }
+      if (dy) {
+        enter = Math.max(enter, ((dy > 0 ? top : bottom) - a.y) / dy);
+        leave = Math.min(leave, ((dy > 0 ? bottom : top) - a.y) / dy);
+      }
+      if (enter < before && before < leave) before = enter;
+      if (enter < after && after < leave) after = leave;
+    }
+    for (;;) {
+      const prev = before, next = after;
+      for (const n of this.nodes) block(n.x, n.y, n.x + n.width, n.y + n.height, 2 * pad);
+      for (let i = 0; i < this.headers.length; ++i) {
+        if (this.groups[i].shape === "lane") continue;
+        const g = this.headers[i];
+        block(g.x, g.y, g.x + g.width, g.y + g.height, headerPad);
+      }
+      for (const g of projected) block(g.x, g.y, g.x + g.width, g.y + g.height, pad);
+      // Packed world bounds of terminal marks and earlier captions.
+      for (let i = 0; i < occupied.length; i += 4) {
+        block(occupied[i], occupied[i + 1], occupied[i + 2], occupied[i + 3], pad);
+      }
+      if (before < 0 && after > 1) return false;
+      if (before === prev && after === next) break;
+    }
+    const t = before >= 0 && (after > 1 || 0.5 - before <= after - 0.5) ? before : after;
+    box.x = a.x + t * dx - box.width / 2;
+    box.y = a.y + t * dy - box.height / 2;
     return true;
   }
 

@@ -147,6 +147,8 @@
         .workbench-editor-tab-label,
         .workbench-breadcrumb-action,
         .workbench-breadcrumb-label,
+        .rvis-editor-header button,
+        .rvis-editor-header [aria-current="page"],
         .workbench-status-item,
         .workbench-status-divider,
         .workbench-status-hover

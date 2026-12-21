@@ -121,7 +121,10 @@ export function graphPalette(style: CSSStyleDeclaration): GraphPalette {
   const surfaces = new Map<GraphColor, string>();
   return {
     light, background, text, muted, card, alt, border, edge, colors, facet, groupHeader, ink,
-    font: style.getPropertyValue("--workbench-inset-family").trim() || style.fontFamily || "system-ui, sans-serif",
+    // Canvas labels use the native Plex masters. The dark chrome's negative
+    // grade thins the 14px graph body below a device pixel at 1x.
+    font: style.getPropertyValue("--workbench-plex-inset").trim() ||
+      style.getPropertyValue("--workbench-inset-family").trim() || style.fontFamily || "system-ui, sans-serif",
     secondary: mix(text, muted, 0.34),
     hover: light ? "#94a3b8" : "#525d74",
     selection: token("focusBorder", blue),

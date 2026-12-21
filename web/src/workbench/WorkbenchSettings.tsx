@@ -8,7 +8,7 @@ import {
 import { appearanceSettings } from "../theme/generated/appearanceContract.ts";
 import { nextTab, tabId } from "./components/tabNavigation.ts";
 import { onEditorDocument } from "./editorDocuments.ts";
-import { bindWorkbenchShortcuts, type ButtonShortcut } from "./shortcutDispatcher.ts";
+import { bindWorkbenchShortcuts, type WidgetShortcut } from "./shortcutDispatcher.ts";
 import { ShortcutEditor } from "./ShortcutEditor.tsx";
 import WorkbenchDialog from "./ui/WorkbenchDialog.tsx";
 import { UserDataSettings, usePreferenceSync } from "./UserDataSettings.tsx";
@@ -408,7 +408,7 @@ function Profiles(props: { preferences: WorkbenchPreferences }) {
 export function WorkbenchSettings(props: {
   store: WorkbenchStore;
   live?: boolean;
-  buttonShortcut?: ButtonShortcut;
+  widgetShortcut?: WidgetShortcut;
 }) {
   const store = props.store;
   const preferences = store.preferences;
@@ -440,7 +440,7 @@ export function WorkbenchSettings(props: {
     if (store.dialog()?.open) setPage(undefined);
   });
   onCleanup(onEditorDocument(store, (doc) =>
-    bindWorkbenchShortcuts(store, doc, () => !!props.live, props.buttonShortcut)
+    bindWorkbenchShortcuts(store, doc, () => !!props.live, props.widgetShortcut)
   ));
   const commands = [
     ["local.settings", "Open Settings", "settings", "Ctrl+,"],

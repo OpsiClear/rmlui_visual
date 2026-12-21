@@ -67,15 +67,16 @@ export function drawGroup(p: Paint, g: LayoutGroup) {
     c.setLineDash([project_dash(5, zoom) / zoom, project_dash(4, zoom) / zoom]);
   }
   const lane = shape === "lane";
+  const rim = p.stroke(lane ? 1.2 : 1.15);
   p.box(
     x,
     y,
     w,
     h,
-    p.radius(shape === "frame" || lane ? design.inset / 2 : 2 * design.radius + design.unit / 2),
+    shape === "frame" ? 0 : p.radius(lane ? design.inset / 2 : 2 * design.radius + design.unit / 2),
     fill,
     lane ? palette.border : border,
-    p.stroke(lane ? 1.2 : 1.15),
+    rim,
   );
   if (g.dashed) c.setLineDash([]);
   const { gap, leading, radius, stroke } = design;
@@ -85,6 +86,7 @@ export function drawGroup(p: Paint, g: LayoutGroup) {
     const width = column - 2 * pad;
     const title = p.heading(g, label, width, h, true);
     if (!title) return;
+    p.groupHeaders.push({ x, y, width: column, height: h });
     if (detail.compact) {
       p.line(x + column, y, x + column, y + h, palette.border, p.stroke(1.1 * stroke));
     }
@@ -96,24 +98,37 @@ export function drawGroup(p: Paint, g: LayoutGroup) {
   if (shape === "frame") {
     const required = (detail.micro + leading + 2 * stroke) / zoom;
     const height = Math.min(h, clamp(required, header.height, header.height + gap));
-    const pad = Math.max(2 * gap, gap / zoom), inset = 2 * pad + gap;
     if (height * zoom < design.body + leading) return;
     const title = height >= required ? "micro" : "compact";
-    if (!p.canCaption(g, label, w - inset, title)) return;
-    const tab = Math.min(w, Math.max(header.width, p.captionWidth(g, label, title) + inset));
+    if (!p.canCaption(g, label, w - 2 * pad, title)) return;
+    const tab = Math.min(w, Math.max(header.width, p.captionWidth(g, label, title) + 2 * pad));
+    header.width = tab;
+    header.height = height;
     if (detail.compact) {
+      // Only stroke the seam inside the frame, even when the tab spans a whole side.
+      const rule = p.stroke(stroke);
+      const side = w - tab > rim + rule / 2, base = h - height > rim + rule / 2;
+      const left = x + rim, top = y + rim;
+      const right = x + (side ? tab : w - rim), bottom = y + (base ? height : h - rim);
+      const cut = bottom - Math.min(2 * gap, (bottom - top) / 2);
       c.beginPath();
-      c.moveTo(x, y);
-      c.lineTo(x + tab, y);
-      c.lineTo(x + tab, y + height - 2 * gap);
-      c.lineTo(x + tab - design.inset + gap / 2, y + height);
-      c.lineTo(x, y + height);
-      c.closePath();
+      c.moveTo(left, top);
+      c.lineTo(right, top);
+      c.lineTo(right, cut);
+      c.lineTo(right - design.inset, bottom);
+      c.lineTo(left, bottom);
       c.fillStyle = palette.groupHeader;
       c.fill();
+      c.beginPath();
+      c.moveTo(right, side ? top : cut);
+      if (side) c.lineTo(right, cut);
+      c.lineTo(right - design.inset, bottom);
+      if (base) c.lineTo(left, bottom);
+      c.strokeStyle = border;
+      c.lineWidth = rule;
       c.stroke();
     }
-    p.caption(g, label, x + pad, y + height / 2, tab - inset, title);
+    p.caption(g, label, x + pad, y + height / 2, tab - 2 * pad, title);
     return;
   }
   const height = header.height, mid = y + height / 2;
@@ -218,21 +233,26 @@ export function backgroundGuide(
 export function foregroundGuide(p: Paint, d: GraphGuide) {
   const { palette, detail } = p;
   const { x, y, x2, y2, label } = d;
-  if (d.kind === "start") {
-    p.dot(x, y, 8, palette.text);
-    p.line(x + 8, y, x2, y2, palette.edge, p.stroke(1.5));
-    p.marker(
-      { x: x + 8, y },
-      { x: x2, y: y2 },
-      "open_arrow",
-      palette.edge,
-      8 / p.zoom,
-    );
-  } else if (d.kind === "end") {
-    p.line(x, y, x2 - 11, y2, palette.edge, p.stroke(1.5));
-    p.marker(d, { x: x2 - 11, y: y2 }, "open_arrow", palette.edge, 8 / p.zoom);
-    p.dot(x2, y2, 10, palette.background, palette.text, p.stroke(1.6));
-    p.dot(x2, y2, 5.5, palette.text);
+  if (d.kind === "start" || d.kind === "end") {
+    const initial = d.kind === "start";
+    const radius = initial ? 8 : 10;
+    const trim = initial ? radius : radius + design.stroke;
+    const dx = x2 - x, dy = y2 - y, length = Math.hypot(dx, dy);
+    if (length > trim) {
+      const from = { x, y }, tip = { x: x2, y: y2 };
+      const end = initial ? from : tip;
+      const offset = (initial ? trim : -trim) / length;
+      end.x += dx * offset;
+      end.y += dy * offset;
+      p.line(from.x, from.y, tip.x, tip.y, palette.edge, p.stroke(1.5));
+      p.marker(from, tip, "open_arrow", palette.edge, Math.min(8 / p.zoom, length - trim));
+    }
+    if (initial) {
+      p.dot(x, y, radius, palette.text);
+    } else {
+      p.dot(x2, y2, radius, palette.background, palette.text, p.stroke(1.6));
+      p.dot(x2, y2, 5.5, palette.text);
+    }
   } else if (d.kind === "arrow") {
     const color = palette.ink(palette.colors.accent);
     p.line(x, y, x2, y2, color, p.stroke(1.5));

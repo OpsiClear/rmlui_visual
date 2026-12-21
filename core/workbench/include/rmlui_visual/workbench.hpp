@@ -210,6 +210,8 @@ struct Options {
     // Optional take_commands() routes for a secondary click or the keyboard context key.
     // The toolbar route also covers the title bar's layout controls and command center.
     std::string toolbar_context_command, status_context_command;
+    // Compose breadcrumbs and non-floating action bars in adjoining slots of an editor header.
+    bool compound_editor_header = false;
 };
 
 // The OpenGL constructor needs the window's OpenGL context current during creation,

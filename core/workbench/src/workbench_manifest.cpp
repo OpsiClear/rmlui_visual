@@ -163,6 +163,8 @@ void read_layout(WorkbenchManifest& manifest, const Json& json) {
     fraction("secondaryFraction", layout.secondary_fraction);
     fraction("panelFraction", layout.panel_fraction);
     layout.panel_collapsed = json.value("panelCollapsed", false);
+    layout.hide_single_editor_tab = json.value("hideSingleEditorTab", false);
+    layout.compound_editor_header = json.value("compoundEditorHeader", false);
     if (json.contains("horizontalActivityBar")) {
         static constexpr std::array<std::string_view, 2> modes{"ExternalStrip", "InlineHeader"};
         layout.horizontal_activity_bar = read_enum<HorizontalActivityBarMode>(json, "horizontalActivityBar", modes);
@@ -447,6 +449,7 @@ WorkbenchRegistration::WorkbenchRegistration(const WorkbenchManifest& manifest) 
 void WorkbenchRegistration::configure(Options& options) const {
     const auto& chrome = manifest_.ui.workbench;
     options.title_bar = chrome.title_bar.visible ? TitleBar::Custom : TitleBar::Native;
+    options.compound_editor_header = manifest_.layout.compound_editor_header;
     for (std::size_t i = 0; i < control_areas_.size(); ++i) {
         const auto& id = title_bar.layout_controls[i];
         const auto edge = dock_edge(control_areas_[i], chrome.side_bar_position, chrome.panel_position);
@@ -520,6 +523,7 @@ void WorkbenchRegistration::register_workbench(WorkbenchController& controller, 
     layout.extent(ViewArea::Panel).fraction = defaults.panel_fraction;
     layout.set_collapsed(ViewArea::Panel, defaults.panel_collapsed);
     controller.set_horizontal_activity_bar_mode(defaults.horizontal_activity_bar);
+    controller.set_hide_single_editor_tab(defaults.hide_single_editor_tab);
     const auto& destinations = manifest_.activity_destinations;
     for (const auto& entry : manifest_.ui.containers) {
         const auto& source = entry.contribution;

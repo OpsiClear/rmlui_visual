@@ -35,6 +35,7 @@ const application: WorkbenchManifest = {
         { id: "find", title: "Find", shortcut: "Ctrl+P" },
         { id: "back", title: "Back", shortcut: "Alt+Left" },
         { id: "forward", title: "Forward", shortcut: "Alt+Right" },
+        { id: "clear", title: "Clear Selection", shortcut: "Escape", when: "!inZenMode" },
         { id: "preview", title: "Preview", shortcut: "G", placements: [{ surface: "toolbar" }] },
       ],
       statusBar: [{ id: "run", text: "Preview file", alignment: "right", command: "preview" }],
@@ -58,9 +59,10 @@ const application: WorkbenchManifest = {
 
 function mount(
   width = 1360, manifest = application,
-  options: Pick<WorkbenchSlots, "layoutControlPresentation"> & { files?: HTMLElement } = {},
+  options: Pick<WorkbenchSlots, "layoutControlPresentation" | "hiddenActivityBarFallback"> &
+    { files?: HTMLElement; extraViews?: WorkbenchSlots["views"] } = {},
 ) {
-  const { files = document.createElement("button"), layoutControlPresentation } = options;
+  const { files = document.createElement("button"), extraViews, ...presentation } = options;
   const root = document.createElement("div");
   Object.defineProperty(root, "clientWidth", { value: width });
   document.body.append(root);
@@ -73,10 +75,11 @@ function mount(
   const commands: string[] = [];
   const modes: string[] = [];
   const app = mountWorkbench(manifest, {
-    root, views: { files, info, edit }, status, breadcrumbs, textRendering: "browser", layoutControlPresentation,
+    root, views: { files, info, edit, ...extraViews }, status, breadcrumbs, textRendering: "browser", ...presentation,
     commands: {
       preview: () => commands.push("preview"), find: () => commands.push("find"),
       back: () => commands.push("back"), forward: () => commands.push("forward"),
+      clear: () => commands.push("clear"),
     },
     onThemeChange: (mode) => modes.push(mode),
   });
@@ -141,6 +144,68 @@ Deno.test("mounted workbench moves live content through a menu, inline activity 
   }
 });
 
+Deno.test("a fixed editor without a strip remains named and focusable, and restores tabs for state and splits", async () => {
+  const { root, app, edit, breadcrumbs, cleanup } = mount(1360, {
+    ...application,
+    layout: { ...application.layout, hideSingleEditorTab: true, compoundEditorHeader: true, breadcrumbHeight: 64 },
+  }, { extraViews: { review: document.createElement("textarea") } });
+  const { store } = app.controller;
+  const tabs = () => root.querySelectorAll<HTMLButtonElement>(".workbench-editor-tab-label");
+  try {
+    const body = edit.closest<HTMLElement>(".workbench-editor-body")!;
+    assert.equal(root.querySelector(".workbench-editor-tabs"), null);
+    assert.equal(body.getAttribute("role"), "region");
+    assert.equal(body.getAttribute("aria-labelledby"), null);
+    assert.equal(body.tabIndex, 0);
+    app.setViewTitle("edit", "Draft");
+    assert.equal(body.getAttribute("aria-label"), "Draft");
+    assert.ok(app.reveal("edit", { focus: true }));
+    assert.equal(document.activeElement, edit);
+    assert.equal(breadcrumbs.parentElement!.style.height, "64px");
+    assert.ok(body.contains(breadcrumbs));
+    edit.value = "keep this draft";
+    const group = store.activeEditorGroup();
+    store.updateEditorTab(group.id, { ...group.tabs[0], dirty: true });
+    assert.equal(tabs()[0].getAttribute("aria-description"), "Modified");
+    assert.equal(body.getAttribute("aria-labelledby"), tabs()[0].id);
+    tabs()[0].focus();
+    store.updateEditorTab(group.id, { ...group.tabs[0], dirty: false });
+    assert.equal(tabs().length, 0);
+    assert.equal(document.activeElement, body);
+    store.openEditorTab({ id: "review", title: "Review", kind: "custom" });
+    assert.deepEqual([...tabs()].map((tab) => tab.getAttribute("aria-label")), ["Draft", "Review"]);
+    store.splitEditorGroup("horizontal", group.id, "review");
+    assert.equal(root.querySelectorAll(".workbench-editor-group [role=tablist]").length, 2);
+    store.closeEditorTab(store.activeEditorGroupId(), "review", "unregister");
+    assert.equal(root.querySelector(".workbench-editor-tabs"), null);
+    assert.ok(edit.isConnected && edit.value === "keep this draft");
+  } finally {
+    await cleanup();
+  }
+});
+
+Deno.test("a hidden activity bar can switch primary containers from a single named heading", async () => {
+  const { app, root, files, info, button, cleanup } = mount(1360, application, { hiddenActivityBarFallback: "title" });
+  const { store } = app.controller;
+  const heading = () => root.querySelector(".app-left-panel-area [role=heading]");
+  try {
+    store.setActivityBarPosition("Hidden");
+    assert.ok(store.dockContainer("details", "PrimarySideBar"));
+    assert.equal(heading()?.textContent, "Details");
+    assert.equal(root.querySelector(".app-left-panel-area [role=tablist]"), null);
+    assert.ok(info.isConnected);
+    button('[aria-label="Primary Side Bar Layout"]').click();
+    await Promise.resolve();
+    document.querySelector<HTMLButtonElement>('[role="menuitemradio"][aria-label="Project"]')!.click();
+    assert.equal(heading()?.textContent, "Project");
+    assert.ok(files.isConnected && !info.isConnected);
+    store.setActivityBarPosition("Side");
+    assert.ok(root.querySelector('.workbench-activity-item[data-container-id="details"]'));
+  } finally {
+    await cleanup();
+  }
+});
+
 Deno.test("Layout menu follows the visible container, command state and keyboard focus", async () => {
   const { root, app, files, info, commands, button, cleanup } = mount(1360, application, { layoutControlPresentation: "menu" });
   const menu = () => document.querySelector('[role="menu"][aria-label="Layout"]');
@@ -200,7 +265,12 @@ Deno.test("Layout menu follows the visible container, command state and keyboard
 });
 
 Deno.test("Layout menu opens a compact drawer and dismisses before exiting Zen", async () => {
-  const { app, files, button, cleanup } = mount(280, application, { layoutControlPresentation: "menu" });
+  const { app, files, button, commands, cleanup } = mount(280, application, {
+    layoutControlPresentation: "menu", files: document.createElement("div"),
+  });
+  const tree = mountCollection(files, {
+    snapshot: { id: "files", label: "Files", state: "Ready", tree: true, rows: [{ id: "file", title: "File", depth: 0 }] },
+  });
   const primary = () => document.querySelector<HTMLButtonElement>('[role="menu"] [data-menu-id="toggle.files"]')!;
   try {
     const trigger = button('button[aria-label="Layout"]');
@@ -211,6 +281,14 @@ Deno.test("Layout menu opens a compact drawer and dismisses before exiting Zen",
     primary().click();
     assert.ok(files.closest(".app-side-drawer"));
     assert.ok(press("Escape") && document.activeElement === trigger);
+    trigger.click();
+    await Promise.resolve();
+    primary().click();
+    const row = files.querySelector<HTMLElement>('[role="treeitem"]')!;
+    row.focus();
+    assert.ok(document.activeElement === row);
+    assert.ok(press("Escape") && document.activeElement === trigger);
+    assert.ok(!files.closest(".app-side-drawer") && !commands.includes("clear"));
     assert.ok(press("z", { ctrlKey: true, altKey: true }));
     trigger.click();
     await Promise.resolve();
@@ -219,6 +297,7 @@ Deno.test("Layout menu opens a compact drawer and dismisses before exiting Zen",
     assert.ok(app.controller.store.zenMode() && document.activeElement === trigger);
     assert.equal(trigger.getAttribute("aria-expanded"), "false");
   } finally {
+    tree.dispose();
     await cleanup();
   }
 });
@@ -233,6 +312,7 @@ Deno.test("contributed shortcuts follow button focus, defer to typing and share 
     assert.ok(app.reveal("edit", { focus: true }));
     assert.equal(document.activeElement, edit);
     assert.ok(!press("g"));
+    assert.ok(!press("Escape"));
     assert.deepEqual(commands, ["preview", "find", "find"]);
     app.setCommandStates({ preview: { enabled: false, disabledReason: "No selection" } });
     assert.ok(button('[data-chrome-tool="preview"]').disabled);
@@ -251,6 +331,7 @@ Deno.test("contributed shortcuts follow button focus, defer to typing and share 
     assert.ok(document.querySelector(".workbench-quick-pick-row"));
     assert.ok(press("Escape"));
     assert.equal(document.querySelector(".workbench-quick-pick-row"), null);
+    assert.ok(!commands.includes("clear"));
   } finally {
     await cleanup();
   }
@@ -278,11 +359,15 @@ for (const options of [{}, { rowActivation: true }]) {
       assert.ok(row(2));
       assert.ok(press("ArrowLeft"));
       assert.equal(row(2), null);
-      row(1)!.focus();
+      assert.equal(document.activeElement, row(1));
+      assert.equal(row(1)!.getAttribute("aria-expanded"), "false");
       assert.ok(press("ArrowRight", { altKey: true }));
       assert.equal(row(2), null);
       assert.ok(press("ArrowRight"));
-      row(2)!.focus();
+      assert.equal(document.activeElement, row(1));
+      assert.equal(row(1)!.getAttribute("aria-expanded"), "true");
+      assert.ok(press("ArrowRight"));
+      assert.equal(document.activeElement, row(2));
       assert.ok(press("Enter"));
       assert.ok(press(" "));
       assert.deepEqual(commands, [
@@ -294,6 +379,59 @@ for (const options of [{}, { rowActivation: true }]) {
     }
   });
 }
+
+Deno.test("collection refresh retains keyboard navigation without taking focus from the editor", async () => {
+  const { files, edit, commands, cleanup } = mount(1360, application, { files: document.createElement("div") });
+  const folder = { id: "folder", title: "Folder", depth: 0 };
+  const file = { id: "file", title: "File", parent: "folder", depth: 1 };
+  const snapshot = {
+    id: "files", label: "Files", state: "Ready" as const, tree: true, rows: [folder, file],
+  };
+  const tree = mountCollection(files, {
+    autoTree: true, snapshot,
+    onInteract: ({ action, row }) => commands.push(`${action}:${row.title}`),
+  });
+  const current = () => files.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]')!;
+  try {
+    current().focus();
+    assert.ok(press("ArrowRight"));
+    const renamed = { ...file, title: "Renamed" };
+    tree.update({ ...snapshot, rows: [folder, { ...file, id: "new" }, renamed] });
+    assert.equal(document.activeElement, current());
+    assert.equal(current().textContent, "Renamed");
+    assert.ok(press("Enter"));
+    assert.deepEqual(commands, ["select:Renamed"]);
+    assert.ok(press("ArrowUp"));
+    assert.equal(current().textContent, "File");
+    assert.ok(!press("g"));
+    assert.ok(press("Escape"));
+    assert.deepEqual(commands, ["select:Renamed", "clear"]);
+    tree.update(snapshot);
+    assert.equal(document.activeElement, current());
+    assert.equal(current().getAttribute("aria-level"), "1");
+    assert.ok(press("ArrowRight"));
+    assert.equal(document.activeElement, current());
+    assert.equal(current().textContent, "File");
+    tree.update({ ...snapshot, rows: [{ ...folder, expanded: false }, file] });
+    assert.ok(press("ArrowRight"));
+    assert.ok(press("ArrowRight"));
+    tree.update({ ...snapshot, rows: [folder, { ...file, parent: undefined, depth: 0 }] });
+    assert.equal(document.activeElement, current());
+    assert.equal(current().textContent, "File");
+    tree.update(snapshot);
+    files.hidden = true;
+    tree.toggle("folder");
+    assert.ok(!files.contains(document.activeElement));
+    files.hidden = false;
+    edit.focus();
+    tree.toggle("folder");
+    tree.update({ ...snapshot, rows: [folder] });
+    assert.equal(document.activeElement, edit);
+  } finally {
+    tree.dispose();
+    await cleanup();
+  }
+});
 
 Deno.test("rail theme toggle shares the manifest command, shortcut and checked state without selecting a view", async () => {
   const { root, app, modes, button, cleanup } = mount();

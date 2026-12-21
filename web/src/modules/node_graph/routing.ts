@@ -1,4 +1,4 @@
-import { body, gap, radius } from "../../theme/generated/designScale.ts";
+import { body, gap, inset, radius } from "../../theme/generated/designScale.ts";
 import { text_width } from "../../theme/generated/fontAdvances.ts";
 import {
   folder_tab_height, folder_tab_width, frame_tab, group_size, line_box,
@@ -107,10 +107,14 @@ function placeAnchor(n: GraphNode, side: Side, point: GraphPoint, offset: number
   let cut = 0;
   if (shape === "diamond") cut = extent * distance / 2;
   else if (shape === "oval") cut = extent * (1 - Math.sqrt(1 - distance * distance)) / 2;
-  else if (shape === "hexagon") {
+  else if (shape === "flow_io") {
+    const slant = Math.min(inset, w / 2);
+    if (across) cut = slant * (side === "left" ? 1 - t : t);
+    else if (slant > 0) cut = h * Math.max(0, 1 - w * (side === "top" ? t : 1 - t) / slant);
+  } else if (shape === "hexagon") {
     const bevel = Math.min(body, w / 2);
     cut = across ? bevel * distance : bevel > 0 ? h / 2 * Math.max(0, 1 - w * Math.min(t, 1 - t) / bevel) : 0;
-  } else if (shape === "folder" && side === "top" && t * w >= folder_tab_width(w)) {
+  } else if (shape === "folder" && side === "top" && t * w > folder_tab_width(w, text_width(n.tag ?? "", body))) {
     cut = tab;
   }
   point.x = n.x + (across ? (side === "left" ? cut : w - cut) : w * t);

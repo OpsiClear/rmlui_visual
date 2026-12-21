@@ -124,7 +124,7 @@ export function WorkbenchActivityBar(props: {
         if (!workspace.isConnected || (doc.activeElement !== doc.body && doc.activeElement?.isConnected) ||
           hasOpenKeyboardDialog(doc)) return;
         workspace.querySelector<HTMLButtonElement>(
-          '.app-left-panel-area .workbench-sidebar-tabs [aria-selected="true"]',
+          '.app-left-panel-area .workbench-sidebar-tabs [aria-selected="true"], .app-left-panel-area .workbench-sidebar-layout',
         )?.focus({ preventScroll: true });
       });
     });

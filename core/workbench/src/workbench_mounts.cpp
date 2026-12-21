@@ -560,7 +560,7 @@ void ActionBarMount::rebuild(std::string_view mount, bool blocked) {
 void ActionBarMount::sync(bool blocked) {
     for (std::size_t i = 0; i < items.size(); ++i) {
         const auto& item = items[i];
-        apply_state(buttons[i], {}, {item.label, item.enabled && !blocked, item.selected, true}, true);
+        apply_state(buttons[i], {}, {item.label, item.enabled && !blocked, item.selected, true}, true, item.role);
         if (!item.enabled && !item.disabled_reason.empty())
             buttons[i]->SetAttribute("data-help", item.label + " · " + item.disabled_reason);
         else if (!item.glyph.empty() && item.glyph != item.label)

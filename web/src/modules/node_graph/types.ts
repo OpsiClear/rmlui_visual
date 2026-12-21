@@ -21,7 +21,8 @@ export type GraphShape =
   | "card" | "rect" | "rounded" | "diamond" | "hexagon" | "pill"
   | "timingBand" | "figure" | "oval" | "compartments" | "record" | "folder"
   | "component" | "lollipop" | "box3d" | "document" | "state" | "frame"
-  | "part" | "profile" | "person" | "lifeline";
+  | "part" | "profile" | "person" | "lifeline"
+  | "flow_process" | "flow_io" | "flow_subprocess" | "flow_store";
 
 export interface GraphNode extends GraphRect {
   id: string;

@@ -266,13 +266,19 @@ body.contrast .workbench-view-header button.view-toggle .icon { opacity: 1; }
     margin: 0 var(--space-1) 0 0; font-size: var(--font-small); color: var(--vscode-icon-foreground);
     border: var(--border-width) transparent; border-radius: var(--radius); cursor: pointer; pointer-events: auto;
     tab-index: auto; }
-.workbench-action-bar.floating button:last-child { margin-right: 0; }
+.workbench-breadcrumbs.editor-header, .workbench-action-bar.editor-header {
+    padding: 0; border-bottom-width: 0; background-color: var(--vscode-breadcrumb-background); }
+.workbench-breadcrumbs.editor-header button, .workbench-action-bar.editor-header button {
+    min-width: var(--size-pointer-target); min-height: var(--size-pointer-target);
+    height: var(--size-row); max-height: 100%; line-height: var(--size-row); }
+.workbench-action-bar.align-end { justify-content: flex-end; }
+.workbench-action-bar.floating button:last-child, .workbench-action-bar.editor-header button:last-child { margin-right: 0; }
 .workbench-action-bar button.has-icon-label { display: flex; align-items: center; padding: 0 var(--space-2); }
 .workbench-action-bar button.has-icon-label .action-label { margin-left: var(--space-1); white-space: nowrap; pointer-events: none; }
 .workbench-action-bar button.overflowed, .workbench-action-bar button.has-icon-label.overflowed { display: none; }
 .workbench-action-bar button:hover { background-color: var(--vscode-toolbar-hoverBackground);
     color: var(--vscode-foreground); }
-.workbench-action-bar button.selected { background-color: var(--vscode-actionBar-toggledBackground);
+.workbench-action-bar button.selected, .workbench-action-bar button.checked { background-color: var(--vscode-actionBar-toggledBackground);
     border-color: var(--vscode-contrastActiveBorder); color: var(--vscode-foreground); }
 .workbench-action-bar button:disabled { opacity: var(--opacity-disabled); background-color: transparent;
     color: var(--vscode-icon-foreground); cursor: unavailable; }

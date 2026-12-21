@@ -65,6 +65,8 @@ Rect Workbench::Impl::button_bounds(Rml::Element* button) const {
         if (header.visible && belongs_to(button, header.root)) return intersect(rect, element_bounds(header.root));
     for (const auto& [mount, bar] : action_bars)
         if (bar.visible && belongs_to(button, bar.root)) return intersect(rect, element_bounds(bar.root));
+    if (options.compound_editor_header) for (const auto& [mount, bc] : breadcrumbs)
+        if (bc.visible && belongs_to(button, bc.root)) return intersect(rect, element_bounds(bc.root));
     return rect;
 }
 
@@ -359,8 +361,12 @@ void Workbench::describe_accessibility(AccessibilityFrame& host) const {
         if (!bar.visible) continue;
         const auto group = "actionbar/" + mount;
         host.controls.emplace_back(group, "", "", AccessibleRole::Toolbar, p.element_bounds(bar.root));
-        for (std::size_t i = 0; i < bar.buttons.size() && i < bar.items.size(); ++i)
-            describe(bar.buttons[i], group, bar.items[i].selected);
+        for (std::size_t i = 0; i < bar.buttons.size() && i < bar.items.size(); ++i) {
+            const auto& item = bar.items[i];
+            if (item.role == ToolbarRole::Legacy && (bar.floating || !p.options.compound_editor_header))
+                describe(bar.buttons[i], group, item.selected);
+            else describe(bar.buttons[i], group);
+        }
     }
     p.status.describe(host, p.frame.framebuffer_scale, focus);
     const auto tooltip = p.element_bounds(p.tooltip);

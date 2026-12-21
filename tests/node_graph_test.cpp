@@ -312,6 +312,73 @@ void measured_titles_and_complete_metrics_at_fit() {
     check(per_second != h.pixels(), "A reserved header with room for body plus leading shows the chart unit");
 }
 
+void folded_card_and_package_ink_follow_their_hit_shape() {
+    CanvasHarness h(1.0f, 640, 400);
+    NodeGraphOptions options;
+    options.grid_style = GraphGridStyle::None;
+    options.show_shadows = false;
+    options.show_minimap = false;
+    NodeGraphView view(h.body(), "folded_cards", options);
+    prepare_body(h, view);
+    h.frame();
+
+    GraphScene scene;
+    auto& n = scene.nodes.emplace_back();
+    n.id = "mode";
+    n.title = "CudaDispatchMode";
+    n.header_tag = "Group · 4";
+    n.style = NodeCardStyle::StateBox;
+    n.stacked = true;
+    n.rows = {{1, "CPU"}, {1, "GPU"}, {1, "Auto"}, {1, "Off"}};
+    n.x = n.y = design::inset;
+    n.width = 232;
+    n.height = design::card_size(0, 0, 4, true, false, true).height;
+    const auto paint = [&](double zoom = 1.0) {
+        view.set_scene(scene);
+        view.canvas().set_view({{0, 0}, zoom, zoom});
+        view.update();
+        h.frame();
+    };
+    paint();
+    const int mid = static_cast<int>(n.x + n.width / 2), bottom = static_cast<int>(n.y + n.height);
+    check(h.pixel(mid, bottom + design::gap / 2) == h.pixel(mid, bottom + design::inset),
+          "A folded card leaves no partial box below its lower edge");
+    check(view.stats().strings_generated == 6, "The group label, title and four previews are visible");
+    n.badge = "OK";
+    paint();
+    check(view.stats().strings_generated == 7, "An explicit badge still fits beside a complete title");
+
+    n.width = 188;
+    n.subtitle = "9 internal links";
+    n.height = design::card_size(0, 0, 4, true, true, true).height;
+    paint(0.72);
+    check(view.stats().strings_generated == 6, "At fit the compact name keeps its summary and four previews");
+    const auto fitted = h.pixels();
+    n.title.back() = 'a';
+    paint(0.72);
+    check(fitted != h.pixels(), "Yielding the inset reveals the last letter of the name at fit");
+    n.title = "QualifiedName::CudaDispatchMode";
+    paint(0.72);
+    check(view.stats().strings_generated == 6, "An elided summary title still owns the readable body, without metadata");
+
+    n.subtitle.clear();
+    n.badge.clear();
+    n.rows.clear();
+    n.title = "IO";
+    n.style = NodeCardStyle::PackageFolder;
+    size_graph_node(n);
+    paint();
+    const double cx = n.x + n.width / 2;
+    const auto tab = view.canvas().hit({cx, n.y + design::folder_tab_height / 2});
+    check(tab && tab == view.canvas().hit({cx, n.y + n.height / 2}), "Tab and body activate the same package");
+    check(node_anchor_position(n, GraphPortSide::Top).y == n.y, "A widened tab receives a top connection");
+    check(view.stats().strings_generated == 2, "The tab label and title are readable at natural scale");
+    const auto first = h.pixels();
+    n.header_tag = "Group · 7";
+    paint();
+    check(first != h.pixels(), "Changing the supplied count changes the visible package caption");
+}
+
 void metric_columns_and_collapse_target_fit_the_card() {
     CanvasHarness h(1.0f, 640, 400);
     NodeGraphOptions options;
@@ -429,6 +496,49 @@ void tiny_nodes_yield_to_direct_shape_hits() {
     click(30, 32, "link");
     check(!view.canvas().hit({105, 105}) && view.canvas().hit({160, 160}),
           "A diamond remains pickable through its interior, not its cut-out corners");
+}
+
+void flow_symbols_keep_their_selected_silhouettes() {
+    CanvasHarness h(1.0f, 640, 400);
+    NodeGraphOptions options;
+    options.grid_style = GraphGridStyle::None;
+    NodeGraphView view(h.body(), "flow_symbols", options);
+    prepare_body(h, view);
+    h.frame();
+    GraphScene scene;
+    auto& node = scene.nodes.emplace_back();
+    node.id = "stage";
+    node.title = "Read";
+    node.header_tag = "metadata";
+    node.rows = {{1, "hidden"}};
+    node.x = node.y = 24;
+    node.width = 160;
+    node.height = 80;
+    const auto paint = [&](NodeCardStyle style) {
+        node.style = style;
+        view.set_scene(scene);
+        view.canvas().set_view({});
+        view.set_selection({node.id});
+        view.update();
+        h.frame();
+        check(view.stats().strings_generated == 1, "A selected flow symbol shows only its name");
+    };
+    paint(NodeCardStyle::FlowProcess);
+    check(view.canvas().hit({25, 25}) && h.pixel(24, 64) != h.pixel(30, 64),
+          "A process has square, closed and selectable corners");
+    paint(NodeCardStyle::FlowIO);
+    check(!view.canvas().hit({26, 26}) && view.canvas().hit({26, 102}) &&
+              view.canvas().hit({182, 26}) && !view.canvas().hit({182, 102}),
+          "An input/output symbol passes through only the two slanted cutouts");
+    paint(NodeCardStyle::FlowSubprocess);
+    check(h.pixel(24 + design::inset, 64) != h.pixel(30, 64) &&
+              h.pixel(184 - design::inset, 64) != h.pixel(178, 64),
+          "The two subprocess rules remain distinct from the selected fill");
+    paint(NodeCardStyle::FlowStore);
+    check(h.pixel(24, 64) == h.pixel(30, 64) && h.pixel(183, 64) == h.pixel(178, 64) &&
+              h.pixel(30, 24) != h.pixel(30, 64) && h.pixel(30, 103) != h.pixel(30, 64) &&
+              view.canvas().hit({25, 64}),
+          "The selected store keeps both horizontal rules, open sides and a usable interior target");
 }
 
 void minimap_yields_to_fit_selection_and_charts() {
@@ -822,6 +932,72 @@ void drag_node_keeps_static_waypoint_edges_connected() {
     check(h.log.empty(), "Dragging node with waypoints logged no RmlUi errors");
 }
 
+void moving_a_card_across_an_authored_step() {
+    CanvasHarness h(1.0f, 1024, 680);
+    NodeGraphOptions opts;
+    opts.snap_to_grid = false;
+    opts.show_alignment_guides = false;
+    opts.show_minimap = false;
+    NodeGraphView view(h.body(), "step_detour", opts);
+    prepare_body(h, view);
+
+    GraphScene scene;
+    GraphNode a;
+    a.id = "a";
+    a.x = 80;
+    a.y = 200;
+    a.width = 140;
+    a.height = 80;
+    GraphNode b = a;
+    b.id = "b";
+    b.x = 740;
+    GraphNode blocker = a;
+    blocker.id = "blocker";
+    blocker.x = 410;
+    blocker.y = 400;
+    scene.nodes = {a, b, blocker};
+    GraphEdge message;
+    message.id = "message";
+    message.src_node = a.id;
+    message.dst_node = b.id;
+    message.style = GraphEdgeStyle::OrthogonalStep;
+    message.waypoints = {{220, 240}, {740, 240}};
+    scene.edges.push_back(message);
+    message.id = "bypass";
+    message.waypoints = {{220, 220}, {300, 220}, {300, 120}, {660, 120}, {660, 220}, {740, 220}};
+    scene.edges.push_back(std::move(message));
+    view.set_scene(std::move(scene));
+    view.set_theme(h.workbench(), false);
+    h.frame();
+    view.restore_view({{0, 0}, 1, 1});
+    h.frame();
+
+    const auto top = view.canvas().element()->GetAbsoluteOffset(Rml::BoxArea::Content);
+    auto move = [&](int y) {
+        h.context().ProcessMouseMove(static_cast<int>(std::lround(top.x + 470)),
+                                     static_cast<int>(std::lround(top.y + y)), 0);
+    };
+    move(420);
+    h.context().ProcessMouseButtonDown(0, 0);
+    move(390);
+    move(220);
+    h.context().ProcessMouseButtonUp(0, 0);
+    view.update();
+    h.frame();
+
+    const auto* moved = find_graph_node(view.scene(), "blocker");
+    check(moved && moved->y < 240 && moved->y + moved->height > 240, "Dragged card covers the old message");
+    check(view.canvas().hit(view.view().to_view({480, 120})).has_value(),
+          "Dragging through the route bounds but not its legs keeps the authored bypass");
+    check(view.focus_edge("message", 1), "Can focus the rerouted message");
+    h.frame();
+    const double y = view.view().origin.y + view.view_size().y / (2 * view.view().scale_y);
+    check(y < moved->y || y > moved->y + moved->height, "Message detours outside the dragged card");
+    const auto left = view.canvas().hit(view.view().to_view({360, y}));
+    check(left && left == view.canvas().hit(view.view().to_view({600, y})),
+          "A straight, selectable step spans both sides of the obstacle");
+}
+
 void obstacle_avoiding_route_and_anchor_spreading() {
     CanvasHarness h(1.0f, 1024, 680);
     NodeGraphView view(h.body(), "detour_spread");
@@ -1116,8 +1292,10 @@ int main() {
         {"sequence_disclosure_uses_projected_height", sequence_disclosure_uses_projected_height},
         {"silhouette_hides_unreadable_labels_and_chrome", silhouette_hides_unreadable_labels_and_chrome},
         {"measured_titles_and_complete_metrics_at_fit", measured_titles_and_complete_metrics_at_fit},
+        {"folded_card_and_package_ink_follow_their_hit_shape", folded_card_and_package_ink_follow_their_hit_shape},
         {"metric_columns_and_collapse_target_fit_the_card", metric_columns_and_collapse_target_fit_the_card},
         {"tiny_nodes_yield_to_direct_shape_hits", tiny_nodes_yield_to_direct_shape_hits},
+        {"flow_symbols_keep_their_selected_silhouettes", flow_symbols_keep_their_selected_silhouettes},
         {"minimap_yields_to_fit_selection_and_charts", minimap_yields_to_fit_selection_and_charts},
         {"graph_tints_and_activations_keep_their_roles", graph_tints_and_activations_keep_their_roles},
         {"dense_edges_keep_direction_at_fit", dense_edges_keep_direction_at_fit},
@@ -1126,6 +1304,7 @@ int main() {
         {"port_wire_connect_drop_and_disconnect", port_wire_connect_drop_and_disconnect},
         {"zoom_scaled_text_zero_fallbacks_and_deferred_fit", zoom_scaled_text_zero_fallbacks_and_deferred_fit},
         {"drag_node_keeps_static_waypoint_edges_connected", drag_node_keeps_static_waypoint_edges_connected},
+        {"moving_a_card_across_an_authored_step", moving_a_card_across_an_authored_step},
         {"obstacle_avoiding_route_and_anchor_spreading", obstacle_avoiding_route_and_anchor_spreading},
         {"canvas_text_align_center_right_zero_fallbacks", canvas_text_align_center_right_zero_fallbacks},
         {"restore_view_supersedes_deferred_fit_and_preserves_selection", restore_view_supersedes_deferred_fit_and_preserves_selection},

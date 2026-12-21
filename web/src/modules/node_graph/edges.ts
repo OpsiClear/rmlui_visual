@@ -1,4 +1,4 @@
-import { card_max_width, gap, inset, leading, pointer_target, radius, stroke } from "../../theme/generated/designScale.ts";
+import { body, gap, leading, radius, stroke } from "../../theme/generated/designScale.ts";
 import { project_dash } from "../../theme/generated/visualLayout.ts";
 import { clamp } from "./camera.ts";
 import type { LinkPresentation } from "./geometry.ts";
@@ -71,24 +71,33 @@ function prepareLanes(links: LinkPresentation) {
 }
 
 function drawMarker(p: Paint, route: GraphRoute, tail: boolean, color: string, size: number,
-  active: boolean, crowded: boolean) {
+  active: boolean, crowded: boolean, occupied?: number[]) {
   const { edge, points } = route;
   const kind = tail ? edge.tail : edge.head ?? "filled_arrow";
-  if (!kind || kind === "none") return;
   const last = points.length - 1;
   const tip = points[tail ? 0 : last];
+  if (!kind || kind === "none") {
+    occupied?.push(tip.x, tip.y, tip.x, tip.y);
+    return;
+  }
   let i = tail ? 1 : last - 1;
-  while (i > 0 && i < last && points[i].x === tip.x && points[i].y === tip.y) i += tail ? 1 : -1;
+  let length = Math.hypot(tip.x - points[i].x, tip.y - points[i].y);
+  while (i > 0 && i < last && length < 1e-4) {
+    i += tail ? 1 : -1;
+    length = Math.hypot(tip.x - points[i].x, tip.y - points[i].y);
+  }
+  if (length < 1e-4) return;
   const from = points[i], pull = 1.5 / p.zoom;
+  const ux = (tip.x - from.x) / length, uy = (tip.y - from.y) / length;
+  const x = tip.x - ux * pull, y = tip.y - uy * pull;
+  if (occupied) {
+    const r = kind === "open_arrow" || kind === "filled_arrow" || kind === "solid_triangle" ? size : 2 * size;
+    occupied.push(x - r, y - r, x + r, y + r);
+  }
   if (kind !== "open_arrow") {
     p.marker(from, tip, kind, color, size, pull);
     return;
   }
-  const dx = tip.x - from.x, dy = tip.y - from.y;
-  const length = Math.hypot(dx, dy);
-  if (length < 1e-4) return;
-  const ux = dx / length, uy = dy / length;
-  const x = tip.x - ux * pull, y = tip.y - uy * pull;
   const wing = size * (crowded ? 0.4 : 0.5);
   const width = Math.max(p.stroke(1.6), (!active ? 1 : crowded ? 1.25 : 1.6) / p.zoom);
   const c = p.ctx;
@@ -106,30 +115,64 @@ function drawMarker(p: Paint, route: GraphRoute, tail: boolean, color: string, s
   c.stroke();
 }
 
-function drawLabel(p: Paint, links: LinkPresentation, route: GraphRoute, placed: GraphRect[]) {
-  const { label } = route.edge;
+export function drawLabel(p: Paint, links: LinkPresentation, route: GraphRoute, occupied: number[]) {
+  const { edge, points, longest } = route;
+  const { label, id, labelMode } = edge;
+  if (!label) return;
   const { palette, zoom, detail } = p;
-  if (!label || !detail.edgeLabel(route.edge, links)) return;
-  const text = p.captionWidth(route, label, "micro");
-  const width = clamp(text + (inset + gap) / zoom, (pointer_target + inset + gap) / zoom, card_max_width / (2 * zoom));
-  const height = (detail.micro + leading + gap) / zoom;
-  const inner = width - 2 * gap / zoom;
-  if (!route.edge.labelMode && !links.active.has(route.edge.id) && text > inner) return;
-  if (!p.canCaption(route, label, inner, "micro")) return;
-  const box = { x: 0, y: 0, width, height };
-  for (const t of positions) {
-    const point = routePoint(route, t);
-    box.x = point.x - width / 2;
-    box.y = point.y - height / 2;
-    if (!links.geometry.labelFits(box, placed)) continue;
-    placed.push(box);
-    p.box(box.x, box.y, width, height, p.radius(radius), palette.card, palette.border, p.stroke(stroke));
-    p.caption(route, label, point.x, point.y, inner, "micro", "center");
-    return;
+  const pad = gap / zoom;
+  const box: GraphRect = { x: 0, y: 0, width: 0, height: (detail.micro + leading + gap) / zoom };
+  function fit(width: number) {
+    box.width = width + 2 * pad;
+    if (route.bezier) {
+      for (const t of positions) {
+        const point = routePoint(route, t);
+        if (links.geometry.labelFits(box, point, point, zoom, p.groupHeaders, occupied)) return true;
+      }
+      return false;
+    }
+    const a = points[longest], b = points[longest + 1];
+    if (a.x === b.x && a.y === b.y) return false;
+    if (links.geometry.labelFits(box, a, b, zoom, p.groupHeaders, occupied)) return true;
+    for (let i = 0; i + 1 < points.length; ++i) {
+      const a = points[i], b = points[i + 1];
+      if (i !== longest && (a.x !== b.x || a.y !== b.y) &&
+        links.geometry.labelFits(box, a, b, zoom, p.groupHeaders, occupied)) return true;
+    }
+    return false;
   }
+
+  // The caption has no fixed pixel cap. Try the whole projected run, then
+  // the body floor before fitting an explicit or focused label to free space.
+  let role: "micro" | "compact" = "micro";
+  let inner = p.captionWidth(route, label, role);
+  if (!fit(inner)) {
+    if (detail.micro > body) {
+      role = "compact";
+      box.height = (body + leading + gap) / zoom;
+      inner = p.captionWidth(route, label, role);
+    }
+    if (role === "micro" || !fit(inner)) {
+      const focused = id === links.selected || id === links.hover || (links.active.has(id) && links.active.size <= 10);
+      if (!focused && (links.dense || (labelMode !== "always" && labelMode !== "auto"))) return;
+      let low = 0, high = Math.ceil(inner * zoom);
+      while (high - low > 1) {
+        const mid = Math.floor((low + high) / 2);
+        if (fit(mid / zoom)) low = mid;
+        else high = mid;
+      }
+      inner = low / zoom;
+      if (!p.canCaption(route, label, inner, role)) return;
+      box.width = inner + 2 * pad;
+    }
+  }
+  const { x, y, width, height } = box;
+  occupied.push(x, y, x + width, y + height);
+  p.box(x, y, width, height, p.radius(radius), palette.card, palette.border, p.stroke(stroke));
+  p.caption(route, label, x + width / 2, y + height / 2, inner, role, "center");
 }
 
-export function drawEdge(p: Paint, links: LinkPresentation, route: GraphRoute, phase: number, placed: GraphRect[]) {
+export function drawEdge(p: Paint, links: LinkPresentation, route: GraphRoute, phase: number, occupied?: number[]) {
   const { edge, points, bezier } = route;
   const { id, source, target, stroke, weight = 1 } = edge;
   const { ctx: c, palette, zoom } = p;
@@ -218,9 +261,8 @@ export function drawEdge(p: Paint, links: LinkPresentation, route: GraphRoute, p
     id !== selected && id !== hover && id !== links.focus && !pulse && !state.highlightedEdges?.has(id));
   const size = (crowded ? clamp(8.5 * zoom, active ? 4.5 : 3.75, 5.5) :
     id === selected ? 8.5 : active ? 7.5 : dense ? 5.5 : 6.5) / Math.min(zoom, 1.15);
-  drawMarker(p, route, false, color, size, active, crowded);
-  drawMarker(p, route, true, color, size, active, crowded);
-  drawLabel(p, links, route, placed);
+  drawMarker(p, route, false, color, size, active, crowded, occupied);
+  drawMarker(p, route, true, color, size, active, crowded, occupied);
   c.restore();
   return animated || !!pulse;
 }

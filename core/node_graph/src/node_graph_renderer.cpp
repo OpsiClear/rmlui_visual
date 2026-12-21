@@ -1,5 +1,6 @@
 #include "node_graph_renderer.hpp"
 
+#include <rmlui_visual/font_advances.hpp>
 #include <rmlui_visual/visual_layout.hpp>
 
 #include <RmlUi/Core/ComputedValues.h>
@@ -20,8 +21,9 @@ namespace {
 constexpr double kTwoPi = 6.28318530717958647692;
 
 struct GraphFont {
-    float size;
     double line;
+    double pixels_per_unit;
+    float size;
     bool bold;
     mutable Rml::FontFaceHandle face = 0;
 };
@@ -43,12 +45,12 @@ struct GraphDetail {
     double scale;
     double dp;
     design::Projection layout;
+    Rml::Element* element;
+    double ratio;
     GraphFont small;
     GraphFont detail_floor;
     GraphFont body;
     GraphFont title;
-    Rml::Element* element;
-    double ratio;
     mutable Rml::String family;
 
     // Reuse measured cells across cards in this scene. Canvas caches the projected font slots.
@@ -56,13 +58,13 @@ struct GraphDetail {
 
     GraphDetail(Canvas& canvas, GraphZoomLod level, double zoom)
         : lod(level), scale(zoom), dp(1.0 / zoom), layout(design::projection(zoom)),
-          small(font(design::body, false)), detail_floor(font(design::title, true)),
-          body(font(layout.micro, false)), title(font(layout.title, true)),
           element(canvas.element()),
-          ratio(element && element->GetContext() ? element->GetContext()->GetDensityIndependentPixelRatio() : 1.0) {}
+          ratio(element && element->GetContext() ? element->GetContext()->GetDensityIndependentPixelRatio() : 1.0),
+          small(font(design::body, false)), detail_floor(font(design::title, true)),
+          body(font(layout.micro, false)), title(font(layout.title, true)) {}
 
     GraphFont font(double size, bool bold) const {
-        return {static_cast<float>(size), (size + design::leading) * dp, bold};
+        return {(size + design::leading) * dp, scale * ratio, static_cast<float>(size), bold};
     }
     bool compact() const { return lod >= GraphZoomLod::Overview; }
     bool summary() const { return lod >= GraphZoomLod::Standard; }
@@ -84,7 +86,7 @@ struct GraphDetail {
         }
         const int pixels = engine->GetStringWidth(f.face, {text.data(), text.data() + text.size()},
                                                   Rml::TextShapingContext{values.language()});
-        return (pixels + 1.0) * dp / ratio;
+        return pixels / f.pixels_per_unit;
     }
 
     bool readable(std::string_view text, double w, const GraphFont& f, int minimum = 3, double measured = -1) const {
@@ -344,6 +346,9 @@ public:
         CanvasItem item;
         item.id = next_id();
         item.shape = CanvasShape::Text;
+        // Canvas rounds only the left edge. Snap before adding the fitted span so
+        // a fractional origin cannot cost an exact-fit run its last pixel.
+        x = std::floor(x * font.pixels_per_unit + 0.5) / font.pixels_per_unit;
         item.points = {{x, cy - font.line * 0.5}, {x + w, cy + font.line * 0.5}};
         item.size_dp = font.size;
         item.text = single_line(text);
@@ -444,6 +449,123 @@ void emit_end_marker(LayerEmit& lb, CanvasPoint from, CanvasPoint to, GraphMarke
         break;
     }
 }
+
+struct EdgeCaption {
+    std::string_view text;
+    std::vector<GraphPoint> points;
+    bool bezier;
+    bool abbreviate;
+};
+
+struct EdgeCaptionLayout {
+    const GraphDetail& d;
+    const std::vector<GraphNode>& nodes;
+    const std::vector<std::array<double, 4>>& headers;
+    std::vector<GraphBox>& occupied;
+
+    // An obstacle expanded by the half-label excludes an open interval of
+    // segment parameters. Walk out of overlapping intervals in both directions
+    // from the midpoint; even a narrow off-centre opening is a valid slot.
+    bool place(GraphPoint a, GraphPoint b, GraphBox& box) const {
+        const double dx = b.x - a.x, dy = b.y - a.y;
+        double before = 0.5, after = 0.5;
+        auto block = [&](double x, double y, double w, double h, double pad) {
+            const double left = x - pad - box.w / 2, right = x + w + pad + box.w / 2;
+            const double top = y - pad - box.h / 2, bottom = y + h + pad + box.h / 2;
+            if (std::max(a.x, b.x) <= left || std::min(a.x, b.x) >= right ||
+                std::max(a.y, b.y) <= top || std::min(a.y, b.y) >= bottom) return;
+            double enter = -std::numeric_limits<double>::infinity();
+            double leave = std::numeric_limits<double>::infinity();
+            if (dx != 0) {
+                enter = ((dx > 0 ? left : right) - a.x) / dx;
+                leave = ((dx > 0 ? right : left) - a.x) / dx;
+            }
+            if (dy != 0) {
+                enter = std::max(enter, ((dy > 0 ? top : bottom) - a.y) / dy);
+                leave = std::min(leave, ((dy > 0 ? bottom : top) - a.y) / dy);
+            }
+            if (enter < before && before < leave) before = enter;
+            if (enter < after && after < leave) after = leave;
+        };
+        for (;;) {
+            const double prev = before, next = after;
+            for (const auto& n : nodes) block(n.x, n.y, n.width, n.height, 2 * design::gap * d.dp);
+            for (const auto& h : headers) block(h[0], h[1], h[2], h[3], design::inset * d.dp / 2);
+            for (const auto& r : occupied) block(r.x, r.y, r.w, r.h, design::gap * d.dp);
+            if (before < 0 && after > 1) return false;
+            if (before == prev && after == next) break;
+        }
+        const double t = before >= 0 && (after > 1 || 0.5 - before <= after - 0.5) ? before : after;
+        box.x = a.x + t * dx - box.w / 2;
+        box.y = a.y + t * dy - box.h / 2;
+        return true;
+    }
+
+    void paint(const EdgeCaption& label, LayerEmit& layer, const NodeGraphPalette& pal) {
+        const auto& pts = label.points;
+        std::size_t longest = 0;
+        if (!label.bezier) {
+            double length = 0;
+            for (std::size_t i = 1; i < pts.size(); ++i) {
+                const double run = std::hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+                if (run > length) {
+                    length = run;
+                    longest = i - 1;
+                }
+            }
+            if (length == 0) return;
+        }
+        const double pad = design::gap * d.dp;
+        const GraphFont* font = &d.body;
+        GraphBox box{};
+        auto fit = [&](double width) {
+            box.w = width + 2 * pad;
+            box.h = font->line + pad;
+            if (label.bezier) {
+                for (double t : {0.50, 0.36, 0.64, 0.26, 0.74}) {
+                    const auto p = cubic_bezier_point({pts[0], pts[1], pts[2], pts[3]}, t);
+                    if (place(p, p, box)) return true;
+                }
+                return false;
+            }
+            if (place(pts[longest], pts[longest + 1], box)) return true;
+            for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+                const auto a = pts[i], b = pts[i + 1];
+                if (i != longest && (a.x != b.x || a.y != b.y) && place(a, b, box)) return true;
+            }
+            return false;
+        };
+
+        // Prefer the whole projected run, then the whole body-floor run. Only
+        // shorten an explicitly requested caption, to the actual free span.
+        double inner = d.width(label.text, *font);
+        if (!std::isfinite(inner)) return;
+        if (!fit(inner)) {
+            if (font->size > d.small.size) {
+                font = &d.small;
+                inner = d.width(label.text, *font);
+                if (!std::isfinite(inner)) return;
+            }
+            if (font == &d.body || !fit(inner)) {
+                if (!label.abbreviate) return;
+                double low = 0, high = std::ceil(inner * d.scale);
+                while (high - low > 1) {
+                    const double mid = std::floor((low + high) / 2);
+                    if (fit(mid * d.dp)) low = mid;
+                    else high = mid;
+                }
+                if (!d.readable(label.text, low * d.dp, *font, 3, inner)) return;
+                inner = low * d.dp;
+                box.w = inner + 2 * pad;
+            }
+        }
+        layer.add_rect(box.x, box.y, box.w, box.h, alpha_color(pal.edge_badge_bg, 255), pal.edge_badge_border,
+                       scale_stroke(design::stroke, d.scale), scale_radius(design::radius, d.scale));
+        layer.add_text(box.x + pad, box.y + box.h / 2, inner, label.text, pal.text_primary, *font,
+                       CanvasTextAlign::Center);
+        occupied.push_back(box);
+    }
+};
 
 // At overview scale many routes use the very same straight corridor. Paint its
 // union once, with one dash phase, rather than filling the gaps with other wires.
@@ -608,6 +730,20 @@ std::vector<GraphPoint> round_corridor_polyline(const std::vector<GraphPoint>& c
     return out;
 }
 
+// A step can cross a narrow card between any two curve samples. Its axis-aligned
+// segment bounds are exact, including for a reversed or zero-length leg.
+template <std::size_t N>
+bool step_hits_node(const std::array<GraphPoint, N>& points, const GraphNode& node) {
+    const GraphBox box{node.x, node.y, node.width, node.height};
+    for (std::size_t i = 1; i < points.size(); ++i) {
+        const auto& p = points[i - 1];
+        const auto& q = points[i];
+        if (box.overlaps(std::min(p.x, q.x), std::min(p.y, q.y), std::abs(q.x - p.x), std::abs(q.y - p.y)))
+            return true;
+    }
+    return false;
+}
+
 std::vector<GraphPoint> route_edge_from_anchors(const GraphScene& scene, const GraphEdge& edge, GraphPoint a,
                                                 GraphPortSide sa, GraphPoint b, GraphPortSide sb,
                                                 bool* out_bezier, std::size_t lane_idx = 0u,
@@ -617,12 +753,16 @@ std::vector<GraphPoint> route_edge_from_anchors(const GraphScene& scene, const G
     if (edge.style == GraphEdgeStyle::Straight) {
         return {a, b};
     }
-    if (edge.style == GraphEdgeStyle::OrthogonalStep || edge.style == GraphEdgeStyle::TimelineStep) {
+    const bool step = edge.style == GraphEdgeStyle::OrthogonalStep;
+    std::array<GraphPoint, 4> curve;
+    if (step || edge.style == GraphEdgeStyle::TimelineStep) {
         const double mid_x = 0.5 * (a.x + b.x);
-        return {a, {mid_x, a.y}, {mid_x, b.y}, b};
+        curve = {a, GraphPoint{mid_x, a.y}, GraphPoint{mid_x, b.y}, b};
+        if (!step) return {curve.begin(), curve.end()};
+    } else {
+        curve = route_smooth_bezier(a, sa, b, sb);
     }
-    auto curve = route_smooth_bezier(a, sa, b, sb);
-    if (std::abs(bidir_bend) > 0.5) {
+    if (!step && std::abs(bidir_bend) > 0.5) {
         const double dx = b.x - a.x;
         const double dy = b.y - a.y;
         const double len = std::hypot(dx, dy);
@@ -640,25 +780,43 @@ std::vector<GraphPoint> route_edge_from_anchors(const GraphScene& scene, const G
     double obs_y0 = 1e18;
     double obs_x1 = -1e18;
     double obs_y1 = -1e18;
-    constexpr double kPad = 14.0;
-    for (int ti = 1; ti <= 9; ++ti) {
-        const GraphPoint pt = cubic_bezier_point(curve, static_cast<double>(ti) * 0.1);
-        for (const GraphNode& cand : scene.nodes) {
-            if (is_node_hidden_by_collapsed_group(scene, cand)) continue;
-            if (cand.id == edge.src_node || cand.id == edge.dst_node) continue;
-            if (pt.x >= cand.x - kPad && pt.x <= cand.x + cand.width + kPad &&
-                pt.y >= cand.y - kPad && pt.y <= cand.y + cand.height + kPad) {
-                hit_obstacle = true;
-                obs_x0 = std::min(obs_x0, cand.x);
-                obs_y0 = std::min(obs_y0, cand.y);
-                obs_x1 = std::max(obs_x1, cand.x + cand.width);
-                obs_y1 = std::max(obs_y1, cand.y + cand.height);
+    auto obstacle = [&](const GraphNode& node) {
+        return node.id != edge.src_node && node.id != edge.dst_node &&
+               !is_node_hidden_by_collapsed_group(scene, node);
+    };
+    auto include = [&](const GraphNode& node) {
+        hit_obstacle = true;
+        obs_x0 = std::min(obs_x0, node.x);
+        obs_y0 = std::min(obs_y0, node.y);
+        obs_x1 = std::max(obs_x1, node.x + node.width);
+        obs_y1 = std::max(obs_y1, node.y + node.height);
+    };
+    auto clear_step = [&](const auto& route) {
+        bool clear = true;
+        for (const auto& node : scene.nodes) {
+            if (step_hits_node(route, node) && obstacle(node)) {
+                include(node);
+                clear = false;
+            }
+        }
+        return clear;
+    };
+    if (step) {
+        clear_step(curve);
+    } else {
+        constexpr double kPad = 14.0;
+        for (int ti = 1; ti <= 9; ++ti) {
+            const GraphPoint pt = cubic_bezier_point(curve, static_cast<double>(ti) * 0.1);
+            for (const GraphNode& node : scene.nodes) {
+                if (pt.x >= node.x - kPad && pt.x <= node.x + node.width + kPad &&
+                    pt.y >= node.y - kPad && pt.y <= node.y + node.height + kPad && obstacle(node))
+                    include(node);
             }
         }
     }
     if (!hit_obstacle) {
-        if (out_bezier) *out_bezier = true;
-        return {curve[0], curve[1], curve[2], curve[3]};
+        if (out_bezier) *out_bezier = !step;
+        return {curve.begin(), curve.end()};
     }
 
     const double lane_off = static_cast<double>(lane_idx % 5u) * 9.0 + (bidir_bend > 0.0 ? 8.0 : 0.0);
@@ -673,38 +831,70 @@ std::vector<GraphPoint> route_edge_from_anchors(const GraphScene& scene, const G
         }
         return false;
     };
+    if (sa == sb && (step || sa == GraphPortSide::Right || sa == GraphPortSide::Left)) {
+        const double reach = design::outer_gap + lane_off;
+        std::array<GraphPoint, 4> outside{a, a, b, b};
+        if (sa == GraphPortSide::Left || sa == GraphPortSide::Right) {
+            outside[1].x = outside[2].x = sa == GraphPortSide::Right
+                ? std::max({a.x, b.x, obs_x1}) + reach : std::min({a.x, b.x, obs_x0}) - reach;
+        } else {
+            outside[1].y = outside[2].y = sa == GraphPortSide::Bottom
+                ? std::max({a.y, b.y, obs_y1}) + reach : std::min({a.y, b.y, obs_y0}) - reach;
+        }
+        if (!step) return round_corridor_polyline({outside.begin(), outside.end()}, 14.0);
+        if (clear_step(outside)) return {outside.begin(), outside.end()};
+    }
     std::vector<GraphPoint> corners;
-    if ((sa == GraphPortSide::Right && sb == GraphPortSide::Left) ||
-        (sa == GraphPortSide::Left && sb == GraphPortSide::Right)) {
-        const double top_y = obs_y0 - 26.0 - lane_off;
-        const double bot_y = obs_y1 + 26.0 + lane_off;
-        const double dir_a = (sa == GraphPortSide::Right) ? 1.0 : -1.0;
-        const double dir_b = (sb == GraphPortSide::Left) ? -1.0 : 1.0;
-        const double hx0 = a.x + dir_a * (26.0 + lane_off);
-        const double hx1 = b.x + dir_b * (26.0 + lane_off);
-        const double top_cost = std::abs(a.y - top_y) + std::abs(b.y - top_y) +
-                                (hits_group_hdr(top_y, hx0, hx1) ? 260.0 : 0.0);
-        const double bot_cost = std::abs(a.y - bot_y) + std::abs(b.y - bot_y) +
-                                (hits_group_hdr(bot_y, hx0, hx1) ? 260.0 : 0.0);
-        const double cy = (top_cost <= bot_cost) ? top_y : bot_y;
-        corners = {a, {hx0, a.y}, {hx0, cy}, {hx1, cy}, {hx1, b.y}, b};
-    } else if ((sa == GraphPortSide::Bottom && sb == GraphPortSide::Top) ||
-               (sa == GraphPortSide::Top && sb == GraphPortSide::Bottom)) {
-        const double left_x = obs_x0 - 26.0 - lane_off;
-        const double right_x = obs_x1 + 26.0 + lane_off;
-        const double left_cost = std::abs(a.x - left_x) + std::abs(b.x - left_x);
-        const double right_cost = std::abs(a.x - right_x) + std::abs(b.x - right_x);
-        const double cx = (left_cost <= right_cost) ? left_x : right_x;
-        const double dir_a = (sa == GraphPortSide::Bottom) ? 1.0 : -1.0;
-        const double dir_b = (sb == GraphPortSide::Top) ? -1.0 : 1.0;
-        corners = {a, {a.x, a.y + dir_a * (24.0 + lane_off)}, {cx, a.y + dir_a * (24.0 + lane_off)},
-                   {cx, b.y + dir_b * (24.0 + lane_off)}, {b.x, b.y + dir_b * (24.0 + lane_off)}, b};
-    } else if (sa == GraphPortSide::Right && sb == GraphPortSide::Right) {
-        const double cx = std::max({a.x, b.x, obs_x1}) + 24.0 + lane_off;
-        corners = {a, {cx, a.y}, {cx, b.y}, b};
-    } else if (sa == GraphPortSide::Left && sb == GraphPortSide::Left) {
-        const double cx = std::min({a.x, b.x, obs_x0}) - 24.0 - lane_off;
-        corners = {a, {cx, a.y}, {cx, b.y}, b};
+    if (step || sb == opposite_side(sa)) {
+        const bool vertical = sa == GraphPortSide::Top || sa == GraphPortSide::Bottom;
+        const double clearance = design::outer_gap + (step ? 0.0 : 2 * design::stroke) + lane_off;
+        auto exit_point = [&](GraphPoint p, GraphPortSide side) {
+            const bool along_y = side == GraphPortSide::Top || side == GraphPortSide::Bottom;
+            const bool forward = side == GraphPortSide::Bottom || side == GraphPortSide::Right;
+            double reach = along_y && !step ? design::outer_gap + lane_off : clearance;
+            // Leave room to turn before a card dragged close to a terminal.
+            if (step) {
+                for (const auto& n : scene.nodes) {
+                    if (along_y ? (p.x <= n.x || p.x >= n.x + n.width) : (p.y <= n.y || p.y >= n.y + n.height))
+                        continue;
+                    const double gap = along_y ? (forward ? n.y - p.y : p.y - n.y - n.height)
+                                               : (forward ? n.x - p.x : p.x - n.x - n.width);
+                    if (gap >= 0 && gap < 2 * reach && obstacle(n)) reach = gap / 2;
+                }
+            }
+            (along_y ? p.y : p.x) += forward ? reach : -reach;
+            return p;
+        };
+        const GraphPoint first = exit_point(a, sa);
+        const GraphPoint last = exit_point(b, sb);
+        auto corridor = [&](double axis) {
+            const GraphPoint p = vertical ? GraphPoint{axis, first.y} : GraphPoint{first.x, axis};
+            const GraphPoint q = vertical ? GraphPoint{axis, last.y} : GraphPoint{last.x, axis};
+            return std::array<GraphPoint, 6>{a, first, p, q, last, b};
+        };
+        auto cost = [&](double axis) {
+            if (vertical) return std::abs(first.x - axis) + std::abs(last.x - axis);
+            return std::abs(first.y - axis) + std::abs(last.y - axis) +
+                   (hits_group_hdr(axis, first.x, last.x) ? 260.0 : 0.0);
+        };
+        // If both lanes run through more cards, widen to include those cards.
+        // Only repeat when a new obstacle extends the corridor envelope.
+        const double& lower = vertical ? obs_x0 : obs_y0;
+        const double& upper = vertical ? obs_x1 : obs_y1;
+        for (;;) {
+            const double lo = lower, hi = upper;
+            double near_axis = lo - clearance, far_axis = hi + clearance;
+            if (cost(far_axis) < cost(near_axis)) std::swap(near_axis, far_axis);
+            const auto route = corridor(near_axis);
+            if (!step) {
+                corners.assign(route.begin(), route.end());
+                break;
+            }
+            if (clear_step(route)) return {route.begin(), route.end()};
+            const auto other = corridor(far_axis);
+            if (clear_step(other)) return {other.begin(), other.end()};
+            if (lo == lower && hi == upper) return {route.begin(), route.end()};
+        }
     } else {
         const double mid_x = 0.5 * (a.x + b.x);
         const double top_y = obs_y0 - 22.0;
@@ -925,7 +1115,7 @@ bool prepare_row(GraphDetail& d, const GraphRow& row, double width, bool pill) {
 }
 
 void draw_row(LayerEmit& lb, const GraphDetail& d, const NodeGraphPalette& pal, const GraphRowInk& ink,
-              const GraphBox& box, std::uint8_t alpha) {
+              const GraphBox& box, CanvasTextAlign align, std::uint8_t alpha) {
     const auto& row = *ink.row;
     const double cy = box.y + box.h / 2;
     const Color text = alpha_color(pal.text_primary, alpha);
@@ -937,16 +1127,20 @@ void draw_row(LayerEmit& lb, const GraphDetail& d, const NodeGraphPalette& pal, 
                     alpha_color(pal.card_border, alpha), design::stroke, scale_radius(design::radius, d.scale));
     }
     const double left = box.x + ink.pad;
-    lb.add_text(left, cy, ink.cells.label_width, row.key,
-                row.value.empty() ? value : alpha_color(pal.text_secondary, alpha), d.body);
+    const Color label = !row.value.empty() ? alpha_color(pal.text_secondary, alpha)
+        : row.color_role != GraphColorRole::Neutral ? value
+        : alpha_color(row.section == 2 ? pal.blue : pal.text_secondary, alpha);
+    lb.add_text(left, cy, ink.cells.label_width, row.key, label, d.body,
+                row.value.empty() ? align : CanvasTextAlign::Left);
     lb.add_text(left + ink.cells.value_left, cy, ink.cells.value_width, row.value, value, d.body, CanvasTextAlign::Right);
 }
 
 enum class CardLayout { Title, Flat, Sections };
 
-void draw_card_content(LayerEmit& lb, GraphDetail& d, const GraphNode& n, const NodeGraphPalette& pal,
+// Return whether the full heading is visible, so a tab cannot outlive its owner's identity.
+bool draw_card_content(LayerEmit& lb, GraphDetail& d, const GraphNode& n, const NodeGraphPalette& pal,
                        const NodeGraphOptions& opts, GraphBox box, CardLayout layout, CanvasTextAlign align,
-                       Color accent, std::uint8_t alpha, std::string& toggle_id) {
+                       double rim, Color accent, std::uint8_t alpha, std::string& toggle_id) {
     const double u = d.dp;
     const bool workflow = n.style == NodeCardStyle::WorkflowCard;
     const bool rail = n.style == NodeCardStyle::SystemBox && n.rows.empty() && d.compact() &&
@@ -963,39 +1157,48 @@ void draw_card_content(LayerEmit& lb, GraphDetail& d, const GraphNode& n, const 
     }
     const double pad_x = side_ports ? std::max(d.layout.padding, design::inset * u * (d.summary() ? 1 : 0.5))
                                     : d.layout.padding;
-    double left = box.x + pad_x + (rail ? design::unit : 0);
-    double width = box.x + box.w - pad_x - left;
+    const double rail_width = rail ? design::unit : 0;
+    double left = box.x + pad_x + rail_width;
+    double width = box.w - 2 * pad_x - rail_width;
     const double height = box.h - inset_top - inset_bottom;
     const double bottom = box.y + box.h - inset_bottom;
-    // A decorative rail and roomy horizontal insets yield before a short identity does.
-    const bool flexible = !side_ports && (rail || (d.compact() && n.style == NodeCardStyle::LifelineBox));
+    // At summary zoom the compact name can borrow the card inset, but never socket clearance.
+    const bool sections = layout == CardLayout::Sections;
+    const bool summary_card = sections && d.summary() && !d.full() && n.style != NodeCardStyle::PartBox;
+    const bool flexible = !side_ports && (rail || summary_card || (d.compact() && n.style == NodeCardStyle::LifelineBox));
     const double tight_pad = std::max(design::gap, 2 * design::stroke * u);
     const double tight_width = flexible ? box.w - 2 * tight_pad : width;
     auto heading = d.fit_title(n.title, width, height, false, n.compact_title, tight_width);
+    const bool tighten = heading.font == &d.small && tight_width > width && heading.advance > width;
+    if (tighten) {
+        left = box.x + tight_pad;
+        width = tight_width;
+    }
     const double target = design::pointer_target * u;
     const double toggle_width = target + design::gap * u;
     const double beside_width = width - toggle_width;
-    bool toggle = n.collapsible && !n.rows.empty() && d.summary() && beside_width > 0;
+    bool toggle = layout != CardLayout::Title && n.collapsible && !n.rows.empty() && d.summary() && beside_width > 0;
     if (toggle && heading.advance > beside_width) {
-        const auto beside = d.fit_title(n.title, beside_width, height, false, n.compact_title);
-        toggle = beside.font && (beside.advance <= beside_width || heading.advance > width);
-        if (toggle) heading = beside;
+        // An optional collapse control must not demote a complete title. Keep the way back out when collapsed.
+        toggle = n.collapsed || heading.advance > width;
+        if (toggle) {
+            const auto beside = d.fit_title(n.title, beside_width, height, false, n.compact_title);
+            toggle = beside.font != nullptr;
+            if (toggle) heading = beside;
+        }
     }
     const auto* title = heading.font;
     const double title_width = heading.advance;
-    if (title == &d.small && tight_width > width && title_width > width) {
-        left = box.x + tight_pad;
-        width = tight_width;
-    } else if (rail) {
+    if (rail && !tighten) {
         const double pad = std::min(design::inset - design::unit / 2, box.h * 0.16);
         lb.add_rect(box.x + design::gap, box.y + pad, design::unit - design::stroke, box.h - 2 * pad,
                     accent, std::nullopt, 0.0f, scale_radius(design::unit / 2, d.scale));
     }
-    if (!title) return;
+    if (!title) return false;
 
-    const bool sections = layout == CardLayout::Sections;
+    // A readable prefix can own a summary, but not a competing tag or badge.
     const bool complete = title_width <= width;
-    const bool support = layout != CardLayout::Title && (complete || d.full());
+    const bool support = layout != CardLayout::Title && (complete || d.summary());
     const bool metadata = support && complete && title == &d.title && heading.text == n.title;
     std::string_view subtitle;
     if (support && !n.subtitle.empty()) {
@@ -1022,7 +1225,7 @@ void draw_card_content(LayerEmit& lb, GraphDetail& d, const GraphNode& n, const 
     if (!plan.show_title) {
         // A tight authored box may fit the chosen ink but not the continuous line envelope.
         plan = design::plan_card(d.scale, width, height, 0, false, false, false, 0, 1, title->line);
-        if (!plan.show_title) return;
+        if (!plan.show_title) return false;
     }
     d.rows.clear();
     int split_after = 0;
@@ -1051,15 +1254,16 @@ void draw_card_content(LayerEmit& lb, GraphDetail& d, const GraphNode& n, const 
 
     const double pen = design::stroke;
     auto divider = [&](double y) {
-        lb.add_line({{box.x + pen, y}, {box.x + box.w - pen, y}}, rule, scale_stroke(pen, d.scale));
+        lb.add_line({{box.x + rim, y}, {box.x + box.w - rim, y}}, rule, scale_stroke(pen, d.scale));
     };
     if (gap > 0) {
-        if (n.style != NodeCardStyle::StateBox && !n.tint_surface) {
+        if (!n.tint_surface && (workflow || n.style == NodeCardStyle::SystemBox || n.style == NodeCardStyle::LifelineBox)) {
             const Color tint = alpha_color(pal.card_header_tint, alpha);
             const double h = rule_y - box.y;
-            lb.add_rect(box.x + pen, box.y + pen, box.w - 2 * pen, h - pen, tint, std::nullopt, 0.0f,
-                        scale_radius(2 * design::radius, d.scale));
-            lb.add_rect(box.x + pen, box.y + h / 2, box.w - 2 * pen, h / 2, tint, std::nullopt);
+            const double radius = 2 * design::radius + (workflow ? design::unit / 2 : 0);
+            lb.add_rect(box.x + rim, box.y + rim, box.w - 2 * rim, h - rim, tint, std::nullopt, 0.0f,
+                        std::max(0.0f, scale_radius(radius, d.scale) - static_cast<float>(rim * d.scale)));
+            lb.add_rect(box.x + rim, box.y + h / 2, box.w - 2 * rim, h / 2, tint, std::nullopt);
         }
         divider(rule_y);
     }
@@ -1094,8 +1298,18 @@ void draw_card_content(LayerEmit& lb, GraphDetail& d, const GraphNode& n, const 
         right -= design::body * u;
         spare_width -= design::body * u;
     }
-    if (metadata && d.full() && plan.title_height >= d.body.line + 2 * pen * u) {
-        right -= draw_badge(lb, d, pal, n.badge, right, title_cy, spare_width, alpha);
+    const bool centered = align == CanvasTextAlign::Center;
+    const double trailing = centered ? spare_width / 2 : spare_width;
+    if (metadata && d.full() && !n.badge.empty() && plan.title_height >= d.body.line + 2 * pen * u) {
+        const double used = draw_badge(lb, d, pal, n.badge, right, title_cy, trailing, alpha);
+        if (!centered) right -= used;
+    } else if (metadata && n.stacked && n.badge.empty() && d.summary() && trailing >= (design::inset + design::gap) * u) {
+        // Explicit stacks use only spare header ink, never a second card outside the hit box.
+        const double r = design::inset * u / 2, x = right - r, y = title_cy;
+        const float weight = scale_stroke(pen, d.scale);
+        lb.add_line({{x - r, y - r / 2}, {x, y - r}, {x + r, y - r / 2}, {x, y}, {x - r, y - r / 2}},
+                    secondary, weight);
+        lb.add_line({{x - r, y + r / 2}, {x, y + r}, {x + r, y + r / 2}}, secondary, weight);
     }
     if (plan.show_tag) lb.add_text(tx, top + line / 2, tag_right - tx, tag, secondary, d.body, align);
     lb.add_text(tx, title_cy, right - tx, heading.text, primary, *title, align);
@@ -1110,12 +1324,13 @@ void draw_card_content(LayerEmit& lb, GraphDetail& d, const GraphNode& n, const 
             divider(y + gap / 2);
             y += gap;
         }
-        draw_row(lb, d, pal, d.rows[i], {left, y, width, line}, alpha);
+        draw_row(lb, d, pal, d.rows[i], {left, y, width, line}, align, alpha);
         y += line;
     }
     if (side_ports && d.full() && sections && !n.collapsed) {
         draw_port_labels(lb, d, n, {left, y, width, bottom - design::gap * u / 2 - y}, secondary);
     }
+    return metadata;
 }
 
 std::string draw_node_card(LayerEmit& lb, const GraphNode& n, const NodeGraphPalette& pal,
@@ -1124,7 +1339,9 @@ std::string draw_node_card(LayerEmit& lb, const GraphNode& n, const NodeGraphPal
     const double scale = d.scale;
     const Color accent_base = n.custom_accent.value_or(role_color(pal, n.color_role));
     const Color accent = alpha_color(accent_base, alpha);
-    const Color normal = d.compact() ? pal.card_border : graph_ink_color(pal, accent_base);
+    const bool flow = n.style == NodeCardStyle::FlowProcess || n.style == NodeCardStyle::FlowIO ||
+                      n.style == NodeCardStyle::FlowSubprocess || n.style == NodeCardStyle::FlowStore;
+    const Color normal = d.compact() && !flow ? pal.card_border : graph_ink_color(pal, accent_base);
     const Color border = alpha_color(is_selected ? pal.card_selected_border :
                                      is_hovered ? pal.card_hover_border : normal, alpha);
     constexpr float line = static_cast<float>(design::stroke);
@@ -1152,11 +1369,33 @@ std::string draw_node_card(LayerEmit& lb, const GraphNode& n, const NodeGraphPal
         return lb.add_poly(std::move(points), body_fill, border, sw, true, name,
                            pal.card_selected_bg, pal.card_selected_border);
     };
-    if (n.stacked && d.summary()) {
-        const double inset = std::min(design::inset, n.width * 0.06);
-        lb.add_rect(n.x + inset, bottom - design::gap / 2, n.width - 2 * inset, 1.5 * design::gap,
-                    alpha_color(pal.card_alt_bg, alpha), alpha_color(pal.card_border, alpha),
-                    scale_stroke(line, scale), scale_radius(design::radius, scale));
+    double rim = sw * d.dp;
+    double folder_tab = 0;
+
+    if (flow) {
+        double inset = 0;
+        if (n.style == NodeCardStyle::FlowIO) {
+            inset = std::min(design::inset, n.width / 2);
+            id = poly({{n.x + inset, n.y}, {right, n.y}, {right - inset, bottom}, {n.x, bottom}});
+        } else if (n.style == NodeCardStyle::FlowStore) {
+            // A filled Canvas rectangle acquires side borders in high contrast. Keep the sides open.
+            id = lb.add_poly({{n.x, n.y}, {right, n.y}, {right, bottom}, {n.x, bottom}},
+                             body_fill, std::nullopt, 0, true, name, pal.card_selected_bg);
+            lb.add_line({{n.x, n.y}, {right, n.y}}, border, sw);
+            lb.add_line({{n.x, bottom}, {right, bottom}}, border, sw);
+        } else {
+            id = rect(box, 0);
+            if (n.style == NodeCardStyle::FlowSubprocess) {
+                inset = std::min(design::inset, n.width / 4);
+                lb.add_line({{n.x + inset, n.y}, {n.x + inset, bottom}}, border, sw);
+                lb.add_line({{right - inset, n.y}, {right - inset, bottom}}, border, sw);
+            }
+        }
+        box.x += inset;
+        box.w -= 2 * inset;
+        draw_card_content(lb, d, n, pal, opts, box, CardLayout::Title, CanvasTextAlign::Center, rim, accent,
+                          alpha, toggle_id);
+        return id;
     }
 
     switch (n.style) {
@@ -1237,27 +1476,22 @@ std::string draw_node_card(LayerEmit& lb, const GraphNode& n, const NodeGraphPal
         break;
     }
     case NodeCardStyle::PackageFolder: {
-        const double tab_w = design::folder_tab_width(n.width);
+        folder_tab = design::folder_tab_width(n.width, design::text_width(n.header_tag, design::body));
         const double tab_h = design::folder_tab_height;
+        if (n.height <= tab_h) return rect({n.x, n.y, folder_tab, n.height}, 0);
         box.y += tab_h;
         box.h -= tab_h;
-        lb.add_rect(n.x, n.y, tab_w, tab_h + design::gap, hdr_fill, border, scale_stroke(line, scale),
-                    scale_radius(design::radius, scale));
-        if (d.full() && tab_h >= d.body.line + 2 * line * d.dp && box.h >= d.title.line + design::gap * d.dp &&
-            d.width(n.title, d.title) <= box.w - 2 * d.layout.padding) {
-            const auto label = n.stacked ? "SUBSYSTEM" :
-                format_eyebrow_label(n.header_tag.empty() ? "PACKAGE" : n.header_tag);
-            if (d.width(label, d.body) <= tab_w - 2 * design::gap * d.dp)
-                lb.add_text(n.x, n.y + tab_h * 0.5, tab_w, label, alpha_color(pal.text_secondary, alpha),
-                            d.body, CanvasTextAlign::Center);
-        }
-        emit_node_shadow(lb, box.x, box.y, box.w, box.h, design::inset / 2, pal, scale,
-                         opts.show_shadows && d.summary() && alpha > 200);
-        id = rect(box, design::inset / 2);
+        // One selectable silhouette including the tab. The body and tab share one seam.
+        const double end = n.x + folder_tab;
+        id = poly({{n.x, n.y}, {end, n.y}, {end, box.y}, {right, box.y}, {right, bottom}, {n.x, bottom}});
+        rim /= 2; // Polygon strokes straddle their path; rectangle strokes are inside.
+        if (folder_tab > 2 * rim && tab_h > 2 * rim)
+            lb.add_rect(n.x + rim, n.y + rim, folder_tab - 2 * rim, tab_h - 2 * rim, hdr_fill, std::nullopt);
+        lb.add_line({{n.x, box.y}, {end, box.y}}, border, sw);
         break;
     }
     case NodeCardStyle::Frame: {
-        id = rect(box, design::radius);
+        id = rect(box, 0);
         const double tab_h = design::title + design::leading;
         const double tab_w = 2 * design::pointer_target;
         const std::string_view label = n.header_tag.empty() ? std::string_view{"ref"} : n.header_tag;
@@ -1265,9 +1499,11 @@ std::string draw_node_card(LayerEmit& lb, const GraphNode& n, const NodeGraphPal
         if (d.full() && tab_h >= d.body.line && n.height >= tab_h + content + design::gap * d.dp &&
             n.width >= tab_w + design::inset && d.width(n.title, d.title) <= n.width - 2 * d.layout.padding &&
             d.readable(label, tab_w - design::inset, d.body)) {
-            lb.add_poly({{n.x, n.y}, {n.x + tab_w, n.y}, {n.x + tab_w, n.y + tab_h - 2 * design::gap},
-                         {n.x + tab_w - 2 * design::gap, n.y + tab_h}, {n.x, n.y + tab_h}}, hdr_fill, border,
-                        scale_stroke(1.1f, scale));
+            const double tx = n.x + tab_w, ty = n.y + tab_h, fold = 2 * design::gap;
+            lb.add_poly({{n.x + rim, n.y + rim}, {tx, n.y + rim}, {tx, ty - fold},
+                         {tx - fold, ty}, {n.x + rim, ty}}, hdr_fill, std::nullopt);
+            lb.add_line({{tx, n.y + rim}, {tx, ty - fold}, {tx - fold, ty}, {n.x + rim, ty}},
+                        border, scale_stroke(line, scale));
             lb.add_text(n.x + design::inset / 2, n.y + tab_h / 2, tab_w - design::inset, label,
                         alpha_color(pal.text_secondary, alpha), d.body);
             box.y += tab_h;
@@ -1280,6 +1516,7 @@ std::string draw_node_card(LayerEmit& lb, const GraphNode& n, const NodeGraphPal
         const float radius = static_cast<float>(n.style == NodeCardStyle::CompactPill
             ? std::min(n.height * 0.45, design::inset + 2 * design::gap)
             : n.style == NodeCardStyle::StateBox ? 2 * design::radius + 2 * design::unit
+            : n.style == NodeCardStyle::DocumentCard || n.style == NodeCardStyle::PartBox ? 0
             : n.style == NodeCardStyle::WorkflowCard ? 2 * design::radius + design::unit / 2
             : 2 * design::radius);
         emit_node_shadow(lb, n.x, n.y, n.width, n.height, radius, pal, scale,
@@ -1305,7 +1542,14 @@ std::string draw_node_card(LayerEmit& lb, const GraphNode& n, const NodeGraphPal
         break;
     }
     }
-    draw_card_content(lb, d, n, pal, opts, box, layout, align, accent, alpha, toggle_id);
+    const bool metadata = draw_card_content(lb, d, n, pal, opts, box, layout, align, rim, accent, alpha, toggle_id);
+    if (folder_tab > 0 && metadata && d.full() && design::folder_tab_height >= d.body.line) {
+        const std::string_view label = n.header_tag.empty() ? std::string_view{"PACKAGE"} : n.header_tag;
+        const double width = folder_tab - d.layout.padding - design::gap;
+        if (d.width(label, d.body) <= width)
+            lb.add_text(n.x + d.layout.padding, n.y + design::folder_tab_height / 2, width, label,
+                        alpha_color(pal.text_secondary, alpha), d.body);
+    }
     return id;
 }
 
@@ -1485,29 +1729,44 @@ RenderOutput render_scene_layers(Canvas& canvas, const GraphScene& scene, const 
         if (g.kind != GraphGroupKind::TimingLane)
             group_hdr_boxes.push_back({header.x, header.y, header.width, header.height});
         if (g.kind == GraphGroupKind::Frame) {
-            const std::string gid = g_lb.add_rect(g.x, g.y, g.width, g.height, bg, border, gsw,
-                                                  scale_radius(design::inset / 2, scale), g.draggable, g.title,
-                                                  pal.card_selected_bg, pal.card_selected_border);
+            const std::string gid = g_lb.add_rect(g.x, g.y, g.width, g.height, bg, border, gsw, 0.0f,
+                                                  g.draggable, g.title, pal.card_selected_bg, pal.card_selected_border);
             if (!gid.empty() && g.draggable) {
                 out.item_to_target.emplace(gid, HitTarget{HitTarget::Kind::Group, g.id, {}});
             }
             const double required = d.body.line + 2 * pen * u;
             const double tab_h = std::min(g.height, std::clamp(required, double(header.height), header.height + design::gap));
-            const double pad = std::max(2 * design::gap, design::gap * u);
+            const double pad = d.layout.padding;
             if (tab_h < d.small.line || g.width <= 2 * pad || g.title.empty()) continue;
             const GraphFont& font = tab_h >= required ? d.body : d.small;
             std::string tagged;
             if (d.full() && !g.tag.empty()) tagged = g.tag + " " + g.title;
             const auto& label = tagged.empty() ? g.title : tagged;
             const double label_w = d.width(label, font);
-            const double w = std::min(g.width, std::max(double(header.width), label_w + 2 * pad + design::gap));
-            const double tw = w - 2 * pad - design::gap;
-            if (!d.readable(g.title, tw, font, 3, tagged.empty() ? label_w : -1)) continue;
+            const double w = std::min(g.width, std::max(double(header.width), label_w + 2 * pad));
+            const double tw = w - 2 * pad;
+            const int minimum = tab_h < required && !d.full() ? 4 : 3;
+            if (!d.readable(g.title, tw, font, minimum, tagged.empty() ? label_w : -1)) continue;
             if (w > header.width || tab_h > header.height) placed_edge_labels.push_back({g.x, g.y, w, tab_h});
             if (d.compact()) {
-                g_lb.add_poly({{g.x, g.y}, {g.x + w, g.y}, {g.x + w, g.y + tab_h - 2 * design::gap},
-                               {g.x + w - design::inset + design::gap / 2, g.y + tab_h}, {g.x, g.y + tab_h}},
-                              pal.group_header_bg, border, scale_stroke(1.2f, scale));
+                // The frame owns the perimeter, including any sides reached by a full-width or shallow tab.
+                const double rim = gsw * u;
+                const float rule = scale_stroke(pen, scale);
+                const bool side = g.width - w > rim + rule * u / 2;
+                const bool base = g.height - tab_h > rim + rule * u / 2;
+                const double left = g.x + rim, top = g.y + rim;
+                const double right = g.x + (side ? w : g.width - rim);
+                const double bottom = g.y + (base ? tab_h : g.height - rim);
+                const CanvasPoint a{right, bottom - std::min(2 * design::gap, (bottom - top) / 2)};
+                const CanvasPoint b{right - design::inset, bottom};
+                g_lb.add_poly({{left, top}, {right, top}, a, b, {left, bottom}}, pal.group_header_bg, std::nullopt);
+                std::vector<CanvasPoint> seam;
+                seam.reserve(4);
+                if (side) seam.push_back({right, top});
+                seam.push_back(a);
+                seam.push_back(b);
+                if (base) seam.push_back({left, bottom});
+                g_lb.add_line(std::move(seam), border, rule);
             }
             const auto& caption = label_w <= tw ? label : g.title;
             g_lb.add_text(g.x + pad, g.y + tab_h * 0.5, tw, caption, pal.text_primary, font);
@@ -1809,6 +2068,7 @@ RenderOutput render_scene_layers(Canvas& canvas, const GraphScene& scene, const 
     }
 
     std::size_t active_edge_count = 0u;
+    bool reserve_tips = false;
     for (std::size_t ei = 0u; ei < vis_scene.edges.size(); ++ei) {
         const VisualEdgeEntry& ent = vis_entries[ei];
         const GraphEdge& e = vis_scene.edges[ei];
@@ -1817,12 +2077,16 @@ RenderOutput render_scene_layers(Canvas& canvas, const GraphScene& scene, const 
         const bool incident = (focus_nodes.count(e.src_node) > 0u) || (focus_nodes.count(e.dst_node) > 0u) ||
                               (ent.raw_src_in_focus_grp != ent.raw_dst_in_focus_grp &&
                                (ent.raw_src_in_focus_grp || ent.raw_dst_in_focus_grp));
-        if (is_sel || is_hov || e.highlighted || incident) ++active_edge_count;
+        const bool active = is_sel || is_hov || e.highlighted || incident;
+        if (active) ++active_edge_count;
+        if (d.compact() && !e.label.empty() && (active || (!dense_graph && d.summary()) ||
+            (e.show_label && e.waypoints.size() >= 2u))) reserve_tips = true;
     }
 
     const auto spread_anchors = compute_spread_anchors(vis_scene);
     std::vector<CanvasItem> edge_items, active_edge_items;
     std::vector<EdgeLane> lanes;
+    std::array<std::vector<EdgeCaption>, 3> captions;
     LayerEmit base_edges(edge_items, seq, 'e');
     LayerEmit active_edges(active_edge_items, seq, 'f');
     for (std::size_t ei = 0u; ei < vis_scene.edges.size(); ++ei) {
@@ -1946,20 +2210,28 @@ RenderOutput render_scene_layers(Canvas& canvas, const GraphScene& scene, const 
                             is_sel ? 8.5 : active_edge ? 7.5 : dense_graph ? 5.5 : 6.5;
         const float arrow = static_cast<float>(size / std::min(scale, 1.15));
         auto marker = [&](GraphMarker kind, bool tail, bool socket) {
-            if (kind == GraphMarker::None) return;
             const GraphPoint tip = tail ? pts.front() : pts.back();
+            if (kind == GraphMarker::None) {
+                if (reserve_tips) placed_edge_labels.push_back({tip.x, tip.y, 0, 0});
+                return;
+            }
             GraphPoint tangent{};
+            double length = 0;
             // A cubic's first distinct control point gives its endpoint tangent too.
             for (std::size_t i = 1; i < pts.size(); ++i) {
                 const auto& from = pts[tail ? i : pts.size() - 1 - i];
                 tangent = {tip.x - from.x, tip.y - from.y};
-                if (tangent.x != 0.0 || tangent.y != 0.0) break;
+                length = std::hypot(tangent.x, tangent.y);
+                if (length >= 1e-4) break;
             }
-            const double length = std::hypot(tangent.x, tangent.y);
             if (length < 1e-4) return;
             const double pull = socket && opts.show_ports && d.compact() ? (d.summary() ? 8.0 : 4.0) : 1.5;
             const double offset = pull * u / length;
             const CanvasPoint to{tip.x - tangent.x * offset, tip.y - tangent.y * offset};
+            if (reserve_tips) {
+                const double r = kind == GraphMarker::OpenArrow || kind == GraphMarker::FilledArrow ? arrow : 2 * arrow;
+                placed_edge_labels.push_back({to.x - r, to.y - r, 2 * r, 2 * r});
+            }
             const CanvasPoint from{to.x - tangent.x, to.y - tangent.y};
             float pen = scale_stroke(1.6f, scale);
             if (kind == GraphMarker::OpenArrow)
@@ -1970,73 +2242,19 @@ RenderOutput render_scene_layers(Canvas& canvas, const GraphScene& scene, const 
         marker(e.head_marker, false, !e.dst_port.empty());
         marker(e.tail_marker, true, !e.src_port.empty());
 
-        const bool allow_active_label = is_sel || is_hov || (active_edge && active_edge_count <= 10u);
-        const bool want_label = d.compact() && !e.label.empty() &&
-            (allow_active_label || (!dense_graph && ((e.show_label && d.summary()) || d.full())));
-        if (want_label && e.style != GraphEdgeStyle::TimelineStep) {
-            const double lh = d.body.line + design::gap * u;
-            const double text = d.width(e.label, d.body);
-            const double padding = (design::inset + design::gap) * u;
-            const double lw = std::clamp(text + padding, design::pointer_target * u + padding, design::card_max_width * u / 2);
-            const double inner = lw - 2 * design::gap * u;
-            if ((!allow_active_label && !e.show_label && text > inner) || !d.readable(e.label, inner, d.body, 3, text))
-                continue;
-            std::size_t best_seg = 0u;
-            double best_len = -1.0;
-            if (!is_bezier && pts.size() >= 2u) {
-                for (std::size_t si = 0u; si + 1u < pts.size(); ++si) {
-                    const double sl = std::hypot(pts[si + 1u].x - pts[si].x, pts[si + 1u].y - pts[si].y);
-                    if (sl > best_len) {
-                        best_len = sl;
-                        best_seg = si;
-                    }
-                }
-            }
-            auto sample_pt = [&](double t) -> GraphPoint {
-                if (is_bezier && pts.size() == 4u) {
-                    return cubic_bezier_point({pts[0], pts[1], pts[2], pts[3]}, t);
-                }
-                const GraphPoint p1 = pts[best_seg];
-                const GraphPoint p2 = pts[best_seg + 1u];
-                return {p1.x + (p2.x - p1.x) * t, p1.y + (p2.y - p1.y) * t};
-            };
-            auto has_collision = [&](double lx, double ly) {
-                const GraphBox label{lx, ly, lw, lh};
-                for (const GraphNode& gn : vis_scene.nodes) {
-                    if (label.overlaps(gn.x, gn.y, gn.width, gn.height, 2 * design::gap * u)) return true;
-                }
-                for (const auto& hb : group_hdr_boxes) {
-                    if (label.overlaps(hb[0], hb[1], hb[2], hb[3], design::inset * u / 2)) return true;
-                }
-                for (const auto& placed : placed_edge_labels) {
-                    if (placed.overlaps(lx, ly, lw, lh, design::gap * u)) return true;
-                }
-                const double marker_pad = arrow + 2.0 * u;
-                return label.overlaps(pts.front().x, pts.front().y, 0, 0, marker_pad) ||
-                       label.overlaps(pts.back().x, pts.back().y, 0, 0, marker_pad);
-            };
-
-            constexpr double cands[] = {0.50, 0.36, 0.64, 0.26, 0.74};
-            GraphPoint chosen = sample_pt(0.50);
-            bool found_clear = false;
-            for (const double t : cands) {
-                const GraphPoint cp = sample_pt(t);
-                if (!has_collision(cp.x - lw * 0.5, cp.y - lh * 0.5)) {
-                    chosen = cp;
-                    found_clear = true;
-                    break;
-                }
-            }
-            if (found_clear) {
-                const double rx = chosen.x - lw * 0.5;
-                const double ry = chosen.y - lh * 0.5;
-                e_lb.add_rect(rx, ry, lw, lh, alpha_color(pal.edge_badge_bg, 255), pal.edge_badge_border,
-                              scale_stroke(pen, scale), scale_radius(design::radius, scale));
-                e_lb.add_text(rx + design::gap * u, chosen.y, inner, e.label, pal.text_primary, d.body,
-                              CanvasTextAlign::Center);
-                placed_edge_labels.push_back({rx, ry, lw, lh});
-            }
+        if (!reserve_tips || e.label.empty() || (e.style == GraphEdgeStyle::TimelineStep && !e.show_label)) continue;
+        const bool focused = is_sel || is_hov || (active_edge && active_edge_count <= 10u);
+        const bool authored = e.show_label && e.waypoints.size() >= 2u;
+        if (authored || focused || (!dense_graph && ((e.show_label && d.summary()) || d.full()))) {
+            const auto priority = is_sel || is_hov ? 0 : active_edge ? 1 : 2;
+            captions[priority].push_back({e.label, std::move(pts), is_bezier, focused || (e.show_label && !dense_graph)});
         }
+    }
+    // Resolve all terminal marks first. A later wire must not run over text,
+    // and the focused caption gets first choice of shared space.
+    EdgeCaptionLayout layout{d, vis_scene.nodes, group_hdr_boxes, placed_edge_labels};
+    for (const auto& queue : captions) {
+        for (const auto& label : queue) layout.paint(label, active_edges, pal);
     }
     emit_edge_lanes(canvas, lanes, seq, d);
     canvas.set_layer("edges", 20, std::make_shared<const std::vector<CanvasItem>>(std::move(edge_items)));
@@ -2111,20 +2329,29 @@ void render_decorations_layer(Canvas& canvas, const GraphScene& scene, const Nod
     };
 
     for (const GraphGuide& gd : scene.guides) {
-        if (gd.kind == GraphGuideKind::InitialNode) {
-            d_lb.add_ellipse_poly(gd.x, gd.y, 8.0, 8.0, 16u, pal.text_primary, pal.text_primary,
-                                  scale_stroke(1.2f, scale));
-            d_lb.add_line({{gd.x + 8.0, gd.y}, {gd.x2, gd.y2}}, pal.edge_default, scale_stroke(1.5f, scale));
-            emit_end_marker(d_lb, {gd.x + 8.0, gd.y}, {gd.x2, gd.y2}, GraphMarker::OpenArrow, pal.edge_default,
-                            pal.canvas_bg, static_cast<float>(8.0 * u));
-        } else if (gd.kind == GraphGuideKind::FinalNode) {
-            d_lb.add_line({{gd.x, gd.y}, {gd.x2 - 11.0, gd.y2}}, pal.edge_default, scale_stroke(1.5f, scale));
-            emit_end_marker(d_lb, {gd.x, gd.y}, {gd.x2 - 11.0, gd.y2}, GraphMarker::OpenArrow, pal.edge_default,
-                            pal.canvas_bg, static_cast<float>(8.0 * u));
-            d_lb.add_ellipse_poly(gd.x2, gd.y2, 10.0, 10.0, 18u, pal.canvas_bg, pal.text_primary,
-                                  scale_stroke(1.6f, scale));
-            d_lb.add_ellipse_poly(gd.x2, gd.y2, 5.5, 5.5, 14u, pal.text_primary, pal.text_primary,
-                                  scale_stroke(1.0f, scale));
+        if (gd.kind == GraphGuideKind::InitialNode || gd.kind == GraphGuideKind::FinalNode) {
+            const bool initial = gd.kind == GraphGuideKind::InitialNode;
+            const double radius = initial ? 8.0 : 10.0;
+            const double trim = initial ? radius : radius + design::stroke;
+            const double dx = gd.x2 - gd.x, dy = gd.y2 - gd.y;
+            const double length = std::hypot(dx, dy);
+            if (length > trim) {
+                CanvasPoint from{gd.x, gd.y}, tip{gd.x2, gd.y2};
+                CanvasPoint& end = initial ? from : tip;
+                const double offset = (initial ? trim : -trim) / length;
+                end.x += dx * offset;
+                end.y += dy * offset;
+                d_lb.add_line({from, tip}, pal.edge_default, scale_stroke(1.5f, scale));
+                emit_end_marker(d_lb, from, tip, GraphMarker::OpenArrow, pal.edge_default, pal.canvas_bg,
+                                static_cast<float>(std::min(8.0 * u, length - trim)), scale_stroke(1.6f, scale));
+            }
+            if (initial) {
+                d_lb.add_ellipse_poly(gd.x, gd.y, radius, radius, 16u, pal.text_primary, std::nullopt, 0.0f);
+            } else {
+                d_lb.add_ellipse_poly(gd.x2, gd.y2, radius, radius, 20u, pal.canvas_bg, pal.text_primary,
+                                      scale_stroke(1.6f, scale));
+                d_lb.add_ellipse_poly(gd.x2, gd.y2, 5.5, 5.5, 16u, pal.text_primary, std::nullopt, 0.0f);
+            }
         } else if (gd.kind == GraphGuideKind::CommArrow) {
             d_lb.add_line({{gd.x, gd.y}, {gd.x2, gd.y2}}, pal.accent, scale_stroke(1.5f, scale));
             emit_end_marker(d_lb, {gd.x, gd.y}, {gd.x2, gd.y2}, GraphMarker::FilledArrow, pal.accent,

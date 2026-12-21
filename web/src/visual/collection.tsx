@@ -1,4 +1,5 @@
 import {
+  batch,
   createEffect,
   createMemo,
   createSignal,
@@ -304,9 +305,29 @@ export function mountCollection(
       });
     }
 
+    // Key the DOM by row ID, not the temporary objects produced by resolution.
+    // Capture focus before reconciliation: moving or removing a row can blur it.
+    const display = createMemo(() => {
+      const rows = resolvedRows();
+      return {
+        rows,
+        ids: rows.map(({ row }) => row.id),
+        hadFocus: listEl?.contains(container.ownerDocument.activeElement),
+      };
+    });
+
     createEffect(() => {
-      resolvedRows();
+      const { hadFocus } = display();
       scheduleFit();
+      const doc = container.ownerDocument;
+      if (
+        hadFocus && doc.activeElement === doc.body && listEl?.isConnected &&
+        !listEl.closest('[hidden], [inert], [aria-hidden="true"]')
+      ) {
+        listEl.querySelector<HTMLElement>('[tabindex="0"]')?.focus({
+          preventScroll: true,
+        });
+      }
     });
 
     onCleanup(() => {
@@ -407,11 +428,13 @@ export function mountCollection(
             aria-label={snapshot().label}
             aria-multiselectable={snapshot().multiple || undefined}
           >
-            <For each={resolvedRows()}>
-              {(entry, index) => {
-                const isSelected = () => selectionState().ids.has(entry.row.id);
+            <For each={display().ids}>
+              {(id, index) => {
+                const entry = () => display().rows[index()];
+                const row = () => entry().row;
+                const isSelected = () => selectionState().ids.has(id);
                 const attrs = createMemo(() =>
-                  options.rowAttributes?.(entry.row, isSelected()),
+                  options.rowAttributes?.(row(), isSelected()),
                 );
                 const rowClass = () => {
                   const extra = attrs()?.className;
@@ -425,13 +448,13 @@ export function mountCollection(
                     .join(" ");
                 };
                 const titleText = () =>
-                  attrs()?.title ?? entry.row.disabledReason ?? undefined;
+                  attrs()?.title ?? row().disabledReason ?? undefined;
                 let appliedDatasetKeys: string[] = [];
 
                 return (
                   <div
                     ref={(el) => {
-                      rowElements.set(entry.row.id, el);
+                      rowElements.set(id, el);
                       createEffect(() => {
                         const next = attrs()?.dataset;
                         for (const key of appliedDatasetKeys) {
@@ -451,29 +474,29 @@ export function mountCollection(
                         appliedDatasetKeys = nextKeys;
                       });
                       onCleanup(() => {
-                        rowElements.delete(entry.row.id);
+                        rowElements.delete(id);
                       });
                     }}
                     class={rowClass()}
                     role={snapshot().tree ? "treeitem" : "option"}
                     aria-selected={isSelected()}
-                    aria-disabled={entry.row.disabledReason ? true : undefined}
-                    aria-expanded={snapshot().tree ? entry.expanded : undefined}
-                    aria-level={snapshot().tree ? entry.depth + 1 : undefined}
+                    aria-disabled={row().disabledReason ? true : undefined}
+                    aria-expanded={snapshot().tree ? entry().expanded : undefined}
+                    aria-level={snapshot().tree ? entry().depth + 1 : undefined}
                     aria-posinset={snapshot().tree ? undefined : index() + 1}
                     aria-setsize={snapshot().tree
                       ? undefined
                       : resolvedRows().length}
                     title={titleText()}
-                    tabIndex={tabStopId() === entry.row.id ? 0 : -1}
-                    onFocus={() => setFocusedId(entry.row.id)}
-                    onKeyDown={(event) => handleKeyDown(event, entry)}
+                    tabIndex={tabStopId() === id ? 0 : -1}
+                    onFocus={() => setFocusedId(id)}
+                    onKeyDown={(event) => handleKeyDown(event, entry())}
                     onClick={(event) => {
                       event.currentTarget.focus();
-                      if (entry.row.disabledReason) return;
+                      if (row().disabledReason) return;
                       options.onInteract?.({
                         action: "select",
-                        row: entry.row,
+                        row: row(),
                         additive: event.ctrlKey || event.metaKey,
                         shift: event.shiftKey,
                       });
@@ -483,10 +506,10 @@ export function mountCollection(
                       if (target?.closest(".workbench-collection-disclosure")) {
                         return;
                       }
-                      if (entry.row.disabledReason) return;
+                      if (row().disabledReason) return;
                       options.onInteract?.({
                         action: "activate",
-                        row: entry.row,
+                        row: row(),
                       });
                     }}
                   >
@@ -495,30 +518,30 @@ export function mountCollection(
                         class="workbench-collection-disclosure"
                         aria-hidden="true"
                         style={{
-                          "--collection-depth": Math.min(32, entry.depth),
+                          "--collection-depth": Math.min(32, entry().depth),
                         }}
-                        title={entry.expanded === undefined
+                        title={entry().expanded === undefined
                           ? undefined
-                          : entry.expanded
+                          : entry().expanded
                           ? "Collapse"
                           : "Expand"}
                         onClick={(event) => {
-                          if (entry.expanded === undefined) return;
+                          if (entry().expanded === undefined) return;
                           event.stopPropagation();
-                          rowElements.get(entry.row.id)?.focus();
-                          toggleBranch(entry.row.id);
+                          rowElements.get(id)?.focus();
+                          toggleBranch(id);
                         }}
                       >
-                        <Show when={entry.expanded !== undefined}>
+                        <Show when={entry().expanded !== undefined}>
                           <WorkbenchIcon
-                            name={entry.expanded
+                            name={entry().expanded
                               ? "expand_more"
                               : "chevron_right"}
                           />
                         </Show>
                       </span>
                     </Show>
-                    <Show when={entry.row.color}>
+                    <Show when={row().color}>
                       {(color) => (
                         <span
                           class="workbench-collection-icon"
@@ -534,38 +557,38 @@ export function mountCollection(
                     <span class="workbench-collection-label">
                       <span
                         class="workbench-collection-title"
-                        title={entry.row.title}
+                        title={row().title}
                       >
                         <Show
-                          when={entry.row.title.includes("$(")}
-                          fallback={entry.row.title}
+                          when={row().title.includes("$(")}
+                          fallback={row().title}
                         >
-                          <IconLabel text={entry.row.title} />
+                          <IconLabel text={row().title} />
                         </Show>
                       </span>
-                      <Show when={entry.row.detail}>
+                      <Show when={row().detail}>
                         <span
                           class="workbench-collection-detail"
-                          title={entry.row.detail}
+                          title={row().detail}
                         >
-                          {entry.row.detail}
+                          {row().detail}
                         </span>
                       </Show>
                     </span>
-                    <Show when={entry.row.badge}>
+                    <Show when={row().badge}>
                       <span
                         class="workbench-collection-badge"
-                        title={entry.row.badge}
+                        title={row().badge}
                       >
-                        {entry.row.badge}
+                        {row().badge}
                       </span>
                     </Show>
-                    <Show when={entry.row.progress}>
+                    <Show when={row().progress}>
                       {(progress) => (
                         <span
                           class="workbench-collection-progress"
                           role="progressbar"
-                          aria-label={`${entry.row.title} progress`}
+                          aria-label={`${row().title} progress`}
                           aria-valuenow={progress().total
                             ? progress().completed
                             : undefined}
@@ -596,29 +619,25 @@ export function mountCollection(
 
   return {
     update(next: CollectionSnapshot) {
-      if (autoTree && next.tree) {
-        const present = new Set(next.rows.map((row) => row.id));
-        const nextBranches = new Set<string>();
-        for (const row of next.rows) {
-          if (row.parent && present.has(row.parent)) {
-            nextBranches.add(row.parent);
-          }
+      // Pruning disclosure state against the old rows can temporarily hide
+      // a focused child that is still visible in the incoming snapshot.
+      batch(() => {
+        setSnapshot(next);
+        if (next.selectedIds !== undefined || next.primaryId !== undefined) {
+          setSelectionOverride(undefined);
         }
-        const currentOverrides = overrides();
-        if (currentOverrides.size > 0) {
-          let pruned = false;
-          const kept = new Map<string, boolean>();
-          for (const [id, val] of currentOverrides) {
-            if (nextBranches.has(id)) kept.set(id, val);
-            else pruned = true;
-          }
-          if (pruned) setOverrides(kept);
+        if (!autoTree || !next.tree) return;
+        const current = overrides();
+        if (!current.size) return;
+        const branches = branchIds();
+        let kept: Map<string, boolean> | undefined;
+        for (const id of current.keys()) {
+          if (branches.has(id)) continue;
+          kept ??= new Map(current);
+          kept.delete(id);
         }
-      }
-      if (next.selectedIds !== undefined || next.primaryId !== undefined) {
-        setSelectionOverride(undefined);
-      }
-      setSnapshot(next);
+        if (kept) setOverrides(kept);
+      });
     },
     setSelection(ids: readonly string[], primaryId?: string) {
       setSelectionOverride({

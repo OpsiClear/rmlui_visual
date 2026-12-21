@@ -79,7 +79,7 @@ struct OverlayMount {
 inline bool same_action_item(const ActionBarItem& a, const ActionBarItem& b) {
     return a.id == b.id && a.label == b.label && a.glyph == b.glyph &&
         a.disabled_reason == b.disabled_reason && a.enabled == b.enabled && a.selected == b.selected &&
-        a.show_label == b.show_label;
+        a.show_label == b.show_label && a.role == b.role;
 }
 
 struct ActionBarMount {

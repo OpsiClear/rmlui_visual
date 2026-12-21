@@ -48,11 +48,28 @@ void WorkbenchController::activate_editor_at(float x, float y) {
     }
 }
 
+bool WorkbenchController::single_editor_tab_hidden() const {
+    if (!hide_single_editor_tab_ || editors_.grid().leaf_count() != 1 || editors_.maximized() || editor_menu_open())
+        return false;
+    const auto group = editors_.focused();
+    if (editors_.locked(group) || editors_.group(group).tabs.size() != 1) return false;
+    const auto& id = editors_.active();
+    const auto it = views_.find(id);
+    if (it == views_.end()) return false;
+    const auto& view = it->second.descriptor;
+    // Without a host focus target the tab is the only keyboard entry point.
+    return view.fixed_container && view.on_focus && !view.duplicate && !editors_.companion(id) &&
+        !editors_.pinned(id) && !editors_.dirty(id) && !editors_.preview(id) &&
+        !(float_editor_ && can_float_ && can_float_(id));
+}
+
 void WorkbenchController::place_editors(Workbench& workbench, const Rect& area) {
     editors_placed_ = true;
     editor_area_ = area;
     const auto text = [this](std::string_view label) { return translate_ ? translate_(label) : std::string(label); };
-    const auto more = text("More Editors"), close = text("Close");
+    const bool tabless = single_editor_tab_hidden();
+    const auto more = tabless ? std::string{} : text("More Editors");
+    const auto close = tabless ? std::string{} : text("Close");
     std::vector<SashDescriptor> sashes;
     editor_groups_ = editors_.layout_groups(area, last_scale_, &sashes);
     std::vector<EditorDropZone> drops;
@@ -66,27 +83,32 @@ void WorkbenchController::place_editors(Workbench& workbench, const Rect& area) 
         editor_mounts_ = std::max(editor_mounts_, group + 1);
         const auto mount = editor_mount(group);
         const auto& tabs = editors_.group(group);
-        std::vector<EditorTab> strip;
-        strip.reserve(tabs.tabs.size());
-        const bool split_rows = pinned_row_ && !tabs.tabs.empty() && editors_.pinned(tabs.tabs.front()) &&
-            !editors_.pinned(tabs.tabs.back());
-        for (const auto& id : tabs.tabs) {
-            const auto it = views_.find(id);
-            if (it == views_.end()) continue;
-            const bool pinned = editors_.pinned(id);
-            strip.push_back({id, it->second.descriptor.title, id == tabs.selected, pinned, true, editors_.dirty(id),
-                pinned_sizing_, split_rows && !pinned ? 2u : 1u, editors_.preview(id), editors_.target_count(id) > 1,
-                editor_closable(id)});
-        }
-        std::vector<ViewHeaderItem> actions;
-        if (editors_.locked(group))
-            actions.emplace_back(ViewHeaderAction::Command, "unlock", text("Unlock Editor Group"), 1).glyph = "$(lock)";
-        if (editors_.maximized())
-            actions.emplace_back(ViewHeaderAction::Command, "restore", text("Restore Editor Group"), 1).glyph = "$(filter_none)";
         float height = 0;
-        if (strip.empty() || box.width <= 0 || box.height <= 0) workbench.hide_view_header(mount);
-        else height = workbench.place_view_header(editor_tab_header(strip, more, close, blocked_, std::move(actions)),
-            box.x, box.y, box.width, box.height, mount, true);
+        if (tabless || tabs.tabs.empty() || box.width <= 0 || box.height <= 0) {
+            if (tabless && pending_focus_view_.empty() && workbench.view_header_focused(mount))
+                request_focus(tabs.selected);
+            workbench.hide_view_header(mount);
+        } else {
+            std::vector<EditorTab> strip;
+            strip.reserve(tabs.tabs.size());
+            const bool split_rows = pinned_row_ && editors_.pinned(tabs.tabs.front()) && !editors_.pinned(tabs.tabs.back());
+            for (const auto& id : tabs.tabs) {
+                const auto it = views_.find(id);
+                if (it == views_.end()) continue;
+                const auto& view = it->second.descriptor;
+                const bool pinned = editors_.pinned(id);
+                strip.push_back({id, view.title, id == tabs.selected, pinned, true, editors_.dirty(id),
+                    pinned_sizing_, split_rows && !pinned ? 2u : 1u, editors_.preview(id), editors_.target_count(id) > 1,
+                    editor_closable(id)});
+            }
+            std::vector<ViewHeaderItem> actions;
+            if (editors_.locked(group))
+                actions.emplace_back(ViewHeaderAction::Command, "unlock", text("Unlock Editor Group"), 1).glyph = "$(lock)";
+            if (editors_.maximized())
+                actions.emplace_back(ViewHeaderAction::Command, "restore", text("Restore Editor Group"), 1).glyph = "$(filter_none)";
+            height = workbench.place_view_header(editor_tab_header(strip, more, close,
+                blocked_, std::move(actions)), box.x, box.y, box.width, box.height, mount, true);
+        }
         const auto body = workbench.snap_bounds(workbench_view_body(box, height));
         drops.push_back({mount, body, true});
         workbench.set_editor_presentation(mount, body, group == editors_.focused(), dim_inactive_);
@@ -103,7 +125,7 @@ void WorkbenchController::place_editors(Workbench& workbench, const Rect& area) 
     workbench.set_editor_drop_zones(std::move(drops));
     workbench.place_sashes(editor_sash_mount, sashes);
     place_tab_menu(workbench);
-    flush_editor_focus(workbench);
+    flush_editor_focus(workbench, tabless);
 
     for (const auto& [view, body] : bodies) {
         const auto it = views_.find(view);
@@ -129,7 +151,7 @@ void WorkbenchController::place_editors(Workbench& workbench, const Rect& area) 
     }
 }
 
-void WorkbenchController::flush_editor_focus(Workbench& workbench) {
+void WorkbenchController::flush_editor_focus(Workbench& workbench, bool tabless) {
     if (!editor_view(pending_focus_view_) || workbench.quick_pick_open()) return;
     const auto view = std::exchange(pending_focus_view_, {});
     const bool focus_tab = std::exchange(pending_tab_focus_, false);
@@ -137,13 +159,17 @@ void WorkbenchController::flush_editor_focus(Workbench& workbench) {
     const auto group = editors_.location(view);
     if (!group) return;
     const auto it = views_.find(view);
-    if (!focus_tab && it != views_.end() && it->second.descriptor.on_focus) {
+    if ((!focus_tab || tabless) && it != views_.end() && it->second.descriptor.on_focus) {
         const auto on_focus = it->second.descriptor.on_focus;
         // A view that took focus has it in the host's content, so the workbench lets go of the tab the click focused.
         if (on_focus()) {
             workbench.clear_focus();
             return;
         }
+    }
+    if (tabless) {
+        workbench.focus_editor_header();
+        return;
     }
     const auto origin = workbench.focus_origin();
     if (!workbench.focus_control(editor_tab_control(*group, view), origin))

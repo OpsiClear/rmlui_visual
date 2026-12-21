@@ -51,6 +51,8 @@ export interface WorkbenchSlots {
   textRendering?: "workbench" | "browser";
   /** Group the title bar's dock toggles in a Layout menu instead of individual icons. */
   layoutControlPresentation?: "menu" | "icons";
+  /** With a hidden rail, the primary heading's layout menu can switch containers instead of tabs. */
+  hiddenActivityBarFallback?: "tabs" | "title";
 }
 
 export interface RevealOptions {
@@ -109,7 +111,7 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
   const { root, views } = slots;
   const bindings = layoutBindings(manifest);
   const layoutMenu = slots.layoutControlPresentation === "menu";
-  const { themeAction, quickOpenAction, breadcrumbHeight } = manifest.layout ?? {};
+  const { themeAction, quickOpenAction, breadcrumbHeight, hideSingleEditorTab, compoundEditorHeader } = manifest.layout ?? {};
   const actions = ui.contributions?.actions ?? [];
   const contributed = new Set(actions.map(({ id }) => id));
   const surfaces = new Set<string>();
@@ -198,7 +200,7 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
     function SideBar(props: { area: "PrimarySideBar" | "SecondarySideBar" }) {
       const { area } = props;
       const primary = area === "PrimarySideBar";
-      const tabs = createAreaTabs(store, area);
+      const tabs = createAreaTabs(store, area, slots.hiddenActivityBarFallback);
       const close = primary ? "Close Primary Side Bar" : "Close Secondary Side Bar";
       const toggle = bindings.toggles?.[area];
       const resize = primary ? layout.resizeLeftPanel : layout.resizeRightPanel;
@@ -258,9 +260,11 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
       return (
         <>
           <Show when={slots.breadcrumbs && active()}>
-            <div class="workbench-breadcrumbs" style={{
-              height: breadcrumbHeight ? `${Math.round(breadcrumbHeight * preferences().zoom)}px` : undefined,
-            }}>
+            <div
+              class="workbench-breadcrumbs"
+              classList={{ "rvis-editor-header": compoundEditorHeader }}
+              style={{ height: breadcrumbHeight ? `${Math.round(breadcrumbHeight * preferences().zoom)}px` : undefined }}
+            >
               {slots.breadcrumbs}
             </div>
           </Show>
@@ -362,6 +366,7 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
               </Show>
               <WorkbenchEditorArea
                 store={store}
+                hideSingleEditorTab={hideSingleEditorTab}
                 viewport={viewport ? renderEditor(viewport) : null}
                 canRenderSecondary={() => false}
                 renderTab={(tab) => (
@@ -384,7 +389,14 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
         />
         <WorkbenchSettings
           store={store}
-          buttonShortcut={(id, button) => contributed.has(id) && root.contains(button)}
+          widgetShortcut={(id, focused, key) => {
+            if (!contributed.has(id) || !root.contains(focused)) return false;
+            // Collections own navigation and activation, but not Escape.
+            if (key === "Escape" && focused.matches(".rvis-collection .workbench-collection-row")) return true;
+            // A toolbar press should not eat the next printable command.
+            return (key === "Escape" || (key.length === 1 && key !== " ")) &&
+              !!focused.closest('button, [role="button"]');
+          }}
         />
         <WorkbenchQuickPick store={store} />
         <WorkbenchAccessibility store={store} history={[]} notifications={[]} />

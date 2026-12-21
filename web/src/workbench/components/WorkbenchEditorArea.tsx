@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, Index, onCleanup, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
+import { accessibleIconName } from "../../icons/iconNames.ts";
 import { shouldShowEditorTabBar } from "../editorGroups.ts";
 import { EditorSash, splitTracks } from "../editorWindowsSplit.tsx";
 import type { EditorGroupLeaf, EditorSplitNode } from "../types.ts";
@@ -15,6 +16,7 @@ interface EditorTreeProps {
   store: WorkbenchStore;
   node: EditorSplitNode;
   controls: EditorControls;
+  hideSingleEditorTab?: boolean;
   registerBody: (id: string, element: HTMLDivElement) => () => void;
   cue?: EditorDropCue;
 }
@@ -58,14 +60,43 @@ function EditorGroup(props: EditorTreeProps & { group: EditorGroupLeaf }) {
     const id = selected();
     return id && controls.floating(id) ? id : undefined;
   });
-  const showTabs = createMemo(() =>
-    store.editorGroups().kind === "split" || shouldShowEditorTabBar(props.group)
-  );
   const toolbar = createMemo(() => {
     const id = selected();
     return id && !floating() ? controls.toolbar(id) : undefined;
   });
   const selectedTab = createMemo(() => props.group.tabs.find((tab) => tab.id === selected()));
+  const fixedEditor = createMemo(() => {
+    const group = props.group;
+    if (group.tabs.length !== 1 || group.locked || toolbar()) return false;
+    // Only a host that explicitly disallows secondary views can omit the group commands.
+    const tab = group.tabs[0];
+    return tab.closable === false && controls.canRenderSecondary?.(tab) === false &&
+      store.editorGroups().kind === "leaf" && !store.editorToolbar() &&
+      !store.describeAction("local.editor.reopenClosed")?.status.visible;
+  });
+  const regionLabel = createMemo(() => {
+    if (!props.hideSingleEditorTab || !fixedEditor() || floating()) return;
+    const tab = selectedTab();
+    if (!tab || tab.pinned || tab.preview || tab.split || store.editorTabModified(tab)) return;
+    if (tab.viewId && store.actionsAt(`editor.${tab.viewId}.close`, { view: tab.viewId }).length) return;
+    return accessibleIconName(tab.title, tab.id);
+  });
+  // Capture focus before Show removes the strip, e.g. on saving the last dirty tab.
+  const hadTabFocus = createMemo(() => {
+    if (!regionLabel() || !mount) return false;
+    const strip = mount.ownerDocument.activeElement?.closest(".workbench-editor-tabs");
+    return !!strip && strip.parentElement === mount.parentElement?.parentElement;
+  });
+  createEffect(() => {
+    if (!hadTabFocus()) return;
+    const { activeElement, body } = mount.ownerDocument;
+    if (activeElement === body || !activeElement?.isConnected) {
+      mount.parentElement?.focus({ preventScroll: true });
+    }
+  });
+  const showTabs = createMemo(() =>
+    !regionLabel() && (store.editorGroups().kind === "split" || shouldShowEditorTabBar(props.group))
+  );
   const view = createMemo(() => selectedTab()?.viewId ?? selected() ?? undefined);
   const crumbs = createMemo(() => toolbar() && !props.group.breadcrumbs.length
     ? store.actionsAt("editor.breadcrumb", { view: view() })
@@ -103,7 +134,7 @@ function EditorGroup(props: EditorTreeProps & { group: EditorGroupLeaf }) {
       <Show when={showTabs() || !selected()}>
         <EditorTabStrip
           store={store} group={props.group} panelId={panelId} controls={controls}
-          toolbar={toolbar()} compact={compact()} view={view()}
+          toolbar={toolbar()} compact={compact()} fixedEditor={fixedEditor()} view={view()}
         />
       </Show>
       <Show when={props.group.breadcrumbs.length || crumbs().length}>
@@ -153,11 +184,12 @@ function EditorGroup(props: EditorTreeProps & { group: EditorGroupLeaf }) {
       <div
         class="workbench-editor-body"
         id={panelId}
-        role={showTabs() && selected() ? "tabpanel" : undefined}
+        role={regionLabel() ? "region" : showTabs() && selected() ? "tabpanel" : undefined}
+        aria-label={regionLabel()}
         aria-labelledby={showTabs() && selected()
           ? tabId(panelId, selected()!)
           : undefined}
-        tabIndex={showTabs() && selected() ? 0 : -1}
+        tabIndex={regionLabel() || showTabs() && selected() ? 0 : -1}
       >
         <div ref={mount} class="workbench-editor-surface" hidden={!selected() || !!floating()} />
         <Show when={floating()}>
@@ -274,6 +306,7 @@ export function WorkbenchEditorArea(props: EditorAreaProps) {
       <EditorTree
         store={store}
         node={store.maximizedEditorGroupId() ? store.activeEditorGroup() : store.editorGroups()}
+        hideSingleEditorTab={props.hideSingleEditorTab}
         registerBody={registerBody}
         controls={controls}
         cue={drag.cue()}

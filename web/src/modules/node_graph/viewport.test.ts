@@ -116,6 +116,8 @@ function record(zoom: number) {
   const rules: number[] = [];
   const spans: number[][] = [];
   const fills: string[] = [];
+  const outlines: { top: number; bottom: number }[] = [];
+  let outline: typeof outlines[number] | undefined, segments = 0;
   const alignments: CanvasTextAlign[] = [], fonts: string[] = [];
   const stack: { clip?: number[]; scale: number }[] = [];
   let clip: number[] | undefined, rect: number[], fromY: number | undefined, toY: number | undefined;
@@ -128,18 +130,22 @@ function record(zoom: number) {
       this.scaleX = state.scale;
     },
     scale(x: number) { this.scaleX *= x; },
-    beginPath() { rect = []; fromY = toY = undefined; },
+    beginPath() { rect = []; fromY = toY = undefined; outline = undefined; segments = 0; },
     rect(x: number, _y: number, width: number) { rect.push(x, width); },
-    roundRect(x: number, _y: number, width: number) { rect.push(x, width); },
+    roundRect(x: number, y: number, width: number, height: number) {
+      rect.push(x, width);
+      outline = { top: y, bottom: y + height };
+    },
     arc(x: number, _y: number, radius: number) { rect.push(x - radius, 2 * radius); },
     ellipse(x: number, _y: number, rx: number) { rect.push(x - rx, 2 * rx); },
     moveTo(_x: number, y: number) { fromY = y; },
-    lineTo(_x: number, y: number) { toY = y; },
+    lineTo(_x: number, y: number) { toY = y; ++segments; },
     closePath() { toY = fromY; },
     stroke() {
+      if (outline) outlines.push(outline);
       if (fromY === undefined || toY === undefined) return;
-      if (fromY === toY) rules.push(fromY * zoom);
-      else spans.push([fromY, toY]);
+      if (fromY !== toY) spans.push([fromY, toY]);
+      else if (segments === 1) rules.push(fromY * zoom);
     },
     fill() { fills.push(this.fillStyle); },
     fillRect() { fills.push(this.fillStyle); },
@@ -159,7 +165,7 @@ function record(zoom: number) {
   const palette = graphPalette({ getPropertyValue: () => "" } as unknown as CSSStyleDeclaration);
   const p = new Paint(context as unknown as CanvasRenderingContext2D, palette);
   p.begin(zoom, 2);
-  return { p, runs, rules, spans, fills, alignments, fonts };
+  return { p, runs, rules, spans, fills, outlines, alignments, fonts };
 }
 
 function draw(card: GraphNode, zoom: number, selected = false) {
@@ -189,6 +195,54 @@ Deno.test("a larger box reveals its summary and fields before metadata at the sa
   assert.deepEqual(draw({ ...card, width: 100 }, 0.25, true).runs, []);
   assert.deepEqual(draw({ ...card, height: 60 }, 0.14).runs, []);
   assert.deepEqual(card, original);
+});
+
+Deno.test("folded summaries have one outline and a common text inset, even when selected", () => {
+  const rows = ["CPU", "GPU", "Auto", "Off"];
+  const card: GraphNode = {
+    ...node("CudaDispatchMode", 8, 12), shape: "state", stacked: true, tag: "Group · 4", rows,
+    width: 240, height: card_size(0, 0, rows.length, true, false, true).height,
+  };
+  for (const zoom of [0.625, 1, 1.5, 2]) {
+    const { runs, rules, outlines } = draw(card, zoom);
+    assert.equal(outlines.length, 1);
+    assert.ok(outlines[0].top >= card.y && outlines[0].bottom <= card.y + card.height);
+    assert.deepEqual(draw(card, zoom, true).runs, runs);
+    if (zoom >= 1) {
+      assert.deepEqual(runs.map((r) => r.text), ["GROUP · 4", card.label, ...rows]);
+      assert.ok(runs.every((r) => r.x === (card.x + inset) * zoom && r.size >= body));
+      assert.equal(rules.length, 1);
+      assert.ok(rules[0] > runs[1].y + runs[1].size / 2 && rules[0] < runs[2].y - runs[2].size / 2);
+    }
+  }
+  const badge = draw({ ...card, badge: "OK" }, 1);
+  assert.ok(badge.runs.some((r) => r.text === "OK" && r.y === badge.runs[1].y));
+  assert.deepEqual(draw({ ...card, hint: "Inspect" }, 1).runs, draw(card, 1).runs);
+  const roomy = { ...card, height: card.height + 2 * projection(1).line_height };
+  const hinted = draw({ ...roomy, hint: "Inspect" }, 1);
+  assert.deepEqual(hinted.runs.slice(0, -1), draw(roomy, 1).runs);
+  assert.equal(hinted.runs.at(-1)?.text, "Inspect");
+  assert.equal(hinted.runs.at(-1)?.x, hinted.runs[0].x);
+});
+
+Deno.test("package tabs keep the supplied count, shared title inset, hit area and top anchor", () => {
+  const folder: GraphNode = {
+    ...node("IO", 0, 120), shape: "folder", tag: "Group · 4", stacked: true,
+    width: 120, height: folder_tab_height + card_size(0, 0, 0, false, false, true).height,
+  };
+  const source = node("input", 0, 0);
+  const geometry = new GraphGeometry({
+    width: 320, height: 240, nodes: [source, folder], edges: [edge(source.id, folder.id)],
+  });
+  const x = folder.x + folder.width / 2, y = folder.y + folder_tab_height / 2;
+  assert.equal(geometry.pick({ x, y }, 1, [], null)?.id, folder.id);
+  assert.equal(geometry.pick({ x: folder.width - 1, y }, 1, [], null), null);
+  assert.equal(geometry.routes[0].points.at(-1)?.y, folder.y);
+  const { runs, rules } = draw(folder, 1);
+  assert.deepEqual(runs.map((r) => r.text).sort(), [folder.tag, folder.label]);
+  assert.ok(runs.every((r) => r.x === folder.x + inset));
+  assert.equal(runs.find((r) => r.text === folder.tag)!.y, y);
+  assert.deepEqual(rules, [folder.y + folder_tab_height]);
 });
 
 Deno.test("Reader metrics retain their values, common edge, and vertical rhythm through zoom", () => {
@@ -242,6 +296,30 @@ Deno.test("compact cards and lifelines yield their insets before losing short na
     const { runs } = draw({ ...node(label, 0, 0), width, height: 48, shape }, 0.625);
     assert.deepEqual(runs.map((r) => [r.text, r.size]), [[label, body]]);
     assert.ok(runs[0].x > 0 && runs[0].x + runs[0].width < width * 0.625);
+  }
+});
+
+Deno.test("summary zoom recovers the name from the inset and keeps readable rows below a prefix", () => {
+  const rows = ["cuda", "cpu", "vulkan", "automatic"];
+  // Without an inline tag, the folder has one fewer interior line of space to reclaim.
+  for (const [shape, zoom] of [["state", 0.72], ["folder", 0.75]] as const) {
+    const card = {
+      ...node("CudaDispatchMode", 0, 0), shape, width: 168,
+      height: card_size(0, 0, rows.length, shape === "state", true, true).height +
+        (shape === "folder" ? folder_tab_height : 0),
+      tag: "Group · 4", badge: "OK", hint: "Inspect", subtitle: "9 internal links", rows,
+    };
+    const fit = draw(card, zoom).runs;
+    assert.deepEqual(fit.map((r) => r.text), [card.label, card.subtitle, ...rows]);
+    for (const run of fit) {
+      assert.equal(run.x, fit[0].x);
+      assert.ok(run.x > 0 && run.x + run.width < card.width * zoom);
+      assert.ok(run.size >= body - Number.EPSILON * body, `${run.text} at ${run.size}px`);
+    }
+    const long = { ...card, label: "QualifiedName::CudaDispatchMode" };
+    const summary = draw(long, zoom, true).runs;
+    assert.ok(summary[0].text.startsWith("Qualified") && summary[0].text.endsWith("…"));
+    assert.deepEqual(summary.slice(1).map((r) => r.text), [card.subtitle, ...rows]);
   }
 });
 
@@ -493,6 +571,53 @@ Deno.test("intrinsic cards fit measured text, while authored boxes and waypoints
   const { runs } = draw(layout.nodes[1], 1);
   assert.equal(runs.at(-1)?.text, "6 ms");
   assert.deepEqual(scene, original);
+});
+
+Deno.test("flow marks frame a single centered name and retain their silhouettes on selection", () => {
+  const shapes = ["flow_process", "flow_store", "flow_io", "flow_subprocess"] as const;
+  const nodes = shapes.map((shape, i) => ({
+    ...node(shape, 24, i * 100 + 12), shape, label: "Read", tag: "hidden", badge: "hidden", rows: ["hidden"],
+    color: "green" as const, tintSurface: true,
+  }));
+  const layout = new GraphGeometry({ width: 300, height: 420, nodes, edges: [], intrinsicSizing: true });
+  const [process, store, io, sub] = layout.nodes;
+  assert.equal(store.width, process.width);
+  assert.equal(io.width, process.width + 2 * inset);
+  assert.equal(sub.width, io.width);
+  for (const n of layout.nodes) {
+    const normal = draw(n, 1), selected = draw(n, 1, true);
+    assert.deepEqual(normal.runs.map((r) => r.text), ["Read"]);
+    assert.deepEqual(normal.alignments, ["center"]);
+    close(normal.runs[0], { x: n.x + n.width / 2, y: n.y + n.height / 2 });
+    assert.deepEqual(selected.runs, normal.runs);
+    assert.ok(normal.fills.includes(normal.p.palette.tint("green")));
+    assert.ok(selected.fills.includes(selected.p.palette.selected));
+    assert.deepEqual(draw(n, 0.25).runs, []);
+    if (n !== io) assert.equal(layout.pick({ x: n.x + 1, y: n.y + 1 }, 1, [], null)?.id, n.id);
+  }
+  const open = draw(store, 1, true);
+  assert.deepEqual(open.rules, [store.y, store.y + store.height]);
+  assert.deepEqual(open.outlines, []);
+  assert.deepEqual(draw(sub, 1, true).spans, [[sub.y, sub.y + sub.height], [sub.y, sub.y + sub.height]]);
+});
+
+Deno.test("input/output links and picking follow opposite slants, including self-links", () => {
+  const io = { ...node("read", 40, 30), shape: "flow_io" as const, height: 80 };
+  const layout = new GraphGeometry({
+    width: 500, height: 180, nodes: [io, node("done", 360, 50)],
+    edges: [edge("read", "done"), edge("read", "read")],
+  });
+  const right = io.x + io.width;
+  close(layout.routes[0].points[0], { x: right - inset / 2, y: io.y + io.height / 2 });
+  const loop = layout.routes[1].points;
+  for (const point of [loop[0], loop.at(-1)!]) {
+    assert.equal(point.x, right - inset * (point.y - io.y) / io.height);
+  }
+  const pick = (x: number, y: number) => layout.pick({ x, y }, 1, [], null)?.id;
+  assert.equal(pick(io.x + 2, io.y + 2), undefined);
+  assert.equal(pick(io.x + 2, io.y + io.height - 2), io.id);
+  assert.equal(pick(right - 2, io.y + 2), io.id);
+  assert.equal(pick(right - 2, io.y + io.height - 2), undefined);
 });
 
 Deno.test("shape cutouts pass through and a raised card wins only on its own ink", () => {

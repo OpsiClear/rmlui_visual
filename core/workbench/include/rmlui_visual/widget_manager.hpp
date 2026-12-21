@@ -139,6 +139,7 @@ class WorkbenchController {
     std::optional<TabMenu> tab_menu_;
     PinnedTabSizing pinned_sizing_ = PinnedTabSizing::Normal;
     bool pinned_row_ = false, dim_inactive_ = false;
+    bool hide_single_editor_tab_ = false;
     bool defer_editor_open_ = false;
     struct SashRollback {
         std::string id;
@@ -196,7 +197,8 @@ class WorkbenchController {
     void notify_visibility();
     bool editor_view(std::string_view id) const;
     void place_tab_menu(Workbench& workbench);
-    void flush_editor_focus(Workbench& workbench);
+    bool single_editor_tab_hidden() const;
+    void flush_editor_focus(Workbench& workbench, bool tabless);
     void dispatch_editors(Workbench& workbench);
 
 public:
@@ -348,6 +350,8 @@ public:
     const Grid& editor_sizes() const { return editors_.grid(); }
     bool restore_editor_sizes(const Grid& saved) { return editors_.restore_sizes(saved); }
     void set_editor_appearance(PinnedTabSizing sizing, bool pinned_row, bool dim_inactive);
+    // A lone fixed editor can replace its tab with its own focusable content. Splits and tab state still show.
+    void set_hide_single_editor_tab(bool hide) { hide_single_editor_tab_ = hide; }
     const std::vector<std::string>& recent_editors() const { return visits_.recent; }
     bool cycle_editor(int direction);
     void end_editor_cycle() { visits_.promote(); }

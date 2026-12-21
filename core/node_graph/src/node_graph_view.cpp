@@ -31,9 +31,29 @@ double snap_coord(double v, double grid, bool enabled) {
 }
 
 void sync_moved_node_edges(GraphScene& scene, std::string_view moved_id, double step_dx, double step_dy) {
+    const GraphNode* moved = nullptr;
+    bool hidden = false;
     for (GraphEdge& e : scene.edges) {
         if (e.waypoints.empty()) continue;
-        if (e.src_node != moved_id && e.dst_node != moved_id) continue;
+        if (e.src_node != moved_id && e.dst_node != moved_id) {
+            // Keep authored routes unless the moved card actually covers a step.
+            if (e.style != GraphEdgeStyle::OrthogonalStep) continue;
+            if (!moved) {
+                moved = find_graph_node(scene, moved_id);
+                hidden = is_node_hidden_by_collapsed_group(scene, *moved);
+            }
+            if (hidden) continue;
+            for (std::size_t i = 1; i < e.waypoints.size(); ++i) {
+                const auto& p = e.waypoints[i - 1];
+                const auto& q = e.waypoints[i];
+                if (std::max(p.x, q.x) > moved->x && std::min(p.x, q.x) < moved->x + moved->width &&
+                    std::max(p.y, q.y) > moved->y && std::min(p.y, q.y) < moved->y + moved->height) {
+                    e.waypoints.clear();
+                    break;
+                }
+            }
+            continue;
+        }
         if (e.style == GraphEdgeStyle::TimelineStep) {
             if (e.src_node == moved_id) {
                 e.waypoints.front().x += step_dx;

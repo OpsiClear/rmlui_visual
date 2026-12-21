@@ -215,8 +215,10 @@ export const actor_height = 68.0 + unit / 2;
 export const lollipop_height = 29.0 + stroke;
 export const folder_tab_height = body + leading;
 
-export function folder_tab_width(width: number): number {
-  return Math.min(width * 0.44, 104.0);
+// Measure the authored label at body size, not at the current zoom. Leave a visible folder shoulder.
+export function folder_tab_width(width: number, label_width: number = 0.0): number {
+  const tab = Math.min(width * 0.44, 104.0);
+  return label_width > 0 ? Math.max(tab, Math.min(width - gap, grid_ceil(label_width + 2 * inset))) : tab;
 }
 
 // Two insets and one margin, only for a present badge.

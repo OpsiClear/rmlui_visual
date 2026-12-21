@@ -156,7 +156,10 @@ def source(cpp):
     constant("lollipop_height", "29.0 + stroke")
     constant("folder_tab_height", "body + leading")
     lines.append("")
-    fn("double", "folder_tab_width", "double width", "min(width * 0.44, 104.0)")
+    fn("double", "folder_tab_width", "double width, double label_width = 0.0",
+       "label_width > 0 ? max(tab, min(width - gap, grid_ceil(label_width + 2 * inset))) : tab",
+       body="const tab = min(width * 0.44, 104.0);",
+       note="Measure the authored label at body size, not at the current zoom. Leave a visible folder shoulder.")
     fn("double", "badge_width", "double advance", "advance > 0 ? advance + 3 * gap : 0.0",
        note="Two insets and one margin, only for a present badge.")
     fn("double", "surface_width", "double content", "min(card_max_width, grid_ceil(max(pointer_target, content) + 2 * inset))")

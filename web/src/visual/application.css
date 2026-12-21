@@ -47,6 +47,18 @@
   --opacity-disabled: var(--opacity-secondary);
 }
 
+.rvis-workbench-host .workbench-breadcrumbs.rvis-editor-header {
+  align-items: stretch;
+  padding: 0;
+  border: 0;
+}
+
+.rvis-workbench-host .rvis-editor-header > :only-child {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+}
+
 .rvis-workbench-host .workbench-breadcrumbs:has(> [hidden]:only-child) {
   display: none;
 }

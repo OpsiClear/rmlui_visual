@@ -15,7 +15,9 @@ namespace d = design;
 bool title_only(NodeCardStyle style) {
     return style == NodeCardStyle::TimingBand || style == NodeCardStyle::ActorFigure ||
            style == NodeCardStyle::UseCaseOval || style == NodeCardStyle::Diamond ||
-           style == NodeCardStyle::Lollipop || style == NodeCardStyle::LifelineBox;
+           style == NodeCardStyle::Lollipop || style == NodeCardStyle::LifelineBox ||
+           style == NodeCardStyle::FlowProcess || style == NodeCardStyle::FlowIO ||
+           style == NodeCardStyle::FlowSubprocess || style == NodeCardStyle::FlowStore;
 }
 
 bool has_sections(const GraphNode& n) {
@@ -55,7 +57,7 @@ auto card_metrics(const GraphNode& n) {
     const bool support = !title_only(n.style);
     const bool tag = has_inline_tag(n);
     const bool subtitle = support && !n.subtitle.empty();
-    const double toggle = n.collapsible && !n.rows.empty() ? d::pointer_target + d::gap : 0;
+    const double toggle = support && n.collapsible && !n.rows.empty() ? d::pointer_target + d::gap : 0;
     double title_width = d::text_width(n.title, d::title, true) + toggle;
     double support_width = std::max(tag ? tag_width(n.header_tag) : 0.0,
                                     subtitle ? d::text_width(n.subtitle, d::body) : 0.0);
@@ -86,11 +88,14 @@ auto card_metrics(const GraphNode& n) {
     const double depth = top_affordance(n.style);
     double extra = 0;
     if (n.style == NodeCardStyle::Hexagon) extra = 2 * d::body;
+    else if (n.style == NodeCardStyle::FlowIO || n.style == NodeCardStyle::FlowSubprocess) extra = 2 * d::inset;
     else if (n.style == NodeCardStyle::Node3D) extra = depth;
     else if (n.style == NodeCardStyle::ArtifactDoc) extra = d::inset;
     else if (n.style == NodeCardStyle::SystemBox && n.rows.empty()) extra = d::gap;
     auto size = d::card_size(title_width + extra, support_width + extra, rows, tag, subtitle, has_sections(n),
-                             split, d::text_width(n.badge, d::body));
+                             split, support ? d::text_width(n.badge, d::body) : 0);
+    if (n.style == NodeCardStyle::PackageFolder && !n.header_tag.empty())
+        size.width = std::max(size.width, d::surface_width(d::text_width(n.header_tag, d::body)));
     if (n.style == NodeCardStyle::Diamond || n.style == NodeCardStyle::UseCaseOval) {
         const double t = d::line_box(d::title) / size.height;
         const double span = n.style == NodeCardStyle::Diamond ? 1 - t : std::sqrt(1 - t * t);
@@ -129,13 +134,18 @@ GraphPoint perimeter(const GraphNode& n, GraphPortSide side, double t) {
     double cut = 0;
     if (n.style == NodeCardStyle::Diamond) cut = extent * distance / 2;
     else if (n.style == NodeCardStyle::UseCaseOval) cut = extent * (1 - std::sqrt(1 - distance * distance)) / 2;
-    else if (n.style == NodeCardStyle::Hexagon) {
+    else if (n.style == NodeCardStyle::FlowIO) {
+        const double slant = std::min(d::inset, w / 2);
+        if (horizontal) cut = slant * (side == GraphPortSide::Left ? 1 - t : t);
+        else if (slant > 0) cut = h * std::max(0.0, 1 - w * (side == GraphPortSide::Top ? t : 1 - t) / slant);
+    } else if (n.style == NodeCardStyle::Hexagon) {
         const double bevel = std::min(d::body, w / 2);
         cut = horizontal ? bevel * distance : (bevel > 0 ? h / 2 * std::max(0.0, 1 - w * std::min(t, 1 - t) / bevel) : 0);
     } else if (n.style == NodeCardStyle::PackageFolder) {
         const double tab = std::min(d::folder_tab_height, h);
         if (horizontal) return {n.x + (side == GraphPortSide::Right ? w : 0), n.y + tab + (h - tab) * t};
-        if (side == GraphPortSide::Top && t * w >= d::folder_tab_width(w)) cut = tab;
+        if (side == GraphPortSide::Top && t * w > d::folder_tab_width(w, d::text_width(n.header_tag, d::body)))
+            cut = tab;
     }
     if (horizontal) return {n.x + (side == GraphPortSide::Left ? cut : w - cut), n.y + h * t};
     return {n.x + w * t, n.y + (side == GraphPortSide::Top ? cut : h - cut)};

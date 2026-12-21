@@ -799,6 +799,7 @@ float Workbench::place_breadcrumbs(std::string_view mount, const Rect& slot, con
         bc.visible = true;
     }
     bc.box = slot;
+    bc.root->SetClass("editor-header", p.options.compound_editor_header);
     place(bc.root, slot, p.frame.framebuffer_scale);
     p.context->Update();
     if (restore && !p.frame.blocked && !p.restore_button(previous, keyboard) && !bc.buttons.empty())
@@ -928,6 +929,9 @@ float Workbench::place_action_bar(std::string_view mount, const Rect& slot, cons
         bar.root->SetClass("floating", floating);
     }
     bar.align_right = align_right;
+    const bool header = p.options.compound_editor_header && !floating;
+    bar.root->SetClass("editor-header", header);
+    bar.root->SetClass("align-end", false);
     const bool restore = !same && p.focused && belongs_to(p.context->GetFocusElement(), bar.root);
     const std::string previous = restore ? std::string(focused_control()) : std::string{};
     const bool keyboard = p.keyboard_navigation;
@@ -966,10 +970,10 @@ float Workbench::place_action_bar(std::string_view mount, const Rect& slot, cons
             hid_any = true;
         }
     }
-    if (hid_any) {
-        p.context->Update();
-    }
-    if (align_right) {
+    // Fit in command order, then align the surviving controls inside the full-width header slot.
+    if (header && align_right) bar.root->SetClass("align-end", true);
+    if (hid_any || (header && align_right)) p.context->Update();
+    if (align_right && !header) {
         const Rect root_box = p.element_bounds(bar.root);
         const float aligned_x = std::max(slot.x, slot.x + slot.width - root_box.width);
         if (set_px(bar.root, "left", aligned_x * p.frame.framebuffer_scale)) {
@@ -1070,7 +1074,26 @@ bool Workbench::focus_editor_header() {
         for (const auto& [mount, header] : impl_->headers)
             if (header.visible && header.editor_strip && header.active_editor == active && focus_view_header(mount))
                 return true;
-    return false;
+    auto& p = *impl_;
+    if (!p.options.compound_editor_header) return false;
+    // A compound header can be assembled in any mount order. Enter it in visual reading order.
+    Rml::Element* first = nullptr;
+    Rect position;
+    const auto consider = [&](const auto& row) {
+        for (auto* button : row.buttons) {
+            if (button->HasAttribute("disabled")) continue;
+            const auto box = p.button_bounds(button);
+            if (box.width <= 0 || box.height <= 0) continue;
+            if (!first || row.box.y < position.y || (row.box.y == position.y && row.box.x < position.x)) {
+                first = button;
+                position = row.box;
+            }
+            break;
+        }
+    };
+    for (const auto& [mount, bar] : p.action_bars) if (bar.visible && !bar.floating) consider(bar);
+    for (const auto& [mount, bc] : p.breadcrumbs) if (bc.visible) consider(bc);
+    return p.focus_button(first);
 }
 
 bool Workbench::editor_header_focused() const {
@@ -1079,6 +1102,12 @@ bool Workbench::editor_header_focused() const {
     const auto* focus = p.context->GetFocusElement();
     for (const auto& [mount, header] : p.headers)
         if (header.visible && header.editor_strip && belongs_to(focus, header.root)) return true;
+    if (p.options.compound_editor_header) {
+        for (const auto& [mount, bar] : p.action_bars)
+            if (bar.visible && !bar.floating && belongs_to(focus, bar.root)) return true;
+        for (const auto& [mount, bc] : p.breadcrumbs)
+            if (bc.visible && belongs_to(focus, bc.root)) return true;
+    }
     return false;
 }
 

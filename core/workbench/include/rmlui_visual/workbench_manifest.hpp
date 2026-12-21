@@ -26,6 +26,8 @@ struct WorkbenchLayoutDefaults {
     int window_width = 0, window_height = 0;
     float breadcrumb_height = 0;
     double fit_padding = 0;
+    bool hide_single_editor_tab = false;
+    bool compound_editor_header = false;
 };
 
 enum class WorkbenchPolicyOperation { Activity, Dock, Close, Toggle, EnterZen, ExitZen };

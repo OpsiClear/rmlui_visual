@@ -171,8 +171,10 @@ inline constexpr double actor_height = 68.0 + unit / 2;
 inline constexpr double lollipop_height = 29.0 + stroke;
 inline constexpr double folder_tab_height = body + leading;
 
-inline double folder_tab_width(double width) {
-    return std::min(width * 0.44, 104.0);
+// Measure the authored label at body size, not at the current zoom. Leave a visible folder shoulder.
+inline double folder_tab_width(double width, double label_width = 0.0) {
+    const auto tab = std::min(width * 0.44, 104.0);
+    return label_width > 0 ? std::max(tab, std::min(width - gap, grid_ceil(label_width + 2 * inset))) : tab;
 }
 
 // Two insets and one margin, only for a present badge.

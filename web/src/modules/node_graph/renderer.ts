@@ -7,7 +7,7 @@ import {
   project,
   unproject,
 } from "./camera.ts";
-import { drawEdge } from "./edges.ts";
+import { drawEdge, drawLabel } from "./edges.ts";
 import type { LinkPresentation } from "./geometry.ts";
 import {
   backgroundGuide,
@@ -80,7 +80,8 @@ export class GraphRenderer {
   private height = 0;
   private animating = false;
   private links?: LinkPresentation;
-  private readonly labels: GraphRect[] = [];
+  private readonly labels: number[] = [];
+  private readonly captions: GraphRoute[][] = [[], [], []];
   private readonly drawnNodes: GraphNode[] = [];
   private readonly drawnEdges: GraphRoute[] = [];
   private readonly activeNodes: GraphNode[] = [];
@@ -232,6 +233,7 @@ export class GraphRenderer {
       canvas,
       paint: p,
       labels,
+      captions,
       drawnEdges,
       drawnNodes,
       activeEdges,
@@ -287,15 +289,28 @@ export class GraphRenderer {
       activeEdges.length =
       activeNodes.length =
         0;
-    // Paint active wires over crossings, keeping the input order used for picking.
+    for (const queue of captions) queue.length = 0;
+    let occupied: number[] | undefined;
     for (const route of links.visible) {
       if (!onScreen(route.bounds, visible)) continue;
       drawnEdges.push(route);
+      if (!p.detail.edgeLabel(route.edge, links)) continue;
+      const { id } = route.edge;
+      const priority = id === links.selected || id === links.hover ? 0 : links.active.has(id) ? 1 : 2;
+      captions[priority].push(route);
+      occupied = labels;
+    }
+    // Keep picking in input order. Resolve every terminal mark before laying
+    // out text over the wires, giving the focused caption first choice.
+    for (const route of drawnEdges) {
       if (links.active.has(route.edge.id)) activeEdges.push(route);
-      else drawEdge(p, links, route, phase, labels);
+      else drawEdge(p, links, route, phase, occupied);
     }
     for (const route of activeEdges) {
-      if (drawEdge(p, links, route, phase, labels)) pulsing = true;
+      if (drawEdge(p, links, route, phase, occupied)) pulsing = true;
+    }
+    for (const queue of captions) {
+      for (const route of queue) drawLabel(p, links, route, labels);
     }
     for (const n of nodes) {
       if (!onScreen(n, visible)) continue;

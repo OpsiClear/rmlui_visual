@@ -22,6 +22,7 @@ export interface EditorAreaProps {
   viewport: JSX.Element;
   renderTab?: (tab: EditorTabItem) => JSX.Element;
   canRenderSecondary?: (tab: EditorTabItem) => boolean;
+  hideSingleEditorTab?: boolean;
   onViewportContextMenu?: (event: MouseEvent) => void;
 }
 

@@ -69,13 +69,12 @@ class CanvasHarness {
         glfwTerminate();
     }
 
-    void open(float dp_ratio, std::unique_ptr<rmlui_visual::RenderBackend> backend) {
+    void open(float dp_ratio, std::unique_ptr<rmlui_visual::RenderBackend> backend, rmlui_visual::Options options = {}) {
         int framebuffer_width = 0, framebuffer_height = 0;
         glfwGetFramebufferSize(window_, &framebuffer_width, &framebuffer_height);
         frame_.width = framebuffer_width;
         frame_.height = framebuffer_height;
         frame_.scale = dp_ratio;
-        rmlui_visual::Options options;
         options.fonts = {{font_.data(), font_.size(), font_family}};
         options.log = [this](std::string_view message) { log.emplace_back(message); };
         if (backend)
@@ -96,7 +95,7 @@ public:
     // Errors and warnings that RmlUi logged.
     std::vector<std::string> log;
 
-    CanvasHarness(float dp_ratio, int width, int height) : font_(read_font()) {
+    CanvasHarness(float dp_ratio, int width, int height, rmlui_visual::Options options = {}) : font_(read_font()) {
         if (!glfwInit()) throw std::runtime_error("Cannot initialize GLFW");
         try {
             glfwDefaultWindowHints();
@@ -106,7 +105,7 @@ public:
             window_ = glfwCreateWindow(width, height, "Canvas test", nullptr, nullptr);
             if (!window_) throw std::runtime_error("Cannot create an OpenGL window");
             glfwMakeContextCurrent(window_);
-            open(dp_ratio, nullptr);
+            open(dp_ratio, nullptr, std::move(options));
         } catch (...) {
             tear_down();
             throw;

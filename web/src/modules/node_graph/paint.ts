@@ -141,17 +141,12 @@ export class Paint {
     }
   }
 
-  textLeft(x: number) {
-    const px = this.zoom * this.dpr;
-    return Math.round(x * px) / px;
-  }
-
   private measure(key: object, text: string, role: CaptionRole, alternate = false) {
     const cache = (alternate ? this.alternatives : this.captions)[role] ??= new WeakMap<object, Caption>();
     const size = role === "title" ? this.detail.title : role === "floor" ? title : role === "compact" ? body : this.detail.micro;
     let layout = cache.get(key);
     if (layout && layout.text === text && layout.size === size) return layout;
-    const weight = (role === "title" || role === "floor") && size >= title ? 700 : 400;
+    const weight = role === "title" || role === "floor" ? 600 : 400;
     const family = this.palette.font;
     const font = `${weight} ${size}px ${family}`;
     const inset = insetFace.test(family);

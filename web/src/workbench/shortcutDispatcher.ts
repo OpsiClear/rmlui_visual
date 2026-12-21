@@ -132,22 +132,14 @@ export function shortcutTargetMatches(id: string, target: EventTarget | null, ac
   return target === activeElement && !!(target as Element | null)?.classList?.contains("rvis-viewport3d");
 }
 
-export type ButtonShortcut = (id: string, button: Element) => boolean;
+export type WidgetShortcut = (id: string, focused: Element, key: string) => boolean;
 
 export function bindWorkbenchShortcuts(
   store: WorkbenchStore,
   doc: Document,
   live: () => boolean,
-  buttonShortcut?: ButtonShortcut,
+  widgetShortcut?: WidgetShortcut,
 ): () => void {
-  function fromButton(event: KeyboardEvent, id: string) {
-    if (!buttonShortcut || (event.key !== "Escape" && (event.key.length !== 1 || event.key === " "))) return false;
-    // A toolbar press should not eat the next command, but leave activation
-    // and navigation keys to the focused control, and text to the field.
-    const focused = doc.activeElement;
-    const button = focused?.closest?.('button, [role="button"]');
-    return !!button && buttonShortcut(id, button);
-  }
   function dispatch(event: KeyboardEvent, capture: boolean) {
     if (event.defaultPrevented || event.isComposing) return;
     const key = shortcutFromEvent(event);
@@ -155,6 +147,9 @@ export function bindWorkbenchShortcuts(
     const index = shortcutIndex(store, live());
     const candidates = index.byKey.get(key);
     if (!candidates) return;
+    // The shell's document listener may run after ours. Let it dismiss the
+    // compact drawer before any application command bound to Escape.
+    if ((key === "Escape" || key === "Shift+Escape") && doc.querySelector(".app-side-drawer")) return;
     const target = event.target as HTMLElement | null;
     if (target?.hasAttribute?.("data-shortcut-recorder")) return;
     for (const command of candidates) {
@@ -193,7 +188,8 @@ export function bindWorkbenchShortcuts(
         (isEditableKeyboardContext(focused) && !(palette && paletteAccelerator(event))) ||
         overlayOwnsShortcut(doc) ||
         (doc !== globalThis.document && overlayOwnsShortcut(globalThis.document)) ||
-        (plain && id !== "local.chrome.help" && shouldIgnoreKeyboardTargets(focused) && !fromButton(event, id))
+        (plain && id !== "local.chrome.help" && shouldIgnoreKeyboardTargets(focused) &&
+          !(focused.activeElement && widgetShortcut?.(id, focused.activeElement, event.key)))
       ) continue;
       if (store.invokeAction(id, cycle ? { scope: "local.editor.cycle" } : undefined)) {
         event.preventDefault();

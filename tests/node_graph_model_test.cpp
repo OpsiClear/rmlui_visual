@@ -126,6 +126,42 @@ void intrinsic_layout_preserves_identity_and_port_attachment() {
           "A distributed route meets the diamond outline, not an empty corner");
 }
 
+void flow_titles_and_slanted_anchors() {
+    GraphNode node;
+    node.title = "Read manifest";
+    node.header_tag = "metadata";
+    node.badge = "hidden";
+    node.rows = {{1, "A body row is not part of the symbol"}};
+    node.x = 32;
+    node.y = 48;
+    const double text = design::text_width(node.title, design::title, true);
+    for (const auto style : {NodeCardStyle::FlowProcess, NodeCardStyle::FlowStore,
+                             NodeCardStyle::FlowSubprocess, NodeCardStyle::FlowIO}) {
+        node.style = style;
+        size_graph_node(node);
+        const bool narrow = style == NodeCardStyle::FlowIO || style == NodeCardStyle::FlowSubprocess;
+        const double available = design::inset_span(node.width, (narrow ? 2 : 1) * design::inset);
+        check(available >= text && available < text + design::unit &&
+                  near_val(node.height, design::line_box(design::title) + 2 * design::inset),
+              "A flow symbol fits its name between its marks without measuring hidden metadata");
+    }
+
+    node.style = NodeCardStyle::FlowIO;
+    node.width = 120;
+    node.height = 80;
+    const auto left = node_anchor_position(node, GraphPortSide::Left, 0.25);
+    const auto right = node_anchor_position(node, GraphPortSide::Right, 0.25);
+    check(near_val(left.x, node.x + 0.75 * design::inset) && near_val(left.y, node.y + 20) &&
+              near_val(right.x, node.x + node.width - 0.25 * design::inset) && near_val(left.y, right.y),
+          "Parallel links follow the two slanted sides rather than the bounding box");
+    GraphPort port;
+    port.side = GraphPortSide::Top;
+    port.offset = design::inset / (2 * node.width);
+    const auto top = port_world_position(node, port);
+    check(near_val(top.x, node.x + design::inset / 2) && near_val(top.y, node.y + node.height / 2),
+          "A top port over the cutout meets the sloping outline");
+}
+
 void authored_routes_and_timing_are_fixed() {
     GraphScene scene;
     GraphNode a;
@@ -349,6 +385,7 @@ int main() {
         {"port_world_positions_and_slots", port_world_positions_and_slots},
         {"intrinsic_card_measures_roles_and_compartments", intrinsic_card_measures_roles_and_compartments},
         {"intrinsic_layout_preserves_identity_and_port_attachment", intrinsic_layout_preserves_identity_and_port_attachment},
+        {"flow_titles_and_slanted_anchors", flow_titles_and_slanted_anchors},
         {"authored_routes_and_timing_are_fixed", authored_routes_and_timing_are_fixed},
         {"measured_group_titles_and_single_member_fit", measured_group_titles_and_single_member_fit},
         {"smooth_bezier_endpoints_midpoint_and_loopback", smooth_bezier_endpoints_midpoint_and_loopback},

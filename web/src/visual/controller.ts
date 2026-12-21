@@ -33,6 +33,8 @@ interface LayoutDefaults {
   quickOpenAction?: string;
   themeAction?: string;
   breadcrumbHeight?: number;
+  hideSingleEditorTab?: boolean;
+  compoundEditorHeader?: boolean;
 }
 
 // JSON imports widen string literals. Resolve enum values and references once,
@@ -192,6 +194,9 @@ function applyDefaults(layout: ViewLayout, defaults: LayoutDefaults) {
   if (defaults.panelCollapsed !== undefined) {
     if (typeof defaults.panelCollapsed !== "boolean") throw new Error("Invalid panelCollapsed");
     layout.setCollapsed("Panel", defaults.panelCollapsed);
+  }
+  for (const key of ["hideSingleEditorTab", "compoundEditorHeader"] as const) {
+    if (defaults[key] !== undefined && typeof defaults[key] !== "boolean") throw new Error("Invalid " + key);
   }
   if (defaults.stackFractions) layout.setStackFractions(defaults.stackFractions);
 }

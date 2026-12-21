@@ -56,7 +56,9 @@ export function panelTabsInHeader(store: WorkbenchStore) {
   return store.insetSidebars() || store.editorToolbar();
 }
 
-export function createAreaTabs(store: WorkbenchStore, area: AreaTabs["area"]): AreaTabs {
+export function createAreaTabs(
+  store: WorkbenchStore, area: AreaTabs["area"], hiddenActivityBarFallback: "tabs" | "title" = "tabs",
+): AreaTabs {
   const containers = createMemo<string[]>(() => store.containersInArea(area, true), [], tabOrder);
   const views = createViews(store, createMemo(() => store.selectedContainer(area)));
   // The rail switches primary containers. Only sibling views need tabs inside the active one.
@@ -65,7 +67,11 @@ export function createAreaTabs(store: WorkbenchStore, area: AreaTabs["area"]): A
     (rail() || containers().length === 1) && !views.stacked() && views.ids().length > 1
   );
   const nested = createMemo(() => !viewTabs() && !views.stacked() && views.ids().length > 1);
-  const heading = createMemo(() => rail() && !viewTabs() ? activityTitle(store, views.container()) : "");
+  const heading = createMemo(() => {
+    if (area !== "PrimarySideBar" || viewTabs()) return "";
+    const title = hiddenActivityBarFallback === "title" && store.activityBarPosition() === "Hidden";
+    return rail() || title ? activityTitle(store, views.container()) : "";
+  });
   const ids = createMemo(() => viewTabs() ? views.ids() : containers());
   const selected = createMemo(() => viewTabs() ? views.selected() : views.container());
   function title(id: string) {
@@ -290,7 +296,7 @@ export function SideBarTabs(props: { tabs: AreaTabs; onReset?: () => void; child
     const view = anchor.dataset.dockView ?? (anchor === layout && !stacked() ? views.selected() : undefined);
     const choices: ViewMenuItem[] = [];
     const current = id === container() && (!view || views.selected() === view);
-    if (current && primary && activityBarMounted(store) && (anchor === layout || heading())) {
+    if (current && primary && (heading() || (anchor === layout && activityBarMounted(store)))) {
       const containers = store.containersInArea(area, true);
       const toolbar = { role: "choice", group: "sidebar.activities" } as const;
       if (containers.length > 1) for (const item of containers) {

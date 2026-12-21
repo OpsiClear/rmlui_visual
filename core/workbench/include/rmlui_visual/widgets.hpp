@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rmlui_visual/actions.hpp>
 #include <rmlui_visual/split_view.hpp>
 #include <rmlui_visual/views.hpp>
 #include <chrono>
@@ -60,6 +61,7 @@ struct ActionBarItem {
     std::string id, label, glyph, disabled_reason;
     bool enabled = true, selected = false;
     bool show_label = false;
+    ToolbarRole role = ToolbarRole::Legacy;
 };
 
 struct EditorDropZone {
