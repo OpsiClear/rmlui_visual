@@ -21,7 +21,7 @@ function luminance(color: string) {
   return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
 }
 
-type Emphasis = "normal" | "hover" | "incident";
+type Emphasis = "normal" | "hover" | "incident" | "tint";
 
 interface SurfaceColors {
   fill: string;
@@ -35,10 +35,13 @@ export interface GraphPalette {
   text: string;
   muted: string;
   secondary: string;
+  quiet: string;
+  link: string;
   card: string;
   alt: string;
   facet: string;
   border: string;
+  rule: string;
   hover: string;
   selected: string;
   selection: string;
@@ -66,12 +69,12 @@ export function graphPalette(style: CSSStyleDeclaration): GraphPalette {
   const rgb = parseThemeColor(editor)!;
   const light = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b > 128;
   const background = light ? "#f1f4f8" : mix(editor, "#000", 0.36);
-  const text = token("editor-foreground", light ? "#181d24" : "#eaeef4");
+  const foreground = token("editor-foreground", light ? "#181d24" : "#eaeef4");
   const muted = token("descriptionForeground", light ? "#5c6878" : "#909aaa");
   const card = light ? mix(token("editorWidget-background", editor), "#fff", 0.98) : "#1e222b";
   const alt = token("sideBar-background", light ? "#f6f8fb" : "#181c24");
-  const border = light
-    ? mix(token("editorWidget-border", mix(card, text, 0.18)), "#cbd5e1", 0.5)
+  const rule = light
+    ? mix(token("editorWidget-border", mix(card, foreground, 0.18)), "#cbd5e1", 0.5)
     : "#353c4c";
   const blue = token("charts-blue", light ? "#1a5cff" : "#57a3f8");
   const green = token("charts-green", light ? "#288a3c" : "#70cc84");
@@ -90,45 +93,57 @@ export function graphPalette(style: CSSStyleDeclaration): GraphPalette {
   const groupTint = light ? 0.05 : 0.08;
   const groupHeader = light ? "#dce4eef2" : "#1d222df2";
 
-  // Match graph_ink_color: keep the role if it reaches 3:1 on every wire surface.
+  // Match make_node_graph_palette. Reserve the stronger graphic floor for tinted cards.
   const extreme = light ? "#000" : "#fff";
-  const paper = (light ? Math.min : Math.max)(
+  const selected = mix(card, accent, light ? 0.045 : 0.075);
+  const tintAmount = light ? 0.12 : 0.22;
+  const worst = light ? Math.min : Math.max;
+  const paper = worst(
     luminance(background), luminance(mix(group, extreme, groupTint)), luminance(groupHeader),
+    luminance(card), luminance(alt), luminance(facet), luminance(selected),
   );
-  const limit = (paper + 0.05) * (light ? 1 / 3 : 3) - 0.05;
+  const tinted = worst(paper, luminance(mix(card, extreme, tintAmount)));
+  const limit = (surface: number, ratio: number) => (surface + 0.05) * (light ? 1 / ratio : ratio) - 0.05;
+  const graphic = limit(paper, 3), tintedGraphic = limit(tinted, 3);
+  const plainText = limit(paper, 4.5), tintedText = limit(tinted, 4.5);
+  function contrast(base: string, target: string, threshold: number) {
+    for (let step = 0; step <= 8; ++step) {
+      const candidate = step === 0 ? base : mix(base, target, step / 8);
+      const value = luminance(candidate);
+      if (light ? value <= threshold : value >= threshold) return candidate;
+    }
+    return extreme;
+  }
+  const text = contrast(foreground, extreme, light ? tintedText : Math.max(0.7, tintedText));
   const inks = {
     normal: new Map<string, string>(), hover: new Map<string, string>(), incident: new Map<string, string>(),
+    tint: new Map<string, string>(),
   };
   function ink(color: string, emphasis: Emphasis = "normal") {
     const cache = inks[emphasis], cached = cache.get(color);
     if (cached) return cached;
     const base = mix(color, text, emphasis === "hover" ? 0.35 : emphasis === "incident" ? 0.2 : 0);
-    for (let step = 0; step <= 8; ++step) {
-      const candidate = step === 0 ? base : mix(base, text, step / 8);
-      const value = luminance(candidate);
-      if (light ? value <= limit : value >= limit) {
-        cache.set(color, candidate);
-        return candidate;
-      }
-    }
-    cache.set(color, extreme);
-    return extreme;
+    const value = contrast(base, text, emphasis === "tint" ? tintedGraphic : graphic);
+    cache.set(color, value);
+    return value;
   }
 
-  const edge = ink(light ? mix(muted, text, 0.18) : mix(border, muted, 0.78));
+  const border = ink(rule);
+  const edge = ink(light ? mix(muted, text, 0.18) : mix(rule, muted, 0.78));
   const groups = new Map<GraphColor, SurfaceColors>();
   const bars = new Map<GraphColor, SurfaceColors>([["neutral", { fill: facet, border: edge }]]);
   const surfaces = new Map<GraphColor, string>();
   return {
-    light, background, text, muted, card, alt, border, edge, colors, facet, groupHeader, ink,
+    light, background, text, muted, card, alt, border, rule, selected, edge, colors, facet, groupHeader, ink,
     // Canvas labels use the native Plex masters. The dark chrome's negative
     // grade thins the 14px graph body below a device pixel at 1x.
     font: style.getPropertyValue("--workbench-plex-inset").trim() ||
       style.getPropertyValue("--workbench-inset-family").trim() || style.fontFamily || "system-ui, sans-serif",
-    secondary: mix(text, muted, 0.34),
-    hover: light ? "#94a3b8" : "#525d74",
-    selection: token("focusBorder", blue),
-    selected: mix(card, accent, light ? 0.045 : 0.075),
+    secondary: contrast(mix(text, muted, 0.34), text, tintedText),
+    link: contrast(blue, text, tintedText),
+    quiet: contrast(muted, text, plainText),
+    hover: ink(mix(border, text, 0.35), "tint"),
+    selection: contrast(token("focusBorder", blue), text, plainText),
     shadowNear: light ? "#0f172a18" : "#00000048",
     shadowFar: light ? "#0f172a0a" : "#00000022",
     group(role) {
@@ -137,7 +152,7 @@ export function graphPalette(style: CSSStyleDeclaration): GraphPalette {
         const color = this.color(role);
         pair = {
           fill: mix(group, color, groupTint, light ? 172 : 185),
-          border: mix(light ? "#b8c5d6" : "#323846", color, 0.30, 195),
+          border: ink(mix(light ? "#b8c5d6" : "#323846", color, 0.30)),
         };
         groups.set(role, pair);
       }
@@ -161,7 +176,7 @@ export function graphPalette(style: CSSStyleDeclaration): GraphPalette {
     tint(role: GraphColor) {
       let fill = surfaces.get(role);
       if (!fill) {
-        fill = mix(card, this.color(role), light ? 0.12 : 0.22);
+        fill = mix(card, this.color(role), tintAmount);
         surfaces.set(role, fill);
       }
       return fill;

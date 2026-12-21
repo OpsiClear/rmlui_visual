@@ -301,6 +301,149 @@ void connector_validation_mutation_and_sync() {
           "disconnect_edge updates port connected state");
 }
 
+void group_refit_reserves_only_visible_internal_tracks() {
+    GraphScene scene;
+    GraphGroup frame;
+    frame.id = "frame";
+    frame.kind = GraphGroupKind::Frame;
+    GraphGroup lane;
+    lane.id = "lane";
+    lane.parent_group_id = frame.id;
+    lane.width = 600;
+    lane.height = 440;
+    scene.groups = {frame, lane};
+
+    GraphNode a;
+    a.id = "a";
+    a.parent_group_id = lane.id;
+    a.x = 80;
+    a.y = 200;
+    a.width = 140;
+    a.height = 64;
+    GraphNode b = a;
+    b.id = "b";
+    b.x = 360;
+    GraphNode c = a;
+    c.id = "c";
+    c.x = 730;
+    c.parent_group_id = frame.id;
+    scene.nodes = {a, b, c};
+    GraphEdge message;
+    message.id = "outward";
+    message.style = GraphEdgeStyle::OrthogonalStep;
+    message.src_node = a.id;
+    message.dst_node = b.id;
+    message.waypoints = {{150, 200}, {150, 82}, {430, 82}, {430, 200}};
+    scene.edges.push_back(message);
+    message.id = "loop";
+    message.src_node = b.id;
+    message.waypoints = {{450, 264}, {450, 300}, {610, 300}, {610, 410}, {410, 410}, {410, 264}};
+    scene.edges.push_back(message);
+    message.id = "crossing";
+    message.dst_node = c.id;
+    message.waypoints = {{430, 200}, {430, -140}, {800, -140}, {800, 200}};
+    scene.edges.push_back(message);
+
+    set_group_collapsed(scene, lane.id, true);
+    check(scene.groups[0].y + scene.groups[0].header_height > -140 &&
+              scene.groups[0].y + scene.groups[0].height < 410,
+          "Collapsed proxy links do not reserve the hidden message tracks");
+    set_group_collapsed(scene, lane.id, false);
+    const auto& inner = scene.groups[1];
+    check(inner.y + inner.header_height < 82 && inner.y + inner.height > 410 && inner.x + inner.width > 610,
+          "Reopening a lane keeps its upper bypass and exterior loop clear of the header and border");
+    const auto& outer = scene.groups[0];
+    const auto tab = group_header_bounds(outer);
+    check(inner.y + inner.header_height > -140 && inner.x + inner.width < 730 &&
+              near_val(outer.y + tab.height + design::inset, -140) &&
+              near_val(outer.height, tab.height + design::grid_ceil(inner.y + inner.height + 140 + 2 * design::inset)),
+          "The inter-lane track fits under the enclosing frame tab, not in the child lane");
+}
+
+void overlapping_selection_moves_hidden_members_and_routes_once() {
+    GraphScene scene;
+    GraphGroup frame;
+    frame.id = "frame";
+    frame.kind = GraphGroupKind::Frame;
+    frame.width = 900;
+    frame.height = 460;
+    GraphGroup lane;
+    lane.id = "lane";
+    lane.parent_group_id = frame.id;
+    lane.x = 50;
+    lane.y = 80;
+    lane.width = 600;
+    lane.height = 320;
+    GraphGroup folded;
+    folded.id = "folded";
+    folded.parent_group_id = lane.id;
+    folded.x = 80;
+    folded.y = 150;
+    folded.width = 220;
+    folded.height = 60;
+    folded.collapsed = true;
+    // The child need not follow its parent in storage.
+    scene.groups = {folded, lane, frame};
+
+    GraphNode a;
+    a.id = "a";
+    a.parent_group_id = folded.id;
+    a.x = 100;
+    a.y = 230;
+    a.width = 120;
+    a.height = 60;
+    a.draggable = false;
+    GraphNode b = a;
+    b.id = "b";
+    b.draggable = true;
+    b.parent_group_id = lane.id;
+    b.x = 440;
+    GraphNode outside = b;
+    outside.id = "outside";
+    outside.parent_group_id.clear();
+    outside.x = 720;
+    scene.nodes = {a, b, outside};
+    GraphEdge route;
+    route.id = "internal";
+    route.src_node = a.id;
+    route.dst_node = b.id;
+    route.waypoints = {{220, 260}, {280, 240}, {380, 300}, {440, 260}};
+    scene.edges.push_back(route);
+    route.id = "incoming";
+    route.src_node = outside.id;
+    route.style = GraphEdgeStyle::TimelineStep;
+    route.waypoints = {{720, 260}, {680, 220}, {560, 260}};
+    scene.edges.push_back(route);
+    scene.guides = {
+        {GraphGuideKind::InitialNode, "", 60, 260, 100, 260, 16, 16, GraphColorRole::Neutral, a.id},
+        {GraphGuideKind::FinalNode, "", 840, 260, 880, 260, 20, 20, GraphColorRole::Neutral, outside.id},
+    };
+
+    layout_graph_scene(scene);
+    translate_graph_selection(scene, {folded.id, frame.id, b.id}, 35, -15);
+    check(scene.groups[0].collapsed && scene.groups[0].x == 115 && scene.groups[0].y == 135 &&
+              scene.groups[1].x == 85 && scene.groups[1].y == 65 && scene.groups[1].width == lane.width &&
+              scene.groups[2].x == 35 && scene.groups[2].y == -15 && scene.groups[2].height == frame.height,
+          "Overlapping roots translate each group once without refitting an already moved parent");
+    check(scene.nodes[0].x == 135 && scene.nodes[0].y == 215 && scene.nodes[1].x == 475 &&
+              scene.nodes[1].y == 215 && scene.nodes[2].x == 720 && scene.nodes[2].y == 230,
+          "Hidden and locked descendants follow; a top-level peer overlapping the frame does not");
+    const auto& curve = scene.edges[0].waypoints;
+    const auto& incoming = scene.edges[1].waypoints;
+    check(curve.size() == 4 && curve[0].x == 255 && curve[1].y == 225 && curve[2].x == 415 && curve[3].y == 245 &&
+              incoming.size() == 3 && incoming[0].x == 720 && incoming[1].y == 220 &&
+              incoming[2].x == 595 && incoming[2].y == 245,
+          "Internal controls move rigidly and only the attached end of an incoming timeline moves");
+    check(scene.guides[0].x == 95 && scene.guides[0].x2 == 135 && scene.guides[0].y2 == 245 &&
+              scene.guides[1].x == 840 && scene.guides[1].x2 == 880 &&
+              is_guide_hidden_by_collapsed_group(scene, scene.guides[0]),
+          "A hidden terminal travels with its endpoint while an unrelated terminal stays fixed");
+    set_group_collapsed(scene, folded.id, false);
+    check(!is_guide_hidden_by_collapsed_group(scene, scene.guides[0]) &&
+              scene.groups[0].x < scene.guides[0].x - scene.guides[0].width / 2,
+          "Expanding the child reveals and encloses the translated terminal");
+}
+
 void hierarchical_group_translate_refit_and_collapse() {
     GraphScene scene;
     GraphGroup parent;
@@ -391,6 +534,8 @@ int main() {
         {"smooth_bezier_endpoints_midpoint_and_loopback", smooth_bezier_endpoints_midpoint_and_loopback},
         {"sample_workflow_and_bounds", sample_workflow_and_bounds},
         {"connector_validation_mutation_and_sync", connector_validation_mutation_and_sync},
+        {"group_refit_reserves_only_visible_internal_tracks", group_refit_reserves_only_visible_internal_tracks},
+        {"overlapping_selection_moves_hidden_members_and_routes_once", overlapping_selection_moves_hidden_members_and_routes_once},
         {"hierarchical_group_translate_refit_and_collapse", hierarchical_group_translate_refit_and_collapse},
     });
 }

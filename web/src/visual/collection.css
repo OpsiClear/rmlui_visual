@@ -25,12 +25,7 @@
 }
 
 .rvis-collection .workbench-collection-row {
-  box-sizing: border-box;
   border: var(--border-width) solid transparent;
-  padding: 0 var(--space-3);
-  height: var(--size-row);
-  line-height: var(--line-row);
-  font-size: var(--font-body);
   cursor: pointer;
 }
 

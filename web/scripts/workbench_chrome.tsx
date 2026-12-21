@@ -86,7 +86,7 @@ async function exercise(width: number, scale: number, metrics: typeof fixture.st
           drawer={shell.drawer()}
           onCloseDrawer={shell.closeDrawer}
           toolbarPanelHeight="0px"
-          statusBarHeight="var(--size-row)"
+          statusBarHeight="var(--size-divided-row)"
           topBar={<TopPanel compact={shell.state().presentation.viewportMode === "mobile"} />}
           activityBarPosition={store.activityBarPosition()}
           activityBar={<WorkbenchActivityBar store={store} />}
@@ -168,6 +168,9 @@ async function exercise(width: number, scale: number, metrics: typeof fixture.st
       fail(label, `visible bounds in ${width}x${height}`, rect);
     }
     if (interactive) {
+      if (rect.width < fixture.pointerTarget || rect.height < fixture.pointerTarget) {
+        fail(label, `minimum target ${fixture.pointerTarget}`, rect);
+      }
       for (const [px, py] of [[x, y], [left + 2, y], [right - 2, y], [x, top + 2], [x, bottom - 2]]) {
         const hit = document.elementFromPoint(px, py);
         if (!node.contains(hit)) fail(`${label} hit at ${px},${py}`, label, describe(hit));
@@ -293,7 +296,20 @@ async function exercise(width: number, scale: number, metrics: typeof fixture.st
     expect("device scale", scale, devicePixelRatio);
     const activity = element(`.workbench-activity-item[aria-label="${navigation}"]`);
     const compact = !!document.querySelector(".workbench-titlebar--compact");
-    const tool = element(`.workbench-icon-button[aria-label="${compact ? "Open navigation menu" : "Undo"}"]`);
+    const toolSelector = `.workbench-icon-button[aria-label="${compact ? "Open navigation menu" : "Undo"}"]`;
+    if (metrics === fixture.standard && width === splitWidth) {
+      store.preferences.set("density", "compact");
+      await painted();
+      box(element(".workbench-quick-open"));
+      box(element(".workbench-command-palette"));
+      box(element(".workbench-menubar-trigger"));
+      box(element("button.workbench-status-item"));
+      box(element(toolSelector));
+      store.preferences.set("density", "default");
+      await painted();
+    }
+    separate("command center actions", box(element(".workbench-quick-open")), box(element(".workbench-command-palette")));
+    const tool = element(toolSelector);
     const toolbar = box(tool);
     const buttonSize = compact ? metrics.compactMenuButton : metrics.toolbarButton;
     measure("toolbar button width", buttonSize, toolbar.width);

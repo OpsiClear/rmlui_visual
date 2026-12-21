@@ -3,29 +3,51 @@ import {
 } from "../../theme/generated/designScale.ts";
 import { text_width } from "../../theme/generated/fontAdvances.ts";
 import {
-  actor_height, card_size, folder_tab_height, folder_tab_width, grid_ceil, group_size, line_box, lollipop_height,
+  actor_height, card_size, folder_tab_height, folder_tab_width, frame_tab, grid_ceil, group_size, line_box, lollipop_height,
   metric_width,
   surface_width,
 } from "../../theme/generated/visualLayout.ts";
 import { clamp } from "./camera.ts";
 import { worldRadius } from "./detail.ts";
-import { type GraphRoute, groupHeaderBounds, routeEdges, routePoint } from "./routing.ts";
+import { type GraphRoute, groupHeaderBounds, routeEdges, routePoint, stepHitsNode } from "./routing.ts";
 import type {
-  GraphAnchor, GraphGroup, GraphHit, GraphNode, GraphPoint, GraphPresentation,
+  GraphAnchor, GraphGroup, GraphGuide, GraphHit, GraphNode, GraphPoint, GraphPresentation,
   GraphRect, NodeGraphScene,
 } from "./types.ts";
 
 const cellSize = 240;
 
-function bounds(items: readonly GraphRect[]): GraphRect {
-  let x = Infinity, y = Infinity, right = -Infinity, bottom = -Infinity;
-  for (const item of items) {
-    x = Math.min(x, item.x);
-    y = Math.min(y, item.y);
-    right = Math.max(right, item.x + item.width);
-    bottom = Math.max(bottom, item.y + item.height);
+class Bounds {
+  left = Infinity;
+  top = Infinity;
+  right = -Infinity;
+  bottom = -Infinity;
+
+  include({ x, y }: GraphPoint, width = 0, height = 0) {
+    this.left = Math.min(this.left, x);
+    this.top = Math.min(this.top, y);
+    this.right = Math.max(this.right, x + width);
+    this.bottom = Math.max(this.bottom, y + height);
   }
-  return { x, y, width: right - x, height: bottom - y };
+
+  includeRect(item: GraphRect) {
+    this.include(item, item.width, item.height);
+  }
+
+  guide(g: GraphGuide) {
+    if (g.kind === "start" || g.kind === "end") {
+      const x = g.kind === "start" ? g.x : g.x2, y = g.kind === "start" ? g.y : g.y2;
+      this.include({ x: x - g.width / 2, y: y - g.height / 2 }, g.width, g.height);
+      this.include(g.kind === "start" ? { x: g.x2, y: g.y2 } : g);
+    } else {
+      this.includeRect(g);
+      if (g.x2 || g.y2) this.include({ x: g.x2, y: g.y2 });
+    }
+  }
+
+  rect(): GraphRect {
+    return { x: this.left, y: this.top, width: this.right - this.left, height: this.bottom - this.top };
+  }
 }
 
 function rowWidth(line: string) {
@@ -112,66 +134,133 @@ export interface LayoutGroup extends GraphGroup {
   laneWidth?: number;
 }
 
-function layoutGroups(scene: NodeGraphScene, nodes: readonly GraphNode[], fixed: boolean): LayoutGroup[] {
-  if (!scene.groups?.length) return [];
+interface GroupMembers {
+  index: number;
+  nodes: number[];
+  children: number[];
+  descendants?: GroupMembers[];
+  edges?: number[];
+  guides?: number[];
+}
+
+interface GroupLayout {
+  groups: readonly LayoutGroup[];
+  byId: ReadonlyMap<string, GroupMembers>;
+}
+
+function subtree(id: string, byId: GroupLayout["byId"], groups: readonly LayoutGroup[], nodes: readonly GraphNode[]) {
+  const moving = new Set([id]), cards = new Set<string>();
+  for (const current of moving) {
+    const members = byId.get(current)!;
+    for (const i of members.children) moving.add(groups[i].id);
+    for (const i of members.nodes) cards.add(nodes[i].id);
+  }
+  return { moving, cards };
+}
+
+function fitGroup(g: LayoutGroup, members: GroupMembers, nodes: readonly GraphNode[], groups: readonly LayoutGroup[],
+  scene: NodeGraphScene) {
+  if (!members.nodes.length && !members.children.length) return;
+  const box = new Bounds();
+  for (const i of members.nodes) box.includeRect(nodes[i]);
+  if (members.descendants) for (const child of members.descendants) {
+    box.includeRect(groups[child.index]);
+    for (const i of child.nodes) box.includeRect(nodes[i]);
+  }
+  if (members.edges) for (const i of members.edges) {
+    const points = scene.edges[i].points;
+    if (points) for (const point of points) box.include(point);
+  }
+  if (members.guides && scene.guides) for (const i of members.guides) box.guide(scene.guides[i]);
+  const b = box.rect(), frame = g.shape === "frame";
+  const header = frame ? frame_tab(text_width(g.label, body)) :
+    group_size(text_width(g.label, title, true), g.count ? text_width(String(g.count), body) : 0, false);
+  const padding = Math.max(inset, g.padding ?? (frame ? inset : outer_gap));
+  const width = b.width + padding * 2, height = b.height + inset + padding;
+  g.headerHeight = Math.max(header.height, g.headerHeight ?? 0);
+  g.width = Math.max(header.width, frame ? grid_ceil(width) : width);
+  g.height = g.headerHeight + (frame ? grid_ceil(height) : height);
+  g.x = b.x + (b.width - g.width) / 2;
+  g.y = b.y - g.headerHeight - inset;
+}
+
+function layoutGroups(scene: NodeGraphScene, nodes: readonly GraphNode[], fixed: boolean): GroupLayout {
+  const byId = new Map<string, GroupMembers>();
+  if (!scene.groups?.length) return { groups: [], byId };
   const baseline = scene.guides?.find((guide) => guide.kind === "baseline");
-  const byId = new Map<string, LayoutGroup>();
-  const groups = scene.groups.map((g) => {
+  const groups = scene.groups.map((g, index) => {
     const group: LayoutGroup = { ...g, count: 0 };
     if (g.shape === "lane" && baseline) group.laneWidth = baseline.x - baseline.width - g.x;
-    byId.set(group.id, group);
+    byId.set(group.id, { index, nodes: [], children: [] });
     return group;
   });
-  const members = new Map<LayoutGroup, GraphRect[]>();
-  const children = new Map<LayoutGroup, LayoutGroup[]>();
-  function attach<T>(map: Map<LayoutGroup, T[]>, parent: LayoutGroup, item: T) {
-    const list = map.get(parent);
-    if (list) list.push(item);
-    else map.set(parent, [item]);
-  }
+  // Resolve legacy scenes once, against authored boxes. Moving a frame across
+  // another card must never adopt it, or override even a partial explicit tree.
+  const infer = !groups.some((g) => g.groupId) && !nodes.some((n) => n.groupId);
   for (let i = 0; i < nodes.length; ++i) {
-    const n = nodes[i];
-    let owner = n.groupId ? byId.get(n.groupId) : undefined;
-    if (!n.groupId && !fixed) {
-      // Infer membership from the original box, before intrinsic sizing or separation.
-      const source = scene.nodes[i], x = source.x + source.width / 2, y = source.y + source.height / 2;
+    let id = nodes[i].groupId;
+    if (infer) {
+      const n = scene.nodes[i], x = n.x + n.width / 2, y = n.y + n.height / 2;
+      let area = Infinity;
       for (const g of groups) {
-        if (g.fitMembers && x >= g.x && x <= g.x + g.width && y >= g.y && y <= g.y + g.height &&
-          (!owner || owner.width * owner.height > g.width * g.height)) owner = g;
+        if (x >= g.x && x <= g.x + g.width && y >= g.y && y <= g.y + g.height && g.width * g.height < area) {
+          id = g.id;
+          area = g.width * g.height;
+        }
       }
     }
-    if (!owner) continue;
-    ++owner.count;
-    if (!fixed && owner.fitMembers) attach(members, owner, n);
+    if (id) byId.get(id)?.nodes.push(i);
   }
-  for (const g of groups) {
-    const parent = g.groupId && byId.get(g.groupId);
-    if (parent) attach(children, parent, g);
+  for (let i = 0; i < groups.length; ++i) {
+    const parent = groups[i].groupId;
+    if (parent) byId.get(parent)?.children.push(i);
   }
-  if (!children.size && !members.size) return groups;
+  const attachments = groups.some((g) => g.fitMembers) &&
+    (scene.edges.some((e) => e.points?.length) || scene.guides?.some((g) => g.nodeId));
   const visited = new Set<LayoutGroup>();
   function fit(g: LayoutGroup) {
     if (visited.has(g)) return;
     visited.add(g);
-    const nested = children.get(g);
-    if (nested) for (const child of nested) {
-      fit(child);
-      g.count += child.count;
-      if (!fixed && g.fitMembers) attach(members, g, child);
+    const members = byId.get(g.id)!;
+    g.count = members.nodes.length;
+    for (const i of members.children) {
+      fit(groups[i]);
+      g.count += groups[i].count;
     }
-    const list = members.get(g);
-    if (!list) return;
-    const b = bounds(list);
-    const header = group_size(text_width(g.label, title, true), g.count ? text_width(String(g.count), body) : 0, false);
-    const padding = Math.max(inset, g.padding ?? outer_gap);
-    g.headerHeight = Math.max(header.height, g.headerHeight ?? 0);
-    g.width = Math.max(header.width, b.width + padding * 2);
-    g.height = b.height + g.headerHeight + inset + padding;
-    g.x = b.x + (b.width - g.width) / 2;
-    g.y = b.y - g.headerHeight - inset;
+    if (!g.fitMembers) return;
+    // A fixed intermediate box need not contain all its descendants. Index
+    // their boxes and owned marks, but never a crossing wire.
+    if (members.children.length || attachments) {
+      const { moving, cards } = subtree(g.id, byId, groups, nodes);
+      if (members.children.length) {
+        members.descendants = [];
+        for (const id of moving) if (id !== g.id) members.descendants.push(byId.get(id)!);
+      }
+      if (attachments && scene.guides) for (let i = 0; i < scene.guides.length; ++i) {
+        const id = scene.guides[i].nodeId;
+        if (id && cards.has(id)) (members.guides ??= []).push(i);
+      }
+      if (attachments) for (let i = 0; i < scene.edges.length; ++i) {
+        const { source, target, points } = scene.edges[i];
+        if (points?.length && (cards.has(source) || moving.has(source)) && (cards.has(target) || moving.has(target))) {
+          (members.edges ??= []).push(i);
+        }
+      }
+    }
+    if (!fixed && g.fitMembers === true) fitGroup(g, members, nodes, groups, scene);
   }
   for (const g of groups) fit(g);
-  return groups;
+  return { groups, byId };
+}
+
+// Preserve borrowed and unchanged geometry between drag frames and undo steps.
+function mapChanged<T>(items: readonly T[], update: (item: T) => T): readonly T[] {
+  let result: T[] | undefined;
+  for (let i = 0; i < items.length; ++i) {
+    const next = update(items[i]);
+    if (next !== items[i]) (result ??= items.slice())[i] = next;
+  }
+  return result ?? items;
 }
 
 function sceneBounds(geometry: GraphGeometry): GraphRect {
@@ -179,14 +268,13 @@ function sceneBounds(geometry: GraphGeometry): GraphRect {
   if (scene.bounds === "scene" || (!nodes.length && !groups.length && !routes.length)) {
     return { x: 0, y: 0, width: Math.max(120, scene.width), height: Math.max(120, scene.height) };
   }
-  const rects: GraphRect[] = [...nodes, ...groups];
+  const box = new Bounds();
+  for (const n of nodes) box.includeRect(n);
+  for (const g of groups) box.includeRect(g);
   // Automatic lanes are not waypoints. Hiding or revealing links must not change fit.
-  for (const route of routes) if (route.edge.points) rects.push(route.bounds);
-  for (const guide of scene.guides ?? []) {
-    rects.push(guide);
-    if (guide.x2 || guide.y2) rects.push({ x: guide.x2, y: guide.y2, width: 0, height: 0 });
-  }
-  const b = bounds(rects);
+  for (const { edge, bounds } of routes) if (edge.points) box.includeRect(bounds);
+  if (scene.guides) for (const guide of scene.guides) box.guide(guide);
+  const b = box.rect();
   // Generated lifelines count as guides, just like explicit activation bars.
   if (scene.lifelines) for (const node of nodes) {
     b.height = Math.max(b.height, geometry.lifelineEnd(node) - b.y);
@@ -249,15 +337,22 @@ export class GraphGeometry {
   readonly bounds: GraphRect;
   readonly byId = new Map<string, GraphNode>();
   private readonly headers: GraphRect[];
+  private readonly groupIndex: GroupLayout["byId"];
   private smallestSide = Infinity;
   private readonly routesById = new Map<string, GraphRoute>();
   private readonly grid = new Map<string, GraphNode[]>();
 
-  constructor(readonly scene: NodeGraphScene) {
-    const refit = scene.groups?.some((g) => g.fitMembers);
-    const fixed = !!(scene.intrinsicSizing || scene.separateRows || refit) && fixedGeometry(scene);
-    this.nodes = layoutNodes(scene, fixed);
-    this.groups = layoutGroups(scene, this.nodes, fixed || !refit);
+  constructor(readonly scene: NodeGraphScene, layout?: GroupLayout) {
+    if (layout) {
+      this.nodes = scene.nodes;
+    } else {
+      const refit = scene.groups?.some((g) => g.fitMembers === true);
+      const fixed = !!(scene.intrinsicSizing || scene.separateRows || refit) && fixedGeometry(scene);
+      this.nodes = layoutNodes(scene, fixed);
+      layout = layoutGroups(scene, this.nodes, fixed || !refit);
+    }
+    this.groups = layout.groups;
+    this.groupIndex = layout.byId;
     this.headers = this.groups.map(groupHeaderBounds);
     for (const n of this.nodes) {
       this.smallestSide = Math.min(this.smallestSide, n.width, n.height);
@@ -278,8 +373,80 @@ export class GraphGeometry {
     this.bounds = sceneBounds(this);
   }
 
+  groupBounds(id: string): GraphRect | null {
+    const members = this.groupIndex.get(id);
+    if (!members) return null;
+    const { x, y, width, height } = this.groups[members.index];
+    return { x, y, width, height };
+  }
+
+  pickGroup({ x, y }: GraphPoint) {
+    for (let i = this.groups.length - 1; i >= 0; --i) {
+      const g = this.groups[i];
+      if (g.draggable === false || g.shape === "lane") continue;
+      const box = g.shape === "frame" ? g : this.headers[i];
+      if (x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height) {
+        return { kind: "group" as const, id: g.id };
+      }
+    }
+    return null;
+  }
+
+  /** Compute membership once per gesture. Each frame uses the original layout
+   * and total displacement, never a newly measured or separated set of cards. */
+  groupDrag(id: string) {
+    const { moving, cards } = subtree(id, this.groupIndex, this.groups, this.nodes);
+    const ancestors = new Set<GroupMembers>();
+    let parent = this.groups[this.groupIndex.get(id)!.index].groupId;
+    while (parent && !moving.has(parent)) {
+      const members = this.groupIndex.get(parent);
+      if (!members || ancestors.has(members)) break;
+      ancestors.add(members);
+      parent = this.groups[members.index].groupId;
+    }
+    return (dx: number, dy: number): GraphGeometry => {
+      if (!dx && !dy) return this;
+      const translate = <T extends GraphPoint>(p: T) => ({ ...p, x: p.x + dx, y: p.y + dy });
+      const nodes = mapChanged(this.nodes, (n) => cards.has(n.id) ? translate(n) : n);
+      const groups = this.groups.map((g) => moving.has(g.id) ? translate(g) : g);
+      const guides = this.scene.guides && mapChanged(this.scene.guides, (g) =>
+        g.nodeId && cards.has(g.nodeId) ? { ...g, x: g.x + dx, y: g.y + dy, x2: g.x2 + dx, y2: g.y2 + dy } : g);
+      const edges = mapChanged(this.scene.edges, (e) => {
+        if (!e.points?.length) return e;
+        const from = cards.has(e.source) || moving.has(e.source);
+        const to = cards.has(e.target) || moving.has(e.target);
+        if (!from && !to) {
+          if (e.route === "orthogonal" && this.byId.has(e.source) && this.byId.has(e.target)) {
+            for (const n of nodes) if (cards.has(n.id) && stepHitsNode(e.points, n)) return { ...e, points: undefined };
+          }
+          return e;
+        }
+        if (from && to) return { ...e, points: e.points.map(translate) };
+        // Re-anchor a crossing link unless its other end has no routable
+        // card (or the route is tied to a timeline).
+        if (!this.scene.lifelines && this.byId.has(e.source) && this.byId.has(e.target)) {
+          return { ...e, points: undefined };
+        }
+        const points = e.points.slice(), i = from ? 0 : points.length - 1;
+        points[i] = translate(points[i]);
+        return { ...e, points };
+      });
+      const scene = { ...this.scene, nodes, groups, guides, edges };
+      for (const members of ancestors) {
+        const i = members.index;
+        if (!groups[i].fitMembers) continue;
+        groups[i] = { ...groups[i] };
+        fitGroup(groups[i], members, nodes, groups, scene);
+      }
+      return new GraphGeometry(scene, { groups, byId: this.groupIndex });
+    };
+  }
+
   lifelineEnd(node: GraphNode) {
-    return Math.max(node.y + node.height + 60, this.scene.height - 32);
+    const owner = node.groupId && this.groupIndex.get(node.groupId);
+    const frame = owner ? this.groups[owner.index] : this.groups.length === 1 ? this.groups[0] : undefined;
+    const bottom = frame?.shape === "frame" ? frame.y + frame.height : this.scene.height - outer_gap;
+    return Math.max(node.y + node.height, bottom - 2 * gap);
   }
 
   // Expand each obstacle by the half-label, then walk out of overlapping

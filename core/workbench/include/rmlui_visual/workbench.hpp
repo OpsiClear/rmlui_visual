@@ -68,7 +68,7 @@ struct TitleBarContent {
     std::string app_icon;                 // a glyph or "$(name)"; empty draws nothing
     CommandCenterLabels labels;
     bool quick_open_enabled = true, palette_enabled = true;
-    // IDs of registered controls, drawn as 22 px icon buttons with their glyphs, labels and enabled and selected
+    // IDs of registered controls, drawn as icon buttons with their glyphs, labels and enabled and selected
     // states, and reported by take_commands(). Their visibility in their own section does not apply here.
     std::vector<std::string> layout_controls;
     // The menu bar's titles, after the app icon. When they leave the command center less than its minimum width,
@@ -274,7 +274,7 @@ public:
         std::string_view overflow_label = {}, bool overflow_actions = false);
     const std::vector<std::string>& toolbar_overflow() const;
     void set_toolbar_visible(bool visible);
-    // A square icon button's side in logical pixels (22 at normal density and 100% text and UI zoom).
+    // A square icon button's side in logical pixels at the current density, text size and UI zoom.
     // Includes the current appearance and Frame::scale, not framebuffer scale.
     float control_size() const;
     // Height of one view title or tab row in logical pixels, before any host height limit.

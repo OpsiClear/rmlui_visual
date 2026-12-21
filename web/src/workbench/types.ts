@@ -45,6 +45,7 @@ export interface ActivityDestination {
   title: string;
   area: ViewArea;
   icon?: string;
+  activityGroup?: string;
   badge?: string;
   alert?: boolean;
   order?: number;
@@ -206,6 +207,8 @@ export interface CollectionRow {
   id: string;
   title: string;
   detail?: string;
+  /** Inline by default. Stacked gives each field one line; Wrapped shows the full selectable text. */
+  layout?: "Inline" | "Stacked" | "Wrapped";
   parent?: string;
   depth: number;
   expanded?: boolean;

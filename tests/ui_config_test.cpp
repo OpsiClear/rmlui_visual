@@ -235,6 +235,7 @@ int main(int argc, char** argv) {
                     const auto& item = items[i++];
                     check(item.id == id && item.selected == (id == active) && !item.expanded,
                         "activity order or selection diverged from the primary side bar");
+                    check(!item.separator_before, "ungrouped activities acquired a divider");
                     if (id == "inspector")
                         check(item.glyph == "I" && item.badge == "4", "moved activity lost its contribution");
                 }
@@ -272,6 +273,36 @@ int main(int argc, char** argv) {
             layout.set_container_available("output", false);
             expect({"explorer", "inspector"}, "explorer");
             check(bar.activate("output").empty(), "an unavailable activity was still actionable");
+        }},
+        {"activity_groups_follow_visible_neighbors", [] {
+            constexpr auto primary = ViewArea::PrimarySideBar;
+            ViewLayout layout({{"files", primary}, {"other", primary}, {"search", primary}, {"results", primary}});
+            ActivityBar bar(layout, {{"results", "R", {}, "tools"}, {"files", "F", {}, "project"}});
+            const std::vector<ActivityDestination> contributed{{"search", "S", {}, "tools"}};
+            const auto expect = [&](std::initializer_list<std::string_view> ids, std::string_view separated = {}) {
+                const auto items = bar.present(contributed);
+                check(items.size() == ids.size(), "activity grouping changed the number of buttons");
+                std::size_t i = 0;
+                for (const auto id : ids) {
+                    const auto& item = items[i++];
+                    check(item.id == id && item.separator_before == (id == separated),
+                        "divider did not follow adjacent visible activity groups");
+                }
+            };
+            expect({"files", "search", "results"}, "search");
+            bar.set_fallback_glyph("?");
+            expect({"files", "other", "search", "results"});
+            layout.set_container_available("other", false);
+            layout.set_container_available("search", false);
+            expect({"files", "results"}, "results");
+            check(layout.move_container("results", ViewArea::SecondarySideBar), "move activity off the rail");
+            expect({"files"});
+            check(layout.move_container("results", primary, 0), "return activity at the top of the rail");
+            expect({"results", "files"}, "files");
+            for (const auto position : {ActivityBarPosition::Top, ActivityBarPosition::Bottom, ActivityBarPosition::Hidden}) {
+                layout.set_activity_bar_position(position);
+                expect({"results", "files"});
+            }
         }},
         {"horizontal_activity_and_top_panel", [] {
             auto layout = build_view_layout(studio_config());
@@ -341,12 +372,12 @@ int main(int argc, char** argv) {
                 "sash lost the displayed panel's text reserve");
             const auto original = layout.serialize();
             const auto enlarged = place(1120, 2);
-            check(place(1120, 1.75f).panel.height == 394 && enlarged.panel.height == 450 &&
-                enlarged.editor.height == 558 && place(1080, 2).panel.height == 436 &&
+            check(place(1120, 1.75f).panel.height == 415 && enlarged.panel.height == 454 &&
+                enlarged.editor.height == 554 && place(1080, 2).panel.height == 436 &&
                 place(720, 2).panel.height == 182, "enlarged panel lost its rows or crowded a shorter workspace");
             check(enlarged.apply_sash_delta(layout, "sash.panel", 10, 2) && layout.serialize() == original &&
                 place(1120, 1).panel.height == 319, "shrinking at the zoom limit overwrote the saved share");
-            check(enlarged.apply_sash_delta(layout, "sash.panel", -10, 2) && place(1120, 2).panel.height == 460,
+            check(enlarged.apply_sash_delta(layout, "sash.panel", -10, 2) && place(1120, 2).panel.height == 464,
                 "zoomed sash did not grow from the visible edge");
             layout.extent(ViewArea::Panel).resize(57, 100);
             const auto saved = layout.serialize();

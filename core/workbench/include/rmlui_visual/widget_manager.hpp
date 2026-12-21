@@ -34,6 +34,7 @@ struct ContainerDescriptor {
     bool stacked = false;
     bool show_in_activity_bar = true;
     std::function<std::string()> badge{};
+    std::string activity_group{};
 };
 
 struct ViewPaneDescriptor {

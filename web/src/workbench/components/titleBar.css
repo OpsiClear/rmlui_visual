@@ -94,15 +94,8 @@
     & :is(.workbench-menubar-trigger, .workbench-command-center) {
       border-width: var(--chrome-rule);
     }
-    /* The inline label starts at the search button's content edge.
-       Reserve a complete line and align both icon sizes to its center. */
     & .workbench-quick-open {
-      --search-line: round(up, var(--line-body), var(--chrome-pixel));
-      align-items: flex-start;
-      line-height: var(--search-line);
-    }
-    & .workbench-quick-open .workbench-icon--search {
-      margin-block-start: calc((var(--search-line) + var(--size-icon-s)) / 2 - var(--size-icon-search));
+      line-height: round(up, var(--line-body), var(--chrome-pixel));
     }
   }
   .app-shell--editor-toolbar .workbench-editor-command-bar {
@@ -195,9 +188,6 @@
    The split command center aligns it to the button instead. */
 .workbench-titlebar:not(.workbench-titlebar--compact, .workbench-titlebar--menu-controls) .workbench-quick-open .workbench-icon--search {
   margin-block-start: calc(var(--size-icon-s) - var(--size-icon-search));
-}
-.workbench-titlebar--menu-controls:not(.workbench-titlebar--compact) .workbench-quick-open .workbench-icon--search {
-  align-self: flex-end;
 }
 .workbench-titlebar--menu-controls .workbench-quick-open .workbench-icon-label {
   padding-block-start: calc(var(--size-header) - var(--workbench-sidebar-header-height, var(--size-header)));

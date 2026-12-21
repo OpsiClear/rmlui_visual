@@ -606,13 +606,24 @@ Deno.test("rail navigation reveals clipped destinations and keeps live badges se
     assert.ok(settings() && !list.contains(settings()));
     Object.defineProperty(list, "clientHeight", { value: 48 });
     for (const [i, button] of [files, issues].entries()) {
-      Object.defineProperties(button, { offsetTop: { value: i * 48 }, offsetHeight: { value: 48 } });
+      Object.defineProperties(button, {
+        offsetTop: { get: () => i * 48 + (i && list.querySelector(".workbench-activity-separator") ? 8 : 0) },
+        offsetHeight: { value: 48 },
+      });
     }
     files.focus();
     press("End");
     assert.ok(document.activeElement === issues, "End focuses the final destination");
     assert.equal(list.scrollTop, 48);
     assert.equal(store.selectedContainer("PrimarySideBar"), "files");
+    store.setActivityDestinations([
+      { id: "files", title: "Files", area: "PrimarySideBar", activityGroup: "navigation" },
+      { id: "issues", title: "Issues", area: "PrimarySideBar", activityGroup: "review" },
+    ]);
+    assert.ok(document.activeElement === issues);
+    assert.equal(list.scrollTop, 56, "regrouping reveals the focused button, not the selected one");
+    store.setActivityDestinations([]);
+    assert.equal(list.scrollTop, 48, "removing the gap keeps the whole button visible");
     store.setCollections({
       issues: { id: "issues", label: "Issues", state: "Ready", rows: [], activityBadge: "12", activityBadgeAlert: true },
     });
@@ -660,6 +671,46 @@ function dockCue() {
   assert.ok(cues.length <= 1, "a pointer owns at most one drop preview");
   return cues.item(0);
 }
+
+Deno.test("rail groups follow visible neighbors and the divider is not an append target", async () => {
+  const store = createWorkbenchStore();
+  const destinations = [
+    { id: "files", activityGroup: "navigation" },
+    { id: "search", activityGroup: "navigation" },
+    { id: "notes", activityGroup: "" },
+    { id: "issues", activityGroup: "review" },
+  ].map((item) => ({ ...item, title: item.id, area: "PrimarySideBar" as const }));
+  store.configureLayout(destinations.map(({ id, area }) => ({ id, defaultArea: area })));
+  const { host, cleanup } = mount(() => <WorkbenchActivityBar store={store} />);
+  const order = () => [...host.querySelectorAll<HTMLElement>("nav button, .workbench-activity-separator")]
+    .map((node) => node.dataset.containerId ?? "|");
+  try {
+    assert.deepEqual(order(), ["files", "search", "notes", "issues"]);
+    store.setActivityDestinations(destinations.toReversed());
+    assert.deepEqual(order(), ["files", "search", "notes", "issues"]);
+    store.configureLayout((layout) => layout.setContainerAvailable("notes", false));
+    assert.deepEqual(order(), ["files", "search", "|", "issues"]);
+
+    const [files, search, issues] = host.querySelectorAll<HTMLButtonElement>("nav button");
+    box(host.querySelector("nav")!, 0, 0, 48, 400);
+    box(host.querySelector(".workbench-activity-views")!, 0, 0, 47, 400);
+    box(files, 0, 0, 47, 48);
+    box(search, 0, 48, 47, 48);
+    box(issues, 0, 104, 47, 48);
+    dockPointer(files, "pointerdown", 24, 24);
+    dockPointer(files, "pointermove", 24, 100);
+    assert.equal(dockCue(), null);
+    dockPointer(files, "pointerup", 24, 100);
+    dockClick(files);
+    assert.deepEqual(order(), ["files", "search", "|", "issues"]);
+    assert.ok(store.moveContainer("issues", "PrimarySideBar", "search"));
+    assert.deepEqual(order(), ["files", "|", "issues", "|", "search"]);
+    assert.ok(store.moveContainer("issues", "SecondarySideBar"));
+    assert.deepEqual(order(), ["files", "search"]);
+  } finally {
+    await cleanup();
+  }
+});
 
 Deno.test("rail drags commit one live reorder or dock; cancellation never activates the pressed source", async () => {
   const store = createWorkbenchStore();

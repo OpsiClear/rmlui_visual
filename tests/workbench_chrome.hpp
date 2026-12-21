@@ -66,6 +66,9 @@ struct Window {
         const Rect r{pos.x / scale, pos.y / scale, size.x / scale, size.y / scale};
         inside(surface, r);
         if (interactive) {
+            const float target = fixture.at("pointerTarget").get<float>();
+            if (r.width < target || r.height < target)
+                fail(surface, "minimum target " + std::to_string(target), describe(r));
             const auto center = pos + size * .5f;
             const float inset = 2 * scale;
             const Rml::Vector2f points[]{center, {pos.x + inset, center.y}, {pos.x + size.x - inset, center.y},
@@ -294,9 +297,27 @@ struct Window {
         title.app_icon = "$(search)";
         title.menus = {{"file", fixture.at("menu").at("title"), "menubar.file"}};
         title.labels = {"Quick Open", "Search", "Command Palette", "Commands"};
+        if (!enlarged && width == fixture.at("splitWidth").get<int>()) {
+            auto compact = frame;
+            compact.appearance.compact = true;
+            wb.update(compact, {});
+            const auto top = wb.place_title_bar(title);
+            wb.place_toolbar(0, top, viewport.width, {}, "More Actions", true);
+            auto* dense = context->GetDocument("workspace");
+            const float strip = design_metric(*dense, "--size-divided-row");
+            wb.place_status_bar({0, viewport.height - strip, viewport.width, strip},
+                {"status", "Status Bar", {{"short", "I"}}});
+            box("compact menu", dense->GetElementById(menu_bar_title("file")));
+            box("compact toolbar", dense->GetElementById(toolbar_overflow_id));
+            box("compact Quick Open", dense->QuerySelector(".command-center-search"));
+            box("compact Command Palette", dense->QuerySelector(".command-center .view-command.has-icon"));
+            box("compact status action", dense->GetElementById(status_control_id("short")));
+            wb.update(frame, {});
+            doc = context->GetDocument("workspace");
+        }
         wb.set_activity({{"explorer", fixture.at("navigation"), "$(search)"}, {"lookup", "Search (Ctrl+2)", "$(search)"}});
         const WorkbenchLayout layout(viewport, {wb.place_title_bar(title), wb.rail_width(),
-            design_metric(*doc, "--size-row") * frame.scale});
+            design_metric(*doc, "--size-divided-row") * frame.scale});
         wb.place_rail(layout.activity_bar);
         wb.place_status_bar(layout.status_bar, {"status", "Status Bar", {
             {"ready", "Ready"},
@@ -330,6 +351,9 @@ struct Window {
         }
         h.context().Update();
         wb.render(pixels_x, pixels_y, h.context());
+        const auto search = box("Quick Open", doc->QuerySelector(".command-center-search"));
+        const auto palette = box("Command Palette", doc->QuerySelector(".command-center .view-command.has-icon"));
+        separate("command center actions", search, palette);
         const auto activity = box("navigation", doc->GetElementById("explorer"));
         const auto tool = box("toolbar", doc->GetElementById(toolbar_overflow_id));
         const auto status = box("status bar", doc->QuerySelector(".workbench-status"), false);

@@ -224,10 +224,10 @@
 
 .wb-table-search > .workbench-icon-button {
   position: absolute;
-  top: var(--border-width);
-  inset-inline-end: var(--border-width);
-  width: var(--line-control);
-  height: var(--line-control);
+  top: 0;
+  inset-inline-end: 0;
+  width: var(--size-control);
+  height: var(--size-control);
   border-radius: var(--radius-s);
   color: var(--vscode-input-foreground);
 }

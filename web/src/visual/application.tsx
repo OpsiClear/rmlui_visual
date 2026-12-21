@@ -380,7 +380,7 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
               />
             </>
           }
-          statusBarHeight={showStatus() ? "var(--workbench-statusbar-height, var(--size-row))" : "0px"}
+          statusBarHeight={showStatus() ? "var(--workbench-statusbar-height, var(--size-divided-row))" : "0px"}
           statusBar={<Show when={showStatus()}><ApplicationStatus store={store}>{slots.status}</ApplicationStatus></Show>}
         />
         <CustomizeLayout

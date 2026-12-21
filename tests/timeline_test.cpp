@@ -3874,28 +3874,30 @@ void navigation_keeps_the_ruler_in_step() {
         check(bool(f.key("cube-" + std::to_string(i), "translation.x", f.frame(i))), "a key");
     f.settle();
     const auto before = f.rows().view();
-    const CanvasPoint pointer{300, 30};
+    const CanvasPoint pointer{300, before.to_view({0, timeline_track_height + timeline_row_height / 2}).y};
     const double under = before.to_content(pointer).x;
     f.wheel(f.rows(), pointer, -2, Rml::Input::KM_CTRL);
     const auto zoomed = f.rows().view();
-    check(zoomed.scale_x > before.scale_x && std::abs(zoomed.to_content(pointer).x - under) < 1e-6,
-        "Ctrl+wheel did not zoom x about the pointer");
-    check(zoomed.scale_y == 1 && f.ruler().view().origin.x == zoomed.origin.x &&
-        f.ruler().view().scale_x == zoomed.scale_x, "the ruler is not in step with the rows");
-    // A wheel pans y, clamped to the rows' height minus the view's.
+    check(zoomed.scale_x > before.scale_x && std::abs(zoomed.to_content(pointer).x - under) < 1e-6 &&
+        zoomed.scale_y == before.scale_y && zoomed.origin.y == before.origin.y,
+        "Ctrl+wheel did not zoom only x about the pointer");
+    check(f.ruler().view().origin.x == zoomed.origin.x && f.ruler().view().scale_x == zoomed.scale_x,
+        "the ruler is not in step with the rows");
+    // The origin is in content units; the canvas height is in view dp.
     f.wheel(f.rows(), pointer, 40);
-    const double rows_height = 28 + 12 * 40;
-    const double limit = rows_height - f.rows().view_size().y;
+    const double rows_height = timeline_track_height + 12 * 2 * timeline_row_height;
+    const double limit = rows_height - f.rows().view_size().y / zoomed.scale_y;
     check(limit > 0 && f.rows().view().origin.y == limit, "a wheel did not pan y to its clamp");
     check(f.ruler().view().origin.y == 0, "the ruler scrolled vertically");
     const auto* top = f.element("timeline-header-rows")->GetLocalProperty(Rml::PropertyId::Top);
-    check(top && top->Get<float>() == -static_cast<float>(limit), "the header rows did not follow the rows");
+    check(top && top->Get<float>() == -static_cast<float>(limit * zoomed.scale_y) * f.ratio(),
+        "the header rows did not follow the rows");
     f.wheel(f.rows(), pointer, -80);
     check(f.rows().view().origin.y == 0, "a wheel did not clamp at the top");
     // A wheel over the ruler zooms the rows.
     f.wheel(f.ruler(), {300, 10}, 2, Rml::Input::KM_CTRL);
-    check(f.rows().view().scale_x < zoomed.scale_x && f.ruler().view().scale_x == f.rows().view().scale_x,
-        "Ctrl+wheel over the ruler");
+    check(f.rows().view().scale_x < zoomed.scale_x && f.ruler().view().scale_x == f.rows().view().scale_x &&
+        f.rows().view().scale_y == before.scale_y && f.rows().view().origin.y == 0, "Ctrl+wheel over the ruler");
 }
 
 // The view of a new sequence fits its frames: frame 1 at the left edge and frame 251 at the right, with the ruler's
@@ -4703,11 +4705,14 @@ void the_header_column_wheels_the_rows() {
         check(bool(f.key("cube-" + std::to_string(i), "translation.x", f.frame(i))), "a key");
     f.settle();
     auto* headers = f.element("timeline-headers");
-    const auto at = headers->GetAbsoluteOffset(Rml::BoxArea::Border) + Rml::Vector2f{20, 40};
+    const auto at = headers->GetAbsoluteOffset(Rml::BoxArea::Border) +
+        headers->GetBox().GetSize(Rml::BoxArea::Border) / 2.f;
+    const auto before = f.rows().view();
     f.h->context().ProcessMouseMove(static_cast<int>(at.x), static_cast<int>(at.y), 0);
     f.h->context().ProcessMouseWheel(Rml::Vector2f{0, 2}, 0);
     f.settle();
-    check(f.rows().view().origin.y == 80, "a wheel over the header column did not pan the rows");
+    check(f.rows().view().origin.y == before.origin.y + 80 / before.scale_y,
+        "a wheel over the header column did not pan the rows by 80 dp");
 }
 
 void disclosures_name_their_rows() {

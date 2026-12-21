@@ -1,11 +1,13 @@
 import { strict as assert } from "node:assert";
+import { Window as BrowserWindow } from "npm:happy-dom@20.8.9";
 import { body, gap, inset, leading, outer_gap, title, touch_target } from "../../theme/generated/designScale.ts";
 import {
-  actor_height, card_size, folder_tab_height, group_size, lollipop_height, metric_width, projection,
+  actor_height, card_size, folder_tab_height, frame_tab, group_size, lollipop_height, metric_width, projection,
 } from "../../theme/generated/visualLayout.ts";
 import { GraphNavigation, overview, project, unproject } from "./camera.ts";
 import { GraphDetail } from "./detail.ts";
 import { GraphGeometry, LinkPresentation } from "./geometry.ts";
+import { createNodeGraphViewport } from "./index.ts";
 import { backgroundGuide, drawGroup } from "./layers.ts";
 import { drawNode } from "./nodes.ts";
 import { Paint } from "./paint.ts";
@@ -14,6 +16,9 @@ import type { GraphEdge, GraphNode, GraphPoint } from "./types.ts";
 
 const node = (id: string, x: number, y: number): GraphNode => ({
   id, label: id, x, y, width: 100, height: 40,
+});
+const group = (id: string, x: number, y: number, width: number, height: number, groupId?: string) => ({
+  id, label: id, x, y, width, height, groupId,
 });
 const edge = (source: string, target: string): GraphEdge => ({
   id: source + target, source, target,
@@ -51,6 +56,186 @@ Deno.test("fit uses refitted group bounds, padded on both sides, without moving 
   assert.equal(layout.routes[0].points.at(-1)?.y, second);
 });
 
+Deno.test("a subtree carries authored links, loops and guides but not unassigned, overlapping cards", () => {
+  const points = [{ x: 180, y: 140 }, { x: 210, y: 140 }, { x: 210, y: 160 }, { x: 240, y: 160 }];
+  const scene = {
+    width: 900, height: 500, separateRows: true, intrinsicSizing: true,
+    groups: [
+      group("inner", 40, 40, 320, 200, "middle"),
+      { ...group("outer", 0, 0, 460, 300), shape: "frame" as const },
+      group("middle", 20, 20, 400, 260, "outer"),
+    ],
+    nodes: [
+      { ...node("a", 80, 120), groupId: "inner" },
+      { ...node("b", 240, 140), groupId: "middle" },
+      { ...node("c", 600, 60), groupId: "outer" },
+      node("free", 280, 180), node("outside", 600, 160),
+    ],
+    edges: [
+      { ...edge("a", "b"), points },
+      { ...edge("a", "a"), route: "bezier" as const, points },
+      { ...edge("b", "outside"), route: "polyline" as const, points: [{ x: 340, y: 160 }, { x: 600, y: 180 }] },
+      { ...edge("free", "outside"), points },
+      { ...edge("outer", "outside"), points: [{ x: 460, y: 180 }, { x: 600, y: 180 }] },
+    ],
+    guides: [
+      { kind: "start" as const, nodeId: "a", x: 50, y: 140, x2: 80, y2: 140, width: 0, height: 0 },
+      { kind: "end" as const, nodeId: "b", x: 340, y: 160, x2: 370, y2: 160, width: 0, height: 0 },
+      { kind: "end" as const, nodeId: "free", x: 380, y: 200, x2: 410, y2: 200, width: 0, height: 0 },
+    ],
+  };
+  const original = structuredClone(scene);
+  const layout = new GraphGeometry(scene);
+  const drag = layout.groupDrag("outer");
+  const moved = drag(120, 20);
+  assert.deepEqual(moved.groups.map(({ x, y }) => [x, y]), [[160, 60], [120, 20], [140, 40]]);
+  assert.deepEqual(moved.nodes.map(({ x, y }) => [x, y]), [[200, 140], [360, 160], [720, 80], [280, 180], [600, 160]]);
+  const translated = points.map(({ x, y }) => ({ x: x + 120, y: y + 20 }));
+  assert.deepEqual(moved.routes[0].points, translated);
+  assert.deepEqual(moved.routes[1].points, translated);
+  assert.deepEqual(moved.routes[2].points, [{ x: 460, y: 180 }, { x: 600, y: 180 }]);
+  assert.deepEqual(moved.routes[3].points, points);
+  assert.deepEqual(moved.routes[4].points, [{ x: 580, y: 200 }, { x: 600, y: 180 }]);
+  assert.deepEqual(moved.scene.guides!.map(({ x, y, x2, y2 }) => [x, y, x2, y2]),
+    [[170, 160, 200, 160], [460, 180, 490, 180], [380, 200, 410, 200]]);
+  assert.equal(moved.pick({ x: 210, y: 150 }, 1, [], null)?.id, "a");
+  assert.equal(moved.pick({ x: 100, y: 130 }, 1, [], null), null);
+  close(moved.anchor("aa")!, { x: layout.anchor("aa")!.x + 120, y: layout.anchor("aa")!.y + 20 });
+  assert.deepEqual(scene, original);
+});
+
+Deno.test("dragging a fitted child refits ancestors without separating the moved cards again", () => {
+  const layout = new GraphGeometry({
+    width: 900, height: 500, separateRows: true, edges: [],
+    groups: [
+      { ...group("root", 0, 0, 400, 300), fitMembers: true },
+      { ...group("child", 0, 0, 200, 200, "root"), fitMembers: true },
+    ],
+    nodes: [
+      { ...node("a", 60, 90), groupId: "root" },
+      { ...node("b", 260, 90), groupId: "child" },
+    ],
+  });
+  const child = layout.groupBounds("child")!;
+  const moved = layout.groupDrag("child")(-200, 10);
+  close(moved.groupBounds("child")!, { x: child.x - 200, y: child.y + 10 });
+  close(moved.anchor("a")!, { x: 110, y: 90 });
+  close(moved.anchor("b")!, { x: 110, y: 100 });
+  assert.ok(moved.groupBounds("root")!.width < layout.groupBounds("root")!.width);
+  assert.equal(moved.groups[0].count, 2);
+});
+
+Deno.test("a moved lane refits its authored frame around internal tracks and terminal marks, not external wires", () => {
+  const scene = {
+    width: 1200, height: 500,
+    groups: [
+      { ...group("frame", 8, 12, 550, 410), shape: "frame" as const, fitMembers: "drag" as const },
+      group("lane", 40, 100, 260, 150, "frame"),
+      group("sibling", 360, 160, 140, 120, "frame"),
+    ],
+    nodes: [
+      { ...node("a", 60, 150), groupId: "lane" }, { ...node("b", 180, 150), groupId: "lane" },
+      { ...node("c", 380, 210), groupId: "sibling" }, node("free", 1000, 100),
+    ],
+    edges: [
+      { ...edge("a", "b"), route: "orthogonal" as const, points: [
+        { x: 110, y: 150 }, { x: 110, y: 60 }, { x: 230, y: 60 }, { x: 230, y: 150 },
+      ] },
+      { ...edge("c", "free"), points: [{ x: 480, y: 230 }, { x: 1000, y: 120 }] },
+    ],
+    guides: [{ kind: "end" as const, nodeId: "b", x: 230, y: 190, x2: 230, y2: 290, width: 20, height: 20 }],
+  };
+  const original = { x: 8, y: 12, width: 550, height: 410 };
+  const layout = new GraphGeometry(scene);
+  assert.deepEqual(new GraphGeometry({ ...scene, edges: [] }).groupBounds("frame"), original);
+  const moved = layout.groupDrag("lane")(500, 90);
+  const frame = moved.groupBounds("frame")!;
+  assert.ok(frame.x <= 360 - inset);
+  assert.ok(frame.x + frame.width >= 800 + inset && frame.x + frame.width < 1000);
+  assert.ok(frame.y + frame_tab(0).height + inset <= 150);
+  assert.ok(frame.y + frame.height >= 390 + inset);
+  assert.deepEqual(layout.groupBounds("frame"), original);
+});
+
+Deno.test("communication bypasses stay clear when a recipient moves or another lane covers a track", () => {
+  const points = [{ x: 50, y: 100 }, { x: 50, y: 40 }, { x: 450, y: 40 }, { x: 450, y: 100 }];
+  const layout = new GraphGeometry({
+    width: 550, height: 240,
+    nodes: [
+      { ...node("a", 0, 100), groupId: "left" },
+      { ...node("b", 229, 100), groupId: "middle", width: 6 },
+      { ...node("c", 400, 100), groupId: "right" },
+    ],
+    groups: [group("left", 0, 20, 120, 160), group("middle", 200, 20, 100, 160), group("right", 380, 20, 140, 160)],
+    edges: [{ ...edge("a", "c"), route: "orthogonal", points }],
+  });
+  assert.deepEqual(layout.routes[0].points, points);
+  const moved = layout.groupDrag("right")(24, 0);
+  const path = moved.routes[0].points;
+  close(path[0], { x: 100, y: 120 });
+  close(path.at(-1)!, { x: 424, y: 120 });
+  const crossing = path.findIndex((p, i) => i && path[i - 1].x < 232 && p.x > 232);
+  assert.ok(crossing > 0);
+  assert.equal(path[crossing - 1].y, path[crossing].y);
+  assert.ok(path[crossing].y < 100 || path[crossing].y > 140);
+  assert.equal(moved.pick({ x: 232, y: path[crossing].y }, 1, moved.routes, null)?.id, "ac");
+  const covered = layout.groupDrag("middle")(0, -80);
+  assert.equal(covered.pick({ x: 232, y: 120 }, 1, covered.routes, null)?.id, "ac");
+});
+
+Deno.test("orthogonal messages approach top and bottom normally and turn outside same-side return ports", () => {
+  const layout = new GraphGeometry({
+    width: 480, height: 360, nodes: [node("a", 0, 0), node("b", 100, 180)],
+    edges: [{ ...edge("a", "b"), route: "orthogonal" }, { ...edge("b", "a"), route: "orthogonal" }],
+  });
+  const down = layout.routes[0].points, back = layout.routes[1].points;
+  close(down[0], { x: 50, y: 40 });
+  close(down.at(-1)!, { x: 150, y: 180 });
+  assert.ok(down[1].x === 50 && down[1].y > 40);
+  assert.ok(down.at(-2)!.x === 150 && down.at(-2)!.y < 180);
+  assert.ok(back[1].x > 200 && back[1].x === back.at(-2)!.x);
+  assert.equal(back[1].y, back[0].y);
+  assert.equal(back.at(-2)!.y, back.at(-1)!.y);
+});
+
+Deno.test("a moved system boundary keeps associations attached to the facing hand, not the actor's label box", () => {
+  const actor = { ...node("actor", 150, 25), shape: "figure" as const, width: 400, height: 115 };
+  const oval = { ...node("use", 650, 40), shape: "oval" as const, groupId: "system" };
+  const points = [{ x: 366, y: 61 }, { x: 650, y: 60 }];
+  const layout = new GraphGeometry({
+    width: 900, height: 480, nodes: [actor, oval],
+    groups: [{ ...group("system", 600, 0, 220, 160), shape: "boundary" }],
+    edges: [{ ...edge("actor", "use"), points }, { ...edge("use", "actor"), points: [...points].reverse() }],
+  });
+  const drag = layout.groupDrag("system");
+  for (const [dx, hand] of [[15, 366], [-640, 334]]) {
+    const moved = drag(dx, 250);
+    close(moved.routes[0].points[0], { x: hand, y: 61 });
+    close(moved.routes[1].points.at(-1)!, { x: hand, y: 61 });
+  }
+});
+
+Deno.test("short sequence lifelines stop inside the authored frame rather than growing the scene", () => {
+  const header = { ...node("lifeline", 60, 60), shape: "lifeline" as const, groupId: "sequence" };
+  const layout = new GraphGeometry({
+    width: 400, height: 360, lifelines: true, nodes: [header], edges: [],
+    groups: [{ ...group("sequence", 24, 24, 260, 124), shape: "frame", draggable: false }],
+  });
+  assert.equal(layout.lifelineEnd(header), 148 - 2 * gap);
+  assert.equal(layout.bounds.y + layout.bounds.height, 148);
+});
+
+Deno.test("a legacy group keeps its original members after passing over a neighboring card", () => {
+  const layout = new GraphGeometry({
+    width: 600, height: 200, edges: [], nodes: [node("member", 50, 60), node("neighbor", 350, 60)],
+    groups: [group("legacy", 0, 0, 200, 140)],
+  });
+  assert.equal(layout.pickGroup({ x: 50, y: 120 }), null);
+  const moved = layout.groupDrag("legacy")(300, 0).groupDrag("legacy")(20, 10);
+  close(moved.anchor("member")!, { x: 420, y: 70 });
+  close(moved.anchor("neighbor")!, { x: 400, y: 60 });
+});
+
 Deno.test("zoom anchors the pointer, suspends auto-fit through detach, and fit resumes it", () => {
   const bounds = { x: -700, y: 90, width: 1200, height: 400 };
   const nav = new GraphNavigation();
@@ -72,13 +257,54 @@ Deno.test("zoom anchors the pointer, suspends auto-fit through detach, and fit r
   nav.resize(5000, 5000, bounds);
   assert.equal(nav.view.zoom, 1.35);
   nav.resize(120, 110, bounds);
-  assert.equal(nav.view.zoom, 0.14);
+  const small = nav.view.zoom;
+  assert.ok(small > 0 && small * bounds.width <= nav.width && small * bounds.height <= nav.height);
+  nav.resize(60, 40, bounds);
+  assert.ok(nav.view.zoom > 0 && nav.view.zoom < small);
   nav.flyTo(point);
   nav.advance();
-  assert.ok(nav.view.zoom > 0.14);
+  assert.ok(nav.view.zoom > small);
   nav.panTo(400, 250);
   nav.advance();
   close(nav.view, { x: 400, y: 250 });
+});
+
+Deno.test("Fit keeps a tall authored frame visible through zoom, pan and restore", () => {
+  const frame = { ...group("states", -120, -400, 900, 16000), shape: "frame" as const };
+  const { bounds } = new GraphGeometry({
+    width: 900, height: 16000, groups: [frame], edges: [],
+    nodes: [{ ...node("entry", 40, -280), groupId: frame.id }, { ...node("exit", 40, 15400), groupId: frame.id }],
+  });
+  const nav = new GraphNavigation();
+  nav.resize(1024, 736, bounds);
+  const fitted = { ...nav.view };
+  const top = project(fitted, nav.width, nav.height, frame);
+  const bottom = project(fitted, nav.width, nav.height, { x: frame.x + frame.width, y: frame.y + frame.height });
+  assert.ok(top.x >= 48 && bottom.x <= nav.width - 48);
+  assert.equal(top.y, 48);
+  assert.equal(bottom.y, nav.height - 48);
+
+  const cursor = { x: 275, y: 160 };
+  const point = unproject(fitted, nav.width, nav.height, cursor);
+  nav.zoomBy(0.8, cursor);
+  assert.equal(nav.view.zoom, fitted.zoom * 0.8);
+  close(project(nav.view, nav.width, nav.height, point), cursor);
+  nav.zoomBy(1.25, cursor);
+  close(nav.view, fitted);
+  assert.ok(Math.abs(nav.view.zoom - fitted.zoom) < 1e-10);
+
+  nav.panTo(100, 200);
+  const saved = { ...nav.view };
+  nav.resize(0, 0, bounds);
+  nav.fit(bounds, true);
+  nav.restoreCamera(saved.x, saved.y, saved.zoom);
+  nav.resize(1200, 940, bounds);
+  assert.deepEqual(nav.view, saved);
+  nav.fit({ ...bounds, height: 0 }, true);
+  nav.fit({ ...bounds, x: NaN }, true);
+  nav.fit({ ...bounds, width: Infinity }, true);
+  assert.deepEqual(nav.view, saved);
+  assert.equal(nav.autoFit, false);
 });
 
 Deno.test("restoring fractional pan and zoom cancels a different scene's animated and deferred fits", () => {
@@ -116,13 +342,15 @@ function record(zoom: number) {
   const rules: number[] = [];
   const spans: number[][] = [];
   const fills: string[] = [];
+  const strokes: string[] = [];
+  const polygons: { color: string; sides: number }[] = [];
   const outlines: { top: number; bottom: number }[] = [];
   let outline: typeof outlines[number] | undefined, segments = 0;
   const alignments: CanvasTextAlign[] = [], fonts: string[] = [];
   const stack: { clip?: number[]; scale: number }[] = [];
   let clip: number[] | undefined, rect: number[], fromY: number | undefined, toY: number | undefined;
   const context = {
-    font: "", fillStyle: "", globalAlpha: 1, scaleX: zoom, textAlign: "left" as CanvasTextAlign,
+    font: "", fillStyle: "", strokeStyle: "", globalAlpha: 1, scaleX: zoom, textAlign: "left" as CanvasTextAlign,
     save() { stack.push({ clip, scale: this.scaleX }); },
     restore() {
       const state = stack.pop()!;
@@ -130,6 +358,7 @@ function record(zoom: number) {
       this.scaleX = state.scale;
     },
     scale(x: number) { this.scaleX *= x; },
+    setTransform(scale: number) { this.scaleX = scale; },
     beginPath() { rect = []; fromY = toY = undefined; outline = undefined; segments = 0; },
     rect(x: number, _y: number, width: number) { rect.push(x, width); },
     roundRect(x: number, y: number, width: number, height: number) {
@@ -142,13 +371,19 @@ function record(zoom: number) {
     lineTo(_x: number, y: number) { toY = y; ++segments; },
     closePath() { toY = fromY; },
     stroke() {
+      strokes.push(this.strokeStyle);
       if (outline) outlines.push(outline);
       if (fromY === undefined || toY === undefined) return;
       if (fromY !== toY) spans.push([fromY, toY]);
       else if (segments === 1) rules.push(fromY * zoom);
     },
-    fill() { fills.push(this.fillStyle); },
+    fill() {
+      fills.push(this.fillStyle);
+      if (segments >= 2) polygons.push({ color: this.fillStyle, sides: segments + 1 });
+    },
     fillRect() { fills.push(this.fillStyle); },
+    strokeRect() { strokes.push(this.strokeStyle); },
+    clearRect() { fills.length = strokes.length = polygons.length = outlines.length = 0; },
     clip() { clip = rect; },
     measureText(text: string) {
       const size = parseFloat(this.font.split(" ")[1]);
@@ -165,8 +400,134 @@ function record(zoom: number) {
   const palette = graphPalette({ getPropertyValue: () => "" } as unknown as CSSStyleDeclaration);
   const p = new Paint(context as unknown as CanvasRenderingContext2D, palette);
   p.begin(zoom, 2);
-  return { p, runs, rules, spans, fills, outlines, alignments, fonts };
+  return { p, runs, rules, spans, fills, strokes, polygons, outlines, alignments, fonts };
 }
+
+function recordedCanvas(win: Window & typeof globalThis, width: number, height: number, zoom = 1) {
+  const canvas = win.document.createElement("canvas");
+  const ink = record(zoom);
+  canvas.width = width;
+  canvas.height = height;
+  Object.defineProperty(ink.p.ctx, "canvas", { value: canvas });
+  Object.defineProperties(canvas, {
+    clientWidth: { value: width }, clientHeight: { value: height },
+    getContext: { value: () => ink.p.ctx },
+  });
+  canvas.getBoundingClientRect = () => new win.DOMRect(0, 0, width, height);
+  win.document.body.append(canvas);
+  function frame() {
+    const { promise, resolve } = Promise.withResolvers<number>();
+    win.requestAnimationFrame(resolve);
+    return promise;
+  }
+  return { canvas, ink, frame };
+}
+
+Deno.test("the viewport moves a frame in world space, cancels a child drag and undoes one gesture at a time", async () => {
+  const browser = new BrowserWindow();
+  const win = browser as unknown as Window & typeof globalThis;
+  const { canvas, ink, frame } = recordedCanvas(win, 800, 600, 2);
+  canvas.getBoundingClientRect = () => new win.DOMRect(20, 10, 400, 300);
+  const clicks: (string | null)[] = [];
+  const viewport = createNodeGraphViewport({ canvas, grid: "none", onSelect: (hit) => clicks.push(hit?.id ?? null) });
+  const camera = { x: 200, y: 150, zoom: 2 };
+  const scene = {
+    width: 400, height: 300,
+    groups: [
+      { ...group("outer", 10, 10, 300, 245), shape: "frame" as const, fitMembers: "drag" as const },
+      { ...group("middle", 60, 35, 210, 177, "outer"), headerHeight: 24 },
+      { ...group("inner", 85, 70, 155, 135, "middle"), headerHeight: 24 },
+      { ...group("fixed", 320, 10, 70, 100), draggable: false },
+    ],
+    nodes: [{ ...node("leaf", 110, 120), groupId: "inner" }, node("free", 250, 185)],
+    edges: [{
+      ...edge("leaf", "leaf"), head: "none" as const,
+      points: [{ x: 210, y: 120 }, { x: 225, y: 120 }, { x: 225, y: 150 }, { x: 210, y: 150 }],
+    }],
+  };
+  const mouse = (type: string, x: number, y: number) => canvas.dispatchEvent(new win.MouseEvent(type, {
+    clientX: x + 20, clientY: y + 10, bubbles: true, button: 0,
+  }));
+  const key = (key: string, modifiers: KeyboardEventInit = {}) => canvas.dispatchEvent(
+    new win.KeyboardEvent("keydown", { key, ...modifiers, cancelable: true, bubbles: true }),
+  );
+  try {
+    viewport.setScene(scene);
+    viewport.restoreCamera(camera);
+    await frame();
+    mouse("mousedown", 40, 130);
+    mouse("mousemove", 45, 140);
+    await frame();
+    mouse("mousemove", 70, 145);
+    mouse("mouseup", 70, 145);
+    await frame();
+    assert.deepEqual(clicks, []);
+    assert.deepEqual(viewport.snapshot()!.camera, camera);
+    close(viewport.groupBounds("outer")!, { x: 40, y: 25 });
+    close(viewport.groupBounds("middle")!, { x: 90, y: 50 });
+    close(viewport.anchor("leaf")!, { x: 190, y: 135 });
+    close(viewport.anchor("free")!, { x: 300, y: 185 });
+    const snapshot = viewport.snapshot(true)!;
+    close(snapshot.groups!.find((g) => g.id === "inner")!, { x: 230, y: 170 });
+    close(snapshot.edges![0].points[1], { x: 510, y: 270 });
+    ink.strokes.length = ink.polygons.length = 0;
+    const diagnostics = new Map([["leaf", "error"], ["leafleaf", "warning"]] as const);
+    viewport.setPresentation({ diagnostics });
+    await frame();
+    assert.deepEqual(viewport.snapshot(true), snapshot);
+    const { palette } = ink.p;
+    assert.ok(ink.strokes.includes(palette.ink(palette.colors.red)));
+    assert.ok(ink.strokes.includes(palette.ink(palette.colors.amber)));
+    assert.deepEqual(ink.polygons.filter((shape) => shape.color === palette.ink(palette.colors.red) ||
+      shape.color === palette.ink(palette.colors.amber)), [
+      { color: palette.ink(palette.colors.red), sides: 4 },
+      { color: palette.ink(palette.colors.amber), sides: 3 },
+    ]);
+    ink.strokes.length = ink.polygons.length = 0;
+    viewport.setPresentation({ diagnostics, selectedId: "leafleaf" });
+    await frame();
+    assert.ok(ink.strokes.includes(palette.ink(palette.selection)));
+    assert.ok(!ink.strokes.includes(palette.ink(palette.colors.amber)));
+    assert.ok(!ink.polygons.some((shape) => shape.color === palette.ink(palette.colors.amber)));
+    viewport.setPresentation({});
+    key("z", { ctrlKey: true });
+    close(viewport.groupBounds("outer")!, { x: 10, y: 10 });
+    close(viewport.anchor("leaf")!, { x: 160, y: 120 });
+    key("Z", { metaKey: true, shiftKey: true });
+    await frame();
+    mouse("mousedown", 125, 93);
+    mouse("mousemove", 205, 100);
+    await frame();
+    close(viewport.anchor("leaf")!, { x: 270, y: 142 });
+    close(viewport.groupBounds("middle")!, { x: 90, y: 50 });
+    const frameBounds = viewport.groupBounds("outer")!;
+    assert.ok(frameBounds.x + frameBounds.width >= 350 + inset);
+    key("Escape");
+    mouse("mouseup", 205, 100);
+    await frame();
+    close(viewport.anchor("leaf")!, { x: 190, y: 135 });
+    assert.deepEqual(viewport.groupBounds("outer"), { x: 40, y: 25, width: 300, height: 245 });
+    mouse("mousedown", 150, 155);
+    mouse("mouseup", 150, 155);
+    mouse("mousedown", 255, 150);
+    mouse("mouseup", 255, 150);
+    assert.deepEqual(clicks, ["leaf", "leafleaf"]);
+    mouse("mousedown", 330, 20);
+    mouse("mousemove", 340, 20);
+    mouse("mouseup", 340, 20);
+    await frame();
+    assert.equal(viewport.snapshot()!.camera.x, 190);
+    close(viewport.groupBounds("fixed")!, { x: 320, y: 10 });
+    key("z", { ctrlKey: true });
+    close(viewport.anchor("leaf")!, { x: 160, y: 120 });
+    viewport.setScene(scene);
+    key("y", { ctrlKey: true });
+    close(viewport.groupBounds("outer")!, { x: 10, y: 10 });
+  } finally {
+    viewport.dispose();
+    await browser.happyDOM.close();
+  }
+});
 
 function draw(card: GraphNode, zoom: number, selected = false) {
   const ink = record(zoom);
@@ -174,6 +535,69 @@ function draw(card: GraphNode, zoom: number, selected = false) {
   drawNode(ink.p, card, new LinkPresentation(scene, { selectedId: selected ? card.id : null }, null), 0);
   return ink;
 }
+
+Deno.test("diagnostic outlines preserve selection, title and badge and remain visible at compact zoom", () => {
+  const card = { ...node("input", 20, 20), width: 220, height: 72, badge: "42" };
+  const geometry = new GraphGeometry({ width: 300, height: 150, nodes: [card], edges: [] });
+  for (const severity of ["error", "warning"] as const) {
+    const diagnostics = new Map([[card.id, severity]] as const);
+    const selected = record(1.5);
+    const { palette } = selected.p;
+    const color = palette.ink(severity === "error" ? palette.colors.red : palette.colors.amber);
+    drawNode(selected.p, card, new LinkPresentation(geometry, { diagnostics, selectedId: card.id }, null), 0);
+    assert.deepEqual(selected.runs, draw(card, 1.5, true).runs);
+    assert.ok(selected.runs.some((run) => run.text === card.badge));
+    assert.ok(selected.strokes.includes(palette.selection));
+    assert.ok(!selected.strokes.includes(color));
+
+    const compact = record(0.5);
+    drawNode(compact.p, card, new LinkPresentation(geometry, { diagnostics }, null), 0);
+    assert.deepEqual(compact.polygons, []);
+    assert.ok(compact.strokes.includes(color));
+  }
+});
+
+Deno.test("diagnostic symbols yield to terminals, cards, headers, route captions and the minimap", async () => {
+  const browser = new BrowserWindow();
+  const win = browser as unknown as Window & typeof globalThis;
+  const { canvas, ink, frame } = recordedCanvas(win, 640, 400);
+  const { canvas: minimap } = recordedCanvas(win, 180, 90);
+  minimap.getBoundingClientRect = () => new win.DOMRect(440, 20, 180, 90);
+  const viewport = createNodeGraphViewport({ canvas, minimap, grid: "none" });
+  try {
+    viewport.setScene({
+      width: 640, height: 400, hideMinimapWhenFit: false,
+      nodes: [node("a", 20, 140), node("b", 180, 140), node("c", 340, 140), node("d", 500, 140),
+        node("above", 180, 98), node("source", 20, 20), node("behind", 450, 60)],
+      groups: [{ ...group("header", 340, 110, 100, 120), shape: "header", headerHeight: 28 }],
+      edges: [
+        { ...edge("source", "a"), head: "open_arrow", points: [{ x: 95, y: 60 }, { x: 95, y: 140 }] },
+        { ...edge("a", "d"), head: "none", label: "data", labelMode: "always",
+          points: [{ x: 70, y: 180 }, { x: 70, y: 300 }, { x: 550, y: 300 }, { x: 550, y: 180 }] },
+      ],
+    });
+    viewport.restoreCamera({ x: 320, y: 200, zoom: 1 });
+    const diagnostics = new Map([
+      ["a", "error"], ["b", "error"], ["c", "error"], ["d", "warning"], ["ad", "error"], ["behind", "error"],
+    ] as const);
+    viewport.setPresentation({ diagnostics });
+    await frame();
+    assert.equal(minimap.hidden, false);
+    const { palette } = ink.p;
+    assert.ok(ink.runs.some((run) => run.text === "data"));
+    assert.deepEqual(ink.polygons, [{ color: palette.ink(palette.colors.amber), sides: 3 }]);
+    ink.polygons.length = 0;
+    viewport.setPresentation({ diagnostics, links: "incident" });
+    await frame();
+    assert.deepEqual(ink.polygons, [
+      { color: palette.ink(palette.colors.red), sides: 4 },
+      { color: palette.ink(palette.colors.amber), sides: 3 },
+    ]);
+  } finally {
+    viewport.dispose();
+    await browser.happyDOM.close();
+  }
+});
 
 Deno.test("a larger box reveals its summary and fields before metadata at the same zoom", () => {
   const card: GraphNode = {
@@ -525,6 +949,9 @@ Deno.test("incident mode reveals only focus, hover and explicit links, not a pai
   });
   const state = { links: "incident" as const, highlightedNodes: new Set(["a", "b"]) };
   const hidden = new LinkPresentation(geometry, state, null);
+  const marked = new LinkPresentation(geometry, { ...state, diagnostics: new Map([["bc", "warning"]] as const) }, null);
+  assert.deepEqual(marked.visible, []);
+  assert.equal(marked.active.size, 0);
   const point = geometry.anchor("ab")!;
   assert.equal(geometry.pick(point, 1, hidden.visible, null), null);
   const hover = new LinkPresentation(geometry, state, "b");

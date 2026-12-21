@@ -141,7 +141,7 @@ void Workbench::set_activity(const std::vector<ActivityItem>& items) {
     const auto same_content = p.activity_supplied && p.activities.size() == items.size() &&
         std::equal(p.activities.begin(), p.activities.end(), items.begin(), [](const auto& old, const auto& next) {
             return old.id == next.id && old.glyph == next.glyph && old.badge == next.badge &&
-                old.badge_alert == next.badge_alert;
+                old.badge_alert == next.badge_alert && old.separator_before == next.separator_before;
         });
     if (!same_content) {
         if (std::any_of(p.options.controls.begin(), p.options.controls.end(), [](const auto& control) {
@@ -294,7 +294,7 @@ Rect Workbench::place_command_center(const Rect& slot, const CommandCenterLabels
         throw std::invalid_argument("Invalid command center slot");
     p.top_bar_bottom = std::clamp(slot.y + slot.height, 0.f, static_cast<float>(p.frame.height));
     const auto scale = p.frame.scale;
-    const float height = control_size();
+    const float height = design_metric(*p.document, "--size-command-center") * scale;
     const float minimum = design_metric(*p.document, "--size-command-center-min") * scale;
     if (slot.width < minimum || slot.height < height) {
         hide_view_header(command_center_mount);

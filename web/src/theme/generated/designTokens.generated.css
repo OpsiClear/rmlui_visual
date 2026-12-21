@@ -18,10 +18,10 @@
   --space-title: 12px;
   --space-tab-inset: 9px;
   --space-menubar: 7px;
-  --size-row: 22px;
-  --line-row: 20px;
-  --size-control: 22px;
-  --line-control: 20px;
+  --size-row: 25px;
+  --line-row: 23px;
+  --size-control: 26px;
+  --line-control: 24px;
   --size-header: 35px;
   --line-header: 33px;
   --size-view-header: 32px;
@@ -92,6 +92,8 @@
   --font-card-body: 14px;
   --font-card-title: 18px;
   --size-card-max-width: 360px;
+  --size-divided-row: 25px;
+  --size-command-center: 26px;
   --vscode-shadow-lg: 0 0 12px rgba(0, 0, 0, 0.14);
   --vscode-shadow-xl: 0 0 20px rgba(0, 0, 0, 0.15);
 }

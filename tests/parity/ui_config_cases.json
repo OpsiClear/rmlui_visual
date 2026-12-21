@@ -254,6 +254,18 @@
       }
     },
     {
+      "name": "activity group cannot be null",
+      "input": { "schemaVersion": 1, "contributions": { "containers": [
+        { "id": "scene", "defaultArea": "PrimarySideBar", "activityIcon": "layers", "activityGroup": null }
+      ] } }
+    },
+    {
+      "name": "activity group cannot be a number",
+      "input": { "schemaVersion": 1, "contributions": { "containers": [
+        { "id": "scene", "defaultArea": "PrimarySideBar", "activityIcon": "layers", "activityGroup": 2 }
+      ] } }
+    },
+    {
       "name": "wrong schemaVersion",
       "input": { "schemaVersion": 2 }
     },

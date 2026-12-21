@@ -28,6 +28,7 @@ export const sash_hit = 6;
 export const screen_em_max = 19.5;
 export const field_columns = 15;
 export const card_measure_em = 24;
+export const list_reduction = 1;
 export const panel_drop_strip = 56;
 export const sidebar_drop_strip = 64;
 export const body = 14;
@@ -51,14 +52,14 @@ export const logical_lengths: Readonly<Record<string, number>> = Object.freeze({
   "--line-badge": 14,
   "--line-badge-s": 10,
   "--line-body": 18,
-  "--line-control": 20,
+  "--line-control": 24,
   "--line-detail": 22,
   "--line-editor-tab": 33,
   "--line-header": 33,
   "--line-menu-item": 22,
   "--line-quick-pick-separator": 29,
   "--line-rail": 46,
-  "--line-row": 20,
+  "--line-row": 23,
   "--line-tab": 32,
   "--line-tight": 16,
   "--line-view-header": 30,
@@ -76,9 +77,11 @@ export const logical_lengths: Readonly<Record<string, number>> = Object.freeze({
   "--size-badge-s": 12,
   "--size-card-max-width": 360,
   "--size-check": 12,
+  "--size-command-center": 26,
   "--size-command-center-compact": 272,
   "--size-command-center-min": 104,
-  "--size-control": 22,
+  "--size-control": 26,
+  "--size-divided-row": 25,
   "--size-editor-tab": 120,
   "--size-header": 35,
   "--size-icon-l": 24,
@@ -97,7 +100,7 @@ export const logical_lengths: Readonly<Record<string, number>> = Object.freeze({
   "--size-quick-pick-separator": 30,
   "--size-rail": 48,
   "--size-rail-compact": 36,
-  "--size-row": 22,
+  "--size-row": 25,
   "--size-scrollbar": 10,
   "--size-swatch": 8,
   "--size-tab-close": 28,
@@ -184,17 +187,20 @@ export function resolve_length(name: string, base: number, compact: boolean, tex
       return base * text_size;
     case "--size-tab-min":
     case "--size-tab-close":
-    case "--line-tight":
-      return base + text_extra(text_size);
-    case "--size-row":
-    case "--size-control":
     case "--size-menu-item":
-    case "--line-body":
-    case "--line-row":
-    case "--line-control":
+    case "--line-tight":
     case "--line-menu-item":
-    case "--line-detail":
+    case "--size-divided-row":
+    case "--size-command-center":
+      return base + text_extra(text_size);
+    case "--size-control":
+    case "--line-body":
+    case "--line-control":
       return base + text_extra(text_size) - (compact ? row_reduction : 0);
+    case "--size-row":
+    case "--line-row":
+    case "--line-detail":
+      return base + text_extra(text_size) - (compact ? list_reduction : 0);
     case "--size-header":
     case "--line-header":
     case "--line-tab":

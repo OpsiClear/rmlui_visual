@@ -37,9 +37,9 @@ void WorkbenchController::register_container(ContainerDescriptor container) {
             container.policy, container.stacked);
     }
     if (container.show_in_activity_bar || !container.activity_glyph.empty()) {
-        const std::string glyph = container.activity_glyph.empty()
-            ? std::string("$(view_sidebar)") : container.activity_glyph;
-        activity_.set_destination({container.id, glyph, std::move(container.badge)});
+        if (container.activity_glyph.empty()) container.activity_glyph = "$(view_sidebar)";
+        activity_.set_destination({container.id, std::move(container.activity_glyph), std::move(container.badge),
+            std::move(container.activity_group)});
     }
     containers_.push_back(std::move(container));
 }

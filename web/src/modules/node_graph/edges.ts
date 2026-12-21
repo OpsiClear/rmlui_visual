@@ -23,6 +23,14 @@ function laneAxis(value: number, zoom: number) {
   return (Math.floor(value * zoom) + 0.5) / zoom;
 }
 
+// Shared overview runs must use the painted role, not just the authored one.
+function passiveColor(links: LinkPresentation, edge: GraphRoute["edge"]) {
+  const { state } = links;
+  const severity = !links.hasNodeFocus && !state.dimOthers && state.diagnostics?.get(edge.id);
+  if (severity) return severity === "error" ? "red" : "amber";
+  return edge.color;
+}
+
 // The retained native layer paints each shared straight run once. For the
 // immediate canvas, assign each portion to a route that actually covers it so
 // viewport culling still works. Keep terminal segments, bends and hits intact.
@@ -33,7 +41,8 @@ function prepareLanes(links: LinkPresentation) {
   const tracks = new Map<string, Lane[]>();
   for (const route of links.visible) {
     const { edge, points } = route;
-    if (route.bezier || links.active.has(edge.id)) continue;
+    if (route.bezier || points.length < 4 || links.active.has(edge.id)) continue;
+    const color = passiveColor(links, edge) ?? "neutral";
     for (let i = 2; i + 1 < points.length; ++i) {
       const a = points[i - 1], b = points[i];
       const vertical = a.x === b.x;
@@ -41,7 +50,7 @@ function prepareLanes(links: LinkPresentation) {
       const axis = vertical ? a.x : a.y;
       const start = vertical ? a.y : a.x, end = vertical ? b.y : b.x;
       const lane = { vertical, axis, start: Math.min(start, end), end: Math.max(start, end), origin: 0, limit: 0 };
-      const key = `${vertical}:${axis}:${edge.color ?? "neutral"}:${edge.stroke ?? "solid"}`;
+      const key = `${vertical}:${axis}:${color}:${edge.stroke ?? "solid"}`;
       let track = tracks.get(key);
       if (!track) tracks.set(key, track = []);
       track.push(lane);
@@ -181,7 +190,8 @@ export function drawEdge(p: Paint, links: LinkPresentation, route: GraphRoute, p
   const active = links.active.has(id);
   const out = source === selected || source === hover, incoming = target === selected || target === hover;
   const dim = !active && (links.hasNodeFocus || state.dimOthers);
-  const role = edge.color && edge.color !== "neutral" ? edge.color : undefined;
+  const paint = active ? edge.color : passiveColor(links, edge);
+  const role = paint !== "neutral" ? paint : undefined;
   let baseColor = role ? palette.color(role) : palette.edge;
   let emphasis: "hover" | "incident" | undefined;
   if (pulse) baseColor = palette.color(pulse);

@@ -111,6 +111,8 @@ struct GraphNode {
     // Optional, paint-only alternatives. Sizing and accessibility use the original strings.
     std::string compact_title;
     std::string compact_subtitle;
+    // Paint only: "error", "warning", or empty. Independent of authored callouts.
+    std::string diagnostic_severity;
 };
 
 struct GraphEdge {
@@ -132,6 +134,8 @@ struct GraphEdge {
     std::vector<GraphPoint> waypoints;
     bool highlighted = false;
     bool dimmed = false;
+    // Paint only: "error", "warning", or empty. Does not reveal filtered edges.
+    std::string diagnostic_severity;
 };
 
 struct GraphGroup {
@@ -161,6 +165,8 @@ struct GraphGuide {
     double x2 = 0, y2 = 0;
     double width = 0, height = 0;
     GraphColorRole color_role = GraphColorRole::Neutral;
+    // Both ends of an attached guide move and hide with its node.
+    std::string node_id;
 };
 
 struct GraphScene {
@@ -200,10 +206,16 @@ std::vector<std::string> group_descendant_nodes(const GraphScene& scene, std::st
 std::vector<std::string> group_descendant_groups(const GraphScene& scene, std::string_view group_id);
 bool is_group_hidden_by_ancestor(const GraphScene& scene, std::string_view group_id);
 bool is_node_hidden_by_collapsed_group(const GraphScene& scene, const GraphNode& node);
+bool is_guide_hidden_by_collapsed_group(const GraphScene& scene, const GraphGuide& guide);
 std::string visible_endpoint_for_node(const GraphScene& scene, std::string_view node_id);
+// Move the union of selected subtrees, including hidden members and their authored routes.
+void translate_graph_selection(GraphScene& scene, const std::vector<std::string>& ids, double dx, double dy);
 void translate_group_subtree(GraphScene& scene, std::string_view group_id, double dx, double dy);
+// After moving or resizing an individual card, update its attached routes and guides.
+void sync_moved_node_geometry(GraphScene& scene, const GraphNode& node, double dx, double dy);
 void refit_group_bounds(GraphScene& scene, std::string_view group_id);
 void set_group_collapsed(GraphScene& scene, std::string_view group_id, bool collapsed);
+// Legacy scenes without any parent links can derive node membership from their boxes.
 void assign_groups_by_containment(GraphScene& scene);
 
 enum class PortConnectResult {

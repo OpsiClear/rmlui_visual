@@ -860,6 +860,7 @@ export function CollectionView(props: CollectionProps) {
                 }}
                 class="workbench-list-row workbench-collection-row"
                 classList={{ selected: isSelected(id) }}
+                data-row-layout={row().layout === "Inline" ? undefined : row().layout}
                 role={props.collection.tree ? "treeitem" : "option"}
                 aria-selected={isSelected(id)}
                 aria-label={galleryList() ? row().title : undefined}

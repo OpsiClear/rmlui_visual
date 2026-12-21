@@ -399,6 +399,8 @@ std::vector<Rml::Element*> render_activity(Rml::Element* root, const std::vector
         auto* existing = root->GetOwnerDocument()->GetElementById(item.id);
         if (existing == root || (existing && !belongs_to(existing, root)))
             throw std::invalid_argument("Activity ID conflicts with a workspace element: " + item.id);
+        if (item.separator_before && !markup.empty())
+            markup += "<div class=\"activity-separator\" aria-hidden=\"true\" />";
         markup += "<button id=\"" + item.id + "\"" + (glyph_is_icon(item.glyph) ? " class=\"has-icon\"" : "") +
             "><span class=\"active-indicator\" aria-hidden=\"true\" />";
         if (options.build_icon && item.glyph.empty())

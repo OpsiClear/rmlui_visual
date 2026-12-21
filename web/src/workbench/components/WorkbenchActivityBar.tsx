@@ -19,6 +19,11 @@ import type { WorkbenchStore } from "../workbenchStore.ts";
 import { createDockDrag } from "./dockDrag.ts";
 
 const primaryArea = "PrimarySideBar";
+const noSeparators: readonly boolean[] = [];
+
+function sameOrder<T>(a: readonly T[], b: readonly T[]) {
+  return a.length === b.length && a.every((value, i) => value === b[i]);
+}
 
 // A host may omit the Activity Bar without changing the saved position.
 const rails = new WeakMap<WorkbenchStore, Signal<number>>();
@@ -35,9 +40,13 @@ export function activityBarMounted(store: WorkbenchStore) {
   return store.activityBarPosition() !== "Hidden" && railCount(store)[0]() > 0;
 }
 
+function contribution(store: WorkbenchStore, id: string) {
+  return store.activityDestinations().find((entry) => entry.id === id);
+}
+
 export function activityTitle(store: WorkbenchStore, id: string) {
   const title = store.containerTitle(id);
-  return title === id ? store.activityDestinations().find((item) => item.id === id)?.title || id : title;
+  return title === id ? contribution(store, id)?.title || id : title;
 }
 
 // A contribution describes the button, not its placement. Even an all-closed
@@ -60,9 +69,21 @@ export function WorkbenchActivityBar(props: {
   const horizontal = () => position() === "Top" || position() === "Bottom";
   const compact = createMemo(() => position() === "Side" && store.preferences.values().compactRail);
   const iconSize = createMemo<"md" | "lg">(() => horizontal() || compact() ? "md" : "lg");
-  const ids = createMemo<string[]>(() => activityContainerIds(store), [], {
-    equals: (a, b) => a.length === b.length && a.every((id, i) => id === b[i]),
-  });
+  const ids = createMemo<string[]>(() => activityContainerIds(store), [], { equals: sameOrder });
+  // Metadata can move buttons without changing the list or its viewport. Only
+  // changed boundaries, not badge updates, should scroll the current item back into view.
+  const separatorBefore = createMemo<readonly boolean[]>(() => {
+    if (props.inline || position() !== "Side" || !store.activityDestinations().some((item) => item.activityGroup)) {
+      return noSeparators;
+    }
+    let previous: string | undefined;
+    return ids().map((id) => {
+      const group = contribution(store, id)?.activityGroup;
+      const split = !!previous && !!group && previous !== group;
+      previous = group;
+      return split;
+    });
+  }, noSeparators, { equals: sameOrder });
   const drag = createDockDrag(store);
   const buttons = new Map<string, HTMLButtonElement>();
   const [focused, setFocused] = createSignal<string>();
@@ -111,7 +132,7 @@ export function WorkbenchActivityBar(props: {
       const item = buttons.get(tabStop());
       if (item) reveal(item);
     };
-    createEffect(on([ids, primarySelection, position, compact], showCurrent));
+    createEffect(on([ids, primarySelection, position, compact, separatorBefore], showCurrent));
     const observer = new ResizeObserver(showCurrent);
     observer.observe(list);
     onCleanup(() => {
@@ -145,7 +166,7 @@ export function WorkbenchActivityBar(props: {
   }
 
   function destination(id: string, index: () => number) {
-    const item = createMemo(() => store.activityDestinations().find((entry) => entry.id === id));
+    const item = createMemo(() => contribution(store, id));
     const title = createMemo(() => accessibleIconName(activityTitle(store, id), id));
     const name = createMemo(() => store.activityIcon(id));
     const views = createMemo(() => store.viewsInContainer(id));
@@ -182,7 +203,7 @@ export function WorkbenchActivityBar(props: {
       else if (store.revealContainer(primaryArea, id)) props.onReveal?.(primaryArea);
     }
 
-    return (
+    const control = (
       <HoverTooltip text={hint()} popup="only">
         <button
           ref={(button) => buttons.set(id, button)}
@@ -213,6 +234,14 @@ export function WorkbenchActivityBar(props: {
           </Show>
         </button>
       </HoverTooltip>
+    );
+    return (
+      <>
+        <Show when={separatorBefore()[index()]}>
+          <span class="workbench-activity-separator" aria-hidden="true" />
+        </Show>
+        {control}
+      </>
     );
   }
 

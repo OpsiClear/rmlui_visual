@@ -64,14 +64,30 @@ bool CollectionView::use_area(std::optional<ViewArea> area) {
     return true;
 }
 
+float CollectionView::row_top(std::size_t index) const {
+    if (row_metrics_.empty()) return float(index) * row_height_;
+    return index ? row_metrics_[index - 1].bottom : 0.f;
+}
+
+// Keep fractional rows as scroll anchors so a resize or projection change can move the same text back into view.
+float CollectionView::row_at(float position) const {
+    if (row_metrics_.empty()) return position / row_height_;
+    const auto row = std::upper_bound(row_metrics_.begin(), row_metrics_.end(), position,
+        [](float y, const RowMetrics& metrics) { return y < metrics.bottom; });
+    const auto index = static_cast<std::size_t>(row - row_metrics_.begin());
+    if (row == row_metrics_.end()) return float(index);
+    return float(index) + (position - row_top(index)) / row->height;
+}
+
 float CollectionView::scroll_rows() const {
     if (restore_scroll_) return *restore_scroll_;
-    return ready() && row_height_ > 0 ? root_->GetScrollTop() / row_height_ : 0.f;
+    return ready() && row_height_ > 0 ? row_at(root_->GetScrollTop()) : 0.f;
 }
 
 void CollectionView::rebuild() {
     items_.clear();
     viewport_ = {};
+    row_height_ = 0;
     detail_fit_width_ = -1.f;
     content_ = status_ = empty_action_ = nullptr;
     if (!snapshot_) return;
@@ -137,9 +153,13 @@ void CollectionView::present(std::shared_ptr<const CollectionSnapshot> snapshot,
             throw std::invalid_argument("An empty action requires an empty or error collection and a named action");
         std::unordered_set<std::string_view> ids;
         ids.reserve(snapshot->rows.size());
-        for (const auto& row : snapshot->rows)
+        bool multiline = false, wraps = false;
+        for (const auto& row : snapshot->rows) {
             if (row.id.empty() || !ids.insert(row.id).second)
                 throw std::invalid_argument("Collection row IDs must be nonempty and unique");
+            multiline |= row.layout != CollectionRowLayout::Inline;
+            wraps |= row.layout == CollectionRowLayout::Wrapped;
+        }
 
         const float scroll = same_view ? scroll_rows() : 0.f;
         const auto top = static_cast<std::size_t>(scroll);
@@ -181,6 +201,8 @@ void CollectionView::present(std::shared_ptr<const CollectionSnapshot> snapshot,
             if (!ids.count(cursor_)) cursor_ = ids.count(selected_) ? selected_ : snapshot_->rows.front().id;
             cursor_index_ = row_index(cursor_);
         }
+        row_metrics_.resize(multiline ? snapshot_->rows.size() : 0);
+        wraps_ = wraps;
         rebuild();
     }
     const bool shown = !visible_;
@@ -232,25 +254,58 @@ void CollectionView::fit_row_details(bool width_changed) {
 bool CollectionView::position(float ratio) {
     bool changed = set_px(root_, "left", box_.x * ratio);
     changed |= set_px(root_, "top", box_.y * ratio);
-    if (box_.width > 0) changed |= set_px(root_, "width", box_.width * ratio);
-    if (box_.height > 0) changed |= set_px(root_, "height", box_.height * ratio);
+    bool resized = box_.width > 0 && set_px(root_, "width", box_.width * ratio);
+    if (box_.height > 0) resized |= set_px(root_, "height", box_.height * ratio);
+    changed |= resized;
     if (!ready()) return changed;
 
-    const auto line = design_metric(*root_, "--size-row");
-    const auto pitch = std::max(1.f, std::round(line * root_->GetContext()->GetDensityIndependentPixelRatio()));
-    if (row_height_ != pitch) {
-        restore_scroll_ = scroll_rows();
-        row_height_ = pitch;
-        detail_fit_width_ = -1.f;
-        for (const auto& [index, item] : items_) position_row(index, item.element);
+    const float scale = root_->GetContext()->GetDensityIndependentPixelRatio();
+    const float pitch = std::max(1.f, std::round(design_metric(*root_, "--size-row") * scale));
+    const float stacked = row_metrics_.empty() ? 0.f : std::max(pitch, std::round(2 * scale *
+        (design_metric(*root_, "--line-body") + design_metric(*root_, "--space-1") + design_metric(*root_, "--border-width"))));
+    if (row_height_ == pitch && stacked_height_ == stacked && !(wraps_ && resized)) return changed;
+
+    restore_scroll_ = scroll_rows();
+    row_height_ = pitch;
+    stacked_height_ = stacked;
+    detail_fit_width_ = -1.f;
+    for (std::size_t i = 0; i < row_metrics_.size(); ++i) {
+        const auto& row = snapshot_->rows[i];
+        row_metrics_[i].height = row.layout == CollectionRowLayout::Stacked ||
+            (row.layout == CollectionRowLayout::Wrapped && !row.detail.empty()) ? stacked : pitch;
     }
-    changed |= set_px(content_, "height", row_height_ * float(snapshot_->rows.size()));
+    position_rows();
+    return true;
+}
+
+void CollectionView::position_rows() {
+    float bottom = 0;
+    for (auto& row : row_metrics_) {
+        bottom += row.height;
+        row.bottom = bottom;
+    }
+    set_px(content_, "height", row_top(snapshot_->rows.size()));
+    for (const auto& [index, item] : items_) position_row(index, item.element);
+}
+
+bool CollectionView::measure_wrapped_rows() {
+    bool changed = false;
+    for (const auto& [index, item] : items_) {
+        if (snapshot_->rows[index].layout != CollectionRowLayout::Wrapped) continue;
+        auto& height = row_metrics_[index].height;
+        const float measured = std::ceil(item.element->GetOffsetHeight());
+        if (measured == height) continue;
+        height = measured;
+        changed = true;
+    }
+    if (changed) position_rows();
     return changed;
 }
 
 void CollectionView::position_row(std::size_t index, Rml::Element* row) {
-    set_px(row, "top", float(index) * row_height_);
-    set_px(row, "height", row_height_);
+    set_px(row, "top", row_top(index));
+    if (snapshot_->rows[index].layout != CollectionRowLayout::Wrapped)
+        set_px(row, "height", row_metrics_.empty() ? row_height_ : row_metrics_[index].height);
 }
 
 void CollectionView::mount_row(std::size_t index) {
@@ -259,6 +314,8 @@ void CollectionView::mount_row(std::size_t index) {
     const auto& row = snapshot_->rows[index];
     auto element = root_->GetOwnerDocument()->CreateElement("button");
     element->SetClass("collection-row", true);
+    if (row.layout != CollectionRowLayout::Inline) element->SetClass("multiline", true);
+    if (row.layout == CollectionRowLayout::Wrapped) element->SetClass("wrapped", true);
     element->SetAttribute("role", snapshot_->tree ? "treeitem" : "option");
     element->SetAttribute("aria-label", row.detail.empty() ? row.title : row.title + ", " + row.detail);
     if (!row.disabled_reason.empty()) element->SetAttribute("aria-disabled", "true");
@@ -273,8 +330,7 @@ void CollectionView::mount_row(std::size_t index) {
     const bool selected = row.id == selected_;
     element->SetClass("selected", selected);
     element->SetAttribute("aria-selected", selected ? "true" : "false");
-    // One line, as VS Code's rows are: a tree's indent and twisty, the swatch in an icon slot, the label with its
-    // description, then the badge.
+    // Keep the tree controls and badge beside the label, regardless of how many lines it needs.
     std::string markup = "<span class=\"collection-line\">";
     const auto levels = std::min(row.depth, max_indent_levels);
     if (snapshot_->tree) {
@@ -310,7 +366,7 @@ void CollectionView::mount_row(std::size_t index) {
     const auto next = std::next(entry);
     auto* rendered = content_->InsertBefore(std::move(element), next == items_.end() ? nullptr : next->second.element);
     Rml::Element* detail_el = nullptr;
-    if (!row.detail.empty()) {
+    if (row.layout == CollectionRowLayout::Inline && !row.detail.empty()) {
         Rml::ElementList detail_matches;
         rendered->GetElementsByClassName(detail_matches, "collection-detail");
         if (!detail_matches.empty()) detail_el = detail_matches.front();
@@ -320,7 +376,7 @@ void CollectionView::mount_row(std::size_t index) {
         detail_el};
 }
 
-bool CollectionView::sync_rows() {
+bool CollectionView::sync_rows(std::optional<std::size_t> reveal) {
     if (!visible_) return false;
     if (empty_action_) {
         const bool constrained = empty_action_->GetBox().GetSize(Rml::BoxArea::Margin).x >= root_->GetClientWidth();
@@ -329,31 +385,51 @@ bool CollectionView::sync_rows() {
         return true;
     }
     if (!ready() || row_height_ <= 0) return false;
-    if (restore_scroll_) {
-        root_->SetScrollTop(*restore_scroll_ * row_height_);
-        restore_scroll_.reset();
-    }
     constexpr std::size_t overscan = 2;
     const auto rows = snapshot_->rows.size();
-    const auto top = std::min(rows, static_cast<std::size_t>(root_->GetScrollTop() / row_height_));
-    const auto bottom = static_cast<std::size_t>(std::ceil((root_->GetScrollTop() + root_->GetClientHeight()) / row_height_));
-    const auto first = top > overscan ? top - overscan : 0;
-    const auto end = std::min(rows, bottom + overscan);
+    const float anchor = scroll_rows();
+    bool restore = restore_scroll_.has_value();
+    restore_scroll_.reset();
     bool changed = false;
-    for (auto at = items_.begin(); at != items_.end();) {
-        if ((at->first >= first && at->first < end) || cursor_index_ == at->first) {
-            ++at;
-        } else {
-            content_->RemoveChild(at->second.element);
-            at = items_.erase(at);
-            changed = true;
+    for (;;) {
+        if (restore) {
+            const auto index = std::min(rows, static_cast<std::size_t>(anchor));
+            const float start = row_top(index);
+            const float height = index == rows ? 0.f : row_top(index + 1) - start;
+            root_->SetScrollTop(start + (anchor - float(index)) * height);
         }
+        if (reveal) reveal_item(*reveal);
+        const float scroll = root_->GetScrollTop();
+        const float top_row = restore || reveal ? row_at(scroll) : anchor;
+        const auto top = std::min(rows, static_cast<std::size_t>(top_row));
+        const auto bottom = static_cast<std::size_t>(std::ceil(row_at(scroll + root_->GetClientHeight())));
+        const auto first = top > overscan ? top - overscan : 0;
+        const auto end = std::min(rows, bottom + overscan);
+        for (auto at = items_.begin(); at != items_.end();) {
+            if ((at->first >= first && at->first < end) || cursor_index_ == at->first) {
+                ++at;
+            } else {
+                content_->RemoveChild(at->second.element);
+                at = items_.erase(at);
+                changed = true;
+            }
+        }
+        const auto retained = items_.size();
+        for (auto index = first; index < end; ++index) mount_row(index);
+        if (cursor_index_) mount_row(*cursor_index_);
+        viewport_ = {first, end, items_.size()};
+        const bool mounted = items_.size() != retained;
+        changed |= mounted;
+        if (!wraps_) break;
+
+        // Let RmlUi break the actual styled text at the available width. Only measure mounted rows;
+        // a newly measured row can change the visible window or the width left by the scrollbar.
+        if (mounted) root_->GetOwnerDocument()->UpdateDocument();
+        if (!measure_wrapped_rows()) break;
+        root_->GetOwnerDocument()->UpdateDocument();
+        restore = changed = true;
     }
-    const auto retained = items_.size();
-    for (auto index = first; index < end; ++index) mount_row(index);
-    if (cursor_index_) mount_row(*cursor_index_);
-    viewport_ = {first, end, items_.size()};
-    return changed || items_.size() != retained;
+    return changed;
 }
 
 void CollectionView::set_blocked(bool blocked) {
@@ -405,11 +481,20 @@ std::optional<std::size_t> CollectionView::item_index(const Rml::Element* elemen
     return {};
 }
 
-void CollectionView::update_selection() {
+void CollectionView::update_selection(const std::function<bool(std::string_view)>& selected) {
+    bool reflow = false;
     for (const auto& [index, item] : items_) {
-        const bool selected = snapshot_->rows[index].id == selected_;
-        item.element->SetClass("selected", selected);
-        item.element->SetAttribute("aria-selected", selected ? "true" : "false");
+        const auto& row = snapshot_->rows[index];
+        const bool active = selected ? selected(row.id) : row.id == selected_;
+        if (item.element->IsClassSet("selected") == active) continue;
+        item.element->SetClass("selected", active);
+        item.element->SetAttribute("aria-selected", active ? "true" : "false");
+        reflow |= snapshot_->tree && row.layout == CollectionRowLayout::Wrapped;
+    }
+    // A selected tree title is bold and may occupy a different number of lines.
+    if (reflow) {
+        root_->GetOwnerDocument()->UpdateDocument();
+        sync_rows();
     }
 }
 
@@ -423,8 +508,7 @@ bool CollectionView::select(std::string_view id, bool reveal) {
     }
     if (reveal && index) {
         if (!owns(root_->GetContext()->GetFocusElement())) remember_cursor(*index);
-        reveal_item(*index);
-        if (sync_rows()) root_->GetContext()->Update();
+        if (sync_rows(index)) root_->GetContext()->Update();
     }
     return true;
 }
@@ -432,11 +516,7 @@ bool CollectionView::select(std::string_view id, bool reveal) {
 void CollectionView::select_rows(std::string_view primary, const std::function<bool(std::string_view)>& selected) {
     if (!visible_ || !snapshot_->multiple) return;
     selected_ = primary;
-    for (const auto& [index, item] : items_) {
-        const bool active = selected(snapshot_->rows[index].id);
-        item.element->SetClass("selected", active);
-        item.element->SetAttribute("aria-selected", active ? "true" : "false");
-    }
+    update_selection(selected);
 }
 
 std::optional<CollectionInteraction> CollectionView::take_interaction() {
@@ -521,16 +601,14 @@ bool CollectionView::activate_empty() {
 bool CollectionView::focus_item(std::size_t index, bool keyboard, bool reveal) {
     if (!visible_ || blocked_) return false;
     remember_cursor(index);
-    if (reveal) reveal_item(index);
-    if (sync_rows()) root_->GetContext()->Update();
+    if (sync_rows(reveal ? std::optional<std::size_t>{index} : std::nullopt)) root_->GetContext()->Update();
     return items_.at(index).element->Focus(keyboard);
 }
 
 void CollectionView::reveal_item(std::size_t index) {
-    const float start = float(index) * row_height_;
-    const float end = start + row_height_;
+    const float start = row_top(index), end = row_top(index + 1);
     const float scroll = root_->GetScrollTop(), height = root_->GetClientHeight();
-    if (start < scroll || row_height_ >= height) root_->SetScrollTop(start);
+    if (start < scroll || end - start >= height) root_->SetScrollTop(start);
     else if (end > scroll + height) root_->SetScrollTop(end - height);
 }
 

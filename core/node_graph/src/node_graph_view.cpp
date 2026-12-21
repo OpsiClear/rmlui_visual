@@ -24,56 +24,15 @@ bool same_view(const CanvasView& a, const CanvasView& b) {
            a.scale_x == b.scale_x && a.scale_y == b.scale_y;
 }
 
+// Leave room to zoom out from Fit, even when the whole frame is below the usual 10% stop.
+double zoom_floor(double fit) {
+    return std::clamp(fit * 0.5, canvas_min_scale, 0.1);
+}
+
 double snap_coord(double v, double grid, bool enabled) {
     if (!enabled || grid <= 1.0) return v;
     const double half = grid * 0.5;
     return std::round(v / half) * half;
-}
-
-void sync_moved_node_edges(GraphScene& scene, std::string_view moved_id, double step_dx, double step_dy) {
-    const GraphNode* moved = nullptr;
-    bool hidden = false;
-    for (GraphEdge& e : scene.edges) {
-        if (e.waypoints.empty()) continue;
-        if (e.src_node != moved_id && e.dst_node != moved_id) {
-            // Keep authored routes unless the moved card actually covers a step.
-            if (e.style != GraphEdgeStyle::OrthogonalStep) continue;
-            if (!moved) {
-                moved = find_graph_node(scene, moved_id);
-                hidden = is_node_hidden_by_collapsed_group(scene, *moved);
-            }
-            if (hidden) continue;
-            for (std::size_t i = 1; i < e.waypoints.size(); ++i) {
-                const auto& p = e.waypoints[i - 1];
-                const auto& q = e.waypoints[i];
-                if (std::max(p.x, q.x) > moved->x && std::min(p.x, q.x) < moved->x + moved->width &&
-                    std::max(p.y, q.y) > moved->y && std::min(p.y, q.y) < moved->y + moved->height) {
-                    e.waypoints.clear();
-                    break;
-                }
-            }
-            continue;
-        }
-        if (e.style == GraphEdgeStyle::TimelineStep) {
-            if (e.src_node == moved_id) {
-                e.waypoints.front().x += step_dx;
-                e.waypoints.front().y += step_dy;
-            }
-            if (e.dst_node == moved_id) {
-                e.waypoints.back().x += step_dx;
-                e.waypoints.back().y += step_dy;
-            }
-        } else {
-            // Re-route automatically from live node/port anchors so lines stay glued to nodes.
-            e.waypoints.clear();
-        }
-    }
-}
-
-void sync_moved_group_edges(GraphScene& scene, std::string_view group_id, double step_dx, double step_dy) {
-    for (const std::string& nid : group_descendant_nodes(scene, group_id)) {
-        sync_moved_node_edges(scene, nid, step_dx, step_dy);
-    }
 }
 
 } // namespace
@@ -196,6 +155,34 @@ struct NodeGraphView::Impl {
             rebuild_decorations();
         }
         rebuild_grid();
+    }
+
+    bool valid_origin(CanvasPoint origin) const {
+        // Keep projected coordinates within the canvas's whole-pixel range even when zooming in.
+        const double limit = 0x1p52 / nav.max_scale;
+        return std::abs(origin.x) < limit && std::abs(origin.y) < limit;
+    }
+
+    void fit_bounds(CanvasPoint center, double width, double height, double padding, bool whole_scene) {
+        if (!(width > 0 && height > 0) || !std::isfinite(padding)) return;
+        const CanvasPoint size = canvas.view_size();
+        const bool ready = size.x > 0 && size.y > 0;
+        const double vw = ready ? size.x : 860.0;
+        const double vh = ready ? size.y : 560.0;
+        // In narrow splits leave at least half of each axis for the diagram.
+        const double pad = std::min(std::max(8.0, padding), 0.25 * std::min(vw, vh));
+        const double scale = std::clamp(std::min((vw - 2 * pad) / width, (vh - 2 * pad) / height),
+                                        canvas_min_scale, 1.35);
+        const CanvasPoint origin{center.x - 0.5 * vw / scale, center.y - 0.5 * vh / scale};
+        if (!valid_origin(origin)) return;
+
+        pending_fit = whole_scene && !ready;
+        auto_fit_active = whole_scene;
+        if (whole_scene) pending_fit_padding = padding;
+        nav.min_scale = whole_scene ? zoom_floor(scale) : std::min(nav.min_scale, zoom_floor(scale));
+        canvas.set_view({origin, scale, scale});
+        if (ready) last_view_size = size;
+        refresh_view();
     }
 
     void push_selection_event() {
@@ -391,6 +378,24 @@ struct NodeGraphView::Impl {
         return {x, y};
     }
 
+    bool move_group(CanvasPoint pointer, bool snap) {
+        const double x = drag_group_origin.x + (pointer.x - drag_start_content.x);
+        const double y = drag_group_origin.y + (pointer.y - drag_start_content.y);
+        const double dx = snap_coord(x, options.grid_step, snap) - drag_group_origin.x;
+        const double dy = snap_coord(y, options.grid_step, snap) - drag_group_origin.y;
+        const double step_dx = dx - drag_group_last_dx;
+        const double step_dy = dy - drag_group_last_dy;
+        if (step_dx == 0 && step_dy == 0) return false;
+        if (selected_set.count(drag_group_id)) {
+            translate_graph_selection(scene, selected_order, step_dx, step_dy);
+        } else {
+            translate_group_subtree(scene, drag_group_id, step_dx, step_dy);
+        }
+        drag_group_last_dx = dx;
+        drag_group_last_dy = dy;
+        return true;
+    }
+
     void toggle_node_collapsed_impl(std::string_view node_id) {
         GraphNode* target = nullptr;
         for (GraphNode& n : scene.nodes) {
@@ -403,7 +408,7 @@ struct NodeGraphView::Impl {
         push_undo_snapshot(scene);
         const double old_height = target->height;
         set_node_collapsed(*target, !target->collapsed);
-        if (target->height != old_height) sync_moved_node_edges(scene, target->id, 0, 0);
+        if (target->height != old_height) sync_moved_node_geometry(scene, *target, 0, 0);
         if (!target->parent_group_id.empty()) {
             refit_group_bounds(scene, target->parent_group_id);
         }
@@ -440,6 +445,7 @@ void NodeGraphView::set_scene(GraphScene scene) {
     impl_->marquee.active = false;
     impl_->pending_fit = false;
     impl_->auto_fit_active = false;
+    impl_->nav.min_scale = zoom_floor(impl_->canvas.view().scale_x);
     impl_->rebuild_grid(true);
     impl_->rebuild_scene_layers();
 }
@@ -486,36 +492,16 @@ std::string_view NodeGraphView::hovered_port_id() const { return impl_->hovered_
 
 void NodeGraphView::fit_view(double padding_dp) {
     const Rect b = compute_graph_bounds(impl_->scene);
-    const CanvasPoint vs = impl_->canvas.view_size();
-    const bool ready = (vs.x > 40.0 && vs.y > 40.0);
-    impl_->pending_fit = !ready;
-    impl_->auto_fit_active = true;
-    impl_->pending_fit_padding = padding_dp;
-    const double vw = ready ? vs.x : 860.0;
-    const double vh = ready ? vs.y : 560.0;
-    const double bw = std::max(80.0, static_cast<double>(b.width));
-    const double bh = std::max(80.0, static_cast<double>(b.height));
-    const double pad = std::max(8.0, padding_dp);
-    const double scale = std::clamp(std::min((vw - 2.0 * pad) / bw, (vh - 2.0 * pad) / bh), 0.14, 1.35);
-
-    CanvasView v;
-    v.scale_x = scale;
-    v.scale_y = scale;
-    v.origin.x = static_cast<double>(b.x) + bw * 0.5 - 0.5 * (vw / scale);
-    v.origin.y = static_cast<double>(b.y) + bh * 0.5 - 0.5 * (vh / scale);
-    impl_->canvas.set_view(v);
-    if (ready) impl_->last_view_size = vs;
-
-    impl_->refresh_view();
+    impl_->fit_bounds({b.x + 0.5 * b.width, b.y + 0.5 * b.height}, b.width, b.height, padding_dp, true);
 }
 
 void NodeGraphView::restore_view(const CanvasView& view) {
-    // Keep projected coordinates within the canvas's whole-pixel range even when zooming in.
-    const double limit = 0x1p52 / impl_->nav.max_scale;
-    if (!(std::abs(view.origin.x) < limit && std::abs(view.origin.y) < limit) ||
-        !std::isfinite(view.scale_x) || view.scale_x <= 0.0 || view.scale_x != view.scale_y) return;
+    if (!impl_->valid_origin(view.origin) || !std::isfinite(view.scale_x) ||
+        view.scale_x <= 0.0 || view.scale_x != view.scale_y) return;
 
-    const double scale = std::clamp(view.scale_x, impl_->nav.min_scale, impl_->nav.max_scale);
+    // The saved scale may come from a smaller pane, before this one has even been laid out.
+    const double scale = std::clamp(view.scale_x, canvas_min_scale, impl_->nav.max_scale);
+    impl_->nav.min_scale = std::min(impl_->nav.min_scale, zoom_floor(scale));
     impl_->pending_fit = false;
     impl_->auto_fit_active = false;
     impl_->nav.pan.reset();
@@ -624,24 +610,9 @@ void NodeGraphView::fit_selection_or_view(double padding_dp) {
         fit_view(padding_dp);
         return;
     }
-    const CanvasPoint vs = impl_->canvas.view_size();
-    const double vw = (vs.x > 40.0) ? vs.x : 860.0;
-    const double vh = (vs.y > 40.0) ? vs.y : 560.0;
-    const double pad = std::max(16.0, padding_dp);
-    const double scale = std::clamp(
-        std::min((vw - 2.0 * pad) / std::max(80.0, max_x - min_x),
-                 (vh - 2.0 * pad) / std::max(80.0, max_y - min_y)),
-        0.16, 1.35);
-    CanvasView v;
-    v.scale_x = scale;
-    v.scale_y = scale;
-    v.origin.x = 0.5 * (min_x + max_x) - 0.5 * (vw / scale);
-    v.origin.y = 0.5 * (min_y + max_y) - 0.5 * (vh / scale);
-    impl_->pending_fit = false;
-    impl_->auto_fit_active = false;
-    impl_->canvas.set_view(v);
-    if (vs.x > 40.0 && vs.y > 40.0) impl_->last_view_size = vs;
-    impl_->refresh_view();
+    impl_->fit_bounds({0.5 * (min_x + max_x), 0.5 * (min_y + max_y)},
+                      std::max(80.0, max_x - min_x), std::max(80.0, max_y - min_y),
+                      std::max(16.0, padding_dp), false);
 }
 
 bool NodeGraphView::undo() {
@@ -763,22 +734,17 @@ const CanvasView& NodeGraphView::view() const { return impl_->canvas.view(); }
 CanvasPoint NodeGraphView::view_size() const { return impl_->canvas.view_size(); }
 
 void NodeGraphView::update() {
-    if (impl_->pending_fit && impl_->canvas.view_size().x > 40.0 && impl_->canvas.view_size().y > 40.0) {
-        fit_view(impl_->pending_fit_padding);
-    }
     const CanvasPoint cur_vs = impl_->canvas.view_size();
-    if (cur_vs.x > 40.0 && cur_vs.y > 40.0) {
-        if (impl_->last_view_size.x > 40.0 && impl_->last_view_size.y > 40.0 &&
-            (std::abs(cur_vs.x - impl_->last_view_size.x) > 1.0 ||
-             std::abs(cur_vs.y - impl_->last_view_size.y) > 1.0)) {
-            if (impl_->auto_fit_active &&
-                (std::abs(cur_vs.x - impl_->last_view_size.x) > 4.0 ||
-                 std::abs(cur_vs.y - impl_->last_view_size.y) > 4.0)) {
+    if (cur_vs.x > 0 && cur_vs.y > 0) {
+        if (impl_->pending_fit) fit_view(impl_->pending_fit_padding);
+        if (impl_->last_view_size.x > 0 && impl_->last_view_size.y > 0 &&
+            (cur_vs.x != impl_->last_view_size.x || cur_vs.y != impl_->last_view_size.y)) {
+            if (impl_->auto_fit_active) {
                 fit_view(impl_->pending_fit_padding);
             } else {
                 CanvasView v = impl_->canvas.view();
-                v.origin.x += (impl_->last_view_size.x - cur_vs.x) / (2.0 * std::max(0.05, v.scale_x));
-                v.origin.y += (impl_->last_view_size.y - cur_vs.y) / (2.0 * std::max(0.05, v.scale_y));
+                v.origin.x += (impl_->last_view_size.x - cur_vs.x) / (2.0 * v.scale_x);
+                v.origin.y += (impl_->last_view_size.y - cur_vs.y) / (2.0 * v.scale_y);
                 impl_->canvas.set_view(v);
             }
         }
@@ -916,26 +882,8 @@ void NodeGraphView::update() {
                 continue;
             }
             if (impl_->drag_mode == DragMode::GroupMove) {
-                const double raw_dx = ev.content.x - impl_->drag_start_content.x;
-                const double raw_dy = ev.content.y - impl_->drag_start_content.y;
-                const double next_gx = snap_coord(impl_->drag_group_origin.x + raw_dx, impl_->options.grid_step,
-                                                  impl_->options.snap_to_grid && impl_->options.live_snap_to_grid);
-                const double next_gy = snap_coord(impl_->drag_group_origin.y + raw_dy, impl_->options.grid_step,
-                                                  impl_->options.snap_to_grid && impl_->options.live_snap_to_grid);
-                const double total_dx = next_gx - impl_->drag_group_origin.x;
-                const double total_dy = next_gy - impl_->drag_group_origin.y;
-                const double step_dx = total_dx - impl_->drag_group_last_dx;
-                const double step_dy = total_dy - impl_->drag_group_last_dy;
-                translate_group_subtree(impl_->scene, impl_->drag_group_id, step_dx, step_dy);
-                sync_moved_group_edges(impl_->scene, impl_->drag_group_id, step_dx, step_dy);
-                if (const GraphGroup* g = find_graph_group(impl_->scene, impl_->drag_group_id)) {
-                    if (!g->parent_group_id.empty()) {
-                        refit_group_bounds(impl_->scene, g->parent_group_id);
-                    }
-                }
-                impl_->drag_group_last_dx = total_dx;
-                impl_->drag_group_last_dy = total_dy;
-                impl_->rebuild_scene_layers();
+                if (impl_->move_group(ev.content, impl_->options.snap_to_grid && impl_->options.live_snap_to_grid))
+                    impl_->rebuild_scene_layers();
                 continue;
             }
             if (impl_->drag_mode == DragMode::NodeMove) {
@@ -959,8 +907,10 @@ void NodeGraphView::update() {
                             const double step_dy = next_pt.y - node.y;
                             node.x = next_pt.x;
                             node.y = next_pt.y;
-                            sync_moved_node_edges(impl_->scene, node.id, step_dx, step_dy);
-                            if (!node.parent_group_id.empty()) parent_groups.insert(node.parent_group_id);
+                            if (step_dx != 0 || step_dy != 0) {
+                                sync_moved_node_geometry(impl_->scene, node, step_dx, step_dy);
+                                if (!node.parent_group_id.empty()) parent_groups.insert(node.parent_group_id);
+                            }
                             break;
                         }
                     }
@@ -991,9 +941,14 @@ void NodeGraphView::update() {
                 continue;
             }
             if (ended == DragMode::GroupMove) {
-                if (ev.cancelled) {
+                if (!ev.cancelled && impl_->options.snap_to_grid && !impl_->options.live_snap_to_grid &&
+                    (impl_->drag_group_last_dx != 0 || impl_->drag_group_last_dy != 0)) {
+                    impl_->move_group(ev.content, true);
+                }
+                if (ev.cancelled || (impl_->drag_group_last_dx == 0 && impl_->drag_group_last_dy == 0)) {
+                    // Returning to the start also restores any temporarily rerouted links.
                     impl_->scene = std::move(impl_->pre_drag_snapshot);
-                } else if (std::hypot(impl_->drag_group_last_dx, impl_->drag_group_last_dy) > 1.0) {
+                } else {
                     impl_->push_undo_snapshot(std::move(impl_->pre_drag_snapshot));
                     NodeGraphEvent gev;
                     gev.type = NodeGraphEventType::GroupMoved;
@@ -1032,8 +987,10 @@ void NodeGraphView::update() {
                                 const double step_dy = next_pt.y - node.y;
                                 node.x = next_pt.x;
                                 node.y = next_pt.y;
-                                sync_moved_node_edges(impl_->scene, node.id, step_dx, step_dy);
-                                if (!node.parent_group_id.empty()) parent_groups.insert(node.parent_group_id);
+                                if (step_dx != 0 || step_dy != 0) {
+                                    sync_moved_node_geometry(impl_->scene, node, step_dx, step_dy);
+                                    if (!node.parent_group_id.empty()) parent_groups.insert(node.parent_group_id);
+                                }
                                 NodeGraphEvent mev;
                                 mev.type = NodeGraphEventType::NodeMoved;
                                 mev.node_id = node.id;
@@ -1137,26 +1094,7 @@ void NodeGraphView::update() {
                 const double ndy = (ev.key == CanvasKey::Up) ? -step
                                                              : ((ev.key == CanvasKey::Down) ? step : 0.0);
                 impl_->push_undo_snapshot(impl_->scene);
-                std::unordered_set<std::string> parent_groups;
-                for (const std::string& sid : impl_->selected_order) {
-                    if (find_graph_group(impl_->scene, sid)) {
-                        translate_group_subtree(impl_->scene, sid, ndx, ndy);
-                        sync_moved_group_edges(impl_->scene, sid, ndx, ndy);
-                    } else {
-                        for (GraphNode& n : impl_->scene.nodes) {
-                            if (n.id == sid && n.draggable) {
-                                n.x += ndx;
-                                n.y += ndy;
-                                sync_moved_node_edges(impl_->scene, n.id, ndx, ndy);
-                                if (!n.parent_group_id.empty()) parent_groups.insert(n.parent_group_id);
-                                break;
-                            }
-                        }
-                    }
-                }
-                for (const std::string& pgid : parent_groups) {
-                    refit_group_bounds(impl_->scene, pgid);
-                }
+                translate_graph_selection(impl_->scene, impl_->selected_order, ndx, ndy);
                 impl_->rebuild_scene_layers();
                 continue;
             }

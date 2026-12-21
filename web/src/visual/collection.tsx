@@ -291,7 +291,10 @@ export function mountCollection(
       for (const el of details) {
         // Hide an unusable fragment, not a complete short value such as "0".
         const width = el.clientWidth;
-        if (width < 18 && el.scrollWidth > width) {
+        if (
+          width < 18 && el.scrollWidth > width &&
+          !el.closest(".workbench-collection-row[data-row-layout]")
+        ) {
           el.classList.add("rvis-collection-detail-hidden");
         }
       }
@@ -478,6 +481,7 @@ export function mountCollection(
                       });
                     }}
                     class={rowClass()}
+                    data-row-layout={row().layout === "Inline" ? undefined : row().layout}
                     role={snapshot().tree ? "treeitem" : "option"}
                     aria-selected={isSelected()}
                     aria-disabled={row().disabledReason ? true : undefined}

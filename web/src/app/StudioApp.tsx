@@ -400,7 +400,7 @@ const ViewerContents: Component<{
         onCloseDrawer={shellLayout.closeDrawer}
         toolbarPanelHeight="0px"
         statusBarHeight={showStatus() && preferences().statusBarVisible
-          ? "var(--workbench-statusbar-height, var(--size-row))"
+          ? "var(--workbench-statusbar-height, var(--size-divided-row))"
           : "0px"}
         topBar={<TopPanel chrome={title} compact={compact()} />}
         showActivityBar={hasWorkbenchActivity()}

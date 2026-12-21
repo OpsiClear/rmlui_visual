@@ -219,6 +219,7 @@ export function applyUiConfigToRuntime({
             title: layout.containerTitle(container.id),
             area: layout.containerArea(container.id) ?? container.defaultArea,
             icon: container.activityIcon,
+            activityGroup: container.activityGroup ?? "",
           }]
           : []
       ),

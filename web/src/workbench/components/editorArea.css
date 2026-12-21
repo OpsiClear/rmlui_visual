@@ -230,13 +230,8 @@
   border-bottom-width: var(--workbench-border-width, var(--border-width));
   overflow-x: auto;
   scrollbar-width: none;
-  font-size: var(--font-small);
 }
 .workbench-breadcrumbs .workbench-breadcrumb-action {
-  /* The divider snaps to full pixels, as does the label's center line. */
-  margin-block-end: calc(2 * var(--border-width) / max(1, var(--workbench-zoom, 1)) -
-    var(--workbench-border-width, var(--border-width)));
-  height: var(--line-row);
   flex: 0 1 auto;
   min-width: var(--size-tab-min);
   max-width: var(--size-quick-pick);

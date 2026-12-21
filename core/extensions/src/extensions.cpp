@@ -277,7 +277,7 @@ void parse_package(Package& package, std::string_view manifest) {
         check_fields(data, {"apiVersion", "id", "title", "version", "container", "views", "commands", "settings"});
         if (data.contains("container")) {
             const auto& group = data.at("container");
-            if (supports_icons) check_fields(group, {"area", "presentation", "activityGlyph", "activityIcon"});
+            if (supports_icons) check_fields(group, {"area", "presentation", "activityGlyph", "activityIcon", "activityGroup"});
             else check_fields(group, {"area", "presentation", "activityGlyph"});
             package.info.area = contribution_area(text_field(group, "area", 24));
             const auto presentation = text_field(group, "presentation", 12);
@@ -299,6 +299,8 @@ void parse_package(Package& package, std::string_view manifest) {
                     throw std::runtime_error("An extension activity icon needs a primary sidebar");
                 package.info.activity_icon = std::move(icon);
             }
+            if (group.contains("activityGroup") && group.at("activityGroup") != "")
+                package.info.activity_group = text_field(group, "activityGroup", 96);
         }
         parse_settings(package, data);
     } else {
@@ -1231,7 +1233,8 @@ std::vector<ActivityDestination> Extensions::activity_destinations() const {
     std::vector<ActivityDestination> destinations;
     for (const auto& info : state_->packages)
         if (info.present && info.error.empty() && (!info.activity_glyph.empty() || !info.activity_icon.empty()))
-            destinations.push_back({info.id, info.activity_icon.empty() ? info.activity_glyph : "$(" + info.activity_icon + ")"});
+            destinations.push_back({info.id, info.activity_icon.empty() ? info.activity_glyph : "$(" + info.activity_icon + ")",
+                {}, info.activity_group});
     return destinations;
 }
 

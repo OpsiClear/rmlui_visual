@@ -82,6 +82,44 @@ void replay(const Json& fixture) {
     }
 }
 
+void grouped_destinations_keep_live_badges(const Json& fixture) {
+    auto manifest = fixture.at("manifest");
+    auto& containers = manifest.at("ui").at("contributions").at("containers");
+    containers.at(0)["activityGroup"] = "project";
+    containers.at(1)["activityGroup"] = "tools";
+    containers.at(1)["activityIcon"] = "";
+    const auto loaded = load_workbench_manifest_json(manifest.dump());
+    check(loaded.manifest.has_value(), loaded.error.c_str());
+    const auto saved = Json::parse(serialize_ui_config_json(loaded.manifest->ui));
+    const auto& written = saved.at("contributions").at("containers");
+    check(written.at(0).at("activityGroup") == "project" && written.at(1).at("activityGroup") == "tools" &&
+        !written.at(2).contains("activityGroup"), "UI config did not preserve optional activity groups");
+
+    std::string badge = "3";
+    WorkbenchRegistration registration{*loaded.manifest};
+    ViewLayout layout{{}};
+    ContextKeyService context;
+    ActionRegistry actions;
+    WorkbenchController controller(layout, actions, context);
+    registration.register_workbench(controller, actions, [&](ContainerDescriptor& descriptor) {
+        if (descriptor.id == "a.rack") descriptor.badge = [&] { return badge; };
+        return true;
+    });
+    registration.register_views(controller);
+    auto& bar = controller.activity_bar();
+    bar.set_fallback_glyph("R");
+    const auto check_rail = [&] {
+        const auto items = bar.present();
+        check(items.size() == 2 && items[0].id == "z.pins" && !items[0].separator_before &&
+            items[1].id == "a.rack" && items[1].selected && items[1].separator_before &&
+            items[1].glyph == "R" && items[1].badge == badge,
+            "a live badge or fallback icon displaced a registered group boundary");
+    };
+    check_rail();
+    badge = "4";
+    check_rail();
+}
+
 void theme_utility_follows_the_registered_action() {
     WorkbenchManifest manifest;
     manifest.ui.actions.push_back({"appearance", "$(palette) Change colors", "View", "Ctrl+Alt+T"});
@@ -133,6 +171,7 @@ int main(int argc, char** argv) {
     const auto fixture = Json::parse(input);
     return run_cases("workbench_registration_test", {
         {"shared registration and command effects", [&] { replay(fixture); }},
+        {"grouped activity badges", [&] { grouped_destinations_keep_live_badges(fixture); }},
         {"manifest theme utility", theme_utility_follows_the_registered_action},
         {"unknown command target", [&] { reject_unknown_target(fixture); }},
     });

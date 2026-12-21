@@ -233,7 +233,7 @@ UiContainerConfig read_container(const Json& json) {
                 {policy.value("fixedArea", false), policy.value("privateViews", false),
                     policy.value("explicitMembers", false), policy.value("sidebarsOnly", false),
                     policy.value("hostManaged", false)}},
-        string_or_empty(json, "activityIcon"), json.value("stacked", false)};
+        string_or_empty(json, "activityIcon"), json.value("stacked", false), string_or_empty(json, "activityGroup")};
 }
 
 Json write_container(const UiContainerConfig& config) {
@@ -242,6 +242,7 @@ Json write_container(const UiContainerConfig& config) {
         {"views", container.views}, {"title", container.title}, {"activityIcon", config.activity_icon},
         {"stacked", config.stacked}, {"policy", {{"fixedArea", container.policy.fixed_area},
             {"privateViews", container.policy.private_views}, {"explicitMembers", container.policy.explicit_members}}}};
+    if (!config.activity_group.empty()) json["activityGroup"] = config.activity_group;
     if (container.policy.sidebars_only) json["policy"]["sidebarsOnly"] = true;
     if (container.policy.host_managed) json["policy"]["hostManaged"] = true;
     return json;

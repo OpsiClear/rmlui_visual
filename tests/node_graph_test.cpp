@@ -1,6 +1,7 @@
 #include <rmlui_visual/node_graph.hpp>
 #include <rmlui_visual/visual_layout.hpp>
 
+#include "../core/node_graph/src/node_graph_renderer.hpp"
 #include "canvas_harness.hpp"
 #include "check.hpp"
 
@@ -553,6 +554,7 @@ void minimap_yields_to_fit_selection_and_charts() {
         n.title = n.id;
         n.x = i == 4 ? 650 : 200 * i;
         n.y = i == 4 ? 430 : 40;
+        if (i == 4) n.diagnostic_severity = "error";
         n.width = 128;
         n.height = 76;
         scene.nodes.push_back(n);
@@ -568,7 +570,7 @@ void minimap_yields_to_fit_selection_and_charts() {
     h.frame();
     const CanvasPoint grab{716.0, 467.0};
     const auto overlay = view.canvas().hit(grab);
-    check(has_map() && overlay, "Clipped scenes expose an interactive overview");
+    check(has_map() && overlay, "A diagnostic under the overview cannot displace its navigation target");
     view.set_selection({"stage:4"});
     h.frame();
     const auto hit = view.canvas().hit(grab);
@@ -682,13 +684,93 @@ void dense_edges_keep_direction_at_fit() {
           "Dense edges keep a contrasting shaft and a visible arrow wing below 55% zoom");
 }
 
+void diagnostic_ink_respects_zoom_and_focus() {
+    CanvasHarness h(1.0f, 640, 400);
+    NodeGraphOptions options;
+    options.grid_style = GraphGridStyle::None;
+    options.show_shadows = false;
+    NodeGraphView view(h.body(), "diagnostics", options);
+    prepare_body(h, view);
+    h.frame();
+
+    GraphScene scene;
+    GraphNode node;
+    node.id = "a";
+    node.style = NodeCardStyle::DocumentCard;
+    node.title = "Source";
+    node.x = 16;
+    node.y = 48;
+    node.width = 80;
+    node.height = 48;
+    scene.nodes.push_back(node);
+    node.id = "b";
+    node.title = "Sink";
+    node.x = 216;
+    scene.nodes.push_back(node);
+    auto& edge = scene.edges.emplace_back();
+    edge.id = "link";
+    edge.src_node = "a";
+    edge.dst_node = "b";
+    edge.style = GraphEdgeStyle::Straight;
+    const auto paint = [&](double zoom) {
+        view.set_scene(scene);
+        view.canvas().set_view({{0, 0}, zoom, zoom});
+        view.update();
+        h.frame();
+    };
+    paint(1);
+    const auto border = h.pixel(32, 48);
+    const auto wire = h.pixel(150, 72);
+    const auto labels = view.stats().strings_generated;
+    view.set_selection({"a"});
+    h.frame();
+    const auto selected = h.pixel(32, 48);
+    const auto incident = h.pixel(150, 72);
+    view.set_selection({});
+
+    scene.nodes[0].diagnostic_severity = "error";
+    scene.nodes[1].diagnostic_severity = "warning";
+    edge.diagnostic_severity = "warning";
+    paint(1);
+    check(h.pixel(32, 48) != border && h.pixel(150, 72) != wire && view.stats().strings_generated == labels,
+          "Diagnostic ink changes inactive outlines and routes without displacing card text");
+    const auto error = h.pixel(76, 45);
+    const auto warning = h.pixel(276, 45);
+    const auto background = h.pixel(76, 34);
+    check(error != warning && error != background && warning != background && !view.canvas().hit({76, 45}),
+          "Distinct severity marks above the rim do not intercept clicks");
+    check(h.pixel(156, 75) == warning, "A clear edge run carries the same warning triangle as a card");
+    view.set_selection({"a"});
+    h.frame();
+    check(h.pixel(32, 48) == selected && h.pixel(150, 72) == incident && h.pixel(76, 45) == error,
+          "Selection and incident direction take priority without losing the symbol");
+    view.set_selection({});
+    paint(2);
+    check(h.pixel(152, 93) == error && h.pixel(552, 93) == warning && h.pixel(152, 85) == background,
+          "The diagnostic symbols remain screen-sized at detail zoom");
+    paint(0.25);
+    check(h.pixel(19, 9) == background && h.pixel(69, 9) == background,
+          "Compact views omit the rim symbols");
+
+    edge.waypoints = {{276, 16}, {76, 16}, {76, 48}};
+    scene.nodes[0].diagnostic_severity.clear();
+    paint(1);
+    const auto arrow = h.pixel(76, 44);
+    scene.nodes[0].diagnostic_severity = "error";
+    paint(1);
+    check(arrow != background && h.pixel(76, 44) == arrow,
+          "An incoming arrowhead takes precedence over the node diagnostic symbol");
+}
+
 void focused_edges_survive_weight_filter() {
     CanvasHarness h(1.0f, 1024, 680);
     NodeGraphOptions options;
     options.min_edge_weight = 2;
     NodeGraphView view(h.body(), "focused_edges", options);
     prepare_body(h, view);
-    view.set_scene(make_sample_workflow_graph());
+    auto scene = make_sample_workflow_graph();
+    for (auto& edge : scene.edges) edge.diagnostic_severity = "error";
+    view.set_scene(std::move(scene));
     h.frame();
     check(!view.edge_visible("edge:model") && !view.edge_visible("edge:vae"),
           "Low-weight edges are hidden without focus");
@@ -998,6 +1080,87 @@ void moving_a_card_across_an_authored_step() {
           "A straight, selectable step spans both sides of the obstacle");
 }
 
+void edited_messages_respect_terminal_sides() {
+    GraphScene scene;
+    GraphNode a;
+    a.id = "sender";
+    a.x = 80;
+    a.y = 60;
+    a.width = 140;
+    a.height = 64;
+    GraphNode b = a;
+    b.id = "recipient";
+    b.x = 500;
+    scene.nodes = {a, b};
+    auto& edge = scene.edges.emplace_back();
+    edge.id = "message";
+    edge.src_node = a.id;
+    edge.dst_node = b.id;
+    edge.style = GraphEdgeStyle::OrthogonalStep;
+    edge.waypoints = {{220, 92}, {500, 92}};
+
+    translate_graph_selection(scene, {b.id}, 40, 220);
+    auto route = resolve_edge_polyline(scene, edge, nullptr);
+    check(route.size() >= 4 && route.front().x == 150 && route.front().y == 124 &&
+              route[1].x == 150 && route[1].y > 124 && route.back().x == 610 && route.back().y == 280 &&
+              route[route.size() - 2].x == 610 && route[route.size() - 2].y < 280,
+          "A rerouted message leaves the sender below and enters the lower recipient from above");
+
+    translate_graph_selection(scene, {a.id}, 0, 520);
+    route = resolve_edge_polyline(scene, edge, nullptr);
+    check(route.size() >= 4 && route.front().x == 80 && route[1].x < 80 && route[1].y == route.front().y &&
+              route.back().x == 540 && route[route.size() - 2].x < 80 && route[route.size() - 2].y == route.back().y,
+          "A long reverse message uses a corridor outside both left-facing anchors");
+
+    GraphPort top;
+    top.id = "north";
+    top.side = GraphPortSide::Top;
+    scene.nodes[0].ports.push_back(top);
+    scene.nodes[1].ports.push_back(top);
+    edge.src_port = edge.dst_port = top.id;
+    route = resolve_edge_polyline(scene, edge, nullptr);
+    check(route.size() >= 4 && route[1].y < 280 && route[route.size() - 2].y < 280 &&
+              route[1].x == route.front().x && route[route.size() - 2].x == route.back().x,
+          "An explicit pair of top ports uses an exterior horizontal corridor");
+}
+
+void edited_association_follows_the_actors_hand() {
+    GraphScene scene;
+    GraphNode actor;
+    actor.id = "actor";
+    actor.title = "A caption much wider than the figure";
+    actor.style = NodeCardStyle::ActorFigure;
+    actor.x = 300;
+    actor.y = 80;
+    actor.width = 320;
+    actor.height = 120;
+    GraphNode oval;
+    oval.id = "case";
+    oval.style = NodeCardStyle::UseCaseOval;
+    oval.x = 710;
+    oval.y = 100;
+    oval.width = 160;
+    oval.height = 80;
+    scene.nodes = {actor, oval};
+    auto& edge = scene.edges.emplace_back();
+    edge.id = "association";
+    edge.src_node = actor.id;
+    edge.dst_node = oval.id;
+    edge.waypoints = {{476, 116}, {710, 140}};
+
+    translate_graph_selection(scene, {oval.id}, 40, 270);
+    auto route = resolve_edge_polyline(scene, edge, nullptr);
+    check(route.size() >= 2 && route.front().x == 476 && route.front().y == 116 &&
+              route[1].x > route.front().x && route[1].y == 116,
+          "Dragging the oval down keeps the line on the outstretched hand rather than the caption box");
+    translate_graph_selection(scene, {oval.id}, -720, 0);
+    std::swap(edge.src_node, edge.dst_node);
+    route = resolve_edge_polyline(scene, edge, nullptr);
+    check(route.size() >= 2 && route.back().x == 444 && route.back().y == 116 &&
+              route[route.size() - 2].x < 444 && route[route.size() - 2].y == 116,
+          "An incoming association from the other side ends at the left hand");
+}
+
 void obstacle_avoiding_route_and_anchor_spreading() {
     CanvasHarness h(1.0f, 1024, 680);
     NodeGraphView view(h.body(), "detour_spread");
@@ -1085,6 +1248,68 @@ void canvas_text_align_center_right_zero_fallbacks() {
     check(st.strings_generated == 3u && st.dropped_items == 0u && st.text_size_fallbacks == 0u,
           "Centered and right-aligned canvas text renders cleanly without fallbacks");
     check(h.log.empty(), "Canvas text align test logged no RmlUi errors");
+}
+
+void tall_frame_fit_zoom_and_restore() {
+    CanvasHarness h(1.0f, 1024, 736);
+    NodeGraphView view(h.body(), "tall_frame");
+    prepare_body(h, view);
+    GraphGroup frame;
+    frame.id = "states";
+    frame.kind = GraphGroupKind::Frame;
+    frame.auto_fit = false;
+    frame.x = -120;
+    frame.y = -400;
+    frame.width = 900;
+    frame.height = 16000;
+    GraphNode entry;
+    entry.id = "entry";
+    entry.parent_group_id = frame.id;
+    entry.x = 40;
+    entry.y = -280;
+    GraphNode exit = entry;
+    exit.id = "exit";
+    exit.y = 15400;
+    GraphScene scene;
+    scene.groups = {frame};
+    scene.nodes = {entry, exit};
+    view.set_scene(std::move(scene));
+    h.frame();
+    view.fit_view(48);
+    h.frame();
+    const auto fitted = view.view();
+    const auto size = view.view_size();
+    const auto top = fitted.to_view({frame.x, frame.y});
+    const auto bottom = fitted.to_view({frame.x + frame.width, frame.y + frame.height});
+    check(top.x >= 48 && bottom.x <= size.x - 48 && std::abs(top.y - 48) < 1e-6 &&
+              std::abs(bottom.y - (size.y - 48)) < 1e-6,
+          "Fit shows the full authored frame with padding, including both distant states");
+
+    const auto offset = view.canvas().element()->GetAbsoluteOffset(Rml::BoxArea::Content);
+    const CanvasPoint pointer{275 - offset.x, 160 - offset.y};
+    const auto anchor = fitted.to_content(pointer);
+    h.context().ProcessMouseMove(275, 160, 0);
+    h.context().ProcessMouseWheel(Rml::Vector2f{0, 1}, 0);
+    view.update();
+    const auto projected = view.view().to_view(anchor);
+    check(view.view().scale_x < fitted.scale_x && std::abs(projected.x - pointer.x) < 1e-6 &&
+              std::abs(projected.y - pointer.y) < 1e-6,
+          "Wheel zoom out from a tall frame stays anchored and never zooms in");
+    const auto saved = view.view();
+    view.zoom_by(1.12);
+    check(std::abs(view.view().scale_x - saved.scale_x * 1.12) < 1e-9,
+          "Toolbar zoom in starts at the wheel scale without jumping");
+    view.restore_view(saved);
+    check(view.view().scale_x == saved.scale_x && view.view().origin.x == saved.origin.x &&
+              view.view().origin.y == saved.origin.y,
+          "The panned sub-fit camera round-trips without clamping");
+    const auto center = saved.to_content({size.x / 2, size.y / 2});
+    h.body().SetProperty("height", "540dp");
+    h.frame();
+    view.update();
+    const auto after = view.view().to_content({view.view_size().x / 2, view.view_size().y / 2});
+    check(std::abs(center.x - after.x) < 1e-6 && std::abs(center.y - after.y) < 1e-6,
+          "Resizing after a sub-fit pan preserves the world center");
 }
 
 void restore_view_supersedes_deferred_fit_and_preserves_selection() {
@@ -1206,6 +1431,131 @@ void node_graph_auto_refits_on_resize_and_paints_grid_after_unhide() {
     check(h.log.empty(), "Unhide & split-resize test logged no RmlUi errors");
 }
 
+void expanded_frame_drag_moves_lanes_and_connectors() {
+    CanvasHarness h(1.0f, 1024, 680);
+    NodeGraphOptions opts;
+    opts.snap_to_grid = false;
+    opts.show_minimap = false;
+    NodeGraphView view(h.body(), "frame_drag", opts);
+    prepare_body(h, view);
+
+    GraphScene scene;
+    GraphGroup frame;
+    frame.id = "frame";
+    frame.title = "State machine";
+    frame.kind = GraphGroupKind::Frame;
+    frame.collapsible = false;
+    frame.x = 32;
+    frame.y = 32;
+    frame.width = 650;
+    frame.height = 392;
+    GraphGroup lane;
+    lane.id = "lane";
+    lane.kind = GraphGroupKind::Swimlane;
+    lane.parent_group_id = frame.id;
+    lane.x = 64;
+    lane.y = 104;
+    lane.width = 250;
+    lane.height = 220;
+    scene.groups = {frame, lane};
+    lane.id = "other";
+    lane.x = 380;
+    scene.groups.push_back(lane);
+    GraphNode a;
+    a.id = "a";
+    a.parent_group_id = "lane";
+    a.style = NodeCardStyle::StateBox;
+    a.x = 124;
+    a.y = 186;
+    a.width = 120;
+    a.height = 64;
+    GraphNode b = a;
+    b.id = "b";
+    b.parent_group_id = "other";
+    b.x = 424;
+    b.y = 236;
+    GraphNode peer = b;
+    peer.id = "peer";
+    peer.parent_group_id.clear();
+    peer.x = 776;
+    scene.nodes = {a, b, peer};
+    GraphEdge edge;
+    edge.id = "transition";
+    edge.src_node = a.id;
+    edge.dst_node = b.id;
+    edge.style = GraphEdgeStyle::OrthogonalStep;
+    edge.waypoints = {{244, 218}, {344, 218}, {344, 268}, {424, 268}};
+    scene.edges.push_back(edge);
+    edge.id = "crossing";
+    edge.src_node = b.id;
+    edge.dst_node = peer.id;
+    edge.waypoints = {{544, 268}, {776, 268}};
+    scene.edges.push_back(edge);
+    scene.guides.push_back({GraphGuideKind::FinalNode, "", 484, 300, 484, 344, 20, 20,
+                            GraphColorRole::Neutral, b.id});
+    view.set_scene(std::move(scene));
+    h.frame();
+    view.restore_view({{0, 0}, 1, 1});
+    h.frame();
+
+    auto positions = [&](double dx, double dy) {
+        const auto& moved = view.scene();
+        check(moved.groups[0].x == 32 + dx && moved.groups[0].y == 32 + dy &&
+                  moved.groups[1].x == 64 + dx && moved.groups[2].y == 104 + dy &&
+                  moved.nodes[0].x == 124 + dx && moved.nodes[0].y == 186 + dy &&
+                  moved.nodes[1].x == 424 + dx && moved.nodes[1].y == 236 + dy &&
+                  moved.nodes[2].x == 776 && moved.nodes[2].y == 236,
+              "The outer frame, both lanes and both states share one displacement, not the peer");
+        const auto& path = moved.edges[0].waypoints;
+        const auto& guide = moved.guides[0];
+        check(path.size() == 4 && path[1].x == 344 + dx && path[2].y == 268 + dy &&
+                  guide.x == 484 + dx && guide.y == 300 + dy && guide.x2 == 484 + dx && guide.y2 == 344 + dy,
+              "Transition bends and both ends of the final marker follow the states");
+    };
+    const auto top = view.canvas().element()->GetAbsoluteOffset(Rml::BoxArea::Content);
+    auto pointer = [&](int dx, int dy) {
+        h.context().ProcessMouseMove(static_cast<int>(std::lround(top.x + 600 + dx)),
+                                     static_cast<int>(std::lround(top.y + 390 + dy)), 0);
+    };
+    pointer(0, 0); // Empty frame body, well below the nested headers.
+    h.context().ProcessMouseButtonDown(0, 0);
+    pointer(10, 0); // Cross the platform drag threshold before sampling the live preview.
+    pointer(20, -10);
+    view.update();
+    h.frame();
+    positions(20, -10);
+    pointer(76, -40);
+    h.context().ProcessMouseButtonUp(0, 0);
+    view.update();
+    h.frame();
+    positions(76, -40);
+    const auto body = view.canvas().hit({676, 350});
+    const auto bend = view.canvas().hit({420, 203});
+    check(body && bend && body != bend && view.canvas().hit({344, 243}) == body,
+          "Only the translated transition, not its old position, intercepts a frame hit");
+    check(view.scene().edges[1].waypoints.empty() && view.edge_visible("crossing"),
+          "A boundary connector is redrawn from the moved state to its stationary peer");
+    int commits = 0;
+    for (const auto& event : view.take_events()) {
+        if (event.type != NodeGraphEventType::GroupMoved) continue;
+        ++commits;
+        check(event.group_id == frame.id && event.delta.x == 76 && event.delta.y == -40,
+              "The frame event carries the total world displacement");
+    }
+    check(commits == 1 && view.undo() && !view.can_undo(), "A multi-step frame drag has one undo entry");
+    positions(0, 0);
+    check(view.scene().edges[1].waypoints.size() == 2 && view.redo(), "Undo restores the authored crossing");
+    positions(76, -40);
+    check(view.scene().edges[1].waypoints.empty(), "Redo restores the rerouted connection");
+
+    view.set_selection({frame.id, "lane", a.id});
+    view.canvas().element()->Focus();
+    h.context().ProcessKeyDown(Rml::Input::KI_RIGHT, 0);
+    h.context().ProcessKeyUp(Rml::Input::KI_RIGHT, 0);
+    view.update();
+    positions(76 + opts.grid_step / 2, -40);
+}
+
 void group_drag_collapse_undo_redo_and_minimap() {
     CanvasHarness h(1.0f, 1024, 680);
     NodeGraphOptions opts;
@@ -1299,17 +1649,22 @@ int main() {
         {"minimap_yields_to_fit_selection_and_charts", minimap_yields_to_fit_selection_and_charts},
         {"graph_tints_and_activations_keep_their_roles", graph_tints_and_activations_keep_their_roles},
         {"dense_edges_keep_direction_at_fit", dense_edges_keep_direction_at_fit},
+        {"diagnostic_ink_respects_zoom_and_focus", diagnostic_ink_respects_zoom_and_focus},
         {"focused_edges_survive_weight_filter", focused_edges_survive_weight_filter},
         {"drag_node_updates_position_and_emits_event", drag_node_updates_position_and_emits_event},
         {"port_wire_connect_drop_and_disconnect", port_wire_connect_drop_and_disconnect},
         {"zoom_scaled_text_zero_fallbacks_and_deferred_fit", zoom_scaled_text_zero_fallbacks_and_deferred_fit},
         {"drag_node_keeps_static_waypoint_edges_connected", drag_node_keeps_static_waypoint_edges_connected},
         {"moving_a_card_across_an_authored_step", moving_a_card_across_an_authored_step},
+        {"edited_messages_respect_terminal_sides", edited_messages_respect_terminal_sides},
+        {"edited_association_follows_the_actors_hand", edited_association_follows_the_actors_hand},
         {"obstacle_avoiding_route_and_anchor_spreading", obstacle_avoiding_route_and_anchor_spreading},
         {"canvas_text_align_center_right_zero_fallbacks", canvas_text_align_center_right_zero_fallbacks},
+        {"tall_frame_fit_zoom_and_restore", tall_frame_fit_zoom_and_restore},
         {"restore_view_supersedes_deferred_fit_and_preserves_selection", restore_view_supersedes_deferred_fit_and_preserves_selection},
         {"viewport_resize_preserves_world_center_and_paints_canvas_bg", viewport_resize_preserves_world_center_and_paints_canvas_bg},
         {"node_graph_auto_refits_on_resize_and_paints_grid_after_unhide", node_graph_auto_refits_on_resize_and_paints_grid_after_unhide},
+        {"expanded_frame_drag_moves_lanes_and_connectors", expanded_frame_drag_moves_lanes_and_connectors},
         {"group_drag_collapse_undo_redo_and_minimap", group_drag_collapse_undo_redo_and_minimap},
     });
 }

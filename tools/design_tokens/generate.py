@@ -42,6 +42,7 @@ RULES = {
     "text": "base * text_size",
     "grow": "base + text_extra(text_size)",
     "row": "base + text_extra(text_size) - (compact ? row_reduction : 0)",
+    "list": "base + text_extra(text_size) - (compact ? list_reduction : 0)",
     "header": "base + text_extra(text_size) - (compact ? header_reduction : 0)",
     "view": "base + text_extra(text_size) - (compact ? view_reduction : 0)",
     "tab": "base * max(1.0, text_size) - (compact ? tab_reduction : 0)",
@@ -121,6 +122,8 @@ def logical_scale(data, profile):
         raise ValueError("Spacing and panel fractions cannot exceed one")
     if not values["sidebar_min_share"] <= values["sidebar_max_share"] <= 1:
         raise ValueError("Invalid sidebar share bounds")
+    # The line and the box must lose the same amount, including at the target floor.
+    values["list_reduction"] = min(values["row_reduction"], lengths["--size-row"] - values["pointer_target"])
     values["panel_drop_strip"] = 2 * lengths["--size-input"]
     values["sidebar_drop_strip"] = 2 * lengths["--size-view-header"]
 
@@ -148,6 +151,9 @@ def logical_scale(data, profile):
         derived("--font-card-body", values["body"], "text"),
         derived("--font-card-title", values["title"], "text"),
         derived("--size-card-max-width", values["card_max_width"]),
+        # Unlike a button's own border, these parent rules are outside the hit area.
+        derived("--size-divided-row", values["pointer_target"] + values["stroke"], "grow"),
+        derived("--size-command-center", values["pointer_target"] + 2 * values["stroke"], "grow"),
     ])
     # Inset faces use text scaling, not the growth-only policy of their source
     # line boxes. Leave their CSS fallbacks inherited until an override is needed.

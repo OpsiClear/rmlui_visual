@@ -24,6 +24,7 @@ interface Caption {
   baseline: number;
   clip: boolean;
   limit: number;
+  minimum: number;
   fitted: string;
 }
 
@@ -34,15 +35,20 @@ function extent(m: TextMetrics) {
   return bearing > 0 ? m.width - bearing : m.width;
 }
 
-function elide(c: CanvasRenderingContext2D, line: string, width: number, minimum: number) {
-  const segments = /\P{ASCII}/u.test(line) ? graphemes.segment(line) : undefined;
+function prefixEnd(line: string, minimum: number, segments?: Intl.Segments) {
   let min = 0;
   for (let visible = 0; visible < minimum;) {
-    if (min >= line.length) return "";
+    if (min >= line.length) return Infinity;
     const cluster = segments?.containing(min)?.segment ?? line.charAt(min);
     min += cluster.length;
     if (cluster.trim()) ++visible;
   }
+  return min;
+}
+
+function elide(c: CanvasRenderingContext2D, line: string, width: number, minimum: number) {
+  const segments = /\P{ASCII}/u.test(line) ? graphemes.segment(line) : undefined;
+  const min = prefixEnd(line, minimum, segments);
   let low = min, high = line.length, fitted = "";
   while (low < high) {
     const mid = Math.floor((low + high) / 2);
@@ -60,6 +66,7 @@ function elide(c: CanvasRenderingContext2D, line: string, width: number, minimum
 /** All coordinates are in graph units except device-sized labels. */
 export class Paint {
   detail = new GraphDetail(1);
+  dimmed = false;
   private dpr = 1;
   // Each placed tick occupies [left, right, centerY] in projected pixels.
   private readonly ticks: number[] = [];
@@ -90,6 +97,11 @@ export class Paint {
 
   stroke(dp: number) {
     return project_stroke(dp, this.zoom) / this.zoom;
+  }
+
+  outline(selected: boolean, hovered: boolean) {
+    const weight = (selected ? 2 : hovered ? 1.5 : 1) * stroke;
+    return Math.max(weight / this.zoom, this.stroke(weight));
   }
 
   radius(dp: number) {
@@ -166,7 +178,7 @@ export class Paint {
     const clip = m.actualBoundingBoxLeft > 0 || m.actualBoundingBoxRight > m.width ||
       m.actualBoundingBoxAscent * scale - baseline > half || m.actualBoundingBoxDescent * scale + baseline > half;
     layout = { text, line, size, font, measureFont, scale, advance: m.width * scale,
-      extent: extent(m) * scale, baseline, clip, limit: -1, fitted: line };
+      extent: extent(m) * scale, baseline, clip, limit: -1, minimum: 0, fitted: line };
     cache.set(key, layout);
     return layout;
   }
@@ -192,19 +204,28 @@ export class Paint {
 
   private fitMeasured(layout: Caption, width: number, role: CaptionRole, whole = false) {
     const limit = this.textSpan(width);
+    const identity = role === "title" || role === "floor" || role === "compact";
+    const minimum = identity && !this.detail.full ? 4 : 3;
     if (layout.extent > limit) {
       if (whole || role === "subtitle" || role === "badge" || role === "hint" || role === "tick") return;
-      // Small headings use measured graphemes, not an em estimate. Keep that
-      // policy through compact/summary so zooming in never erases a fitted name.
-      const identity = (role === "title" || role === "floor" || role === "compact") && !this.detail.full;
-      if (layout.limit !== limit) {
+      if (layout.limit !== limit || layout.minimum !== minimum) {
         this.ctx.font = layout.measureFont;
-        layout.fitted = elide(this.ctx, layout.line, limit / layout.scale, identity ? 4 : 3);
+        layout.fitted = elide(this.ctx, layout.line, limit / layout.scale, minimum);
         layout.limit = limit;
+        layout.minimum = minimum;
       }
-    } else if (layout.fitted !== layout.line) {
+    } else if (layout.limit < layout.extent || layout.minimum !== minimum) {
+      // A pre-elided label must clear the same grapheme floor as one shortened here.
+      // A complete short identifier has no minimum length.
       layout.fitted = layout.line;
+      const suffix = layout.line.endsWith("…") ? 1 : layout.line.endsWith("...") ? 3 : 0;
+      if (suffix) {
+        const prefix = layout.line.slice(0, -suffix);
+        const segments = /\P{ASCII}/u.test(prefix) ? graphemes.segment(prefix) : undefined;
+        if (prefixEnd(prefix, minimum, segments) > prefix.length) layout.fitted = "";
+      }
       layout.limit = limit;
+      layout.minimum = minimum;
     }
     if (layout.fitted) return layout;
   }
@@ -296,7 +317,7 @@ export class Paint {
     c.save();
     c.scale(1 / this.zoom, 1 / this.zoom);
     c.font = layout.font;
-    c.fillStyle = color;
+    c.fillStyle = this.dimmed ? this.palette.quiet : color;
     c.textAlign = align;
     if (layout.clip || layout.fitted !== layout.line || layout.advance > width * this.zoom) {
       const limit = this.textSpan(width);
@@ -312,17 +333,17 @@ export class Paint {
   }
 
   /** Badges use only spare space. A count never shortens its owner's title. */
-  badge(key: object, text: string, right: number, mid: number, space: number, border = this.palette.border) {
+  badge(key: object, text: string, right: number, mid: number, space: number) {
     if (!text || space <= 0) return;
     const badge = this.measure(key, text, "badge");
     const used = badge_width(this.advance(badge) * this.zoom) / this.zoom;
     if (used > space) return;
     const width = used - gap / this.zoom;
+    if (!this.fitMeasured(badge, width, "badge")) return;
     const height = (this.detail.micro + leading + 2 * stroke) / this.zoom;
-    this.box(right - width, mid - height / 2, width, height, this.radius(radius), this.palette.alt, border, this.stroke(stroke));
-    if (this.fitMeasured(badge, width, "badge")) {
-      this.ink(badge, right - width / 2, mid, width, "center", this.palette.secondary);
-    }
+    this.box(right - width, mid - height / 2, width, height, this.radius(radius),
+      this.palette.alt, this.palette.rule, this.stroke(stroke));
+    this.ink(badge, right - width / 2, mid, width, "center", this.palette.secondary);
   }
 
   marker(from: GraphPoint, tip: GraphPoint, kind: GraphMarker, color: string, size: number, pull = 0) {

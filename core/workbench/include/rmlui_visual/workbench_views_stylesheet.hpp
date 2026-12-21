@@ -143,11 +143,11 @@ R"rcss(
 .rv-table-clear {
     display: none;
     position: absolute;
-    top: var(--border-width);
-    right: var(--border-width);
+    top: 0;
+    right: 0;
     box-sizing: border-box;
-    width: var(--line-control);
-    height: var(--line-control);
+    width: var(--size-control);
+    height: var(--size-control);
     padding: 0;
     align-items: center;
     justify-content: center;

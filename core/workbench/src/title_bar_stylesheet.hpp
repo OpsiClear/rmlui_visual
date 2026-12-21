@@ -43,10 +43,11 @@ body.contrast .workbench-title-bar button.title-bar-toggle .icon { opacity: 1; }
 .keyboard-navigation .workbench-title-bar button.title-bar-button:focus { border-color: var(--vscode-focusBorder); }
 .keyboard-navigation .workbench-title-bar button.window-control:focus { border-width: var(--border-width); }
 .workbench-title-bar button.title-bar-button:disabled { opacity: var(--opacity-disabled); cursor: unavailable; }
-/* Menu bar titles: 13 px text in a 22 px button with 8 px sides. Hover, focus and an open menu fill it with the menubar
-   selection colors, and only menubar.selectionBorder outlines it, which is empty outside high contrast. */
+/* Hover, focus and an open menu use the menubar selection colors. Only menubar.selectionBorder outlines a
+   title, and it is empty outside high contrast. */
 .workbench-title-bar .title-bar-menubar { display: flex; align-items: center; flex-shrink: 0; height: 100%; }
-.workbench-title-bar button.menubar-title { display: block; flex-shrink: 0; width: auto; height: var(--size-control);
+.workbench-title-bar button.menubar-title { display: block; flex-shrink: 0; width: auto; min-width: var(--size-pointer-target);
+    height: var(--size-control);
     padding: 0 var(--space-menubar); font-size: var(--font-body); line-height: var(--line-control); white-space: nowrap;
     text-align: center; border-radius: var(--radius-hover); }
 .workbench-title-bar button.menubar-more { display: flex; width: var(--size-menubar-more); padding: 0; }
@@ -56,8 +57,8 @@ body.contrast .workbench-title-bar button.title-bar-toggle .icon { opacity: 1; }
 .keyboard-navigation .workbench-title-bar button.title-bar-button.menubar-title:focus {
     border-color: var(--vscode-menubar-selectionBorder); }
 /* The command center is one pill: a search label and a palette button inside one commandCenter.border. */
-.workbench-view-header.command-center { box-sizing: border-box; height: var(--size-control); padding: 0;
-    overflow: hidden; font-size: var(--font-small); color: var(--vscode-commandCenter-foreground);
+.workbench-view-header.command-center { box-sizing: border-box; height: var(--size-command-center); padding: 0;
+    overflow: hidden; font-size: var(--font-body); color: var(--vscode-commandCenter-foreground);
     background-color: transparent; border: var(--border-width) transparent; border-radius: var(--radius-l);
     --command-fill: var(--vscode-commandCenter-background); --command-edge: var(--vscode-commandCenter-border);
     decorator: rv-rounded-box(var(--command-fill) var(--command-edge) var(--vscode-titleBar-activeBackground)) border-box; }
@@ -67,7 +68,7 @@ body.contrast .workbench-title-bar button.title-bar-toggle .icon { opacity: 1; }
 .workbench-view-header.command-center:hover button.view-command { color: var(--vscode-commandCenter-activeForeground); }
 .workbench-view-header.command-center .view-header-row { flex-wrap: nowrap; height: 100%; }
 .workbench-view-header.command-center button.view-command { height: 100%; margin: 0; padding: 0 var(--space-3);
-    line-height: var(--line-body); font-size: var(--font-small); text-align: center;
+    line-height: var(--line-menu-item); font-size: var(--font-body); text-align: center;
     color: var(--vscode-commandCenter-foreground);
     background-color: transparent; border: var(--border-width) transparent; border-radius: var(--radius-l); }
 .workbench-view-header.command-center button.view-command.has-icon { padding: 0; }

@@ -55,6 +55,7 @@ struct UiContainerConfig {
     ContainerContribution contribution;
     std::string activity_icon;
     bool stacked = false;
+    std::string activity_group{};
 };
 
 struct UiViewConfig {

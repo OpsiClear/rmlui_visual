@@ -123,6 +123,7 @@
     .workbench-activity-badge {
       --workbench-grid-em: var(--font-micro);
     }
+    .workbench-command-center,
     .workbench-editor-tab-label,
     .workbench-panel-tab,
     .workbench-view-empty--guide {
@@ -158,6 +159,10 @@
         "GRID" round(nearest, calc(var(--workbench-grid-em, 1em) / 1px), 1),
         "GRAD" var(--workbench-screen-grade, -0.29);
 
+      /* Keep the command row's baseline, but fit advances at its own body size rather than the title's small em. */
+      &.workbench-command-center {
+        font-size: var(--workbench-grid-em);
+      }
       &:is(.workbench-sidebar-title[role="heading"], .workbench-editor-tab-label, .workbench-panel-tab, .workbench-view-empty--guide) {
         font-family: "Workbench Screen Label", var(--workbench-plex);
         font-size: var(--workbench-grid-em);

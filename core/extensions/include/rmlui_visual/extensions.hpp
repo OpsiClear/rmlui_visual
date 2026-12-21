@@ -28,6 +28,7 @@ struct ExtensionInfo {
     std::uint64_t revision = 0;
     // A version 7 manifest's container.activityIcon, a Material Symbols name.
     std::string activity_icon;
+    std::string activity_group{};
 };
 
 // Inspection parses the manifest and checks host capabilities without activating providers.

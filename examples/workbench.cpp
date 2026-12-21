@@ -755,7 +755,7 @@ void verify_color_themes(GLFWwindow* window, const std::vector<unsigned char>& f
         "A loaded theme did not recolor the toolbar");
     const auto& sheet = workbench.theme_stylesheet();
     check(sheet.find("--vscode-sideBar-background: #123456ff;") != std::string::npos &&
-        sheet.find("--size-row: 22dp;") != std::string::npos && sheet.find("unregistered") == std::string::npos &&
+        sheet.find("--size-row: 25dp;") != std::string::npos && sheet.find("unregistered") == std::string::npos &&
         !workbench.theme_color("check.unregistered"),
         "The theme stylesheet lacks a variable or has an unregistered one");
     check(!workbench.theme_color("nope"), "An unknown color ID has a color");
@@ -989,13 +989,13 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
     workbench.place_rail(0, 0, 600);
     workbench.place_toolbar(240, 0, 660);
     workbench.place_view_header({{ViewHeaderAction::View, "probe", "Probe", 0, true}}, 60, 100, 300, 60, "part-side");
-    workbench.place_view_header({{ViewHeaderAction::StackSection, "section", "Section", 0}}, 60, 200, 300, 22,
+    workbench.place_view_header({{ViewHeaderAction::StackSection, "section", "Section", 0}}, 60, 200, 300, 25,
         "part-section", true);
     workbench.place_view_header(probe_editor_tabs(), 400, 100, 480, 60, "part-editor", true);
     const CollectionSnapshot list{"parts", "Parts", CollectionState::Ready, {}, {{"a", "Alpha"}, {"b", "Beta"}}};
     workbench.place_collection(list, {400, 300, 300, 150}, "parts");
     check(workbench.select_collection_row("a", "parts"), "Row a of the parts collection was not selected");
-    workbench.place_status_bar({0, 578, 900, 22}, {"parts/status", "Status Bar", {{"ready", "Ready"}}});
+    workbench.place_status_bar({0, 575, 900, 25}, {"parts/status", "Status Bar", {{"ready", "Ready"}}});
     render_frame(workbench, frame);
 
     const auto rail = workbench.rail_width();
@@ -1048,7 +1048,7 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
     expect(row.x + row.width - 12, row.y + row.height * .5f, "list.inactiveSelectionBackground",
         "A selected row of a list without focus does not draw list.inactiveSelectionBackground");
     expect(550, 430, "sideBar.background", "A collection in a side bar does not draw sideBar.background");
-    expect(600, 578.5f, "statusBar.border", "The status bar does not draw statusBar.border along its top");
+    expect(600, 575.5f, "statusBar.border", "The status bar does not draw statusBar.border along its top");
     expect(600, 590, "statusBar.background", "The status bar does not draw statusBar.background");
 
     const auto point = [&](const Rect& box) { workbench.input({box.x + box.width * .5f, box.y + box.height * .5f}); };
@@ -1138,7 +1138,7 @@ void verify_part_colors(GLFWwindow* window, const std::vector<unsigned char>& fo
         "Without activityBar.border the activity bar's edge does not draw contrastBorder");
     check(close_to(read_pixel(frame, 380.5f, 350), contrast_border),
         "Without sideBar.border a sash does not draw contrastBorder");
-    check(close_to(read_pixel(frame, 600, 578.5f), contrast_border),
+    check(close_to(read_pixel(frame, 600, 575.5f), contrast_border),
         "Without statusBar.border the status bar does not draw contrastBorder along its top");
     workbench.place_sashes("part-split", {});
     check_no_messages();
@@ -1199,9 +1199,9 @@ void verify_title_row_model() {
     check(!primary.invoke(items.front().id), "The Title item acted as a control");
 
     layout.set_activity_bar_position(ActivityBarPosition::Top);
-    const auto geometry = WorkbenchLayout::compose({0, 0, 900, 600}, {35, 48, 22}, layout, 1);
+    const auto geometry = WorkbenchLayout::compose({0, 0, 900, 600}, {35, 48, 25}, layout, 1);
     check(geometry.activity_bar.width == 0 && geometry.activity_bar.height == 0 && geometry.work_area.y == 35 &&
-        geometry.work_area.height == 543, "The activity bar on top still reserves a strip");
+        geometry.work_area.height == 540, "The activity bar on top still reserves a strip");
     primary.use_container_glyphs([](std::string_view id) {
         return std::string(id == "explorer" ? "$(folder)" : "$(search)");
     });
@@ -1424,7 +1424,7 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
         Rml::ElementList icons;
         if (twisty) twisty->GetElementsByClassName(icons, "icon");
         check(workbench.view_header_bounds(section.mount).height == section.header.height &&
-            section.header.height == metric("--size-row") && icons.size() == 1,
+            section.header.height == metric("--size-divided-row") && icons.size() == 1,
             "A section header does not occupy one row with a chevron icon");
     }
     render_frame(workbench, frame);
@@ -1757,7 +1757,7 @@ void verify_contrast_outlines(GLFWwindow* window, const std::vector<unsigned cha
         "A focused row under a high-contrast theme looks like a selected one");
     workbench.clear_focus();
     // A pressed status item keeps its hover fill under high contrast, as in VS Code.
-    workbench.place_status_bar({0, 578, 900, 22}, {"outline/status", "Status Bar", {{"ready", "Ready"}}});
+    workbench.place_status_bar({0, 575, 900, 25}, {"outline/status", "Status Bar", {{"ready", "Ready"}}});
     const auto status_item = workbench.bounds(status_control_id("ready"));
     const float status_x = status_item.x + status_item.width * .5f, status_y = status_item.y + status_item.height * .5f;
     workbench.input({status_x, status_y});
@@ -2007,7 +2007,7 @@ void verify_states(GLFWwindow* window, const std::vector<unsigned char>& font) {
         "The selected tab did not blend its accent over the flat strip");
 
     // A hovered status item fills its whole rectangle.
-    workbench.place_status_bar({0, 578, 900, 22}, {"states/status", "Status Bar", {{"ready", "Ready"}}});
+    workbench.place_status_bar({0, 575, 900, 25}, {"states/status", "Status Bar", {{"ready", "Ready"}}});
     const auto status_item = workbench.bounds(status_control_id("ready"));
     workbench.input({middle(status_item).first, middle(status_item).second});
     draw();
@@ -2191,18 +2191,21 @@ void verify_lists_and_breadcrumbs(GLFWwindow* window, const std::vector<unsigned
         return text && text->GetText() == icon_text(name);
     };
 
-    // A breadcrumb bar is one 22 px line of 13 px text. A long item shrinks, and its label ends in an ellipsis.
+    // A long breadcrumb shrinks to one line, and its label ends in an ellipsis.
+    const auto target = design_metric(*document, "--size-pointer-target");
+    const auto strip = design_metric(*document, "--size-divided-row");
+    const auto pitch = design_metric(*document, "--size-row");
     const std::string long_label = "A breadcrumb label much longer than the room the bar leaves for it";
-    workbench.place_breadcrumbs("crumbs", {300, 100, 260, 22},
+    workbench.place_breadcrumbs("crumbs", {300, 100, 260, strip},
         {{"root", "Notes"}, {"long", long_label}, {"tail", "Heading"}});
     workbench.render(frame.width, frame.height);
     auto* item = document->GetElementById(breadcrumb_control_id("crumbs", "long"));
     check(item != nullptr, "The long breadcrumb item is missing");
     const auto item_box = workbench.bounds(breadcrumb_control_id("crumbs", "long"));
     const auto tail_box = workbench.bounds(breadcrumb_control_id("crumbs", "tail"));
-    check(item_box.height > 0 && item_box.y >= 100 && item_box.y + item_box.height <= 122,
-        "A long breadcrumb item does not stay on one line within 22 px");
-    check(tail_box.width > 0 && tail_box.x + tail_box.width <= 560 && tail_box.y + tail_box.height <= 122,
+    check(item_box.height >= target && item_box.y >= 100 && item_box.y + item_box.height <= 100 + strip,
+        "A long breadcrumb item does not fit a full hit target in one line");
+    check(tail_box.width >= target && tail_box.x + tail_box.width <= 560 && tail_box.y + tail_box.height <= 100 + strip,
         "The breadcrumb after a long item left the bar");
     const auto& computed = item->GetComputedValues();
     check(computed.text_overflow() == Rml::Style::TextOverflow::Ellipsis &&
@@ -2218,7 +2221,7 @@ void verify_lists_and_breadcrumbs(GLFWwindow* window, const std::vector<unsigned
     // A breadcrumb bar attached under the pointer stacks above a part placed before it, so it takes the click.
     workbench.place_view_header({{ViewHeaderAction::View, "under", "Under", 0, true}}, 300, 400, 260, 0, "under");
     workbench.input({430, 411});
-    workbench.place_breadcrumbs("over", {300, 400, 260, 22}, {{"top", "Top"}});
+    workbench.place_breadcrumbs("over", {300, 400, 260, strip}, {{"top", "Top"}});
     workbench.take_view_commands("under");
     const auto top = workbench.bounds(breadcrumb_control_id("over", "top"));
     const float top_x = top.x + top.width * .5f, top_y = top.y + top.height * .5f;
@@ -2231,15 +2234,15 @@ void verify_lists_and_breadcrumbs(GLFWwindow* window, const std::vector<unsigned
     workbench.hide_breadcrumbs("over");
     workbench.hide_view_header("under");
 
-    // A row with a description is one 22 px line: the description follows the label after 0.5 em, at 0.9 em and
+    // A row with a description is one line: the description follows the label after 0.5 em, at 0.9 em and
     // 70 % opacity.
     const CollectionSnapshot flat{"flat", "Flat", CollectionState::Ready, {}, {{"a", "Alpha", "A description"},
         {"b", "Beta"}}};
     workbench.place_collection(flat, {300, 200, 300, 150}, "flat");
     workbench.render(frame.width, frame.height);
-    check(workbench.bounds(collection_control_id("flat", "a", "flat")).height == 22 &&
-        workbench.bounds(collection_control_id("flat", "b", "flat")).height == 22,
-        "A collection row with a description is not one 22 px line");
+    check(workbench.bounds(collection_control_id("flat", "a", "flat")).height == pitch &&
+        workbench.bounds(collection_control_id("flat", "b", "flat")).height == pitch,
+        "A collection row with a description is not one line");
     auto* flat_root = document->GetElementById("rmlui-collection-flat");
     auto* flat_row = by_class(flat_root, "collection-row").front();
     auto* title = first(flat_row, "collection-title", "A collection row has no title");
@@ -2279,7 +2282,7 @@ void verify_lists_and_breadcrumbs(GLFWwindow* window, const std::vector<unsigned
     workbench.set_color_customizations({});
     workbench.hide_collection("flat");
 
-    // A tree indents 8 px per level, then shows a 16 px twisty and a 16 px icon slot 6 px before the label.
+    // A tree indents 8 px per level, then shows a disclosure and a 16 px icon slot 6 px before the label.
     const CollectionSnapshot tree{"tree", "Tree", CollectionState::Ready, {}, {
         {"p", "Parent", "", "", 0, true}, {"c", "Child", "note", "p", 1, std::nullopt, 0x3366cc},
         {"q", "Other", "", "", 0, false}}, true};
@@ -2291,15 +2294,16 @@ void verify_lists_and_breadcrumbs(GLFWwindow* window, const std::vector<unsigned
     auto* child_twisty = first(tree_rows[1], "collection-disclosure", "A tree row has no twisty");
     auto* closed_twisty = first(tree_rows[2], "collection-disclosure", "A tree row has no twisty");
     check(shows_icon(parent_twisty, "expand_more") && shows_icon(closed_twisty, "chevron_right") &&
-        by_class(child_twisty, "icon").empty() && about(width(child_twisty), 16),
-        "Tree twisties are not 16 px $(expand_more) and $(chevron_right) icons");
+        by_class(child_twisty, "icon").empty() && about(width(child_twisty), target) &&
+        about(width(first(parent_twisty, "icon", "Missing tree disclosure icon")), 16),
+        "Tree twisties must center a 16 px icon in a full pointer target");
     check(about(left(child_twisty) - left(parent_twisty), 8), "A tree level does not indent 8 px");
     auto* slot = first(tree_rows[1], "collection-icon", "A row with a color has no icon slot");
     auto* child_title = first(tree_rows[1], "collection-title", "A tree row has no title");
     check(about(width(slot), 16) && about(left(slot), right(child_twisty)) && about(left(child_title), right(slot) + 6),
         "A row's icon slot is not 16 px with a 6 px gap before its label");
     for (auto* row : tree_rows)
-        check(about(row->GetBox().GetSize(Rml::BoxArea::Border).y, 22), "A tree row is not one 22 px line");
+        check(about(row->GetBox().GetSize(Rml::BoxArea::Border).y, pitch), "A tree row is not one line");
 
     // A pin and a modified marker belong to the title; neither can displace the close icon.
     std::vector<EditorTab> tabs{{"doc-1", "Main", true, true, true},
@@ -2380,7 +2384,7 @@ void verify_lists_and_breadcrumbs(GLFWwindow* window, const std::vector<unsigned
     workbench.place_overlay(notice, {0, 0, 900, 600});
     check(shows_icon(document->GetElementById(overlay_control_id("glyph-notice")), "close"),
         "An overlay's close button is not a $(close) icon");
-    workbench.place_breadcrumbs("crumbs", {300, 100, 260, 22}, {{"root", "Notes"}, {"tail", "Heading"}});
+    workbench.place_breadcrumbs("crumbs", {300, 100, 260, strip}, {{"root", "Notes"}, {"tail", "Heading"}});
     std::vector<std::string> texts;
     const std::function<void(Rml::Element*)> collect = [&](Rml::Element* element) {
         if (auto* text = rmlui_dynamic_cast<Rml::ElementText*>(element)) texts.push_back(text->GetText());
@@ -2807,8 +2811,10 @@ void verify_custom_title_bar(GLFWwindow* window, const std::vector<unsigned char
         const auto search = workbench.bounds(search_id), palette = workbench.bounds(palette_id);
         check(inside(search, pill) && inside(palette, pill) && search.x + search.width <= palette.x + .5f,
             "The search label and the palette button do not share the pill");
-        check(about(pill.height, 22 * frame.scale) && about(palette.width, 22 * frame.scale),
-            "The pill is not 22 px tall with a 22 px palette button");
+        const float target = design_metric(*document, "--size-pointer-target") * frame.scale;
+        check(about(pill.height, design_metric(*document, "--size-command-center") * frame.scale) &&
+            about(palette.width, workbench.control_size()) && search.height >= target && palette.height >= target,
+            "The pill did not preserve both command targets inside its border");
         const float pill_inset = std::round((frame.width - .38f * frame.width) / 2);
         check(about(pill.width, std::min(frame.width - 2 * pill_inset, 600 * frame.scale)) &&
             about(pill.x + pill.width / 2, frame.width / 2.f), "The pill is not centered at min(38 %, 600 px) wide");
@@ -2858,7 +2864,7 @@ void verify_custom_title_bar(GLFWwindow* window, const std::vector<unsigned char
         click(layout);
         const auto commands = workbench.take_commands();
         check(commands.size() == 1 && commands.front() == "toggle-panel", "The layout control did not report its ID");
-        check(about(layout.width, 22 * frame.scale), "The layout control is not 22 px wide");
+        check(about(layout.width, workbench.control_size()), "The layout control did not use the control size");
         click(close);
         check(glfwWindowShouldClose(window), "The close button did not ask the window to close");
         glfwSetWindowShouldClose(window, GLFW_FALSE);
@@ -3010,15 +3016,15 @@ void verify_menu_bar(GLFWwindow* window, const std::vector<unsigned char>& font)
     workbench.place_toolbar(workbench.rail_width(), bar, frame.width - workbench.rail_width());
     const Rect limits{8, 8, frame.width - 16.f, frame.height - 16.f};
 
-    // Titles follow the app icon as 22 px menu items in a menu bar, and the frame treats them as client area.
+    // Titles follow the app icon in a menu bar, and the frame treats them as client area.
     auto* document = Rml::GetContext("rmlui-visual-workbench")->GetDocument(0);
     const auto file = workbench.bounds(menu_bar_title("file")), edit = workbench.bounds(menu_bar_title("edit"));
     const auto view = workbench.bounds(menu_bar_title("view"));
     check(file.width > 0 && edit.width > 0 && view.width > 0, "The menu bar did not place its titles");
     check(about(file.x, 35 * frame.scale) && file.x + file.width <= edit.x + .5f && edit.x + edit.width <= view.x + .5f,
         "The menu titles do not follow the app icon in order");
-    check(about(file.height, 22 * frame.scale) && about(file.y + file.height / 2, bar / 2),
-        "A menu title is not 22 px tall and centered in the bar");
+    check(about(file.height, workbench.control_size()) && about(file.y + file.height / 2, bar / 2),
+        "A menu title is not control-height and centered in the bar");
     auto* file_title = document->GetElementById(menu_bar_title("file"));
     check(file_title && file_title->GetAttribute<Rml::String>("role", "") == "menuitem" &&
         file_title->GetAttribute<Rml::String>("aria-haspopup", "") == "true" &&
@@ -4070,7 +4076,7 @@ void verify(Workbench& workbench, std::vector<ControlState> states) {
         workbench.input({x,y,0,false,true});
         return workbench.take_commands();
     };
-    check(workbench.bounds("toggle-details").height == 22, "A toolbar button is not 22 high");
+    check(workbench.bounds("toggle-details").height == workbench.control_size(), "A toolbar button is not control-height");
     const auto divider = workbench.bounds("toolbar-divider-0");
     check(divider.width == 1 && divider.height == 16, "The toolbar divider is not 1 x 16");
     check(click("find") == std::vector<std::string>{"find"}, "Activity contribution did not dispatch");
@@ -4080,7 +4086,7 @@ void verify(Workbench& workbench, std::vector<ControlState> states) {
     check(workbench.bounds("toggle-details").x < workbench.bounds("inspect").x &&
         workbench.bounds("inspect").x < workbench.bounds("reset").x, "Separated contributions in the same toolbar group became split");
 
-    const Rect status_slot{0, 578, 900, 22};
+    const Rect status_slot{0, 575, 900, 25};
     StatusBarSnapshot status{"sample/status", "Status Bar", {
         {"right", "Right action", {}, {}, "right-target", true, true, false, StatusAlignment::Right},
         {"left", "Left action"}}};
@@ -4131,8 +4137,8 @@ void verify(Workbench& workbench, std::vector<ControlState> states) {
     check(workbench.quick_pick_bounds().height == 28, "The Quick Pick search field is not 28 high");
     check(workbench.quick_pick_bounds("other", QuickPickPart::Separator).height == 30 &&
         workbench.quick_pick_bounds("resume", QuickPickPart::Separator).height == 0 &&
-        workbench.quick_pick_bounds("other").height == 44 && workbench.quick_pick_bounds("resume").height == 22,
-        "A Quick Pick separator is not 30 high or a row pitch is not 22 and 44");
+        workbench.quick_pick_bounds("other").height == 47 && workbench.quick_pick_bounds("resume").height == 25,
+        "A Quick Pick separator is not 30 high or a row pitch is not 25 and 47");
     // The search field fills the surface inside its 8 dp padding and 1 dp borders.
     check(workbench.quick_pick_bounds().width + 18 == 558, "Quick Pick is not min(600, 62%) of a 900 wide window");
     workbench.close_quick_pick();
@@ -4977,7 +4983,7 @@ void verify_property_fields(GLFWwindow* window, const std::vector<unsigned char>
         return found ? *found : ThemeColor{0, 0, 0, 0};
     };
     const auto row = design_metric(*pane, "--size-row");
-    check(row == 22, "Property fields: the row token is not VS Code's");
+    check(row >= design_metric(*pane, "--size-pointer-target"), "Property fields: row is smaller than a pointer target");
     struct Button {
         const char* id;
         const char* input;

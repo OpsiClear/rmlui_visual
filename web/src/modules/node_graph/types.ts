@@ -27,6 +27,7 @@ export type GraphShape =
 export interface GraphNode extends GraphRect {
   id: string;
   label: string;
+  /** Direct owner. Once a scene supplies any parent IDs, unassigned items stay outside. */
   groupId?: string;
   shape?: GraphShape;
   color?: GraphColor;
@@ -79,12 +80,17 @@ export interface GraphGroup extends GraphRect {
   dashed?: boolean;
   headerHeight?: number;
   padding?: number;
-  /** Adjust header and padding around member nodes after layout. */
-  fitMembers?: boolean;
+  /** Fit around members after layout and when a child moves. "drag" retains
+   * the authored initial bounds and fits only on descendant moves. */
+  fitMembers?: boolean | "drag";
+  /** Drag a frame by its background, other groups by their header. Timing lanes are fixed. */
+  draggable?: boolean;
 }
 
 export interface GraphGuide extends GraphPoint {
   kind: "baseline" | "tick" | "axis" | "bar" | "start" | "end" | "arrow";
+  /** Both ends of this guide travel with the named node. */
+  nodeId?: string;
   x2: number;
   y2: number;
   width: number;
@@ -124,6 +130,8 @@ export interface GraphPresentation {
   highlightedEdges?: ReadonlySet<string>;
   pulses?: ReadonlyMap<string, GraphColor>;
   dimOthers?: boolean;
+  /** Static paint by displayed node or edge ID. Does not activate or reveal links. */
+  diagnostics?: ReadonlyMap<string, "error" | "warning">;
 }
 
 export interface GraphHit {
@@ -143,6 +151,9 @@ export interface NodeGraphSnapshot {
   animating: boolean;
   /** Painted nodes in canvas-local CSS pixels, in draw order. */
   nodes: (GraphRect & { id: string; label: string })[];
+  /** Detailed snapshots project all groups and routes into the same CSS pixels. */
+  groups?: (GraphRect & { id: string; groupId?: string })[];
+  edges?: { id: string; source: string; target: string; points: GraphPoint[] }[];
   visibleEdgeIds: string[];
   selectedId: string | null;
   hoverId: string | null;
@@ -176,8 +187,10 @@ export interface NodeGraphViewport {
   worldToScreen(point: GraphPoint): GraphPoint;
   screenToWorld(point: GraphPoint): GraphPoint;
   anchor(id: string): GraphAnchor | null;
+  /** Current world bounds, including layout and manual moves. */
+  groupBounds(id: string): GraphRect | null;
   clearHover(): void;
-  /** Last completed frame. Does not force a synchronous repaint. */
-  snapshot(): NodeGraphSnapshot | null;
+  /** Last completed frame. Request details to include group and route geometry. */
+  snapshot(details?: boolean): NodeGraphSnapshot | null;
   dispose(): void;
 }

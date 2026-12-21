@@ -75,6 +75,7 @@ export interface UiContainerConfig
   extends Omit<ContainerContribution, "views"> {
   views?: string[];
   activityIcon?: string;
+  activityGroup?: string;
 }
 export interface UiViewConfig extends ViewContribution {
   container?: string;
@@ -515,6 +516,7 @@ function readConfig(input: unknown, diagnostics: string[]): UiConfig {
         views: optional(array(id)),
         title: text,
         activityIcon: text,
+        activityGroup: text,
         stacked: flag,
         policy: optional(
           object({

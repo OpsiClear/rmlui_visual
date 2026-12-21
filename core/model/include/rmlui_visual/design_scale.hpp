@@ -38,13 +38,14 @@ inline constexpr double sash_hit = 6;
 inline constexpr double screen_em_max = 19.5;
 inline constexpr double field_columns = 15;
 inline constexpr double card_measure_em = 24;
+inline constexpr double list_reduction = 1;
 inline constexpr double panel_drop_strip = 56;
 inline constexpr double sidebar_drop_strip = 64;
 inline constexpr double body = 14;
 inline constexpr double title = 18;
 inline constexpr double card_max_width = 360;
 
-enum class LengthRule { Fixed, Spacing, Text, Grow, Row, Header, View, Tab, Badge };
+enum class LengthRule { Fixed, Spacing, Text, Grow, Row, List, Header, View, Tab, Badge };
 
 struct LogicalLength {
     std::string_view name;
@@ -52,7 +53,7 @@ struct LogicalLength {
     LengthRule rule;
 };
 
-inline constexpr std::array<LogicalLength, 88> logical_lengths = {{
+inline constexpr std::array<LogicalLength, 90> logical_lengths = {{
     {"--border-indicator", 2, LengthRule::Fixed},
     {"--border-width", 1, LengthRule::Fixed},
     {"--font-body", 13, LengthRule::Text},
@@ -69,14 +70,14 @@ inline constexpr std::array<LogicalLength, 88> logical_lengths = {{
     {"--line-badge", 14, LengthRule::Badge},
     {"--line-badge-s", 10, LengthRule::Badge},
     {"--line-body", 18, LengthRule::Row},
-    {"--line-control", 20, LengthRule::Row},
-    {"--line-detail", 22, LengthRule::Row},
+    {"--line-control", 24, LengthRule::Row},
+    {"--line-detail", 22, LengthRule::List},
     {"--line-editor-tab", 33, LengthRule::Header},
     {"--line-header", 33, LengthRule::Header},
-    {"--line-menu-item", 22, LengthRule::Row},
+    {"--line-menu-item", 22, LengthRule::Grow},
     {"--line-quick-pick-separator", 29, LengthRule::View},
     {"--line-rail", 46, LengthRule::Fixed},
-    {"--line-row", 20, LengthRule::Row},
+    {"--line-row", 23, LengthRule::List},
     {"--line-tab", 32, LengthRule::Header},
     {"--line-tight", 16, LengthRule::Grow},
     {"--line-view-header", 30, LengthRule::View},
@@ -94,9 +95,11 @@ inline constexpr std::array<LogicalLength, 88> logical_lengths = {{
     {"--size-badge-s", 12, LengthRule::Badge},
     {"--size-card-max-width", 360, LengthRule::Fixed},
     {"--size-check", 12, LengthRule::Fixed},
+    {"--size-command-center", 26, LengthRule::Grow},
     {"--size-command-center-compact", 272, LengthRule::Fixed},
     {"--size-command-center-min", 104, LengthRule::Fixed},
-    {"--size-control", 22, LengthRule::Row},
+    {"--size-control", 26, LengthRule::Row},
+    {"--size-divided-row", 25, LengthRule::Grow},
     {"--size-editor-tab", 120, LengthRule::Tab},
     {"--size-header", 35, LengthRule::Header},
     {"--size-icon-l", 24, LengthRule::Fixed},
@@ -105,7 +108,7 @@ inline constexpr std::array<LogicalLength, 88> logical_lengths = {{
     {"--size-icon-search", 14, LengthRule::Text},
     {"--size-icon-toast", 18, LengthRule::Text},
     {"--size-input", 28, LengthRule::View},
-    {"--size-menu-item", 24, LengthRule::Row},
+    {"--size-menu-item", 24, LengthRule::Grow},
     {"--size-menu-min", 160, LengthRule::Fixed},
     {"--size-menu-separator", 11, LengthRule::Fixed},
     {"--size-menubar-more", 38, LengthRule::Fixed},
@@ -115,7 +118,7 @@ inline constexpr std::array<LogicalLength, 88> logical_lengths = {{
     {"--size-quick-pick-separator", 30, LengthRule::View},
     {"--size-rail", 48, LengthRule::Fixed},
     {"--size-rail-compact", 36, LengthRule::Fixed},
-    {"--size-row", 22, LengthRule::Row},
+    {"--size-row", 25, LengthRule::List},
     {"--size-scrollbar", 10, LengthRule::Fixed},
     {"--size-swatch", 8, LengthRule::Fixed},
     {"--size-tab-close", 28, LengthRule::Grow},
@@ -176,6 +179,8 @@ inline double resolve_length(std::string_view name, double base, bool compact, d
         return base + text_extra(text_size);
     case LengthRule::Row:
         return base + text_extra(text_size) - (compact ? row_reduction : 0);
+    case LengthRule::List:
+        return base + text_extra(text_size) - (compact ? list_reduction : 0);
     case LengthRule::Header:
         return base + text_extra(text_size) - (compact ? header_reduction : 0);
     case LengthRule::View:

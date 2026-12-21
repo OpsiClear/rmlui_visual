@@ -13,7 +13,7 @@ import type { WorkbenchStore } from "./workbenchStore.ts";
 import { watchChromeFocus } from "./chromeFocus.ts";
 
 const insetEm = pixels["--font-body"] / pixels["--line-tight"];
-const pitchedBoxes = new Set([...Object.values(line_boxes), "--size-input"]);
+const pitchedBoxes = new Set([...Object.values(line_boxes), "--size-input", "--size-divided-row", "--size-command-center"]);
 // Chrome lays out the controls at their natural pitch, then snaps the
 // boundary shared with the next pane (not every control in the row).
 const naturalSizes: Record<string, string> = {

@@ -97,6 +97,7 @@ async function checkChromeAdvances(prefs: WorkbenchPreferences, theme: ThemeCont
     !CSS.supports("font-variation-settings", '"GRID" round(nearest, calc(1em / 1px), 1)')) return;
 
   const range = document.createRange();
+  const command = ".workbench-command-center-label";
   const tab = '.workbench-editor-tab-label[aria-selected="true"] .workbench-icon-label';
   function measure(selector: string, expected?: number) {
     const node = element(selector);
@@ -108,20 +109,25 @@ async function checkChromeAdvances(prefs: WorkbenchPreferences, theme: ThemeCont
   }
 
   measure(tab); // High contrast keeps the unmodified face.
+  measure(command);
   for (const palette of [VSCODE_BUILTIN_THEMES.dark2026, VSCODE_BUILTIN_THEMES.light2026]) {
     theme.loadVSCodeTheme(JSON.stringify(palette));
     await document.fonts.ready;
     measure(".workbench-sidebar-title", 40);
-    measure(".workbench-command-center-label", 50);
+    const style = getComputedStyle(element(command));
+    near("command center body size", parseFloat(style.fontSize), parseFloat(style.getPropertyValue("--font-body")));
+    measure(command, 50);
     measure(tab, 50);
     measure(".workbench-menubar-trigger");
+    prefs.set("zoom", 1.5);
+    measure(".workbench-sidebar-title", 60); // 16px retained caption
+    measure(command, 80);
+    measure(tab, 80); // 19px retained body
+    prefs.set("zoom", 0.9);
+    measure(command, 50 * 11.7 / 12);
+    measure(tab, 50 * 11.7 / 12); // 11.7px uses the 12px advances without changing the em.
+    prefs.reset("zoom");
   }
-  prefs.set("zoom", 1.5);
-  measure(".workbench-sidebar-title", 60); // 16px retained caption
-  measure(tab, 80); // 19px retained editor label
-  prefs.set("zoom", 0.9);
-  measure(tab, 50 * 11.7 / 12); // 11.7px uses the 12px advances without changing the em.
-  prefs.reset("zoom");
   theme.clearVSCodeTheme();
 }
 
@@ -296,8 +302,10 @@ export async function check_appearance() {
     const body = fontSize();
     const samples = [row, tab, control].map((node) => ({ node, height: node.offsetHeight }));
     prefs.set("density", "compact");
+    const target = Number.parseFloat(getComputedStyle(row).getPropertyValue("--size-pointer-target"));
     for (const { node, height } of samples) {
       if (node.offsetHeight >= height) throw new Error(`Web A01: ${node.className} not compact`);
+      if (node.offsetHeight < target) throw new Error(`Web A01: ${node.className} below pointer target`);
     }
     near("A01 density must not reduce text", fontSize(), body);
     prefs.set("density", "default");

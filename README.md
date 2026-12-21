@@ -183,6 +183,12 @@ Choose one icon per destination and give each a descriptive label. Only the
 visible primary destination gets a 2 dp `activityBar.activeBorder` stripe.
 Keep utility actions such as Settings at the bottom.
 
+To separate destinations on the vertical bar, set `activityGroup` alongside
+`activityIcon` on each grouped container in `contributions.containers`.
+A divider appears between adjacent visible buttons with different nonempty
+group names. Omitting the group or using `""` leaves a button ungrouped.
+Groups never reorder buttons or add navigation stops.
+
 ### Panel geometry and input
 
 A panel owns its left and right gutters once. Embedded forms use the space
@@ -3033,7 +3039,8 @@ until the conflict clears. The menu and palette use the same effective label
 and action availability as keyboard dispatch.
 
 Version 7 adds `container.activityIcon`, a Material Symbols name such as `description`, for a primary sidebar.
-`activity_destinations()` returns it as the glyph `$(description)`. The library validates the name when it loads the
+Set `container.activityGroup` to place its button in a named activity group.
+`activity_destinations()` returns the icon as the glyph `$(description)`. The library validates the name when it loads the
 manifest. An unknown name, or an icon on a container outside the primary sidebar, appears as a manifest error in
 `installed()`. `icon_codepoint()` in
 `<rmlui_visual/icon_names.hpp>` looks names up without linking the workbench. Status items and Quick Pick rows render tokens as icons, so their accessible

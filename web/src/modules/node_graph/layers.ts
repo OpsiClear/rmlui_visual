@@ -58,24 +58,26 @@ export function gridLayer(
   c.restore();
 }
 
-export function drawGroup(p: Paint, g: LayoutGroup) {
+export function drawGroup(p: Paint, g: LayoutGroup, hovered = false, selected = false) {
   const { ctx: c, palette, zoom, detail } = p;
   const { x, y, width: w, height: h, label, shape } = g;
-  const role = g.color ?? "neutral", accent = palette.color(role);
-  const { fill, border } = palette.group(role);
+  const role = g.color ?? "neutral";
+  const group = palette.group(role);
+  const border = selected ? palette.selection : hovered ? palette.hover : group.border;
+  const headerFill = selected ? palette.selected : palette.groupHeader;
   if (g.dashed) {
     c.setLineDash([project_dash(5, zoom) / zoom, project_dash(4, zoom) / zoom]);
   }
   const lane = shape === "lane";
-  const rim = p.stroke(lane ? 1.2 : 1.15);
+  const rim = p.outline(selected, hovered);
   p.box(
     x,
     y,
     w,
     h,
     shape === "frame" ? 0 : p.radius(lane ? design.inset / 2 : 2 * design.radius + design.unit / 2),
-    fill,
-    lane ? palette.border : border,
+    group.fill,
+    border,
     rim,
   );
   if (g.dashed) c.setLineDash([]);
@@ -88,7 +90,7 @@ export function drawGroup(p: Paint, g: LayoutGroup) {
     if (!title) return;
     p.groupHeaders.push({ x, y, width: column, height: h });
     if (detail.compact) {
-      p.line(x + column, y, x + column, y + h, palette.border, p.stroke(1.1 * stroke));
+      p.line(x + column, y + rim, x + column, y + h - rim, palette.rule, p.stroke(1.1 * stroke));
     }
     p.ink(title, x + pad, y + h / 2, width);
     return;
@@ -117,7 +119,7 @@ export function drawGroup(p: Paint, g: LayoutGroup) {
       c.lineTo(right, cut);
       c.lineTo(right - design.inset, bottom);
       c.lineTo(left, bottom);
-      c.fillStyle = palette.groupHeader;
+      c.fillStyle = headerFill;
       c.fill();
       c.beginPath();
       c.moveTo(right, side ? top : cut);
@@ -136,12 +138,18 @@ export function drawGroup(p: Paint, g: LayoutGroup) {
   const title = p.heading(g, label, width, height, true);
   if (!title) return;
   if (shape === "header" && detail.compact) {
-    p.box(x + stroke, y + stroke, w - 2 * stroke, height - stroke, p.radius(2 * radius), palette.groupHeader);
-    c.fillRect(x + stroke, mid, w - 2 * stroke, height / 2);
-    p.line(x + stroke, y + height, x + w - stroke, y + height, border, p.stroke(stroke));
-    p.box(x + gap, y + height * 0.2, design.unit - stroke, height * 0.6, p.radius(design.unit / 2), accent);
+    const rule = p.stroke(stroke);
+    const seam = h - height > rim + rule / 2;
+    const bottom = seam ? height : h - rim;
+    p.box(x + rim, y + rim, w - 2 * rim, bottom - rim, Math.max(0, p.radius(2 * radius) - rim), headerFill);
+    if (seam) {
+      c.fillRect(x + rim, mid, w - 2 * rim, height / 2);
+      p.line(x + rim, y + height, x + w - rim, y + height, palette.rule, rule);
+    }
+    p.box(x + Math.max(gap, rim), y + height * 0.2, design.unit - stroke, height * 0.6,
+      p.radius(design.unit / 2), palette.ink(palette.color(role)));
     if (g.count && detail.full && height * zoom >= detail.micro + leading + gap) {
-      p.badge(g, String(g.count), x + w - pad, mid, width - p.advance(title), border);
+      p.badge(g, String(g.count), x + w - pad, mid, width - p.advance(title));
     }
   }
   const center = shape === "boundary";

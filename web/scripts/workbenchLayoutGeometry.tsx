@@ -2,6 +2,7 @@ import { Show } from "solid-js";
 import { render } from "solid-js/web";
 import { ThemeProvider, useTheme } from "../src/theme/ThemeProvider.tsx";
 import "../src/visual/application.css";
+import { mountCollection } from "../src/visual/collection.tsx";
 import { EditorToolbar } from "../src/workbench/components/EditorToolbar.tsx";
 import { WorkbenchActivityBar } from "../src/workbench/components/WorkbenchActivityBar.tsx";
 import { WorkbenchEditorArea } from "../src/workbench/components/WorkbenchEditorArea.tsx";
@@ -146,6 +147,93 @@ async function checkEditorDocks(store: WorkbenchStore) {
   if (!store.panelCollapsed()) throw new Error("Web Close Panel did not close from the keyboard");
 }
 
+async function checkTreeGeometry() {
+  const host = document.getElementById("root")!;
+  const tree = mountCollection(host, {
+    autoTree: true,
+    snapshot: {
+      id: "files", label: "Files", state: "Ready", tree: true,
+      rows: [
+        { id: "folder", title: "Folder", depth: 0, color: "currentColor" },
+        { id: "file", title: "File", depth: 1, parent: "folder" },
+      ],
+    },
+  });
+  try {
+    const style = getComputedStyle(host);
+    const target = parseFloat(style.getPropertyValue("--size-pointer-target"));
+    const row = bounds('[role="treeitem"]');
+    const disclosure = bounds(".workbench-collection-disclosure");
+    const icon = bounds(".workbench-collection-icon");
+    const label = bounds(".workbench-collection-label");
+    const start = row.left + parseFloat(style.getPropertyValue("--border-width"));
+    near("tree disclosure start", disclosure.left, start);
+    if (!(disclosure.width >= target && disclosure.height >= target)) throw new Error("Web tree: undersized disclosure");
+    near("tree icon start", icon.left, disclosure.right);
+    near("tree label start", label.left, icon.right + parseFloat(style.getPropertyValue("--space-icon")));
+    near("nested tree indent", bounds('[aria-level="2"] .workbench-collection-disclosure').left - start,
+      parseFloat(style.getPropertyValue("--space-indent")));
+    await click(start + 1, row.top + row.height / 2);
+    if (!host.querySelector('[role="treeitem"][aria-expanded="false"]') || host.querySelector('[aria-level="2"]')) {
+      throw new Error("Web tree: clicking the leading edge did not collapse the folder");
+    }
+  } finally {
+    tree.dispose();
+  }
+}
+
+async function checkCollectionLayouts() {
+  const host = document.createElement("div");
+  host.style.width = "224px";
+  document.getElementById("root")!.append(host);
+  const item = { id: "issue", title: "Issue", detail: "High confidence", depth: 0 };
+  const snapshot = { id: "issues", label: "Issues", state: "Ready" as const, tree: true, rows: [item] };
+  const tree = mountCollection(host, { snapshot });
+  try {
+    const row = host.querySelector<HTMLElement>('[role="treeitem"]')!;
+    const title = row.querySelector<HTMLElement>(".workbench-collection-title")!;
+    const detail = row.querySelector<HTMLElement>(".workbench-collection-detail")!;
+    const style = getComputedStyle(host);
+    const line = parseFloat(style.getPropertyValue("--line-body"));
+    const inline = row.getBoundingClientRect();
+    if (detail.getBoundingClientRect().left <= title.getBoundingClientRect().right) {
+      throw new Error("Web collection: default detail is not beside the title");
+    }
+    row.focus();
+    const long = { ...item, title: "Missing source definition for this reference", detail: "SourceId".repeat(10) };
+    tree.update({ ...snapshot, rows: [{ ...long, layout: "Stacked" }] });
+    await painted();
+    const top = title.getBoundingClientRect(), bottom = detail.getBoundingClientRect();
+    near("stacked title line", top.height, line);
+    near("stacked detail start", bottom.left, top.left);
+    near("stacked detail line", bottom.top, top.bottom);
+    near("stacked row height", row.getBoundingClientRect().height, line * 2 +
+      2 * parseFloat(style.getPropertyValue("--space-1")) + 3 * parseFloat(style.getPropertyValue("--border-width")));
+    for (const field of [title, detail]) {
+      if (field.scrollWidth <= field.clientWidth || getComputedStyle(field).textOverflow !== "ellipsis") {
+        throw new Error("Web collection: long stacked text did not truncate");
+      }
+    }
+    tree.update({ ...snapshot, rows: [{ ...long, layout: "Wrapped" }] });
+    await painted();
+    for (const field of [title, detail]) {
+      if (field.clientHeight < line * 2 || field.scrollWidth > field.clientWidth ||
+        field.getBoundingClientRect().bottom > row.getBoundingClientRect().bottom || getComputedStyle(field).userSelect !== "text") {
+        throw new Error("Web collection: wrapped text is clipped or not selectable");
+      }
+    }
+    tree.update({ ...snapshot, rows: [{ ...item, layout: "Inline" }] });
+    await painted();
+    near("restored inline row height", row.getBoundingClientRect().height, inline.height);
+    if (document.activeElement !== row || detail.getBoundingClientRect().left <= title.getBoundingClientRect().right) {
+      throw new Error("Web collection: changing layout lost focus or inline detail");
+    }
+  } finally {
+    tree.dispose();
+    host.remove();
+  }
+}
+
 async function checkStackGeometry() {
   const store = createWorkbenchStore();
   const views = ["upper", "folded", "lower"];
@@ -186,6 +274,8 @@ async function checkStackGeometry() {
 }
 
 export async function checkLayoutGeometry() {
+  await checkTreeGeometry();
+  await checkCollectionLayouts();
   await checkStackGeometry();
   const initial = [innerWidth, innerHeight, devicePixelRatio] as const;
   await viewport(1440, 820);
@@ -199,8 +289,8 @@ export async function checkLayoutGeometry() {
   store.resizeSideBar("PrimarySideBar", 220, innerWidth);
   store.resizeSideBar("SecondarySideBar", 220, innerWidth);
   store.setActivityDestinations([
-    { id: "project", title: "Project", area: "PrimarySideBar" },
-    { id: "changes", title: "Changes", badge: "24", area: "PrimarySideBar" },
+    { id: "project", title: "Project", area: "PrimarySideBar", activityGroup: "navigation" },
+    { id: "changes", title: "Changes", badge: "24", area: "PrimarySideBar", activityGroup: "review" },
     { id: "info", title: "Info", area: "SecondarySideBar" },
     { id: "jobs", title: "Jobs", area: "Panel" },
   ]);
@@ -288,7 +378,22 @@ export async function checkLayoutGeometry() {
     near("W12 centered width", editor.width, Math.min(centeredWidth, right - left));
     near("W12 balanced margins", editor.left - left, right - editor.right);
   }
+  const separator = ".workbench-activity-separator";
+  function checkSeparator() {
+    const first = bounds('.workbench-activity-item[data-container-id="project"]');
+    const second = bounds('.workbench-activity-item[data-container-id="changes"]');
+    const line = bounds(separator);
+    near("W09 activity group gap", second.top - first.bottom, 8);
+    near("W09 activity group line", line.top - first.bottom, 4);
+    near("W09 activity group left inset", line.left - first.left, 8);
+    near("W09 activity group right inset", first.right - line.right, 8);
+    const hit = document.elementFromPoint(line.left + line.width / 2, line.top + line.height / 2);
+    if (line.height !== 1 || !hit?.matches(".workbench-activity-views")) {
+      throw new Error("Web W09: expected a non-interactive hairline between destinations");
+    }
+  }
   try {
+    checkSeparator();
     invoke("workbench.action.positionPanelTop");
     invoke("local.layout.align.Left");
     invoke("local.layout.activity.Bottom");
@@ -299,6 +404,7 @@ export async function checkLayoutGeometry() {
     near("W08 lower sash", bounds(".workbench-panel-sash").bottom, panel.bottom);
     near("W09 bottom bar", bounds(".workbench-activity-bar").bottom, innerHeight);
     near("W09 bottom bar height", bounds(".workbench-activity-bar").height, COMPACT_ACTIVITY_BAR_WIDTH_PX);
+    if (document.querySelector(separator)) throw new Error("Web W09: horizontal strip retained a rail separator");
     const project = document.querySelector<HTMLElement>('.workbench-activity-item[aria-label="Project"]')!;
     project.focus();
     await key("ArrowRight");
@@ -308,6 +414,7 @@ export async function checkLayoutGeometry() {
       if (compact) {
         invoke("local.layout.compactRail");
         near("W09 compact rail width", bounds(".workbench-activity-bar").width, COMPACT_ACTIVITY_BAR_WIDTH_PX);
+        checkSeparator();
       }
       const item = bounds(selected);
       for (const child of ["badge", "indicator"]) {
@@ -332,6 +439,9 @@ export async function checkLayoutGeometry() {
     };
     for (const preset of Object.values(VSCODE_BUILTIN_THEMES)) {
       theme.setServerDefaultVSCodeTheme(JSON.stringify(preset));
+      if (getComputedStyle(document.querySelector(separator)!).backgroundColor !== ink("descriptionForeground")) {
+        throw new Error(`Web W09 ${preset.label}: activity separator does not follow the theme`);
+      }
       const stripes = indicators();
       if (stripes.length !== 1 || !stripes[0].closest(selected) ||
         getComputedStyle(stripes[0]).backgroundColor !== ink("activityBar.activeBorder")) {
@@ -345,6 +455,16 @@ export async function checkLayoutGeometry() {
         focus.outlineColor !== ink(contrast ? "contrastActiveBorder" : "focusBorder")) {
         throw new Error(`Web W09 ${preset.label}: expected a distinct inset focus ring on Project`);
       }
+    }
+    theme.setServerDefaultVSCodeTheme(JSON.stringify({
+      type: "dark",
+      colors: {
+        "activityBar.background": "#2e3440", "activityBar.foreground": "#d8dee9",
+        descriptionForeground: "#4c566a",
+      },
+    }));
+    if (getComputedStyle(document.querySelector(separator)!).backgroundColor !== ink("activityBar.foreground")) {
+      throw new Error("Web W09: low-contrast activity separator did not use the rail foreground");
     }
     theme.setServerDefaultVSCodeTheme(null);
     invoke("local.layout.activity.Bottom");
@@ -437,7 +557,7 @@ export async function checkLayoutGeometry() {
     };
     const panelPreference = store.serializeLayout();
     await viewport(1920, 1120);
-    for (const [zoom, height] of [[1.75, 394], [2, 450]] as const) {
+    for (const [zoom, height] of [[1.75, 415], [2, 454]] as const) {
       store.preferences.set("zoom", zoom);
       await painted();
       checkPanel(height);
@@ -449,7 +569,7 @@ export async function checkLayoutGeometry() {
       throw new Error("Web W08: shrinking at the zoom limit overwrote the saved panel size");
     }
     await key("ArrowUp", { shift: true });
-    checkPanel(460);
+    checkPanel(464);
     if (!store.restoreLayout(panelPreference)) throw new Error("Web W08: could not restore the panel preference");
     store.preferences.reset("zoom");
     await viewport(1600, 900);
@@ -467,7 +587,7 @@ export async function checkLayoutGeometry() {
     store.resizePanel(0.57);
     const saved = store.serializeLayout();
     store.resizePanel(0);
-    checkPanel(108);
+    checkPanel(113);
     if (!store.restoreLayout(saved)) throw new Error("Web W08: panel layout did not restore");
     checkPanel(132);
     for (const command of ["Maximize Panel", "Restore Panel"]) {
@@ -506,7 +626,7 @@ export async function checkLayoutGeometry() {
     await key("ArrowDown");
     checkPanel(142);
     await key("Home");
-    checkPanel(108);
+    checkPanel(113);
     await key("End");
     checkPanel(142);
     await checkEditorTabEdges(store);

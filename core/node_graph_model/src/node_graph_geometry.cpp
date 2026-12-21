@@ -119,6 +119,12 @@ bool fixed_geometry(const GraphScene& scene) {
     return false;
 }
 
+auto frame_metrics(const GraphGroup& group) {
+    double label = d::text_width(group.title, d::body);
+    if (!group.tag.empty()) label += d::text_width(group.tag, d::body) + d::text_width(" ", d::body);
+    return d::frame_tab(label);
+}
+
 auto group_metrics(const GraphGroup& group, std::size_t count) {
     const double name = d::text_width(group.title, d::title, true);
     const double badge = count ? d::text_width(std::to_string(count), d::body) : 0;
@@ -129,6 +135,10 @@ auto group_metrics(const GraphGroup& group, std::size_t count) {
 GraphPoint perimeter(const GraphNode& n, GraphPortSide side, double t) {
     const bool horizontal = side == GraphPortSide::Left || side == GraphPortSide::Right;
     const double w = n.width, h = n.height;
+    if (n.style == NodeCardStyle::ActorFigure && horizontal) {
+        // The caption can be much wider than the figure; connections meet the hand.
+        return {n.x + w / 2 + (side == GraphPortSide::Left ? -16.0 : 16.0), n.y + 36.0};
+    }
     const double extent = horizontal ? w : h;
     const double distance = std::abs(2 * t - 1);
     double cut = 0;
@@ -149,6 +159,10 @@ GraphPoint perimeter(const GraphNode& n, GraphPortSide side, double t) {
     }
     if (horizontal) return {n.x + (side == GraphPortSide::Left ? cut : w - cut), n.y + h * t};
     return {n.x + w * t, n.y + (side == GraphPortSide::Top ? cut : h - cut)};
+}
+
+GraphPoint terminal_center(const GraphGuide& guide) {
+    return guide.kind == GraphGuideKind::InitialNode ? GraphPoint{guide.x, guide.y} : GraphPoint{guide.x2, guide.y2};
 }
 
 GraphPoint side_tangent(GraphPortSide side) {
@@ -214,9 +228,7 @@ void layout_graph_scene(GraphScene& scene) {
 Rect group_header_bounds(const GraphGroup& group) {
     double width = group.width, height = group.header_height;
     if (group.kind == GraphGroupKind::Frame) {
-        double label = d::text_width(group.title, d::body);
-        if (!group.tag.empty()) label += d::text_width(group.tag, d::body) + d::text_width(" ", d::body);
-        const auto tab = d::frame_tab(label);
+        const auto tab = frame_metrics(group);
         width = std::min(width, tab.width);
         height = tab.height;
     }
@@ -326,13 +338,29 @@ Rect compute_graph_bounds(const GraphScene& scene) {
         expand(n.x, n.y);
         expand(n.x + n.width, n.y + n.height);
     }
+    const bool collapsed = std::any_of(scene.groups.begin(), scene.groups.end(),
+                                       [](const GraphGroup& group) { return group.collapsed; });
+    auto hidden = [&](std::string_view id) {
+        const auto* node = find_graph_node(scene, id);
+        return node && is_node_hidden_by_collapsed_group(scene, *node);
+    };
     for (const auto& e : scene.edges) {
+        // A collapsed endpoint is redrawn from a proxy, not the stored route.
+        if (e.waypoints.empty() || (collapsed && (hidden(e.src_node) || hidden(e.dst_node)))) continue;
         for (const auto& p : e.waypoints) expand(p.x, p.y);
     }
     for (const auto& g : scene.guides) {
+        if (is_guide_hidden_by_collapsed_group(scene, g)) continue;
         expand(g.x, g.y);
-        if (g.x2 != 0 || g.y2 != 0) expand(g.x2, g.y2);
-        if (g.width > 0 || g.height > 0) expand(g.x + g.width, g.y + g.height);
+        if (g.kind == GraphGuideKind::InitialNode || g.kind == GraphGuideKind::FinalNode) {
+            expand(g.x2, g.y2);
+            const auto center = terminal_center(g);
+            expand(center.x - g.width / 2, center.y - g.height / 2);
+            expand(center.x + g.width / 2, center.y + g.height / 2);
+        } else {
+            if (g.x2 != 0 || g.y2 != 0) expand(g.x2, g.y2);
+            if (g.width > 0 || g.height > 0) expand(g.x + g.width, g.y + g.height);
+        }
     }
     if (!std::isfinite(min_x)) {
         return {0.f, 0.f, 120.f, 120.f};
@@ -373,29 +401,38 @@ GraphGroup* find_graph_group_mut(GraphScene& scene, std::string_view id) {
     return nullptr;
 }
 
-std::vector<std::string> group_descendant_groups(const GraphScene& scene, std::string_view group_id) {
-    std::vector<std::string> result;
-    std::unordered_set<std::string> visited;
-    visited.emplace(group_id);
-    std::vector<std::string> queue{std::string(group_id)};
-    for (std::size_t qi = 0u; qi < queue.size(); ++qi) {
-        const std::string cur = queue[qi];
+namespace {
+
+using IdSet = std::unordered_set<std::string_view>;
+
+void include_nested_groups(const GraphScene& scene, IdSet& groups) {
+    if (groups.empty()) return;
+    // A parent normally paints before its children. Repeat only for out-of-order links.
+    std::size_t previous;
+    do {
+        previous = groups.size();
         for (const auto& g : scene.groups) {
-            if (g.parent_group_id == cur && visited.insert(g.id).second) {
-                result.push_back(g.id);
-                queue.push_back(g.id);
-            }
+            if (!g.parent_group_id.empty() && groups.count(g.parent_group_id)) groups.insert(g.id);
         }
+    } while (groups.size() != previous && groups.size() < scene.groups.size());
+}
+
+} // namespace
+
+std::vector<std::string> group_descendant_groups(const GraphScene& scene, std::string_view group_id) {
+    IdSet active{group_id};
+    include_nested_groups(scene, active);
+    std::vector<std::string> result;
+    result.reserve(active.size() - 1);
+    for (const auto& g : scene.groups) {
+        if (g.id != group_id && active.count(g.id)) result.push_back(g.id);
     }
     return result;
 }
 
 std::vector<std::string> group_descendant_nodes(const GraphScene& scene, std::string_view group_id) {
-    std::unordered_set<std::string> active_groups;
-    active_groups.emplace(group_id);
-    for (std::string& sub : group_descendant_groups(scene, group_id)) {
-        active_groups.insert(std::move(sub));
-    }
+    IdSet active_groups{group_id};
+    include_nested_groups(scene, active_groups);
     std::vector<std::string> out;
     for (const auto& n : scene.nodes) {
         if (!n.parent_group_id.empty() && active_groups.count(n.parent_group_id) > 0u) {
@@ -433,6 +470,12 @@ bool is_node_hidden_by_collapsed_group(const GraphScene& scene, const GraphNode&
     return false;
 }
 
+bool is_guide_hidden_by_collapsed_group(const GraphScene& scene, const GraphGuide& guide) {
+    if (guide.node_id.empty()) return false;
+    const auto* node = find_graph_node(scene, guide.node_id);
+    return node && is_node_hidden_by_collapsed_group(scene, *node);
+}
+
 std::string visible_endpoint_for_node(const GraphScene& scene, std::string_view node_id) {
     const GraphNode* n = find_graph_node(scene, node_id);
     if (!n || n->parent_group_id.empty()) return std::string(node_id);
@@ -450,32 +493,123 @@ std::string visible_endpoint_for_node(const GraphScene& scene, std::string_view 
     return highest_collapsed.empty() ? std::string(node_id) : highest_collapsed;
 }
 
-void translate_group_subtree(GraphScene& scene, std::string_view group_id, double dx, double dy) {
-    if (std::abs(dx) < 1e-9 && std::abs(dy) < 1e-9) return;
-    GraphGroup* root = find_graph_group_mut(scene, group_id);
-    if (!root) return;
+namespace {
 
-    std::unordered_set<std::string> grp_set;
-    grp_set.emplace(root->id);
-    for (std::string& gid : group_descendant_groups(scene, group_id)) {
-        grp_set.insert(std::move(gid));
+bool covers_step(const GraphNode& node, const GraphEdge& edge) {
+    for (std::size_t i = 1; i < edge.waypoints.size(); ++i) {
+        const auto& p = edge.waypoints[i - 1];
+        const auto& q = edge.waypoints[i];
+        if (std::max(p.x, q.x) > node.x && std::min(p.x, q.x) < node.x + node.width &&
+            std::max(p.y, q.y) > node.y && std::min(p.y, q.y) < node.y + node.height) return true;
     }
-    for (auto& g : scene.groups) {
-        if (grp_set.count(g.id) > 0u) {
-            g.x += dx;
-            g.y += dy;
-        }
+    return false;
+}
+
+template <class Moves, class Blocks>
+void sync_attachments(GraphScene& scene, double dx, double dy, Moves moves, Blocks blocks) {
+    for (auto& guide : scene.guides) {
+        if (guide.node_id.empty() || !moves(guide.node_id)) continue;
+        guide.x += dx;
+        guide.y += dy;
+        guide.x2 += dx;
+        guide.y2 += dy;
     }
-    for (auto& n : scene.nodes) {
-        if (!n.parent_group_id.empty() && grp_set.count(n.parent_group_id) > 0u) {
-            n.x += dx;
-            n.y += dy;
+    for (auto& edge : scene.edges) {
+        if (edge.waypoints.empty()) continue;
+        const bool src = moves(edge.src_node);
+        const bool dst = moves(edge.dst_node);
+        if (src && dst && (dx != 0 || dy != 0)) {
+            // Internal bends, loops and Bezier controls share the same rigid transform.
+            for (auto& p : edge.waypoints) {
+                p.x += dx;
+                p.y += dy;
+            }
+        } else if (src || dst) {
+            if (edge.style != GraphEdgeStyle::TimelineStep && find_graph_node(scene, edge.src_node) &&
+                find_graph_node(scene, edge.dst_node)) {
+                edge.waypoints.clear(); // Re-route from live anchors across the moving boundary.
+            } else {
+                // Timeline and geometry-only links have no replacement automatic route.
+                if (src) {
+                    edge.waypoints.front().x += dx;
+                    edge.waypoints.front().y += dy;
+                }
+                if (dst) {
+                    edge.waypoints.back().x += dx;
+                    edge.waypoints.back().y += dy;
+                }
+            }
+        } else if (edge.style == GraphEdgeStyle::OrthogonalStep && blocks(edge) &&
+                   find_graph_node(scene, edge.src_node) && find_graph_node(scene, edge.dst_node)) {
+            edge.waypoints.clear();
         }
     }
 }
 
+void translate_members(GraphScene& scene, IdSet& groups, IdSet& nodes, double dx, double dy) {
+    include_nested_groups(scene, groups);
+    IdSet parents;
+    for (auto& g : scene.groups) {
+        if (!groups.count(g.id)) continue;
+        g.x += dx;
+        g.y += dy;
+        if (!g.parent_group_id.empty() && !groups.count(g.parent_group_id)) parents.insert(g.parent_group_id);
+    }
+    for (auto& n : scene.nodes) {
+        if (!n.parent_group_id.empty() && groups.count(n.parent_group_id)) {
+            nodes.insert(n.id);
+        } else if (nodes.count(n.id)) {
+            if (!n.parent_group_id.empty()) parents.insert(n.parent_group_id);
+        } else {
+            continue;
+        }
+        n.x += dx;
+        n.y += dy;
+    }
+    sync_attachments(scene, dx, dy,
+        [&](std::string_view id) { return nodes.count(id) || groups.count(id); },
+        [&](const GraphEdge& edge) {
+            return std::any_of(scene.nodes.begin(), scene.nodes.end(), [&](const GraphNode& node) {
+                return nodes.count(node.id) && covers_step(node, edge) && !is_node_hidden_by_collapsed_group(scene, node);
+            });
+        });
+    // Never refit a moved container from its visible subset: hidden descendants moved too.
+    for (const auto id : parents) refit_group_bounds(scene, id);
+}
+
+} // namespace
+
+void translate_graph_selection(GraphScene& scene, const std::vector<std::string>& ids, double dx, double dy) {
+    if (ids.empty() || (dx == 0 && dy == 0)) return;
+    IdSet groups, nodes;
+    for (const auto& id : ids) {
+        if (const auto* group = find_graph_group(scene, id)) {
+            if (group->draggable) groups.insert(group->id);
+        } else if (const auto* node = find_graph_node(scene, id)) {
+            if (node->draggable) nodes.insert(node->id);
+        }
+    }
+    if (!groups.empty() || !nodes.empty()) translate_members(scene, groups, nodes, dx, dy);
+}
+
+void translate_group_subtree(GraphScene& scene, std::string_view group_id, double dx, double dy) {
+    if ((dx == 0 && dy == 0) || !find_graph_group(scene, group_id)) return;
+    IdSet groups{group_id}, nodes;
+    translate_members(scene, groups, nodes, dx, dy);
+}
+
+void sync_moved_node_geometry(GraphScene& scene, const GraphNode& node, double dx, double dy) {
+    sync_attachments(scene, dx, dy,
+        [&](std::string_view id) { return id == node.id; },
+        [&](const GraphEdge& edge) { return covers_step(node, edge) && !is_node_hidden_by_collapsed_group(scene, node); });
+}
+
 void refit_group_bounds(GraphScene& scene, std::string_view group_id) {
     if (group_id.empty()) return;
+    const bool authored = std::any_of(scene.edges.begin(), scene.edges.end(),
+                                      [](const GraphEdge& edge) { return edge.waypoints.size() >= 2; });
+    const bool collapsed = authored && std::any_of(scene.groups.begin(), scene.groups.end(),
+                                                   [](const GraphGroup& group) { return group.collapsed; });
     std::unordered_set<std::string> seen;
     std::string cur = std::string(group_id);
     while (!cur.empty() && seen.insert(cur).second) {
@@ -500,6 +634,17 @@ void refit_group_bounds(GraphScene& scene, std::string_view group_id) {
                 max_y = std::max(max_y, n.y + n.height);
             }
         }
+        for (const auto& guide : scene.guides) {
+            if (guide.node_id.empty() ||
+                (guide.kind != GraphGuideKind::InitialNode && guide.kind != GraphGuideKind::FinalNode)) continue;
+            const auto* node = find_graph_node(scene, guide.node_id);
+            if (!node || node->parent_group_id != grp->id) continue;
+            const auto center = terminal_center(guide);
+            min_x = std::min(min_x, center.x - guide.width / 2);
+            min_y = std::min(min_y, center.y - guide.height / 2);
+            max_x = std::max(max_x, center.x + guide.width / 2);
+            max_y = std::max(max_y, center.y + guide.height / 2);
+        }
         for (const auto& sg : scene.groups) {
             if (sg.parent_group_id == grp->id) {
                 nested = true;
@@ -510,14 +655,45 @@ void refit_group_bounds(GraphScene& scene, std::string_view group_id) {
             }
         }
         if (std::isfinite(min_x)) {
-            if (nested) count = group_descendant_nodes(scene, grp->id).size();
-            const auto header = group_metrics(*grp, count);
-            const double pad = std::max(d::inset, grp->padding);
-            grp->header_height = std::max(header.height, grp->header_height);
-            grp->width = std::max(header.width, max_x - min_x + 2 * pad);
+            if (nested || authored) {
+                IdSet groups{grp->id}, visible;
+                if (nested) include_nested_groups(scene, groups);
+                count = 0;
+                for (const auto& n : scene.nodes) {
+                    if (!groups.count(n.parent_group_id)) continue;
+                    ++count;
+                    if (authored && (!collapsed || !is_node_hidden_by_collapsed_group(scene, n)))
+                        visible.insert(n.id);
+                }
+                // A track belongs to the smallest enclosing group and its ancestors, not
+                // to either endpoint's lane when the connection crosses a boundary.
+                if (authored) {
+                    for (const auto& edge : scene.edges) {
+                        if (edge.waypoints.size() < 2 || !visible.count(edge.src_node) || !visible.count(edge.dst_node))
+                            continue;
+                        for (const auto& p : edge.waypoints) {
+                            min_x = std::min(min_x, p.x);
+                            min_y = std::min(min_y, p.y);
+                            max_x = std::max(max_x, p.x);
+                            max_y = std::max(max_y, p.y);
+                        }
+                    }
+                }
+            }
+            if (grp->kind == GraphGroupKind::Frame) {
+                const auto tab = frame_metrics(*grp);
+                grp->header_height = tab.height;
+                grp->width = std::max(tab.width, d::grid_ceil(max_x - min_x + 2 * d::inset));
+                grp->height = tab.height + d::grid_ceil(max_y - min_y + 2 * d::inset);
+            } else {
+                const auto header = group_metrics(*grp, count);
+                const double pad = std::max(d::inset, grp->padding);
+                grp->header_height = std::max(header.height, grp->header_height);
+                grp->width = std::max(header.width, max_x - min_x + 2 * pad);
+                grp->height = max_y - min_y + grp->header_height + d::inset + pad;
+            }
             grp->x = (min_x + max_x - grp->width) / 2;
             grp->y = min_y - grp->header_height - d::inset;
-            grp->height = max_y - grp->y + pad;
             grp->expanded_width = grp->width;
             grp->expanded_height = grp->height;
         }
@@ -551,8 +727,11 @@ void set_group_collapsed(GraphScene& scene, std::string_view group_id, bool coll
 }
 
 void assign_groups_by_containment(GraphScene& scene) {
+    // In an authored hierarchy a blank parent means top level, even when boxes overlap.
+    const auto linked = [](const auto& item) { return !item.parent_group_id.empty(); };
+    if (std::any_of(scene.groups.begin(), scene.groups.end(), linked) ||
+        std::any_of(scene.nodes.begin(), scene.nodes.end(), linked)) return;
     for (auto& n : scene.nodes) {
-        if (!n.parent_group_id.empty()) continue;
         const double cx = n.x + n.width * 0.5;
         const double cy = n.y + n.height * 0.5;
         double best_area = std::numeric_limits<double>::infinity();

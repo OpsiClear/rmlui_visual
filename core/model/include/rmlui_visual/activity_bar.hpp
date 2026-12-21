@@ -10,6 +10,7 @@ struct ActivityDestination {
     std::string container;
     std::string glyph;
     std::function<std::string()> badge{};
+    std::string activity_group{};
 };
 
 struct ActivityItem {
@@ -19,6 +20,7 @@ struct ActivityItem {
     bool badge_alert = false;
     // Custom disclosure buttons can report visibility. ActivityBar uses selection.
     std::optional<bool> expanded{};
+    bool separator_before = false;
 };
 
 // Only registered containers currently in the primary side bar are destinations,

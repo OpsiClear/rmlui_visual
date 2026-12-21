@@ -50,20 +50,19 @@ void ActivityBar::set_fallback_glyph(std::string glyph) {
 std::vector<ActivityItem> ActivityBar::present(const std::vector<ActivityDestination>& contributed) const {
     std::vector<ActivityItem> items;
     const auto selected = layout_.selected_container(ViewArea::PrimarySideBar);
+    const bool vertical = layout_.activity_bar_position() == ActivityBarPosition::Side;
+    std::string_view previous_group;
     for (const auto id : layout_.containers(ViewArea::PrimarySideBar)) {
         if (layout_.views(id).empty()) continue;
         auto entry = destination(destinations_, id);
         if (!entry) entry = destination(contributed, id);
-        if (entry) {
-            const std::string& glyph = entry->glyph.empty() ? fallback_glyph_ : entry->glyph;
-            if (!glyph.empty() || entry->glyph.empty()) {
-                items.push_back({entry->container, std::string(layout_.container_title(id)), glyph,
-                    id == selected, entry->badge ? entry->badge() : std::string{}});
-            }
-        } else if (!fallback_glyph_.empty()) {
-            items.push_back({std::string(id), std::string(layout_.container_title(id)), fallback_glyph_,
-                id == selected, {}});
-        }
+        if (!entry && fallback_glyph_.empty()) continue;
+        const auto& glyph = entry && !entry->glyph.empty() ? entry->glyph : fallback_glyph_;
+        const auto group = entry ? std::string_view(entry->activity_group) : std::string_view{};
+        items.push_back({std::string(id), std::string(layout_.container_title(id)), glyph,
+            id == selected, entry && entry->badge ? entry->badge() : std::string{}});
+        items.back().separator_before = vertical && !previous_group.empty() && !group.empty() && previous_group != group;
+        previous_group = group;
     }
     return items;
 }

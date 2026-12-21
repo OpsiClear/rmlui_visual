@@ -33,11 +33,11 @@
 .workbench-view-container > .workbench-view-section.expanded {
   /* Like native ViewStack, reserve a header and one body row before weighting
      the surplus. If the rows do not fit, shrink the bodies equally. */
-  flex: 0 1 calc(var(--size-row) + max(var(--size-row), var(--size-pointer-target)));
+  flex: 0 1 calc(2 * var(--size-divided-row));
 }
 
 .workbench-view-section:has(> .workbench-section-actions) > .workbench-section-header {
-  width: calc(100% - var(--size-row));
+  width: calc(100% - var(--size-divided-row));
   min-width: 0;
   overflow: hidden;
 }
@@ -46,8 +46,8 @@
   position: absolute;
   inset-block-start: 0;
   inset-inline-end: 0;
-  height: var(--size-row);
-  width: var(--size-row);
+  height: var(--size-divided-row);
+  width: var(--size-divided-row);
 }
 
 @media (hover: hover) and (pointer: fine) and (forced-colors: none) and (prefers-contrast: no-preference) {

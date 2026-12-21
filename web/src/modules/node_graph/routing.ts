@@ -1,4 +1,4 @@
-import { body, gap, inset, radius } from "../../theme/generated/designScale.ts";
+import { body, gap, inset, outer_gap, radius } from "../../theme/generated/designScale.ts";
 import { text_width } from "../../theme/generated/fontAdvances.ts";
 import {
   folder_tab_height, folder_tab_width, frame_tab, group_size, line_box,
@@ -86,6 +86,7 @@ function horizontal(side: Side) {
 }
 
 const defaultHeaderHeight = group_size(0, 0, false).height;
+export const actorArms = { halfSpan: 16, y: 36 } as const;
 
 /** A routing obstacle is fixed in model space, independent of current disclosure. */
 export function groupHeaderBounds(g: GraphGroup): GraphRect {
@@ -98,6 +99,11 @@ export function groupHeaderBounds(g: GraphGroup): GraphRect {
 
 function placeAnchor(n: GraphNode, side: Side, point: GraphPoint, offset: number) {
   const { width: w, height: h, shape } = n;
+  if (shape === "figure") {
+    point.x = n.x + w / 2 + direction(side) * actorArms.halfSpan;
+    point.y = n.y + actorArms.y;
+    return;
+  }
   const across = horizontal(side);
   // Even a very short side must retain distinct slots for parallel links.
   const margin = Math.min(0.25, (2 * radius + gap) / Math.max(1, across ? h : w));
@@ -151,13 +157,89 @@ function rounded(corners: GraphPoint[]) {
   return points;
 }
 
+/** Axis-aligned legs have exact bounding boxes; even short cards between
+ * successive corners must block a step, but touching the perimeter is safe. */
+export function stepHitsNode(points: readonly GraphPoint[], n: GraphNode) {
+  for (let i = 1; i < points.length; ++i) {
+    const a = points[i - 1], b = points[i];
+    if (Math.max(a.x, b.x) > n.x && Math.min(a.x, b.x) < n.x + n.width &&
+      Math.max(a.y, b.y) > n.y && Math.min(a.y, b.y) < n.y + n.height) return true;
+  }
+  return false;
+}
+
+function headerPenalty(headers: readonly GraphRect[], y: number, x1: number, x2: number) {
+  const left = Math.min(x1, x2), right = Math.max(x1, x2);
+  return headers.some((g) => y >= g.y - 6 && y <= g.y + g.height + 6 &&
+    right >= g.x && left <= g.x + g.width) ? 260 : 0;
+}
+
+function orthogonal(src: Slot, dst: Slot, nodes: readonly GraphNode[], headers: readonly GraphRect[], offset: number) {
+  const a = src.point, b = dst.point;
+  // Route along the port normal first and last. A return between two ports
+  // on the same side needs an exterior track, not a turn between the cards.
+  const axis = horizontal(src.side) ? "x" : "y", cross = axis === "x" ? "y" : "x";
+  const length = axis === "x" ? "width" : "height", breadth = axis === "x" ? "height" : "width";
+  const same = src.side === dst.side, forward = direction(src.side) > 0;
+  const pad = outer_gap + offset;
+  let turn = same ? (forward ? Math.max(a[axis], b[axis]) + pad : Math.min(a[axis], b[axis]) - pad) :
+    (a[axis] + b[axis]) / 2;
+  let low = Infinity, high = -Infinity;
+  function clear(points: GraphPoint[]) {
+    let blocked = false;
+    for (const n of nodes) {
+      if (n === src.node || n === dst.node || !stepHitsNode(points, n)) continue;
+      blocked = true;
+      low = Math.min(low, n[cross]);
+      high = Math.max(high, n[cross] + n[breadth]);
+      if (same) turn = forward ? Math.max(turn, n[axis] + n[length] + pad) : Math.min(turn, n[axis] - pad);
+    }
+    return !blocked;
+  }
+  const first = { ...a, [axis]: turn }, last = { ...b, [axis]: turn };
+  const direct = !same && a[cross] === b[cross] ? [a, b] : [a, first, last, b];
+  if (clear(direct)) return direct;
+  if (same && turn !== first[axis]) {
+    first[axis] = last[axis] = turn;
+    if (clear(direct)) return direct;
+  }
+  function exit(slot: Slot) {
+    const p = slot.point, sign = direction(slot.side);
+    let reach = pad;
+    for (const n of nodes) {
+      if (n === src.node || n === dst.node || p[cross] <= n[cross] || p[cross] >= n[cross] + n[breadth]) continue;
+      const distance = sign > 0 ? n[axis] - p[axis] : p[axis] - n[axis] - n[length];
+      if (distance >= 0) reach = Math.min(reach, distance / 2);
+    }
+    return p[axis] + sign * reach;
+  }
+  first[axis] = exit(src);
+  last[axis] = exit(dst);
+  const p = { ...first }, q = { ...last }, bypass = [a, first, p, q, last, b];
+  const cost = (lane: number) => Math.abs(a[cross] - lane) + Math.abs(b[cross] - lane) +
+    (axis === "x" ? headerPenalty(headers, lane, first.x, last.x) : 0);
+  // A candidate can itself meet another row of cards. Widen only while
+  // discovering new extents, trying both sides before moving farther out.
+  for (;;) {
+    const before = low, after = high;
+    let near = low - pad, far = high + pad;
+    if (cost(far) < cost(near)) [near, far] = [far, near];
+    p[cross] = q[cross] = near;
+    if (clear(bypass)) return bypass;
+    p[cross] = q[cross] = far;
+    if (clear(bypass)) return bypass;
+    if (low === before && high === after) {
+      p[cross] = q[cross] = near;
+      return bypass;
+    }
+  }
+}
+
 function automatic(src: Slot, dst: Slot, index: number, bend: number, nodes: readonly GraphNode[], headers: readonly GraphRect[]) {
   const { point: a, edge } = src, b = dst.point;
   if (edge.route === "polyline") return prepare(edge, [a, b], false);
-  if (edge.route === "orthogonal") {
-    const x = (a.x + b.x) / 2;
-    return prepare(edge, [a, { x, y: a.y }, { x, y: b.y }, b], false);
-  }
+  const offset = index % 5 * 9 + (bend > 0 ? 8 : 0);
+  if (edge.route === "orthogonal") return prepare(edge, orthogonal(src, dst, nodes, headers, offset), false);
   const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy);
   const across = horizontal(src.side);
   const start = direction(src.side), end = direction(dst.side);
@@ -183,16 +265,13 @@ function automatic(src: Slot, dst: Slot, index: number, bend: number, nodes: rea
     }
   }
   if (!Number.isFinite(left)) return prepare(edge, curve, true);
-  const offset = index % 5 * 9 + (bend > 0 ? 8 : 0);
   let corners: GraphPoint[];
   if (start === end) {
     const x = start > 0 ? Math.max(a.x, b.x, right) + 24 + offset : Math.min(a.x, b.x, left) - 24 - offset;
     corners = [a, { x, y: a.y }, { x, y: b.y }, b];
   } else if (across) {
     const x1 = a.x + start * (26 + offset), x2 = b.x + end * (26 + offset);
-    const cost = (y: number) => Math.abs(a.y - y) + Math.abs(b.y - y) + (headers.some((g) =>
-      y >= g.y - 6 && y <= g.y + g.height + 6 &&
-      Math.max(x1, x2) >= g.x && Math.min(x1, x2) <= g.x + g.width) ? 260 : 0);
+    const cost = (y: number) => Math.abs(a.y - y) + Math.abs(b.y - y) + headerPenalty(headers, y, x1, x2);
     const above = top - 26 - offset, below = bottom + 26 + offset;
     const y = cost(above) <= cost(below) ? above : below;
     corners = [a, { x: x1, y: a.y }, { x: x1, y }, { x: x2, y }, { x: x2, y: b.y }, b];
@@ -238,7 +317,7 @@ export function routeEdges(nodes: readonly GraphNode[], byId: ReadonlyMap<string
     const ax = a.x + a.width / 2, bx = b.x + b.width / 2;
     const dy = b.y + b.height / 2 - (a.y + a.height / 2);
     let s: Side, t: Side;
-    if (Math.abs(dy) < 0.55 * (a.height + b.height)) {
+    if (a.shape === "figure" || b.shape === "figure" || Math.abs(dy) < 0.55 * (a.height + b.height)) {
       s = bx >= ax ? "right" : "left";
       t = bx >= ax ? "left" : "right";
     } else if (dy < -1.8 * (a.height + b.height)) {

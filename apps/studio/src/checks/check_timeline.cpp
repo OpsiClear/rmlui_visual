@@ -779,9 +779,10 @@ void check_timeline_view(Studio& studio, GLFWwindow* window, double& seconds) {
     };
     // Below the rows of the track, the cube and its transform.
     const auto empty_point = [&] {
-        check(size_of(rows).y > timeline_track_height + 2 * timeline_row_height + 8,
-            "Timeline view: the rows canvas has no room below the rows");
-        return CanvasPoint{size_of(rows).x / 2 + 0.5, size_of(rows).y - 3};
+        const auto size = size_of(rows);
+        const double bottom = rows.view().to_view({0, timeline_track_height + 2 * timeline_row_height}).y;
+        check(size.y > bottom + 8, "Timeline view: the rows canvas has no room below the rows");
+        return CanvasPoint{size.x / 2 + 0.5, size.y - 3};
     };
     const auto major_tick = [&]() -> CanvasPoint {
         for (int number = 0; number <= 250; ++number) {
@@ -827,14 +828,15 @@ void check_timeline_view(Studio& studio, GLFWwindow* window, double& seconds) {
 
     // Ctrl+wheel zooms the frames and keeps the clip under the pointer within a pixel.
     const auto anchor = clip_point();
-    const auto under = rows.view().to_content(anchor);
-    const auto scale_x = rows.view().scale_x;
+    const auto before = rows.view();
+    const auto under = before.to_content(anchor);
     const auto hit = rows.hit(anchor);
     canvas_pointer(studio, rows, anchor);
     studio.content->ProcessMouseWheel(Rml::Vector2f(0, -2), Rml::Input::KM_CTRL);
     draw(studio);
-    check(hit == clip_item && rows.view().scale_x > scale_x && rows.view().scale_y == 1 &&
-        std::abs(rows.view().to_view(under).x - anchor.x) * ratio() < 1 && rows.hit(anchor) == hit,
+    check(hit == clip_item && rows.view().scale_x > before.scale_x && rows.view().scale_y == before.scale_y &&
+        rows.view().origin.y == before.origin.y && std::abs(rows.view().to_view(under).x - anchor.x) * ratio() < 1 &&
+        rows.hit(anchor) == hit,
         "Timeline view: Ctrl+wheel did not zoom the frames about the pointer");
     expect_idle(studio, "Timeline view: the frame after a zoom left another frame to draw");
     studio.content->ProcessMouseWheel(Rml::Vector2f(0, 2), Rml::Input::KM_CTRL);
@@ -1233,7 +1235,7 @@ void check_timeline_menus(Studio& studio, GLFWwindow* window) {
     expect_settles(studio, "Timeline menus: the studio did not idle after the insert");
 
     // Shift+F10 on the focused diamond opens the menu, whose first row Enter activates: Constant Interpolation.
-    canvas_click(studio, rows(), {rows().view().origin.x, row_middle()});
+    canvas_click(studio, rows(), at_frame(1));
     draw(studio);
     studio.content->ProcessKeyDown(Rml::Input::KI_END, Rml::Input::KM_CTRL);
     draw(studio);
@@ -1294,7 +1296,7 @@ void check_timeline_menus(Studio& studio, GLFWwindow* window) {
 
     // A press on content that takes no focus, while the workbench holds the keyboard, cancels the rows' focus return.
     auto& canvas = rows();
-    canvas_click(studio, canvas, {canvas.view().origin.x, row_middle()});
+    canvas_click(studio, canvas, at_frame(1));
     draw(studio);
     check(focused(studio, canvas.element()), "Timeline menus: a click did not focus the rows");
     check(workbench.focus_control(add_object_operator), "Timeline menus: the toolbar's Add Cube took no focus");
@@ -1549,9 +1551,10 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
     };
     const auto empty_point = [&] {
         auto& canvas = *timeline.canvas();
-        check(size_of(canvas).y > timeline_track_height + 2 * timeline_row_height + 8,
-            "Timeline: the rows canvas has no room below the rows");
-        return CanvasPoint{size_of(canvas).x / 2 + 0.5, size_of(canvas).y - 3};
+        const auto size = size_of(canvas);
+        const double bottom = canvas.view().to_view({0, timeline_track_height + 2 * timeline_row_height}).y;
+        check(size.y > bottom + 8, "Timeline: the rows canvas has no room below the rows");
+        return CanvasPoint{size.x / 2 + 0.5, size.y - 3};
     };
     canvas_click(studio, *rows, empty_point());
     draw(studio);

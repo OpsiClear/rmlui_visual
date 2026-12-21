@@ -1412,7 +1412,7 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
         caption = std::move(title);
     }
     title_height = workbench.place_title_bar(title_bar(*this, caption, escape_icons(caption)));
-    const auto status_height = design_metric(body, "--size-control") * frame.scale;
+    const auto status_height = design_metric(body, "--size-divided-row") * frame.scale;
     const auto geometry = present_studio_layout(*this, status_height);
 
     const auto& editor = geometry.editor;

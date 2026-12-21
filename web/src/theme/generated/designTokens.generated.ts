@@ -19,10 +19,10 @@ export const DESIGN_METRIC_TOKENS: Record<string, string> = {
   "--space-title": "12px",
   "--space-tab-inset": "9px",
   "--space-menubar": "7px",
-  "--size-row": "22px",
-  "--line-row": "20px",
-  "--size-control": "22px",
-  "--line-control": "20px",
+  "--size-row": "25px",
+  "--line-row": "23px",
+  "--size-control": "26px",
+  "--line-control": "24px",
   "--size-header": "35px",
   "--line-header": "33px",
   "--size-view-header": "32px",
@@ -93,6 +93,8 @@ export const DESIGN_METRIC_TOKENS: Record<string, string> = {
   "--font-card-body": "14px",
   "--font-card-title": "18px",
   "--size-card-max-width": "360px",
+  "--size-divided-row": "25px",
+  "--size-command-center": "26px",
 };
 
 export const DESIGN_SHADOW_TOKENS: Record<string, string> = {

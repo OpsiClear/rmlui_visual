@@ -105,6 +105,15 @@ int main() {
             check(result.destinations.size() == 1 && result.destinations[0].glyph == "$(description)",
                 "The activity icon did not become the activity glyph");
         }},
+        {"version 7 activity groups", [] {
+            const auto result = load(manifest(7, R"(, "activityIcon": "description", "activityGroup": "docs")"));
+            check(result.error.empty() && result.destinations.size() == 1 && result.destinations[0].activity_group == "docs",
+                "A grouped extension lost its section on the activity bar");
+            const auto invalid = load(manifest(7, R"(, "activityGlyph": "D", "activityGroup": false)"));
+            check(!invalid.error.empty() && invalid.destinations.empty(), "A non-string extension group was accepted");
+            check(!load(manifest(6, R"(, "activityGroup": "docs")")).error.empty(),
+                "A version 6 manifest accepted activityGroup");
+        }},
         {"unknown activity icon", [] {
             const auto result = load(manifest(7, ", \"activityIcon\": \"nope\""));
             check(result.error == "Unknown extension activity icon: nope",

@@ -8,6 +8,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace rmlui_visual {
@@ -52,11 +53,23 @@ struct MarqueeState {
     GraphPoint b;
 };
 
+struct GraphBox {
+    double x, y, w, h;
+
+    bool overlaps(double left, double top, double width, double height, double gap = 0.0) const {
+        return x < left + width + gap && x + w + gap > left && y < top + height + gap && y + h + gap > top;
+    }
+};
+
 struct RenderOutput {
     std::unordered_map<std::string, HitTarget> item_to_target;
     std::unordered_map<std::string, std::string> node_primary_item;
     std::unordered_map<std::string, std::string> edge_primary_item;
     std::vector<std::string> selected_canvas_items;
+    // Visible, undimmed candidates. Decorations give authored labels first choice of space.
+    std::vector<std::size_t> diagnostic_nodes;
+    std::vector<std::pair<GraphPoint, GraphSeverity>> diagnostic_edges;
+    std::vector<GraphBox> diagnostic_obstacles;
     MinimapRect minimap;
     std::vector<GraphPoint> resolved_edge_points(const GraphScene& scene, const GraphEdge& edge) const;
 };

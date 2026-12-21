@@ -156,7 +156,7 @@ Deno.test("horizontal panel fits equivalent logical space and responds to the co
 });
 
 Deno.test("enlarged horizontal panel leaves the editor accessible and releases its floor in short windows", () => {
-  for (const [available, zoom, minimum] of [[1022, 1.75, 394], [1008, 2, 450], [968, 2, 436], [608, 2, 144]]) {
+  for (const [available, zoom, minimum] of [[1022, 1.75, 415], [1008, 2, 454], [968, 2, 436], [608, 2, 150]]) {
     const bounds = panelResizeBounds(available, zoom, true);
     assertEquals(bounds.minimum, minimum);
     assertEquals(bounds.maximum, available - 180 * zoom);

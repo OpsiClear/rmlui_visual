@@ -505,7 +505,7 @@ WorkbenchInsets WorkbenchRegistration::insets(Workbench& workbench, const Frame&
     const auto height = manifest_.ui.workbench.status_bar_height_dp;
     const float status = height > 0 ? frame.bar_height(height) :
         fallback_status_height_dp > 0 ? std::round(fallback_status_height_dp * frame.scale) :
-        manifest_.ui.status_bar.empty() ? 0.f : workbench.control_size();
+        manifest_.ui.status_bar.empty() ? 0.f : frame.bar_height(design::base_length("--size-divided-row"));
     return {place_title(workbench), 0.f, status};
 }
 
@@ -530,11 +530,13 @@ void WorkbenchRegistration::register_workbench(WorkbenchController& controller, 
         ContainerDescriptor descriptor{source.id, source.title, {}, source.default_area, source.policy, entry.stacked};
         descriptor.show_in_activity_bar = std::find(destinations.begin(), destinations.end(), source.id) != destinations.end();
         if (!entry.activity_icon.empty()) descriptor.activity_glyph = "$(" + entry.activity_icon + ")";
+        descriptor.activity_group = entry.activity_group;
         if (include && !include(descriptor)) continue;
         if (descriptor.show_in_activity_bar && descriptor.activity_glyph.empty()) {
             // An explicitly empty icon follows the rail's live fallback, not a fixed glyph.
             descriptor.show_in_activity_bar = false;
-            controller.activity_bar().set_destination({descriptor.id, {}, std::move(descriptor.badge)});
+            controller.activity_bar().set_destination({descriptor.id, {}, std::move(descriptor.badge),
+                std::move(descriptor.activity_group)});
         }
         controller.register_container(std::move(descriptor));
     }

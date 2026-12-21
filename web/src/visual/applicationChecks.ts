@@ -12,8 +12,14 @@ const application: WorkbenchManifest = {
     },
     contributions: {
       containers: [
-        { id: "project", title: "Project", defaultArea: "PrimarySideBar", activityIcon: "folder", views: ["files"] },
-        { id: "details", title: "Details", defaultArea: "SecondarySideBar", activityIcon: "tune", views: ["info"] },
+        {
+          id: "project", title: "Project", defaultArea: "PrimarySideBar", views: ["files"],
+          activityIcon: "folder", activityGroup: "navigation",
+        },
+        {
+          id: "details", title: "Details", defaultArea: "SecondarySideBar", views: ["info"],
+          activityIcon: "tune", activityGroup: "inspection",
+        },
       ],
       views: [
         { id: "files", defaultArea: "PrimarySideBar", fixedContainer: true },
@@ -179,6 +185,50 @@ Deno.test("a fixed editor without a strip remains named and focusable, and resto
     store.closeEditorTab(store.activeEditorGroupId(), "review", "unregister");
     assert.equal(root.querySelector(".workbench-editor-tabs"), null);
     assert.ok(edit.isConnected && edit.value === "keep this draft");
+  } finally {
+    await cleanup();
+  }
+});
+
+Deno.test("activity groups divide the side rail without interrupting activation or inline navigation", async () => {
+  const { app, root, files, info, button, cleanup } = mount();
+  const { store } = app.controller;
+  const order = () => [...root.querySelectorAll<HTMLElement>(".workbench-activity-views button, .workbench-activity-separator")]
+    .map((node) => node.dataset.containerId ?? "|");
+  try {
+    assert.deepEqual(order(), ["project"]);
+    assert.ok(store.dockContainer("details", "PrimarySideBar"));
+    assert.deepEqual(order(), ["project", "|", "details"]);
+    const line = root.querySelector<HTMLElement>(".workbench-activity-views > .workbench-activity-separator")!;
+    assert.equal(line.getAttribute("aria-hidden"), "true");
+    assert.equal(line.tabIndex, -1);
+    const project = button('.workbench-activity-views [aria-label="Project"]');
+    const details = button('.workbench-activity-views [aria-label="Details"]');
+    project.click();
+    assert.ok(files.isConnected && !info.isConnected);
+    assert.ok(press("ArrowDown"));
+    app.setBadge("details", "3");
+    assert.equal(details.querySelector(".workbench-activity-badge")?.textContent, "3");
+    assert.ok(line.isConnected && document.activeElement === details);
+    assert.equal(project.getAttribute("aria-current"), "true");
+    details.click();
+    assert.ok(!files.isConnected && info.isConnected);
+    assert.equal(details.getAttribute("aria-current"), "true");
+
+    store.setSideBarPosition("Right");
+    store.preferences.set("compactRail", true);
+    assert.deepEqual(order(), ["project", "|", "details"]);
+    for (const position of ["Top", "Bottom"] as const) {
+      store.setActivityBarPosition(position);
+      assert.deepEqual(order(), ["project", "details"]);
+      assert.equal(button('.workbench-sidebar-header [data-container-id="details"]').getAttribute("aria-current"), "true");
+    }
+    store.setActivityBarPosition("Hidden");
+    assert.equal(root.querySelector(".workbench-activity-bar"), null);
+    store.setActivityBarPosition("Side");
+    assert.deepEqual(order(), ["project", "|", "details"]);
+    assert.ok(store.closeContainer("project"));
+    assert.deepEqual(order(), ["details"]);
   } finally {
     await cleanup();
   }

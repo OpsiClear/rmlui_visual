@@ -20,6 +20,7 @@ struct NodeGraphPalette {
     Color card_selected_bg{};
     Color card_hover_border{};
     Color card_border{};
+    Color card_rule{};
     Color card_selected_border{};
     Color group_bg{};
     Color group_header_bg{};
@@ -35,6 +36,8 @@ struct NodeGraphPalette {
     Color edge_badge_border{};
     Color text_primary{};
     Color text_secondary{};
+    Color text_quiet{};
+    Color text_link{};
     Color text_muted{};
     Color accent{};
     Color blue{};
@@ -51,13 +54,16 @@ struct NodeGraphPalette {
     Color marquee_fill{};
     Color marquee_border{};
     double ink_luminance_limit = 0;
+    double tint_luminance_limit = 0;
+    double text_luminance_limit = 0;
 };
 
 Color mix_color(Color a, Color b, double t);
 Color alpha_color(Color c, std::uint8_t a);
 Color role_color(const NodeGraphPalette& palette, GraphColorRole role);
 Color tint_surface_color(const NodeGraphPalette& palette, Color accent);
-Color graph_ink_color(const NodeGraphPalette& palette, Color color);
+Color graph_ink_color(const NodeGraphPalette& palette, Color color, bool tinted = false);
+Color graph_text_color(const NodeGraphPalette& palette, Color color);
 Color severity_color(const NodeGraphPalette& palette, GraphSeverity severity);
 Color execution_color(const NodeGraphPalette& palette, NodeExecutionState state);
 

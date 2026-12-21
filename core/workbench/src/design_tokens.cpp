@@ -151,6 +151,7 @@ void append_view_colors(std::string& css, const ResolvedColors& colors, bool hig
         else css += background * background < 1.05 * 0.05 ? "#ffffffff" : "#000000ff";
         css += ";\n";
     };
+    role("activity-separator", "descriptionForeground", "activityBar.background", 3, "activityBar.foreground");
     role("input-border", "input.border", "input.background", 3, "descriptionForeground");
     role("placeholder", "input.placeholderForeground", "input.background", 4.5, "descriptionForeground");
     role("property-label", "descriptionForeground", "sideBar.background", 4.5, "sideBar.foreground");

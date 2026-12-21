@@ -167,6 +167,7 @@
     outline: var(--border-width) solid Highlight;
     outline-offset: calc(-1 * var(--border-width));
   }
+  .workbench-activity-separator,
   .workbench-menu-separator::after,
   .wb-job-progress > div,
   .workbench-collection-progress > span {

@@ -616,6 +616,67 @@ void activity_focus_follows_input() {
     check(indicator(".focus-ring"), "an arrow key shows keyboard focus even when the activity doesn't change");
 }
 
+void activity_separators_preserve_navigation() {
+    CanvasHarness h{1, 640, 480};
+    auto& wb = h.workbench();
+    auto frame = h.workbench_frame();
+    frame.appearance.reduced_motion = true;
+    wb.update(frame, {});
+    wb.set_color_customizations({{"descriptionForeground", wb.theme_color("activityBar.background").value()}});
+    wb.set_toolbar_visible(false);
+    std::vector<ActivityItem> items{{"files", "Files", "$(search)", true}, {"search", "Search", "$(search)"}};
+    wb.set_activity(items);
+    wb.place_rail(0, 0, 480);
+    const auto first = wb.bounds("files");
+    check(wb.bounds("search").y == first.y + first.height && wb.focus_section(Section::Activity),
+        "ungrouped destinations touch and the selected tab takes focus");
+    items.back().separator_before = true;
+    wb.set_activity(items);
+    check(wb.focused_control() == "files", "changing only the grouping preserves keyboard focus");
+    auto* doc = Rml::GetContext("rmlui-visual-workbench")->GetDocument("workspace");
+    const auto check_side = [&] {
+        Rml::ElementList lines;
+        doc->GetElementsByClassName(lines, "activity-separator");
+        check(lines.size() == 1 && lines.front()->IsVisible(true), "one divider separates the two activities");
+        auto* line = lines.front();
+        const auto a = wb.bounds("files"), b = wb.bounds("search");
+        const auto half = design_metric(*line, "--space-2"), inset = design_metric(*line, "--space-3");
+        const auto origin = line->GetAbsoluteOffset(Rml::BoxArea::Border);
+        const auto ink = line->GetComputedValues().border_top_color();
+        const auto fallback = h.theme_color("activityBar.foreground");
+        check(ink.red == fallback[0] && ink.green == fallback[1] && ink.blue == fallback[2] && ink.alpha == fallback[3],
+            "a divider that would blend into the rail uses its readable foreground");
+        check(a.height > 0 && a.height == b.height && b.y == a.y + a.height + 2 * half &&
+            origin.y == a.y + a.height + half && origin.x == a.x + inset &&
+            line->GetBox().GetSize(Rml::BoxArea::Border).x == a.width - 2 * inset && ink.alpha > 0,
+            "the visible rule is inset and centered between full-size activity buttons");
+    };
+    check_side();
+    wb.set_activity_position(ActivityBarPosition::Top);
+    wb.place_rail({0, 0, 480, wb.rail_height()});
+    const auto top = wb.bounds("files");
+    auto* divider = doc->QuerySelector(".activity-separator");
+    check(top.width > 0 && wb.bounds("search").x == top.x + top.width && (!divider || !divider->IsVisible(true)),
+        "a horizontal strip has no divider or gap");
+    wb.set_activity_position(ActivityBarPosition::Side, SideBarPosition::Right);
+    wb.set_activity_compact(true);
+    wb.place_rail(500, 0, 480);
+    check_side();
+    const auto height = wb.bounds("files").height;
+    wb.place_rail(500, 0, 2 * height);
+    check(wb.bounds("search").height < height, "the divider participates in the scrollable extent");
+    Input next{-1, -1};
+    next.collection_navigation = CollectionNavigation::Next;
+    wb.input(next);
+    AccessibilityFrame accessible;
+    wb.describe_accessibility(accessible);
+    check(wb.bounds("search").height == height && accessible.focused == "control/search" &&
+        parity::semantics::node(accessible, AccessibleRole::Tab, "Search").id == accessible.focused &&
+        std::count_if(accessible.controls.begin(), accessible.controls.end(),
+            [](const auto& control) { return control.parent == "activity"; }) == 2,
+        "one arrow crosses the divider, reveals the clipped activity and exposes only the two named tabs");
+}
+
 struct DockReplay {
     CanvasHarness harness{1, 900, 560};
     Workbench& wb = harness.workbench();
@@ -737,7 +798,9 @@ void native_headings_and_legacy_tabs_share_rail_order() {
     layout.add_view({"log", left}, "history");
     layout.add_view({"metadata", right, true, "Metadata", {}, true}, "details");
     layout.add_view({"tree", right}, "outline");
-    wb.set_activity({{"project", "Files", "$(search)", true}, {"history", "History", "$(search)"}});
+    std::vector<ActivityItem> activities{{"project", "Files", "$(search)", true}, {"history", "History", "$(search)"}};
+    activities.back().separator_before = true;
+    wb.set_activity(activities);
     wb.set_container_drop_zones({{left, {60, 40, 280, 340}}, {right, {530, 40, 340, 340}},
         {ViewArea::Panel, {60, 400, 810, 120}}});
     ViewHeader header{layout, left};
@@ -781,6 +844,9 @@ void native_headings_and_legacy_tabs_share_rail_order() {
 
     p.press(tree);
     check(p.hover({560, 220, 150, 80}).width == 0, "the last group cannot append to its own area again");
+    const auto gap = files.y + files.height;
+    check(p.hover({files.x, gap, files.width, wb.bounds("history").y - gap}).width == 0,
+        "the separator between activities is not a drag target");
     const auto rail = p.hover(files, .5f, .75f);
     check(rail.height > 0 && rail.y == files.y + files.height && rail.width == files.width,
         "a legacy view tab opted into group drag uses the lower edge of the vertical rail");
@@ -2279,7 +2345,7 @@ void opengl_clear_preserves_filtered_tooltip_transparency() {
     sb.items = {
         {"zoom", "100%", "", "Fit Diagram", "fit", true, true, false, StatusAlignment::Right},
     };
-    const Rect sb_slot{0.f, 578.f, 900.f, 22.f};
+    const Rect sb_slot{0.f, 575.f, 900.f, 25.f};
     auto& wb = h.workbench();
     h.frame([&] { wb.place_status_bar(sb_slot, sb); });
 
@@ -2562,6 +2628,94 @@ void collection_hides_unreadable_narrow_detail_slivers() {
     check(wide_details.size() == 2 && !wide_details[0]->IsClassSet("detail-hidden") &&
         wide_details[0]->GetBox().GetSize(Rml::BoxArea::Border).x >= 18.f,
         "Widening CollectionView restores previously hidden detail text");
+}
+
+void collection_stacks_and_wraps_tree_labels() {
+    CanvasHarness h{1, 720, 520};
+    CollectionView view;
+    auto* doc = Rml::GetContext("rmlui-visual-workbench")->GetDocument("workspace");
+    view.attach(*doc, "notes", h.workbench_frame());
+    const std::string token = "org.example.component:abcdefghijklmno-1234567890:abcdefghijklmno-1234567890";
+    CollectionSnapshot snap{"notes", "Notes", CollectionState::Ready, {}, {
+        {"group", "Group"}, {"summary", token, "Confidence and a description that cannot fit beside the title", "group", 1},
+        {"text", token, "Read the full text before moving to the next item", "group", 1},
+        {"after", "After", {}, "group", 1}}};
+    snap.tree = true;
+    snap.rows[0].expanded = true;
+    snap.rows[1].badge = "3";
+    const auto box = [&](std::string_view row) { return view.bounds(collection_control_id("notes", row, "notes"), 1); };
+    const Rect narrow{10, 10, 220, 480};
+    view.present(snap, narrow, h.workbench_frame(), true);
+    const float pitch = box("summary").height;
+    snap.rows[1].layout = CollectionRowLayout::Stacked;
+    snap.rows[2].layout = CollectionRowLayout::Wrapped;
+    view.present(snap, narrow, h.workbench_frame(), true);
+    auto* root = doc->GetElementById(std::string(CollectionView::root_id) + "-notes");
+    Rml::ElementList rows;
+    root->GetElementsByClassName(rows, "collection-row");
+    check(rows.size() == 4 && box("group").height == pitch && box("after").height == pitch,
+        "a layout-only snapshot change leaves its ordinary siblings at the original pitch");
+    auto* title = rows[1]->QuerySelector(".collection-title");
+    auto* detail = rows[1]->QuerySelector(".collection-detail");
+    auto* badge = rows[1]->QuerySelector(".collection-badge");
+    check(box("summary").height > pitch && title->GetOffsetWidth() > narrow.width / 2 &&
+        title->GetAbsoluteLeft() == detail->GetAbsoluteLeft() && title->GetOffsetWidth() == detail->GetOffsetWidth() &&
+        title->GetAbsoluteTop() + title->GetOffsetHeight() <= detail->GetAbsoluteTop() &&
+        detail->GetAbsoluteTop() + detail->GetOffsetHeight() <= box("text").y &&
+        title->GetAbsoluteLeft() + title->GetOffsetWidth() <= badge->GetAbsoluteLeft(),
+        "a long title and description have separate full lines beside the badge");
+    auto* text = rows[2]->QuerySelector(".collection-title");
+    const auto& lines = static_cast<Rml::ElementText*>(text->GetFirstChild())->GetLines();
+    std::string rendered;
+    for (const auto& line : lines) {
+        rendered += line.text;
+        check(Rml::ElementUtilities::GetStringWidth(text, line.text) <= text->GetOffsetWidth(),
+            "even an unbroken identifier stays inside the label");
+    }
+    auto* prose = rows[2]->QuerySelector(".collection-detail");
+    const float tall = box("text").height;
+    check(lines.size() > 1 && rendered == token && tall > box("summary").height &&
+        prose->GetOffsetHeight() > prose->GetLineHeight() &&
+        prose->GetAbsoluteTop() + prose->GetOffsetHeight() <= box("after").y,
+        "wrapping preserves the complete identifier and makes room for the description and following row");
+    view.present(snap, {10, 10, 640, 480}, h.workbench_frame(), true);
+    check(box("text").height < tall && box("after").y == box("text").y + box("text").height,
+        "a wider panel gives back unused lines without leaving a gap");
+}
+
+void collection_scrolls_mixed_height_rows() {
+    CanvasHarness h{1, 640, 480};
+    CollectionView view;
+    auto* context = Rml::GetContext("rmlui-visual-workbench");
+    view.attach(*context->GetDocument("workspace"), "mixed", h.workbench_frame());
+    CollectionSnapshot snap{"mixed", "Mixed", CollectionState::Ready};
+    for (int i = 0; i < 80; ++i) {
+        CollectionRow row{std::to_string(i), "Record", "Description"};
+        if (i % 2) row.layout = CollectionRowLayout::Stacked;
+        snap.rows.push_back(std::move(row));
+    }
+    snap.rows[61].layout = CollectionRowLayout::Wrapped;
+    snap.rows[61].detail = std::string(100, 'W');
+    const Rect area{10, 20, 180, 100};
+    const auto id = [](std::string_view row) { return collection_control_id("mixed", row, "mixed"); };
+    const auto box = [&](std::string_view row) { return view.bounds(id(row), 1); };
+    view.present(snap, area, h.workbench_frame(), true);
+    const float pitch = box("0").height;
+    check(view.focus(id("61"), true) && box("61").y == area.y && box("61").height == area.height &&
+        view.viewport().first > 0 && view.viewport().rendered_rows < 10 && view.selection() == "0",
+        "revealing an unmeasured tall row starts at its top without mounting the full list or changing selection");
+    check(view.navigate(CollectionNavigation::Next, context->GetFocusElement()) &&
+        box("62").height == pitch && box("62").y + pitch == area.y + area.height,
+        "keyboard navigation reveals the entire row after tall content");
+    check(view.select("62"), "select the keyboard cursor");
+    snap.rows.insert(snap.rows.begin(), CollectionRow{"new", "Inserted"});
+    view.present(snap, area, h.workbench_frame(), true);
+    check(view.selection() == "62" && view.focused_id(context->GetFocusElement()) == id("62") &&
+        box("62").y + pitch == area.y + area.height,
+        "inserting a row preserves the fractional scroll anchor, selection and focus by ID");
+    check(view.navigate(CollectionNavigation::Last, context->GetFocusElement()) &&
+        box("79").height > pitch && box("79").y + box("79").height == area.y + area.height,
+        "End reaches the full final stacked row after scrolling past wrapped content");
 }
 
 void layout_state_and_tracker_enforce_reference_invariants() {
@@ -2896,6 +3050,8 @@ void collection_separates_selection_from_activation() {
         !wb.take_collection_interaction("nav"), "a double-click opens once across the provider's selection update");
 
     const auto disclosure = wb.bounds(collection_disclosure_id("nav", "folder", "nav"));
+    const auto target = design_metric(h.body(), "--size-pointer-target");
+    check(disclosure.width >= target && disclosure.height >= target, "tree branch target is smaller than a pointer hit");
     for (int i = 0; i < 2; ++i) {
         const auto toggle = click(disclosure);
         check(toggle && toggle->action == CollectionAction::ToggleBranch && toggle->row == "folder" &&
@@ -3006,6 +3162,7 @@ int main(int argc, char** argv) {
         {"context menu", context_menu_stays_in_bounds_and_closes},
         {"menu typeahead", menu_typeahead_moves_focus_without_filtering},
         {"activity focus follows input", activity_focus_follows_input},
+        {"activity group separators", activity_separators_preserve_navigation},
         {"native group drag and tab seam", native_group_tabs_insert_by_id_not_by_area},
         {"native title, tab and rail drag", native_headings_and_legacy_tabs_share_rail_order},
         {"controller queued dock input", controller_revalidates_queued_dock_input},
@@ -3022,6 +3179,8 @@ int main(int argc, char** argv) {
         {"controller stack sash and square collection rows", controller_stack_sash_and_square_collection_rows},
         {"controller primary sidebar never orphans containers", controller_primary_sidebar_never_orphans_containers},
         {"collection hides unreadable narrow detail slivers", collection_hides_unreadable_narrow_detail_slivers},
+        {"collection stacks and wraps tree labels", collection_stacks_and_wraps_tree_labels},
+        {"collection scrolls mixed height rows", collection_scrolls_mixed_height_rows},
         {"layout state and tracker enforce reference invariants", layout_state_and_tracker_enforce_reference_invariants},
         {"controller container commands and provider policy", controller_container_commands_respect_provider_policy},
         {"controller layout command visibility", controller_layout_commands_follow_live_visibility},

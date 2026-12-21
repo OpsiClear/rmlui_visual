@@ -44,15 +44,18 @@ function targetAt(
 
   function anchorAt(root: Element, area: DockArea, clip: Box, rail = false): Target | undefined {
     const selector = rail ? "[data-container-id]" : "[data-dock-container], [data-dock-view]";
+    const verticalStrip = root.getAttribute("aria-orientation") === "vertical";
     for (const item of root.querySelectorAll<HTMLElement>(selector)) {
       const header = item.getBoundingClientRect();
+      // A gap between groups is not the empty drop area after the last destination.
+      if (rail && verticalStrip && y < header.top) return;
       const stack = item.hasAttribute("data-dock-stack");
       const box = stack ? bounds(item.closest(".workbench-view-section")) ?? header : header;
       const split = hit(header) ? header : box;
       if (!hit(split)) continue;
       const strip = rail ? clip : bounds(item.closest(stack ? ".workbench-view-container" : '[role="tablist"]')) ?? clip;
       if (!hit(strip)) continue;
-      const vertical = stack || root.getAttribute("aria-orientation") === "vertical";
+      const vertical = stack || verticalStrip;
       return {
         area, item, vertical,
         after: vertical ? y >= split.top + split.height / 2 : x >= split.left + split.width / 2,
@@ -62,6 +65,7 @@ function targetAt(
         },
       };
     }
+    if (rail) return { area, box: clip, railEnd: true };
   }
 
   const list = scope.querySelector(".workbench-activity-views");
@@ -69,7 +73,7 @@ function targetAt(
   if (list && rail && hit(rail)) {
     const strip = list.getBoundingClientRect();
     if (!hit(strip)) return;
-    return anchorAt(list, "PrimarySideBar", strip, true) ?? { area: "PrimarySideBar", box: strip, railEnd: true };
+    return anchorAt(list, "PrimarySideBar", strip, true);
   }
   if (!scope.matches(".app-workspace-area")) return anchorAt(scope, origin, frame);
 

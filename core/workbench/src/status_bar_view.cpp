@@ -5,6 +5,7 @@
 
 #include <RmlUi/Core/ElementUtilities.h>
 #include <RmlUi/Core/StringUtilities.h>
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <unordered_set>
@@ -173,6 +174,7 @@ void StatusBarView::present(const StatusBarSnapshot& next, Rect slot, const Fram
 
 void StatusBarView::fit() {
     std::vector<std::vector<IconSegment>> labels(elements_.size());
+    const float target = design_metric(*root_, "--size-pointer-target") * fitted_scale_;
     const auto width = [&](std::size_t i, std::string_view label) {
         if (label.empty()) return 0.f;
         auto* element = elements_[i];
@@ -199,7 +201,10 @@ void StatusBarView::fit() {
         }
         const auto& box = element->GetBox();
         const float chrome = box.GetSize(Rml::BoxArea::Margin).x - box.GetSize(Rml::BoxArea::Content).x;
-        return ink + chrome + 1;
+        const float measured = ink + chrome + 1;
+        if (!snapshot_.items[i].action) return measured;
+        const float margin = box.GetSize(Rml::BoxArea::Margin).x - box.GetSize(Rml::BoxArea::Border).x;
+        return std::max(measured, margin + target);
     };
     float remaining = root_->GetBox().GetSize(Rml::BoxArea::Content).x;
     widths_.resize(elements_.size());

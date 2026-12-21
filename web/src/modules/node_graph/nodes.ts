@@ -3,33 +3,20 @@ import { text_width } from "../../theme/generated/fontAdvances.ts";
 import {
     actor_height, folder_tab_height, folder_tab_width, lollipop_height
 } from "../../theme/generated/visualLayout.ts";
-import { clamp } from "./camera.ts";
 import { isFlowShape, type LinkPresentation } from "./geometry.ts";
 import type { Paint } from "./paint.ts";
+import { actorArms } from "./routing.ts";
 import type { GraphNode } from "./types.ts";
 
-function nodeStroke(p: Paint, strong: boolean, hovered: boolean) {
-  return strong ? Math.max(2 * design.stroke / p.zoom, p.stroke(2 * design.stroke)) :
-    p.stroke((hovered ? 1.5 : 1) * design.stroke);
-}
-
-function card(p: Paint, n: GraphNode, selected: boolean, hovered: boolean, stroke: string, fill: string, accent: string) {
-  const { ctx: c, palette: colors, detail } = p;
+function card(p: Paint, n: GraphNode, weight: number, stroke: string, fill: string, accent: string) {
+  const { palette: colors, detail } = p;
   const { x, y, width: w, height: h } = n;
   const { gap, inset, unit } = design;
   const radius = 2 * design.radius;
-  if (detail.summary && c.globalAlpha > 200 / 255) {
+  if (detail.summary && !p.dimmed) {
     p.box(x, y + gap + design.stroke, w, h, p.radius(radius + 1.5), colors.shadowFar);
     p.box(x, y + gap / 2, w, h, p.radius(radius + 0.5), colors.shadowNear);
   }
-  if (selected) {
-    const pad = clamp(3 / Math.max(0.5, p.zoom), 1.5, 3.5);
-    c.save();
-    c.globalAlpha *= colors.light ? 34 / 255 : 42 / 255;
-    p.box(x - pad, y - pad, w + pad * 2, h + pad * 2, p.radius(radius + gap / 2), colors.selection);
-    c.restore();
-  }
-  const weight = nodeStroke(p, selected, hovered);
   p.box(x, y, w, h, p.radius(radius), fill, stroke, weight);
   const band = !!(n.rows?.length || n.details?.length || n.lowerRows?.length);
   const rail = !band && detail.compact && w >= inset + unit && h * p.zoom >= inset;
@@ -64,7 +51,8 @@ function content(p: Paint, n: GraphNode, left: number, top: number, width: numbe
     width = tightWidth;
   } else if (rail) {
     const pad = Math.min(design.inset - design.unit / 2, height * 0.16);
-    p.box(n.x + design.gap, top + pad, design.unit - design.stroke, height - 2 * pad, p.radius(design.unit / 2), rail);
+    p.box(n.x + Math.max(design.gap, rim), top + pad, design.unit - design.stroke, height - 2 * pad,
+      p.radius(design.unit / 2), rail);
   }
   if (!heading) return;
   const right = left + width;
@@ -96,7 +84,7 @@ function content(p: Paint, n: GraphNode, left: number, top: number, width: numbe
     const lines = i < first ? descriptions : i < split ? n.rows : n.lowerRows;
     const slot = i < first ? i : i < split ? i - first : i - split;
     if (!lines || !p.prepareRow(count, lines, slot, width, center,
-      i < split ? palette.secondary : palette.colors.blue)) continue;
+      i < split ? palette.secondary : palette.link)) continue;
     ++count;
   }
   if (splitAfter === count) splitAfter = 0;
@@ -110,7 +98,7 @@ function content(p: Paint, n: GraphNode, left: number, top: number, width: numbe
   const rule = y + titleHeight + gap / 2;
   if (gap && style === "band" && !n.tintSurface) headerBand(p, n, top, rule - top, rim);
   const pen = design.stroke;
-  if (gap) p.line(n.x + rim, rule, n.x + n.width - rim, rule, palette.border, p.stroke(pen));
+  if (gap) p.line(n.x + rim, rule, n.x + n.width - rim, rule, palette.rule, p.stroke(pen));
   if (plan.show_tag) p.caption(n, tag, tx, y - line / 2, width, "tag", align, palette.secondary);
   p.ink(heading, tx, titleY, width, align);
   const trailing = center ? spare / 2 : spare;
@@ -139,7 +127,7 @@ function content(p: Paint, n: GraphNode, left: number, top: number, width: numbe
   }
   for (let i = 0; i < plan.capacity; ++i) {
     if (splitAfter && i === splitAfter) {
-      p.line(n.x + rim, y + gap / 2, n.x + n.width - rim, y + gap / 2, palette.border, p.stroke(pen));
+      p.line(n.x + rim, y + gap / 2, n.x + n.width - rim, y + gap / 2, palette.rule, p.stroke(pen));
       y += gap;
     }
     p.row(i, left, y + line / 2, width);
@@ -155,7 +143,7 @@ function content(p: Paint, n: GraphNode, left: number, top: number, width: numbe
 
 // The focus halo follows the same contour without closing a store or adding a second set of rules.
 function flowNode(p: Paint, n: GraphNode, stroke: string, sw: number, fill?: string) {
-  const c = p.ctx, outset = fill === undefined ? design.gap + design.stroke : 0;
+  const c = p.ctx, outset = fill === undefined ? design.gap / p.zoom : 0;
   const x = n.x - outset, y = n.y - outset, right = n.x + n.width + outset, bottom = n.y + n.height + outset;
   let inset = 0;
   if (n.shape === "flow_store") {
@@ -205,14 +193,13 @@ function notation(p: Paint, n: GraphNode, stroke: string, fill: string, accent: 
   switch (shape) {
     case "timingBand":
       p.box(x, y, w, h, p.radius(design.radius), fill, stroke, sw);
-      if (detail.compact) p.line(x + 2, y + 1.5, right - 2, y + 1.5, accent, p.stroke(2.4));
       content(p, n, x + pad, y, w - 2 * pad, h, "title");
       return;
     case "figure": {
-      const top = y + 16, ink = strong ? stroke : colors.ink(accent), pen = strong ? sw : p.stroke(1.8);
+      const top = y + 16, ink = strong ? stroke : accent, pen = Math.max(sw, p.stroke(1.8));
       p.dot(cx, top, 10, fill, ink, pen);
       p.line(cx, top + 10, cx, top + 34, ink, pen);
-      p.line(cx - 16, top + 20, cx + 16, top + 20, ink, pen);
+      p.line(cx - actorArms.halfSpan, y + actorArms.y, cx + actorArms.halfSpan, y + actorArms.y, ink, pen);
       p.line(cx, top + 34, cx - 13, top + 52, ink, pen);
       p.line(cx, top + 34, cx + 13, top + 52, ink, pen);
       content(p, n, x + pad, y + actor_height, w - 2 * pad, h - actor_height, "centerTitle");
@@ -276,7 +263,7 @@ function notation(p: Paint, n: GraphNode, stroke: string, fill: string, accent: 
       return;
     }
     case "lollipop":
-      p.dot(cx, y + 18, 11, fill, strong ? stroke : colors.ink(accent), strong ? sw : p.stroke(1.8));
+      p.dot(cx, y + 18, 11, fill, strong ? stroke : accent, Math.max(sw, p.stroke(1.8)));
       content(p, n, x + pad, y + lollipop_height, w - 2 * pad, h - lollipop_height, "centerTitle");
       return;
     case "box3d": {
@@ -415,35 +402,49 @@ export function drawNode(p: Paint, n: GraphNode, links: LinkPresentation, phase:
   const { state } = links;
   const selected = links.selected === n.id, hovered = links.hover === n.id, focused = links.focus === n.id;
   const pulse = state.pulses?.get(n.id);
-  const active = selected || hovered || focused || pulse || state.highlightedNodes?.has(n.id);
+  const highlighted = !!state.highlightedNodes?.has(n.id);
+  const active = selected || hovered || focused || pulse || highlighted;
+  // Recede by elevation and ink role, not transparency: wires must not show through the text.
+  p.dimmed = !active && (!!state.dimOthers || (links.dense && links.hasNodeFocus && !links.neighbors.has(n.id)));
   const compact = !n.shape || n.shape === "card";
   const flow = isFlowShape(n.shape);
-  const accent = palette.color(n.color ?? "blue");
-  const stroke = pulse ? palette.color(pulse) : selected || focused ? palette.selection :
-    hovered ? palette.hover : detail.compact && !flow ? palette.border : palette.ink(accent);
-  const fill = selected ? palette.selected : n.fill ? palette.surface(n.fill) :
+  const tinted = !selected && !p.dimmed && (n.fill || n.tintSurface);
+  const emphasis = tinted ? "tint" : "normal";
+  const accent = p.dimmed ? palette.border : palette.ink(palette.color(n.color ?? "blue"), emphasis);
+  const severity = p.dimmed ? undefined : state.diagnostics?.get(n.id);
+  const mark = severity && palette.ink(severity === "error" ? palette.colors.red : palette.colors.amber, emphasis);
+  const diagnosticStroke = !active && mark;
+  const stroke = selected ? palette.selection : pulse ? palette.ink(palette.color(pulse), emphasis) :
+    hovered ? palette.hover : highlighted ? palette.ink(palette.colors.accent, emphasis) :
+    diagnosticStroke ? diagnosticStroke :
+    !detail.compact || flow || n.shape === "timingBand" ? accent : tinted ? palette.ink(palette.border, "tint") : palette.border;
+  const fill = selected ? palette.selected : p.dimmed ? palette.alt : n.fill ? palette.surface(n.fill) :
     n.tintSurface ? palette.tint(n.color ?? "blue") : n.shape === "timingBand" ? palette.alt : palette.card;
+  const strong = selected || !!pulse;
+  const sw = p.outline(strong, hovered || highlighted);
   c.save();
-  if (!active && state.dimOthers) c.globalAlpha = 56 / 255;
-  else if (!active && links.dense && links.hasNodeFocus && !links.neighbors.has(n.id)) c.globalAlpha = 152 / 255;
   if (pulse || focused) {
     c.save();
-    c.globalAlpha = 0.35 + 0.25 * Math.sin(phase * 3);
-    if (flow) flowNode(p, n, stroke, design.unit);
+    const ink = focused ? palette.selection : stroke;
+    const weight = (focused ? 2 * design.stroke : design.unit) / p.zoom;
+    const offset = design.gap / p.zoom;
+    if (focused) c.setLineDash([2 * offset, offset]);
+    else c.globalAlpha = 0.35 + 0.25 * Math.sin(phase * 3);
+    if (flow) flowNode(p, n, ink, weight);
     else {
       c.beginPath();
-      c.roundRect(n.x - 5, n.y - 5, n.width + 10, n.height + 10, 12);
-      c.strokeStyle = stroke;
-      c.lineWidth = 4;
+      c.roundRect(n.x - offset, n.y - offset, n.width + 2 * offset, n.height + 2 * offset,
+        p.radius(2 * design.radius) + offset);
+      c.strokeStyle = ink;
+      c.lineWidth = weight;
       c.stroke();
     }
     c.restore();
   }
-  if (compact) card(p, n, selected, hovered, stroke, fill, accent);
-  else {
-    const strong = selected || !!pulse, sw = nodeStroke(p, strong, hovered);
-    if (flow) flowNode(p, n, stroke, sw, fill);
-    else notation(p, n, stroke, fill, accent, strong, sw);
-  }
+  if (compact) card(p, n, sw, stroke, fill, accent);
+  else if (flow) flowNode(p, n, stroke, sw, fill);
+  else notation(p, n, stroke, fill, accent, strong || hovered || highlighted || !!diagnosticStroke, sw);
+  p.dimmed = false;
   c.restore();
+  return mark;
 }

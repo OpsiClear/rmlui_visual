@@ -7,6 +7,7 @@ import {
   project,
   unproject,
 } from "./camera.ts";
+import { DiagnosticLayer } from "./diagnostics.ts";
 import { drawEdge, drawLabel } from "./edges.ts";
 import type { LinkPresentation } from "./geometry.ts";
 import {
@@ -81,6 +82,7 @@ export class GraphRenderer {
   private animating = false;
   private links?: LinkPresentation;
   private readonly labels: number[] = [];
+  private readonly marks = new DiagnosticLayer();
   private readonly captions: GraphRoute[][] = [[], [], []];
   private readonly drawnNodes: GraphNode[] = [];
   private readonly drawnEdges: GraphRoute[] = [];
@@ -93,7 +95,7 @@ export class GraphRenderer {
   ) {
     this.paint = new Paint(
       context(canvas),
-      graphPalette(getComputedStyle(canvas)),
+      graphPalette((canvas.ownerDocument.defaultView ?? globalThis).getComputedStyle(canvas)),
     );
     if (minimap) this.mini = context(minimap);
   }
@@ -101,7 +103,7 @@ export class GraphRenderer {
   refreshTheme() {
     this.paint = new Paint(
       this.paint.ctx,
-      graphPalette(getComputedStyle(this.canvas)),
+      graphPalette((this.canvas.ownerDocument.defaultView ?? globalThis).getComputedStyle(this.canvas)),
     );
   }
 
@@ -109,6 +111,7 @@ export class GraphRenderer {
     links: LinkPresentation,
     view: GraphRect,
     canvas: DOMRectReadOnly,
+    markSymbols: boolean,
   ) {
     const c = this.mini;
     if (!c) return;
@@ -122,7 +125,7 @@ export class GraphRenderer {
       this.height < 260 ||
       bounds.width <= 1 || bounds.height <= 1 || width <= 2 * minimapPadding ||
       height <= 2 * minimapPadding;
-    if (!hidden && (links.selected !== null || scene.guides?.length)) {
+    if (!hidden && (links.selected !== null || scene.guides?.length || markSymbols)) {
       // The host positions the overview. Measure its footprint once per layout,
       // including when it is hidden to reveal the selected card or a chart mark.
       if (!this.miniFrame) {
@@ -225,6 +228,7 @@ export class GraphRenderer {
     step: number,
     phase: number,
     dpr: number,
+    grabbedGroup?: string,
   ) {
     const { width, height, view } = nav;
     const { geometry } = links;
@@ -263,7 +267,9 @@ export class GraphRenderer {
     c.setTransform(scale, 0, 0, scale, tx, ty);
     p.begin(zoom, dpr);
     gridLayer(p, visible, grid, step);
-    for (const g of groups) if (onScreen(g, visible)) drawGroup(p, g);
+    for (const g of groups) {
+      if (onScreen(g, visible)) drawGroup(p, g, g.id === links.hover, g.id === grabbedGroup || g.id === links.selected);
+    }
     const guideAlpha = (palette.light ? 110 : 96) / 255;
     if (scene.lifelines) {
       const stroke = p.stroke(1.3);
@@ -290,7 +296,8 @@ export class GraphRenderer {
       activeNodes.length =
         0;
     for (const queue of captions) queue.length = 0;
-    let occupied: number[] | undefined;
+    const diagnostics = p.detail.summary && links.state.diagnostics?.size ? links.state.diagnostics : undefined;
+    let occupied: number[] | undefined = diagnostics ? labels : undefined;
     for (const route of links.visible) {
       if (!onScreen(route.bounds, visible)) continue;
       drawnEdges.push(route);
@@ -320,21 +327,30 @@ export class GraphRenderer {
       else drawnNodes.push(n);
     }
     drawnNodes.push(...activeNodes);
-    for (const n of drawnNodes) {
-      drawNode(p, n, links, phase);
-      if (n.id === links.focus || links.state.pulses?.has(n.id)) pulsing = true;
-    }
-    if (scene.guides) {
-      for (const guide of scene.guides) foregroundGuide(p, guide);
-    }
-    c.restore();
     if (
       width !== this.width || height !== this.height ||
       geometry !== this.links?.geometry
     ) this.miniFrame = undefined;
     this.width = width;
     this.height = height;
-    this.minimap(links, visible, frame);
+    this.minimap(links, visible, frame, !!diagnostics);
+    if (diagnostics) {
+      const mini = this.mini && !this.mini.canvas.hidden ? this.miniFrame : undefined;
+      this.marks.begin(p, visible, drawnNodes, labels, mini);
+    }
+    for (let i = 0; i < drawnNodes.length; ++i) {
+      const n = drawnNodes[i];
+      const mark = drawNode(p, n, links, phase);
+      if (mark && diagnostics && n.width * zoom >= 40 && n.height * zoom >= 24) {
+        this.marks.symbol(p, n.x + 0.75 * n.width, n.y - 3 / zoom, diagnostics.get(n.id) === "error", mark, i + 1);
+      }
+      if (links.state.pulses?.has(n.id)) pulsing = true;
+    }
+    if (diagnostics) this.marks.edges(p, links, drawnEdges);
+    if (scene.guides) {
+      for (const guide of scene.guides) foregroundGuide(p, guide);
+    }
+    c.restore();
     this.animating = !!nav.target;
     Object.assign(this.camera, view);
     this.links = links;
@@ -351,13 +367,13 @@ export class GraphRenderer {
       this.links.hover,
       this.activeNodes,
       targetSize,
-    );
+    ) ?? this.links.geometry.pickGroup(world);
   }
 
-  snapshot(): NodeGraphSnapshot | null {
+  snapshot(details = false): NodeGraphSnapshot | null {
     if (!this.links) return null;
     const { camera, width, height, animating, links } = this;
-    return {
+    const snapshot: NodeGraphSnapshot = {
       camera: { ...camera },
       width,
       height,
@@ -373,5 +389,19 @@ export class GraphRenderer {
         height: n.height * camera.zoom,
       })),
     };
+    if (details) {
+      snapshot.groups = links.geometry.groups.map((g) => ({
+        id: g.id,
+        groupId: g.groupId,
+        ...project(camera, width, height, g),
+        width: g.width * camera.zoom,
+        height: g.height * camera.zoom,
+      }));
+      snapshot.edges = links.geometry.routes.map(({ edge, points }) => ({
+        id: edge.id, source: edge.source, target: edge.target,
+        points: points.map((p) => project(camera, width, height, p)),
+      }));
+    }
+    return snapshot;
   }
 }

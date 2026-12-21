@@ -16,7 +16,7 @@ Color from_theme(const ThemeColor& tc) {
         clamp_u8(tc.r),
         clamp_u8(tc.g),
         clamp_u8(tc.b),
-        clamp_u8(tc.a * 255.0),
+        255,
     };
 }
 
@@ -31,7 +31,7 @@ double luminance(Color c) {
 }
 
 double linear_luminance(Color c) {
-    // Edges share an 8-bit palette. Decode each sRGB channel only once.
+    // The graph shares an 8-bit palette. Decode each sRGB channel only once.
     static const auto linear = [] {
         std::array<double, 256> values{};
         for (std::size_t i = 0; i < values.size(); ++i) {
@@ -41,6 +41,20 @@ double linear_luminance(Color c) {
         return values;
     }();
     return 0.2126 * linear[c[0]] + 0.7152 * linear[c[1]] + 0.0722 * linear[c[2]];
+}
+
+double ink_limit(bool light, double paper, double ratio) {
+    return (paper + 0.05) * (light ? 1.0 / ratio : ratio) - 0.05;
+}
+
+Color contrast_ink(bool light, Color color, Color target, double limit) {
+    // Keep the theme hue whenever possible. Alpha is not an emphasis control for essential ink.
+    for (int step = 0; step <= 8; ++step) {
+        const Color ink = step == 0 ? color : mix_color(color, target, step / 8.0);
+        const double value = linear_luminance(ink);
+        if (light ? value <= limit : value >= limit) return alpha_color(ink, 255);
+    }
+    return light ? Color{0, 0, 0, 255} : Color{255, 255, 255, 255};
 }
 
 } // namespace
@@ -83,16 +97,13 @@ Color tint_surface_color(const NodeGraphPalette& palette, Color accent) {
     return alpha_color(mix_color(palette.card_bg, accent, palette.light ? 0.12 : 0.22), 255);
 }
 
-Color graph_ink_color(const NodeGraphPalette& palette, Color color) {
-    // Preserve the chart role where possible. Width and casing, not transparency,
-    // distinguish a focused route from the other wires crossing the same surface.
-    for (int step = 0; step <= 8; ++step) {
-        const Color ink = step == 0 ? color : mix_color(color, palette.text_primary, step / 8.0);
-        const double value = linear_luminance(ink);
-        if (palette.light ? value <= palette.ink_luminance_limit : value >= palette.ink_luminance_limit)
-            return alpha_color(ink, 255);
-    }
-    return palette.light ? Color{0, 0, 0, 255} : Color{255, 255, 255, 255};
+Color graph_ink_color(const NodeGraphPalette& palette, Color color, bool tinted) {
+    return contrast_ink(palette.light, color, palette.text_primary,
+                        tinted ? palette.tint_luminance_limit : palette.ink_luminance_limit);
+}
+
+Color graph_text_color(const NodeGraphPalette& palette, Color color) {
+    return contrast_ink(palette.light, color, palette.text_primary, palette.text_luminance_limit);
 }
 
 Color severity_color(const NodeGraphPalette& palette, GraphSeverity severity) {
@@ -134,7 +145,6 @@ NodeGraphPalette make_node_graph_palette(const Workbench* workbench, bool light_
         p.light ? Color{24, 29, 36, 255} : Color{234, 238, 244, 255});
     p.text_muted = read_token(workbench, "descriptionForeground",
         p.light ? Color{92, 104, 120, 255} : Color{144, 154, 170, 255});
-    p.text_secondary = mix_color(p.text_primary, p.text_muted, 0.34);
 
     const Color widget_bg = read_token(workbench, "editorWidget.background", editor_bg);
     p.card_bg = p.light ? mix_color(widget_bg, pure_white, 0.98)
@@ -143,8 +153,8 @@ NodeGraphPalette make_node_graph_palette(const Workbench* workbench, bool light_
         p.light ? Color{246, 248, 251, 255} : Color{24, 28, 36, 255});
     const Color raw_border = read_token(workbench, "editorWidget.border",
         mix_color(p.card_bg, p.text_primary, p.light ? 0.18 : 0.16));
-    p.card_border = p.light ? mix_color(raw_border, Color{203, 213, 225, 255}, 0.50)
-                            : Color{53, 60, 76, 255};
+    p.card_rule = p.light ? mix_color(raw_border, Color{203, 213, 225, 255}, 0.50)
+                          : Color{53, 60, 76, 255};
 
     p.blue = read_token(workbench, "charts.blue", p.light ? Color{26, 92, 255, 255} : Color{87, 163, 248, 255});
     p.green = read_token(workbench, "charts.green", p.light ? Color{40, 138, 60, 255} : Color{112, 204, 132, 255});
@@ -159,9 +169,7 @@ NodeGraphPalette make_node_graph_palette(const Workbench* workbench, bool light_
     p.pink = mix_color(p.purple, p.red, 0.50);
 
     const Color focus = read_token(workbench, "focusBorder", p.blue);
-    p.accent = alpha_color(read_token(workbench, "button.background", p.blue), 255);
-    p.card_selected_border = alpha_color(focus, 255);
-    p.card_hover_border = p.light ? Color{148, 163, 184, 255} : Color{82, 93, 116, 255};
+    p.accent = read_token(workbench, "button.background", p.blue);
     p.card_selected_bg = mix_color(p.card_bg, p.accent, p.light ? 0.045 : 0.075);
     p.card_header_tint = p.light ? Color{244, 247, 251, 255} : Color{37, 42, 54, 255};
 
@@ -176,28 +184,43 @@ NodeGraphPalette make_node_graph_palette(const Workbench* workbench, bool light_
     p.group_header_bg = p.light ? alpha_color(Color{220, 228, 238, 255}, 242)
                                 : alpha_color(Color{29, 34, 45, 255}, 242);
     p.group_tab_bg = alpha_color(mix_color(p.card_bg, p.card_alt_bg, 0.35), 245);
-    p.group_border = p.light ? alpha_color(Color{184, 197, 214, 255}, 210)
-                             : alpha_color(Color{50, 56, 70, 255}, 205);
+    p.group_border = p.light ? Color{184, 197, 214, 255} : Color{50, 56, 70, 255};
     p.alignment_guide = p.light ? alpha_color(Color{2, 132, 199, 255}, 215)
                                 : alpha_color(Color{56, 189, 248, 255}, 215);
     p.guide_line = alpha_color(p.text_muted, p.light ? 110 : 96);
 
-    // Require 3:1 against the canvas and even the least favorable group tint.
-    const Color group = mix_color(p.group_bg, p.light ? pure_black : pure_white, p.light ? 0.05 : 0.08);
-    const auto surfaces = {linear_luminance(p.canvas_bg), linear_luminance(group), linear_luminance(p.group_header_bg)};
+    // Bound every generated tint, but don't brighten ordinary outlines for a tint they never touch.
+    const Color extreme = p.light ? pure_black : pure_white;
+    const Color group = mix_color(p.group_bg, extreme, p.light ? 0.05 : 0.08);
+    const auto surfaces = {linear_luminance(p.canvas_bg), linear_luminance(group), linear_luminance(p.group_header_bg),
+                           linear_luminance(p.card_bg), linear_luminance(p.card_alt_bg),
+                           linear_luminance(p.card_header_tint), linear_luminance(p.card_selected_bg)};
     const double paper = p.light ? std::min(surfaces) : std::max(surfaces);
-    p.ink_luminance_limit = (paper + 0.05) * (p.light ? 1.0 / 3.0 : 3.0) - 0.05;
+    const double tint = linear_luminance(tint_surface_color(p, extreme));
+    const double tinted = p.light ? std::min(paper, tint) : std::max(paper, tint);
+    p.ink_luminance_limit = ink_limit(p.light, paper, 3.0);
+    p.tint_luminance_limit = ink_limit(p.light, tinted, 3.0);
+    p.text_luminance_limit = ink_limit(p.light, tinted, 4.5);
+    const double plain_text = ink_limit(p.light, paper, 4.5);
+    p.text_primary = contrast_ink(p.light, p.text_primary, extreme,
+        p.light ? p.text_luminance_limit : std::max(0.7, p.text_luminance_limit));
+    p.text_secondary = graph_text_color(p, mix_color(p.text_primary, p.text_muted, 0.34));
+    p.text_link = graph_text_color(p, p.blue);
+    p.text_quiet = contrast_ink(p.light, p.text_muted, p.text_primary, plain_text);
+    p.card_border = graph_ink_color(p, p.card_rule);
+    p.card_hover_border = graph_ink_color(p, mix_color(p.card_border, p.text_primary, 0.35), true);
+    p.card_selected_border = contrast_ink(p.light, focus, p.text_primary, plain_text);
     p.edge_default = graph_ink_color(p, p.light ? mix_color(p.text_muted, p.text_primary, 0.18)
-                                               : mix_color(p.card_border, p.text_muted, 0.78));
-    p.edge_muted = mix_color(p.card_border, p.text_muted, 0.40);
+                                               : mix_color(p.card_rule, p.text_muted, 0.78));
+    p.edge_muted = graph_ink_color(p, mix_color(p.card_rule, p.text_muted, 0.40));
     p.edge_accent = p.accent;
     p.edge_casing = alpha_color(p.canvas_bg, 236);
     p.edge_badge_bg = alpha_color(p.card_bg, p.light ? 244 : 238);
-    p.edge_badge_border = alpha_color(p.card_border, 220);
+    p.edge_badge_border = p.card_border;
 
     p.port_ring = alpha_color(p.canvas_bg, 255);
     p.marquee_fill = alpha_color(p.accent, p.light ? 32 : 42);
-    p.marquee_border = alpha_color(p.accent, 210);
+    p.marquee_border = p.card_selected_border;
     return p;
 }
 

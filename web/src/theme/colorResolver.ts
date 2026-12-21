@@ -422,6 +422,7 @@ export function resolveThemeVariablesFromResolved(
   role("checkbox-hover-mark", "button.foreground", "button.hoverBackground", 4.5);
   role("button-border", "button.secondaryBorder", "button.secondaryBackground", 3, "descriptionForeground");
   role("panel-action-border", "panel.border", "panel.background", 3, "descriptionForeground");
+  role("activity-separator", "descriptionForeground", "activityBar.background", 3, "activityBar.foreground");
   const panel = panelColor.opaque(editor);
   role("timeline-clip", "editor.foreground", "charts.blue", 4.5, undefined, panel);
   role("timeline-clip-muted", "editor.foreground", "disabledForeground", 4.5, undefined, panel);

@@ -108,6 +108,13 @@ void density(Json* out) {
     const double compact = length("--size-row", true, 1);
     check(compact < row && length("--size-row", true, 1.3) > compact, "Compact rows ignored text enlargement");
     check(length("--size-row", false, 0.9) == row, "Smaller type shrank the row hit target");
+    for (const auto* name : {"--size-row", "--size-menu-item", "--size-input", "--size-control"}) {
+        check(length(name, true, 0.9) >= pointer_target, "Compact control fell below the pointer target");
+    }
+    check(length("--size-control", true, 1) < length("--size-control", false, 1), "Compact controls did not shrink");
+    check(length("--size-divided-row", true, 1) - stroke >= pointer_target &&
+        length("--size-command-center", true, 1) - 2 * stroke >= pointer_target,
+        "Parent borders consumed the pointer target");
     const double spacing = length("--space-3", false, 1);
     check(length("--space-3", true, 1) < spacing, "Compact gaps did not contract");
     const double body = length("--font-body", false, 1);

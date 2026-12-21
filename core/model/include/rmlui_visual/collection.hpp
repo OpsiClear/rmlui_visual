@@ -14,6 +14,8 @@ namespace rmlui_visual {
 
 enum class CollectionState { Ready, Loading, Empty, Error };
 enum class CollectionNavigation { None, Previous, Next, First, Last, Left, Right };
+// Stacked gives title and detail one line each. Wrapped lets both grow to fit.
+enum class CollectionRowLayout { Inline, Stacked, Wrapped };
 
 struct CollectionProgress {
     std::uint64_t completed = 0, total = 0;
@@ -32,11 +34,13 @@ struct CollectionRow {
     std::optional<CollectionProgress> progress;
     std::string badge;
     std::string disabled_reason;
+    CollectionRowLayout layout = CollectionRowLayout::Inline;
 
     bool operator==(const CollectionRow& other) const {
         return id == other.id && title == other.title && detail == other.detail &&
             parent == other.parent && depth == other.depth && expanded == other.expanded && color == other.color &&
-            progress == other.progress && badge == other.badge && disabled_reason == other.disabled_reason;
+            progress == other.progress && badge == other.badge && disabled_reason == other.disabled_reason &&
+            layout == other.layout;
     }
 };
 

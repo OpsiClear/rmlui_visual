@@ -30,9 +30,18 @@ export function overview(bounds: GraphRect, width: number, height: number, paddi
   };
 }
 
-const minZoom = 0.1, maxZoom = 4;
+const canvasMinScale = 1e-6, maxZoom = 4;
 // Keep projected coordinates and grid indices within whole-pixel precision at any zoom.
 const coordinateLimit = 2 ** 52 / maxZoom;
+
+function validCenter(x: number, y: number) {
+  return Math.abs(x) < coordinateLimit && Math.abs(y) < coordinateLimit;
+}
+
+// Match NodeGraphView: leave room to zoom out even when Fit is below the usual 10% stop.
+function zoomFloor(fit: number) {
+  return clamp(fit / 2, canvasMinScale, 0.1);
+}
 
 export class GraphNavigation {
   readonly view: GraphCamera = { x: 0, y: 0, zoom: 1 };
@@ -41,15 +50,20 @@ export class GraphNavigation {
   width = 0;
   height = 0;
 
+  private minZoom = 0.1;
   constructor(private readonly padding = 48) {}
 
   fit(bounds: GraphRect, immediate: boolean) {
+    if (!(bounds.width > 0 && bounds.height > 0) || !Number.isFinite(this.padding)) return;
+    // In narrow splits leave at least half of each axis for the diagram.
+    const pad = Math.min(Math.max(8, this.padding), Math.min(this.width, this.height) / 4);
+    const goal = overview(bounds, this.width, this.height, pad);
+    if (!validCenter(goal.x, goal.y)) return;
     this.autoFit = true;
     this.target = null;
-    if (!this.width || !this.height) return;
-    const goal = overview(bounds, this.width, this.height, Math.max(8, this.padding));
-    // Match NodeGraphView::fit_view, including its limits on very large and small scenes.
-    goal.zoom = clamp(goal.zoom, 0.14, 1.35);
+    if (!(this.width > 0 && this.height > 0)) return;
+    goal.zoom = clamp(goal.zoom, canvasMinScale, 1.35);
+    this.minZoom = zoomFloor(goal.zoom);
     if (goal.x === this.view.x && goal.y === this.view.y && goal.zoom === this.view.zoom) return;
     if (immediate) Object.assign(this.view, goal);
     else this.target = goal;
@@ -63,10 +77,10 @@ export class GraphNavigation {
   }
 
   restoreCamera(x: number, y: number, zoom: number) {
-    if (!(Math.abs(x) < coordinateLimit && Math.abs(y) < coordinateLimit) ||
-      !Number.isFinite(zoom) || zoom <= 0) return false;
-    this.panTo(x, y);
-    this.view.zoom = clamp(zoom, minZoom, maxZoom);
+    if (!Number.isFinite(zoom) || zoom <= 0 || !this.panTo(x, y)) return false;
+    // A saved view may have been fitted to a smaller pane or restored before layout.
+    this.view.zoom = clamp(zoom, canvasMinScale, maxZoom);
+    this.minZoom = Math.min(this.minZoom, zoomFloor(this.view.zoom));
     return true;
   }
 
@@ -76,27 +90,30 @@ export class GraphNavigation {
 
   zoomBy(factor: number, at?: GraphPoint) {
     if (!Number.isFinite(factor) || factor <= 0) return;
-    this.autoFit = false;
-    this.target = null;
-    const zoom = clamp(this.view.zoom * factor, minZoom, maxZoom);
+    // The user can interrupt an animated fit while still below the new scene's floor.
+    const zoom = clamp(this.view.zoom * factor, Math.min(this.minZoom, this.view.zoom), maxZoom);
+    let { x, y } = this.view;
     if (at) {
       const d = 1 / this.view.zoom - 1 / zoom;
-      this.view.x += (at.x - this.width / 2) * d;
-      this.view.y += (at.y - this.height / 2) * d;
+      x += (at.x - this.width / 2) * d;
+      y += (at.y - this.height / 2) * d;
     }
-    this.view.zoom = zoom;
+    if (this.panTo(x, y)) this.view.zoom = zoom;
   }
 
   panTo(x: number, y: number) {
+    if (!validCenter(x, y)) return false;
     this.autoFit = false;
     this.target = null;
     this.view.x = x;
     this.view.y = y;
+    return true;
   }
 
   flyTo(point: GraphPoint, zoom = Math.max(this.view.zoom, focus_zoom)) {
+    if (!validCenter(point.x, point.y) || !Number.isFinite(zoom) || zoom <= 0) return;
     this.autoFit = false;
-    this.target = { x: point.x, y: point.y, zoom };
+    this.target = { x: point.x, y: point.y, zoom: clamp(zoom, canvasMinScale, maxZoom) };
   }
 
   advance() {
@@ -106,7 +123,7 @@ export class GraphNavigation {
     view.y += (target.y - view.y) * 0.22;
     view.zoom += (target.zoom - view.zoom) * 0.22;
     if (Math.abs(target.x - view.x) < 0.4 && Math.abs(target.y - view.y) < 0.4 &&
-      Math.abs(target.zoom - view.zoom) < 0.004) {
+      Math.abs(target.zoom - view.zoom) < 0.004 * Math.min(1, target.zoom)) {
       Object.assign(view, target);
       this.target = null;
     }
