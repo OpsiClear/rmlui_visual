@@ -17,6 +17,7 @@ import {
 } from "./editorGroups.ts";
 import { EditorSash, splitTracks } from "./editorWindowsSplit.tsx";
 import type { EditorGroupLeaf, EditorSplitNode, EditorTabItem } from "./types.ts";
+import { ToolButton } from "./ui/HoverTooltip.tsx";
 import { ContextMenu, type ContextMenuItem } from "./views/ContextMenu.tsx";
 import type { WorkbenchStore } from "./workbenchStore.ts";
 
@@ -281,16 +282,14 @@ export function mountWindow(view: Window, controls: WindowControls): WindowFrame
                       >
                         <span class="workbench-editor-caption">{controls.title(tab.id)}</span>
                       </button>
-                      <button
-                        type="button"
+                      <ToolButton
                         class="workbench-editor-tab-close"
                         tabIndex={-1}
                         aria-label={controls.copy ? `Close copy of ${controls.title(tab.id)}` : `Return ${controls.title(tab.id)} to Main Window`}
-                        title={controls.copy ? "Close Editor Copy" : "Return Editor to Main Window"}
                         onClick={() => controls.dock(tab.id)}
                       >
                         <WorkbenchIcon name={controls.copy ? "close" : "dock_to_left"} />
-                      </button>
+                      </ToolButton>
                     </div>
                   )}
                 </For>
@@ -334,38 +333,33 @@ export function mountWindow(view: Window, controls: WindowControls): WindowFrame
       <>
         <header class="workbench-window-header" onMouseDown={(event) => event.preventDefault()}>
           <span>{title()}</span>
-          <button
+          <ToolButton
             ref={dockButton}
-            type="button"
             class="workbench-icon-button"
             aria-label={dockTitle()}
             aria-keyshortcuts="F6"
-            title={dockTitle()}
+            hint={`${dockTitle()} (F6)`}
             onClick={() => controls.dock()}
           >
             <WorkbenchIcon name={controls.copy ? "close" : "dock_to_left"} />
-          </button>
-          <button
-            type="button"
+          </ToolButton>
+          <ToolButton
             class="workbench-icon-button"
             aria-label="Toggle Compact Mode"
-            title="Toggle Compact Mode"
             aria-pressed={compact()}
             onClick={() => setCompact(!compact())}
           >
             <WorkbenchIcon name={compact() ? "expand_more" : "expand_less"} />
-          </button>
-          <button
-            type="button"
+          </ToolButton>
+          <ToolButton
             class="workbench-icon-button"
-            title="More Window Actions"
             aria-label="More Window Actions"
             aria-haspopup="menu"
             aria-expanded={!!menu()}
             onClick={(event) => showMenu(event.currentTarget)}
           >
             <WorkbenchIcon name="more_horiz" />
-          </button>
+          </ToolButton>
         </header>
         <WindowTree node={layout().root} />
         <Show when={drag.detaching()}>

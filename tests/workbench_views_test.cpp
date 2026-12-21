@@ -628,7 +628,7 @@ void context_menu_stays_in_bounds_and_closes() {
   h.add_content_sheet(workbench_views_stylesheet);
   ActionRegistry actions;
   int calls = 0;
-  actions.add_contextual({"inspect", "Inspect"},
+  actions.add_contextual({"inspect", "Inspect", {}, "Ctrl+I"},
                          [&](const ActionContext &target) {
                            check(target.item == "record",
                                  "menu keeps the originating action target");
@@ -648,7 +648,20 @@ void context_menu_stays_in_bounds_and_closes() {
   check(position.x + size.x <= bounds.width + 1.f &&
             position.y + size.y <= bounds.height + 1.f,
         "menu fits inside the requested bounds");
-  popup->QuerySelector("button")->DispatchEvent("click", {});
+  auto &button = parity::semantics::visible(*popup, ".rv-context-item");
+  check(parity::semantics::single_line(button, ".rv-context-label") ==
+                "Inspect" &&
+            parity::semantics::single_line(button, ".rv-context-shortcut") ==
+                "Ctrl+I",
+        "the menu lays out both the action name and shortcut");
+  const auto center = [](Rml::Element &element) {
+    return element.GetAbsoluteOffset().y + element.GetBox().GetSize().y / 2;
+  };
+  check(std::abs(center(button) - center(*button.GetFirstChild())) < 1 &&
+            std::abs(center(button) - center(*button.GetLastChild())) < 1 &&
+            button.GetOffsetHeight() >= 24,
+        "context menu shortcut and label are centered in one full hit target");
+  button.DispatchEvent("click", {});
   check(calls == 1 && !menu.is_open(), "menu invokes the action and closes");
   open();
   popup->DispatchEvent("keydown", {{"key_identifier",
@@ -724,6 +737,19 @@ void context_menu_stays_in_bounds_and_closes() {
             h.context().GetFocusElement() == origin,
         "assistive toggle activates the same command and restores the menu "
         "origin");
+
+  actions.add({"export", "Export the selected records", {}, "Ctrl+Shift+K Ctrl+Shift+P"},
+              [&] { ++calls; });
+  menu.open(0, 0, {0, 0, 160, 250}, {{"export", ""}});
+  h.context().Update();
+  auto &wrapped = parity::semantics::visible(*popup, ".rv-context-item");
+  for (const auto *selector : {".rv-context-label", ".rv-context-shortcut"}) {
+    auto &block = parity::semantics::visible(wrapped, selector);
+    auto *text = dynamic_cast<Rml::ElementText *>(block.GetFirstChild());
+    check(text && text->GetLines().size() > 1 &&
+              block.GetOffsetHeight() <= wrapped.GetOffsetHeight(),
+          "context menu grows to include wrapped labels and shortcuts");
+  }
 }
 
 void menu_typeahead_moves_focus_without_filtering() {
@@ -833,6 +859,21 @@ void menu_typeahead_moves_focus_without_filtering() {
   auto *doc = Rml::GetContext("rmlui-visual-quick-pick")->GetDocument(0);
   parity::semantics::single_line(*doc, ".quick-pick-label");
   parity::semantics::single_line(*doc, ".quick-pick-shortcut > span");
+
+  wb.place_view_menu(
+      {{"wrap", "Open the containing folder", {}, "Ctrl+Shift+K Ctrl+Shift+P"}},
+      anchor, {0, 0, 170, 480});
+  auto &row = parity::semantics::visible(*doc, ".quick-pick-row");
+  for (const auto *selector :
+       {".quick-pick-label", ".quick-pick-shortcut > span"}) {
+    auto &block = parity::semantics::visible(row, selector);
+    auto *text = dynamic_cast<Rml::ElementText *>(block.GetFirstChild());
+    check(text && text->GetLines().size() > 1 &&
+              std::abs(block.GetOffsetHeight() -
+                       text->GetLines().size() * block.GetLineHeight()) < 1 &&
+              block.GetOffsetHeight() <= row.GetOffsetHeight(),
+          "narrow menu wraps real lines within the item instead of clipping");
+  }
 }
 
 void activity_focus_follows_input() {
@@ -1809,6 +1850,22 @@ void retained_assistant_survives_reload_and_routes_input() {
          h.pixel(80, 180));
   expect("retained pane background", h.theme_color("sideBar.background"),
          h.pixel(142, 38));
+  const auto send = node(tree, AccessibleRole::Button, "Send message (Enter)");
+  check(send.bounds.width >= 24 && send.bounds.width == send.bounds.height,
+        "the send icon keeps a full square target without a caption");
+  QuickPickInput hover;
+  hover.pointer = {send.bounds.x + send.bounds.width / 2,
+                   send.bounds.y + send.bounds.height / 2};
+  pane.input(hover);
+  expect("a disabled send icon explains its shortcut on hover", send.name,
+         node(draw(), AccessibleRole::Text, send.name).name);
+  pane.input({{-1, -1}});
+  wb.set_focus_origin(FocusOrigin::Keyboard);
+  const auto &create = node(tree, AccessibleRole::Button, "New conversation");
+  check(pane.accessibility_request({AccessibleAction::Focus, create.id, {}}),
+        "keyboard focus can enter the assistant tools");
+  expect("a focused tool shows the same workbench help", create.name,
+         node(draw(), AccessibleRole::Text, create.name).name);
   click(node(tree, AccessibleRole::Edit, "Message the assistant").bounds);
   pane.input({{}, U"replace me"});
   QuickPickInput select_all{{}, {}, {QuickPickKey::A}};
@@ -3001,10 +3058,8 @@ struct WorkbenchChecks {
     expect("menu item count", items.size(), buttons.size());
     for (std::size_t i = 0; i < items.size(); ++i) {
       control("menuItem", buttons[i]);
-      const auto *text =
-          dynamic_cast<Rml::ElementText *>(buttons[i]->GetFirstChild());
       expect("menu " + items[i].action_id + " label", items[i].label,
-             text ? text->GetText() : std::string{});
+             parity::semantics::single_line(*buttons[i], ".rv-context-label"));
       expect("menu " + items[i].action_id + " enabled", items[i].enabled,
              !buttons[i]->HasAttribute("disabled"));
     }

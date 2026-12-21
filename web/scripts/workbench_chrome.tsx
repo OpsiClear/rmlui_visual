@@ -200,6 +200,30 @@ async function exercise(width: number, scale: number, metrics: typeof fixture.st
     color.color = tokens.getPropertyValue(`--vscode-${role}`);
     return color.color;
   }
+  function shortcutBounds(selector: string, singleLine = true) {
+    const row = element(selector);
+    const hint = element(`${selector} kbd`);
+    const label = element(`${selector} :is(.workbench-icon-label, .workbench-quick-pick-label)`);
+    const bounds = box(hint, false);
+    const caption = box(label, false);
+    const target = box(row);
+    const rowStyle = getComputedStyle(row);
+    const style = getComputedStyle(hint);
+    const name = `${hint.textContent} shortcut`;
+    separate(`${name} and label`, caption, bounds);
+    measure(`${name} center`, caption.top + caption.height / 2, bounds.top + bounds.height / 2);
+    measure(`${name} right edge`, target.right - parseFloat(rowStyle.paddingRight) -
+      parseFloat(rowStyle.borderRightWidth), bounds.right);
+    expect(`${name} background`, transparent, style.backgroundColor);
+    expect(`${name} frame`, "none", style.borderImageSource);
+    expect(`${name} foreground`, row.matches(':focus, :disabled, .selected, [aria-disabled="true"]')
+      ? rowStyle.color : theme("descriptionForeground"), style.color);
+    if (singleLine) {
+      measure(`${name} has only one text line`, parseFloat(style.lineHeight), bounds.height);
+      measure(`${name} does not enlarge the row`, parseFloat(rowStyle.minHeight), target.height);
+    }
+    return bounds;
+  }
   function tabPaint(node: HTMLElement, title: string, selected: boolean, hovered = false) {
     const rect = box(node);
     const style = getComputedStyle(node);
@@ -261,7 +285,12 @@ async function exercise(width: number, scale: number, metrics: typeof fixture.st
     expect("document title", title, label.title);
     expect("tab name", title, label.ariaLabel);
     expect("close name", `Close ${title}`, close.ariaLabel);
-    expect("close tooltip", `Close ${title}`, close.title);
+    if (hovered) {
+      const hint = element('.workbench-hover-popup [role="tooltip"]');
+      expect("close tooltip", `Close ${title}`, hint.textContent);
+      expect("close help association", hint.id, close.getAttribute("aria-describedby"));
+      box(hint, false);
+    }
     const symbol = element(`${activeEditorTab} .workbench-editor-tab-close .workbench-symbol`);
     expect("close glyph", "close", symbol.dataset.symbol);
     box(symbol, false);
@@ -454,20 +483,21 @@ async function exercise(width: number, scale: number, metrics: typeof fixture.st
       let edge: number | undefined;
       for (const direction of ["Left", "Right"]) {
         const row = `.wb-context-menu [data-menu-id="local.editor.move${direction}"]`;
-        const chip = element(`${row} kbd`);
-        const caption = element(`${row} .workbench-icon-label`);
+        const hint = element(`${row} kbd`);
         const remapped = !split && direction === "Left";
-        expect("move hint", remapped ? "Ctrl+Meta+Alt+Shift+Up" : `Alt+Shift+${direction}`, chip.textContent);
+        expect("move hint", remapped ? "Ctrl+Meta+Alt+Shift+Up" : `Alt+Shift+${direction}`, hint.textContent);
         expect("move binding", remapped ? "Control+Meta+Alt+Shift+ArrowUp" : `Alt+Shift+Arrow${direction}`,
           element(row).getAttribute("aria-keyshortcuts"));
-        const bounds = box(chip, false);
-        separate("move label and shortcut", box(caption, false), bounds);
+        const bounds = shortcutBounds(row, split);
         if (edge !== undefined) measure("shortcut alignment", edge, bounds.right);
         edge = bounds.right;
-        expect("move hint fits", true, chip.scrollWidth <= chip.clientWidth && chip.scrollHeight <= chip.clientHeight);
+        expect("move hint fits", true, hint.scrollWidth <= hint.clientWidth && hint.scrollHeight <= hint.clientHeight);
+        const line = parseFloat(getComputedStyle(hint).lineHeight);
         if (split) {
-          range.selectNodeContents(chip);
-          expect("single-line move hint", true, range.getBoundingClientRect().height < 1.5 * parseFloat(getComputedStyle(chip).lineHeight));
+          range.selectNodeContents(hint);
+          expect("single-line move hint", true, range.getBoundingClientRect().height < 1.5 * line);
+        } else if (remapped) {
+          expect("the remapped shortcut wraps on a narrow menu", true, bounds.height >= 1.5 * line);
         }
       }
       await key("Escape");
@@ -579,6 +609,9 @@ async function exercise(width: number, scale: number, metrics: typeof fixture.st
         await promise;
         expect("fitting the preceding label and shortcut keeps the next command in place", top, target.offsetTop);
       }
+      shortcutBounds('[data-menu-id="open-view"]');
+      measure("same row height with and without a shortcut", box(target).height,
+        box(element('[data-menu-id="open-view"]')).height);
       store.addAction({
         id: "save-all", title: "Save a copy of the project and all its annotations in a new workspace folder",
         placements: [{ surface: "menubar.file", group: 0, order: 1 }],
@@ -647,6 +680,22 @@ async function exercise(width: number, scale: number, metrics: typeof fixture.st
       measure("zen palette top", gap, picker().top);
     }
     store.dismissQuickPick();
+    if (width === splitWidth && metrics === fixture.standard) {
+      store.showQuickPick({
+        presentation: "Menu", placeholder: "File", empty: "No actions",
+        items: [
+          { id: "open", title: "Open", shortcut: "Ctrl+O", enabled: true },
+          { id: "save", title: "Save", shortcut: "Ctrl+S", enabled: false },
+          { id: "close", title: "Close", shortcut: "Ctrl+W", enabled: true },
+        ],
+        onAccept: (id) => invocations.push(id),
+      });
+      await document.defaultView!.workbenchTextReady!();
+      for (const index of [0, 1, 2]) {
+        shortcutBounds(`.workbench-menu [data-option-index="${index}"]`);
+      }
+      await key("Escape");
+    }
     store.showQuickPick({
       presentation: "Search", placeholder: "Choose a record", empty: "No records",
       items: Array.from({ length: 49 }, (_, i) => ({
@@ -656,10 +705,11 @@ async function exercise(width: number, scale: number, metrics: typeof fixture.st
       })),
       onAccept: (id) => invocations.push(id),
     });
+    await document.defaultView!.workbenchTextReady!();
     const checked = '.workbench-quick-pick-row[aria-checked="true"]';
     const mark = box(element(`${checked} .workbench-menu-check`), false);
     const caption = box(element(`${checked} .workbench-quick-pick-label`), false);
-    const binding = box(element(`${checked} kbd`), false);
+    const binding = shortcutBounds(checked);
     expect("check precedes label and shortcut", true, mark.right <= caption.left && caption.right <= binding.left);
     for (const [code, record] of [["PageDown", "24"], ["PageDown", "48"], ["PageUp", "24"]]) {
       await key(code);

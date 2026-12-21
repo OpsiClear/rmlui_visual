@@ -210,7 +210,7 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
             const char* style = "flat", std::string_view glyph = {}) const {
         auto* node = identify(append(row, "button", "rv-view-button", glyph.empty() ? caption : ""), id, label);
         node->SetAttribute("data-agent-action", id);
-        node->SetAttribute("title", label);
+        node->SetAttribute(!glyph.empty() && !*caption ? "data-help" : "title", label);
         if (style) node->SetClass(style, true);
         if (!glyph.empty()) {
             node->SetClass("has-icon", true);
@@ -272,7 +272,7 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         indicator->SetId(prefix + "status");
         indicator->SetAttribute("aria-live", "polite");
         status = text_node(indicator);
-        undo = button(*status_row, "undo", "Undo", "Undo the last assistant change", "flat", "$(undo)");
+        undo = button(*status_row, "undo", "", "Undo the last assistant change", "flat", "$(undo)");
         undo->SetClass("end", true);
         show(undo, false);
         approval = append(*feedback, "div", "rv-agent-approval");
@@ -296,8 +296,8 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         append(*selection, "span", "rv-agent-check")->SetInnerRML(glyph_markup("$(check)"));
         append(*selection, "span", "rv-agent-toggle-label", "Selection");
         include_selection(false);
-        send = button(actions, "send", "Send", "Send message (Enter)", "primary", "$(arrow_upward)");
-        stop = button(actions, "stop", "Stop", "Stop the current request (Escape)", nullptr, "$(stop)");
+        send = button(actions, "send", "", "Send message (Enter)", "primary", "$(arrow_upward)");
+        stop = button(actions, "stop", "", "Stop the current request (Escape)", nullptr, "$(stop)");
         send->SetClass("end", true);
         stop->SetClass("end", true);
         show(stop, false);
@@ -308,7 +308,7 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         picker(backend, providers, "provider", "Provider");
         picker(backend, models, "model", "Model");
         auto& connection = *append(*content, "div", "rv-agent-row");
-        refresh = button(connection, "refresh", "Refresh models", "Refresh account and models", "flat", "$(refresh)");
+        refresh = button(connection, "refresh", "", "Refresh account and models", "flat", "$(refresh)");
         account = text_node(append(connection, "div", "rv-agent-account"));
         account->GetParentNode()->SetId(prefix + "account");
         login = button(connection, "login", "Sign in", "Sign in to the selected provider", nullptr);
@@ -321,7 +321,7 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         auto& settings = *append(*content, "div", "rv-agent-settings");
         auto& heading = *append(settings, "div", "rv-agent-row");
         back = button(heading, "back", "", "Back to chat", "flat", "$(arrow_back)");
-        back->SetAttribute("title", "Back to chat (Escape)");
+        back->SetAttribute("data-help", "Back to chat (Escape)");
         append(heading, "div", "rv-agent-title", "Tool permissions");
         fields = append(settings, "div", "rv-agent-fields");
         notice = text_node(append(*fields, "div", "rv-agent-muted"));
@@ -604,7 +604,7 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
             mode = snapshot.access;
             show(permissions, !mode.empty());
             show(banner, mode == "dangerous");
-            permissions->SetAttribute("title", mode == "dangerous" ? "Tool permissions — Approvals skipped" :
+            permissions->SetAttribute("data-help", mode == "dangerous" ? "Tool permissions — Approvals skipped" :
                 mode == "ask" ? "Tool permissions — Ask every time" :
                 mode == "off" ? "Tool permissions — Chat only" : "Tool permissions — Standard");
         }
@@ -721,7 +721,6 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         if (snapshot.account.empty()) account->SetText(snapshot.connected ? "Connected" : "");
         else account->SetText(snapshot.account);
         show(account->GetParentNode(), !account->GetText().empty());
-        refresh->SetClass("with-label", account->GetText().empty());
         show(send, !busy);
         show(stop, busy);
         show(undo, snapshot.can_undo && !busy);
@@ -1053,7 +1052,7 @@ void AgentPane::Impl::describe_accessibility(AccessibilityFrame& frame, float ra
         control.enabled = control.focusable = !node->HasAttribute("disabled");
         if (node == p.permission.menu) control.help = p.effective->GetText();
         else if (node == p.access.menu) control.help = p.notice->GetText();
-        else control.help = node->GetAttribute<Rml::String>("title", "");
+        else control.help = node->GetAttribute<Rml::String>(node->HasAttribute("data-help") ? "data-help" : "title", "");
         if (node == p.composer) {
             control.value = p.composer->GetValue();
             control.edit_bytes = max_message_bytes;

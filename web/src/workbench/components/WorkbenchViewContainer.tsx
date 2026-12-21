@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, type JSX, 
 import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { accessibleIconName } from "../../icons/iconNames.ts";
 import { isPlainKeyboardShortcut } from "../../utils/keyboardEventUtils.ts";
+import { ToolButton } from "../ui/HoverTooltip.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import { createDockDrag } from "./dockDrag.ts";
 import { nextTab, tabId, watchTabRow } from "./tabNavigation.ts";
@@ -386,21 +387,20 @@ export function SideBarTabs(props: { tabs: AreaTabs; onReset?: () => void; child
       </div>
       {props.children}
       <Show when={ids().length > 0}>
-        <button
+        <ToolButton
           ref={layout}
-          type="button"
           class="workbench-icon-button workbench-sidebar-layout"
           aria-label={menuLabel}
           aria-haspopup="menu"
           aria-expanded={menu.anchor() === layout}
           aria-keyshortcuts="Shift+F10"
-          title={panel ? menuLabel : overflow() ? `More views and ${label} layout` : `${label} layout`}
+          hint={!panel && overflow() ? `More views and ${label} layout` : menuLabel}
           onContextMenu={triggerMenu}
           onKeyDown={triggerMenu}
           onClick={triggerMenu}
         >
           <WorkbenchIcon name="more_horiz" />
-        </button>
+        </ToolButton>
       </Show>
       <menu.Popup />
     </>

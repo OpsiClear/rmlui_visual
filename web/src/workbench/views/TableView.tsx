@@ -12,6 +12,7 @@ import {
 } from "solid-js";
 import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { accessibleIconName } from "../../icons/iconNames.ts";
+import { ToolButton } from "../ui/HoverTooltip.tsx";
 import type {
   ActionPresentation, CollectionEmptyAction, CollectionSnapshot, TableInteraction, TableQuery, TableSnapshot,
 } from "../types.ts";
@@ -654,11 +655,10 @@ export function TableView(props: TableViewProps) {
             }}
           />
           <Show when={query().filterText}>
-            <button
-              type="button"
+            <ToolButton
               class="workbench-icon-button"
               aria-label="Clear filter"
-              title="Clear filter (Escape)"
+              hint="Clear filter (Escape)"
               disabled={stalePage()}
               onClick={() => {
                 changeQuery({ filterText: "" });
@@ -666,17 +666,16 @@ export function TableView(props: TableViewProps) {
               }}
             >
               <WorkbenchIcon name="close" />
-            </button>
+            </ToolButton>
           </Show>
         </div>
         <Show when={clipped()}>
           <div ref={returnFocusOnRemoval} class="wb-table-pan">
-            <button
-              type="button"
+            <ToolButton
               class="workbench-icon-button"
               aria-label="Show previous columns"
               aria-controls={gridId}
-              title="Show previous columns (Left)"
+              hint="Show previous columns (Left)"
               disabled={!canPanLeft()}
               onClick={() => {
                 viewport.focus({ preventScroll: true });
@@ -684,14 +683,13 @@ export function TableView(props: TableViewProps) {
               }}
             >
               <WorkbenchIcon name="chevron_left" />
-            </button>
+            </ToolButton>
             <Show when={!compact()}><span>Columns</span></Show>
-            <button
-              type="button"
+            <ToolButton
               class="workbench-icon-button"
               aria-label="Show next columns"
               aria-controls={gridId}
-              title="Show next columns (Right)"
+              hint="Show next columns (Right)"
               disabled={!canPanRight()}
               onClick={() => {
                 viewport.focus({ preventScroll: true });
@@ -699,7 +697,7 @@ export function TableView(props: TableViewProps) {
               }}
             >
               <WorkbenchIcon name="chevron_right" />
-            </button>
+            </ToolButton>
           </div>
         </Show>
         <span class="wb-table-count" role="status" aria-live="polite" aria-atomic="true" title={count()}>

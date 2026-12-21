@@ -654,13 +654,14 @@ double Workbench::next_update_delay() const {
 
 void Workbench::Impl::render(int width, int height, Rml::Context* content) {
     sync_list_focus();
-    // A class or property set after the frame's last update, such as select_collection_rows() sets, is drawn now.
-    context->Update();
     auto* panes = visible_panes();
     if (panes) panes->Update();
     // The native select widget can extend over adjacent chrome, and is hit-tested above it while open.
     const bool dropdown = panes && std::any_of(mounted_panes.begin(), mounted_panes.end(),
         [](const auto* pane) { return pane->dropdown_open(); });
+    if (panes || pane_tooltip_active) update_tooltip(dropdown || picker_open(), true);
+    // A class or property set after the frame's last update, such as select_collection_rows() sets, is drawn now.
+    context->Update();
     render_frame(*backend, width, height, [&] {
         if (content) {
             backend->clear();

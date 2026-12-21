@@ -292,8 +292,8 @@ export function createRunPainter(doc: Document, engine: TextEngine): RunPainter 
     }
 
     const summary = node.localName === "summary";
-    const menuText = (intrinsic || node.localName === "kbd") && !!node.closest(".workbench-menu");
-    const binding = menuText && node.localName === "kbd";
+    const binding = node.parentElement?.classList.contains("workbench-shortcut");
+    const menuText = binding || (intrinsic && !!node.closest(".workbench-menu"));
     if (field || binding || (!summary && !node.childElementCount)) {
       let text = field
         ? placeholder ? (node as HTMLInputElement).placeholder : value
@@ -325,7 +325,7 @@ export function createRunPainter(doc: Document, engine: TextEngine): RunPainter 
       const align = alignment(style);
       const first = centered && (!multi || rows === 1) ? (y + bottom) / 2 : y + lineHeight / 2;
       const mode = advance !== undefined && advance <= width ? 0 : wrap ? 3 : ellipsis ? 2 : field ? 1 : 0;
-      // Measure and draw a single shortcut run. Only a constrained chip
+      // Measure and draw a single shortcut run. Only a constrained hint
       // needs the modifier break opportunities from its <wbr> elements.
       if (binding && mode === 3 && node.childElementCount) {
         text = "";
@@ -345,8 +345,9 @@ export function createRunPainter(doc: Document, engine: TextEngine): RunPainter 
         if (!multi || used === text.length) break;
         text = text.slice(used);
       }
-      result.single = wrap && advance !== undefined && count === 1 &&
-        (style.whiteSpace === "normal" || style.whiteSpace === "nowrap");
+      // A pre-wrapped tooltip without a newline has a measured advance too.
+      // Suppress wrapping of the invisible fallback, not whitespace preservation.
+      result.single = wrap && advance !== undefined && count === 1;
       if (scroll && !field) result.height = `${count * lineHeight + px(style.paddingTop)}px`;
       if (flow && count > 1) {
         // Preserve the final wrapped line when browser and engine advances

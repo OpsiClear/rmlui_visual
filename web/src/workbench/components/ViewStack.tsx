@@ -2,6 +2,7 @@ import { createEffect, createMemo, createUniqueId, For, type JSX, on, onCleanup,
 import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { accessibleIconName } from "../../icons/iconNames.ts";
 import { hasOpenKeyboardDialog, isPlainKeyboardShortcut } from "../../utils/keyboardEventUtils.ts";
+import { ToolButton } from "../ui/HoverTooltip.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import { createDockDrag } from "./dockDrag.ts";
 import { menuGesture, type ViewMenu } from "./viewMenu.tsx";
@@ -169,21 +170,19 @@ export function ViewStack(props: {
                 <IconLabel text={store.viewTitle(id)} />
               </button>
               <Show when={!managed()}>
-                <button
+                <ToolButton
                   ref={actions}
                   class="workbench-icon-button workbench-section-actions"
-                  type="button"
                   tabIndex={-1}
                   aria-haspopup="menu"
                   aria-expanded={menu.anchor() === actions}
                   aria-label={`Actions for ${name()}`}
-                  title={`Actions for ${name()}`}
                   onClick={showMenu}
                   onContextMenu={showMenu}
                   onKeyDown={showMenu}
                 >
                   <WorkbenchIcon name="more_horiz" />
-                </button>
+                </ToolButton>
               </Show>
               <Show when={expanded()}>
                 <div class="workbench-view-content" id={sectionId}>{props.renderView(id)}</div>

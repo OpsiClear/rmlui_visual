@@ -1076,13 +1076,31 @@ void Workbench::Impl::ProcessEvent(Rml::Event &event) {
   }
 }
 
-void Workbench::Impl::update_tooltip(bool dismiss) {
+void Workbench::Impl::update_tooltip(bool dismiss, bool pane_pass) {
   auto *focus =
       focused && keyboard_navigation ? context->GetFocusElement() : nullptr;
   auto *target = focus && focus->GetTagName() == "button" &&
                          focus->HasAttribute("aria-label")
                      ? focus
                      : hover;
+  // Mounted panes route input in their own context. Only controls that
+  // supply a hint participate, never a whole pane or the text it contains.
+  if (!target && pane_context && !picker_open() && !drag) {
+    auto *pane_focus = !focused && keyboard_navigation
+                           ? pane_context->GetFocusElement()
+                           : nullptr;
+    if (pane_focus && pane_focus->HasAttribute("data-help")) {
+      target = focus = pane_focus;
+    } else {
+      target = pane_context->GetHoverElement();
+      while (target && !target->HasAttribute("data-help"))
+        target = target->GetParentNode();
+    }
+  }
+  const bool pane = target && target->GetContext() == pane_context;
+  if (pane_pass && !pane && !pane_tooltip_active)
+    return;
+  pane_tooltip_active = pane;
   if (dismissed_tooltip.get() != target)
     dismissed_tooltip.reset();
   if (dismiss && target)
@@ -1123,7 +1141,7 @@ void Workbench::Impl::update_tooltip(bool dismiss) {
         break;
       }
   if (caption.empty() ||
-      (view_header && help.empty() &&
+      (view_header && help.empty() && !target->IsClassSet("has-icon") &&
        Rml::ElementUtilities::GetStringWidth(label, caption) <=
            label->GetBox().GetSize(Rml::BoxArea::Content).x)) {
     tooltip->SetProperty("display", "none");

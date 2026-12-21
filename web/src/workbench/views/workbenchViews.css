@@ -13,8 +13,7 @@
 .wb-table-row .workbench-collection-badge,
 .wb-job-heading strong,
 .wb-job-detail > span:first-child,
-.wb-dialog-form .rvis-dialog-title,
-.wb-context-menu-item .workbench-icon-label > span:not(.workbench-icon) {
+.wb-dialog-form .rvis-dialog-title {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -721,11 +720,5 @@
 
 .wb-context-menu .wb-context-menu-item {
   min-width: 0;
-  padding-inline: var(--space-3);
   overflow: hidden;
-}
-
-.wb-context-menu-item .workbench-icon-label {
-  min-width: 0;
-  max-width: 100%;
 }

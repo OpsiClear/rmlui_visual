@@ -201,8 +201,12 @@ uses the live label and the action shortcut above this text. Keyboard focus
 shows the same help; Escape dismisses it. The native `WorkbenchRegistration`
 fills `Options::tool_help` for the rail, toolbar, header and action bars.
 A disabled reason or an explicit control help string takes precedence.
-`layout.compactRailAction` names the host command for toggling the icon-only
-rail with `Workbench::set_activity_compact(bool)`.
+`layout.compactRailAction` names the host command that toggles a narrower
+icon-only rail with `Workbench::set_activity_compact(bool)`.
+
+Keep keyboard shortcuts in the trailing column of menus and pickers, on
+the same line as the command when space allows. Use plain text there;
+reserve keycaps for teaching or editing a binding.
 
 ### Panel geometry and input
 

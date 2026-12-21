@@ -3057,7 +3057,13 @@ Deno.test("Assistant requires fresh consent to skip prompts and restores Standar
     const restore = button("Restore approvals");
     setState({ ...state(), revision: 5, phase: "running" });
     assert.ok(restore.disabled);
-    assert.ok(!host.querySelector<HTMLButtonElement>('button[title="Stop (Escape)"]')!.disabled);
+    const stop = button("Stop");
+    assert.ok(!stop.disabled);
+    assert.equal(stop.getAttribute("aria-keyshortcuts"), "Escape");
+    assert.ok(stop.querySelector(".workbench-icon"));
+    assert.ok(!stop.textContent?.includes("Stop"));
+    stop.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    assert.equal(document.querySelector('[role="tooltip"]')?.textContent, "Stop (Escape)");
     setState({ ...state(), revision: 6, phase: "idle" });
     restore.click();
     assert.deepEqual(sent.at(-1), { op: "access", access: "standard" });

@@ -18,11 +18,24 @@
     inline-size: var(--wb-text-advance);
     min-block-size: var(--wb-text-block);
   }
+  /* Keep the wider hidden browser face inside the shaped run, so neither
+     its advance nor its line breaks enlarge the enclosing kbd or popup. */
+  .workbench-shortcut > [data-workbench-text-run="label"] {
+    min-inline-size: 0;
+    block-size: var(--wb-text-block);
+    overflow: clip;
+  }
   /* The hidden browser face can be wider than a shaped flex item. Avoid
      creating a phantom second row, but still let flex shrink the item. */
   :where([data-workbench-text-single]) {
     text-wrap-mode: nowrap !important;
     min-inline-size: 0;
+  }
+  /* Chromium can still break at an explicit <wbr> under nowrap when the
+     fallback font is wider than the shaped advance. Keep the opportunities
+     for unshaped text and genuinely constrained bindings. */
+  .workbench-shortcut > [data-workbench-text-single] > wbr {
+    display: none;
   }
   [data-workbench-text-run="label"],
   [data-workbench-text-run="field"]:not(:focus),

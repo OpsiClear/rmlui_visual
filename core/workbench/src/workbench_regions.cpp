@@ -96,7 +96,7 @@ void Workbench::Impl::style_rail(Rml::Element& element) const {
 }
 
 void Workbench::Impl::reveal_activity() const {
-    if (!rail_visible || !options.activity_bar_labels || !rail_element->IsClassSet("labeled") ||
+    if (!rail_visible || activity_position != ActivityBarPosition::Side ||
             !activity_element || activity_element->GetClientHeight() <= 0 ||
             activity_element->GetScrollHeight() <= activity_element->GetClientHeight()) return;
     auto* target = focused ? context->GetFocusElement() : nullptr;
@@ -169,7 +169,7 @@ void Workbench::set_activity(const std::vector<ActivityItem>& items) {
                 throw std::invalid_argument("Invalid or duplicate activity ID: " + item.id);
     }
     // Reordering or selecting a destination should reveal it; refreshing a badge should not undo a user's scroll.
-    bool reveal = !same_content && p.options.activity_bar_labels && (p.activities.size() != items.size() ||
+    bool reveal = !same_content && (p.activities.size() != items.size() ||
         !std::equal(p.activities.begin(), p.activities.end(), items.begin(), [](const auto& old, const auto& next) {
             return old.id == next.id && old.separator_before == next.separator_before && old.selected == next.selected;
         }));

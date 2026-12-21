@@ -40,6 +40,7 @@ bool PaneToolbar::update(const std::vector<ActionBarItem>& sources, const std::v
                 same_action_item(button.item, item)) continue;
         if (create || button.item.id != item.id) {
             node->SetAttribute("data-pane-action", item.id);
+            node->SetAttribute("data-tool", item.id);
             resized = true;
         }
         if (create || button.item.glyph != item.glyph || button.item.label != item.label) {
@@ -55,7 +56,10 @@ bool PaneToolbar::update(const std::vector<ActionBarItem>& sources, const std::v
         if (!source) node->RemoveAttribute("aria-pressed");
         apply_state(node, {}, {item.label, item.enabled, item.selected}, true,
             source ? ToolbarRole::Choice : ToolbarRole::Command);
-        if (!item.enabled && !item.disabled_reason.empty()) node->SetAttribute("title", item.disabled_reason);
+        if (!item.enabled && !item.disabled_reason.empty())
+            node->SetAttribute("data-help", item.label + " · " + item.disabled_reason);
+        else if (!item.glyph.empty() && item.glyph != item.label) node->SetAttribute("data-help", item.label);
+        else node->RemoveAttribute("data-help");
         button.item = item;
     }
     sources_ = sources.size();

@@ -410,12 +410,16 @@ Deno.test("A title dock button follows its view and toggles independently of the
     assert.equal(header.querySelector('button[aria-label="Toggle Secondary Side Bar"]'), null);
     const toggle = button("Details", header);
     const pressed = () => toggle.getAttribute("aria-pressed");
-    assert.equal(toggle.title, "Details (Ctrl+4)");
+    toggle.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    const hint = document.querySelector('[role="tooltip"]');
+    assert.equal(hint?.textContent, "Details (Ctrl+4)");
+    assert.equal(toggle.getAttribute("aria-describedby"), hint?.id);
     assert.ok(toggle.querySelector('[data-symbol="dock_to_left"]'));
     assert.equal(pressed(), "false");
     const { sent, release } = searchSession(viewer);
     try {
       toggle.click();
+      assert.ok(!hint!.isConnected);
       assert.equal(store.preferredView("review"), id);
       assert.equal(pressed(), "true");
       assert.equal(document.activeElement, toggle);

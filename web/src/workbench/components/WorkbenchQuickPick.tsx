@@ -15,7 +15,7 @@ import { suspendEditorWindows } from "../editorDocuments.ts";
 import { quickPickActions, type QuickPickPrefix } from "../quickPickProviders.ts";
 import type { QuickPickMatchRange } from "../types.ts";
 import type { WorkbenchStore } from "../workbenchStore.ts";
-import { keybindingChip } from "../ui/common.tsx";
+import { shortcutHint } from "../ui/common.tsx";
 
 function HighlightedText(
   props: { text: string; matches: readonly QuickPickMatchRange[] },
@@ -469,7 +469,7 @@ function QuickPickDialog(props: { store: WorkbenchStore }) {
                           matches={result.titleMatches}
                         />
                       </span>
-                      <Show when={result.item.shortcut} keyed>{keybindingChip}</Show>
+                      <Show when={result.item.shortcut} keyed>{shortcutHint}</Show>
                     </div>
                     <Show when={detail}>
                       <span class="workbench-quick-pick-detail">{detail}</span>

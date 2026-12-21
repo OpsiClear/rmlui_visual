@@ -63,7 +63,8 @@ struct ContextMenu::Impl final : Rml::EventListener {
             auto* button = view_elements::append(*menu, "button", "rv-context-item");
             auto markup = label_markup(label);
             if (checkable && status.checked) markup = glyph_markup("$(check)") + " " + markup;
-            button->SetInnerRML(markup);
+            // Bare text in a RmlUi flex container has no inline formatting context.
+            view_elements::append(*button, "span", "rv-context-label")->SetInnerRML(markup);
             if (!definition.shortcut.empty())
                 view_elements::append(*button, "span", "rv-context-shortcut", definition.shortcut);
             button->SetAttribute("aria-label", accessible_icon_name(label, item.action_id));

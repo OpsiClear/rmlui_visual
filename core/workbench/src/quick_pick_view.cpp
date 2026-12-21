@@ -91,9 +91,8 @@ body.contrast #quick-pick.providers.keyboard #quick-pick-help:focus {
     border: var(--border-width) transparent;
     border-radius: var(--radius-row); tab-index: none; word-break: break-word; pointer-events: auto; }
 #quick-pick.view-menu .quick-pick-row { min-height: var(--size-menu-item); line-height: var(--line-menu-item);
-    margin: 0 var(--space-2); width: auto; border-radius: var(--radius-l); white-space: nowrap; }
-#quick-pick.view-menu .quick-pick-label { flex-basis: auto; padding-right: var(--space-2);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    margin: 0 var(--space-2); width: auto; border-radius: var(--radius-l); }
+#quick-pick.view-menu .quick-pick-label { padding-right: var(--space-2); }
 #quick-pick .menu-check { display: block; flex-shrink: 0; width: var(--size-icon-s); height: var(--size-icon-s);
     margin-right: var(--space-2); }
 #quick-pick.view-menu .menu-check .icon { display: block; }
@@ -120,7 +119,7 @@ body.contrast #quick-pick.view-menu .quick-pick-row.selected { decorator: none;
     background-color: var(--vscode-menu-selectionBackground); border-color: var(--vscode-contrastActiveBorder); }
 #quick-pick .quick-pick-row.unavailable { color: var(--workbench-contrast-menu-muted); focus: none; }
 #quick-pick .quick-pick-caption { display: flex; align-items: center; }
-#quick-pick .quick-pick-label { flex: 1; min-width: 0; padding-right: var(--space-3); }
+#quick-pick .quick-pick-label { display: block; flex: 1; min-width: 0; padding-right: var(--space-3); }
 #quick-pick .quick-pick-label:last-child { padding-right: 0; }
 #quick-pick .quick-pick-category { color: var(--vscode-descriptionForeground); }
 /* VS Code bolds a match. With one font weight loaded, a one-border shadow in the match color thickens its strokes, so a
@@ -132,17 +131,12 @@ body.contrast #quick-pick.view-menu .quick-pick-row.selected { decorator: none;
     border-radius: var(--radius-s); }
 #quick-pick .quick-pick-check.checked { background-color: var(--vscode-focusBorder);
     border-color: var(--vscode-focusBorder); }
-/* RmlUi resolves a block's percentage max-width against zero during intrinsic measurement.
-   Cap the flex chip instead, so the text contributes its full width before the cap is applied. */
-#quick-pick .quick-pick-shortcut { display: flex; margin-left: auto; box-sizing: border-box;
-    padding: var(--space-chip-y) var(--space-chip-x); border: var(--border-width) var(--vscode-keybindingLabel-border);
-    border-bottom-color: var(--vscode-keybindingLabel-bottomBorder); border-radius: var(--radius-row);
-    background-color: var(--vscode-keybindingLabel-background); color: var(--vscode-keybindingLabel-foreground);
-    font-size: var(--font-caption); line-height: var(--font-caption); white-space: nowrap; }
-#quick-pick:not(.view-menu) .quick-pick-shortcut { flex-shrink: 0; max-width: 45%; }
-#quick-pick.view-menu .quick-pick-shortcut { min-width: 0; padding: var(--space-1) var(--space-chip-x);
-    line-height: var(--line-badge); }
-#quick-pick .quick-pick-shortcut > span { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* RmlUi measures a block's percentage max-width against zero. Cap the flex wrapper and
+   give its text a block of its own so it wraps only when the binding really needs it. */
+#quick-pick .quick-pick-shortcut { display: flex; flex-shrink: 0; max-width: 45%; align-items: center;
+    font-size: var(--font-small); line-height: var(--line-tight); color: var(--vscode-descriptionForeground); }
+#quick-pick .quick-pick-shortcut > span { display: block; flex: 1 1 auto; min-width: 0; text-align: right; }
+#quick-pick .quick-pick-row.unavailable .quick-pick-shortcut { color: var(--workbench-contrast-menu-muted); }
 #quick-pick .quick-pick-reason, #quick-pick .quick-pick-empty { display: block;
     color: var(--vscode-descriptionForeground); font-size: var(--font-body); }
 #quick-pick .quick-pick-reason { line-height: var(--line-detail); }
@@ -158,12 +152,6 @@ body.contrast #quick-pick.view-menu .quick-pick-row.selected { decorator: none;
 #quick-pick.view-menu .quick-pick-row.selected .quick-pick-category,
 #quick-pick.view-menu .quick-pick-row.selected .quick-pick-reason,
 #quick-pick.view-menu .quick-pick-row.selected .quick-pick-shortcut { color: var(--vscode-menu-selectionForeground); }
-#quick-pick.view-menu .quick-pick-row.selected .quick-pick-shortcut { background-color: transparent; }
-body:not(.contrast) #quick-pick.view-menu .quick-pick-shortcut {
-    background-color: transparent; border-color: transparent;
-    decorator: rv-rounded-box(var(--vscode-keybindingLabel-background) var(--vscode-keybindingLabel-border) var(--vscode-menu-background)) border-box; }
-body:not(.contrast) #quick-pick.view-menu .quick-pick-row.selected .quick-pick-shortcut {
-    decorator: rv-rounded-box(transparent var(--vscode-keybindingLabel-border) transparent) border-box; }
 body.contrast #quick-pick-controls button.current, body.contrast #quick-pick-controls button:hover,
 body.contrast #quick-pick-submit:hover { border-color: var(--vscode-contrastActiveBorder); }
 body.contrast #quick-pick.keyboard #quick-pick-controls button:focus,
@@ -725,15 +713,19 @@ Rect QuickPickView::present(const Frame& frame, std::string_view theme_sheet, Co
             float ink = Rml::ElementUtilities::GetStringWidth(surface_, {label.data(), label.data() + label.size()}) / ratio_;
             if (!item.shortcut.empty()) {
                 if (menu()) {
-                    // Menu rows keep snapshot order. Measure the chip in its own face and include the label gap.
-                    auto* chip = rows_[i]->GetFirstChild()->GetLastChild();
-                    ink += (Rml::ElementUtilities::GetStringWidth(chip, item.shortcut) + chrome(chip) +
-                        chrome(chip->GetPreviousSibling())) / ratio_;
+                    // Menu rows keep snapshot order. Allow for the label gap and the binding's share of the caption.
+                    auto* shortcut = rows_[i]->GetFirstChild()->GetLastChild();
+                    const float binding = Rml::ElementUtilities::GetStringWidth(shortcut, item.shortcut) / ratio_;
+                    ink += chrome(shortcut->GetPreviousSibling()) / ratio_ + binding;
+                    const auto cap = shortcut->GetComputedValues().max_width();
+                    if (cap.type == Rml::Style::MaxWidth::Percentage && cap.value > 0)
+                        ink = std::max(ink, binding / Rml::ResolveValue(cap, 1.f) - slot / ratio_);
                 } else ink += Rml::ElementUtilities::GetStringWidth(surface_, item.shortcut) / ratio_ + metric("--space-4");
             }
             width = std::max(width, ink + insets);
         }
-        area.width = std::min({width, limits.width, metric("--size-popup-max")});
+        // RmlUi floors the available width to whole pixels when breaking a line.
+        area.width = std::min({std::ceil(width * ratio_) / ratio_, limits.width, metric("--size-popup-max")});
         // A menu bar menu opens at its title's left edge and meets its bottom, as VS Code's do. Other menus end at
         // their anchor's right edge, a small gap below it.
         const float start = menu_bar ? anchor->x : anchor->x + anchor->width - area.width;

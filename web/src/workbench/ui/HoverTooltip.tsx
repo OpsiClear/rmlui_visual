@@ -9,6 +9,7 @@ import {
   onCleanup,
   onMount,
   Show,
+  splitProps,
 } from "solid-js";
 import { Portal, render } from "solid-js/web";
 import { card_max_width, text_line } from "../../theme/generated/designScale.ts";
@@ -308,15 +309,41 @@ export function toolHint(label: string, shortcut?: string, description?: string)
   return description && description !== label ? `${heading}\n${description}` : heading;
 }
 
+function toolPopup(target: HTMLElement, text: () => string) {
+  const trigger = hoverTrigger({ wrapper: target, anchor: target, get text() { return text(); }, popupOnly: true });
+  const view = target.ownerDocument.defaultView ?? window;
+  const events = new view.AbortController();
+  const options = { signal: events.signal };
+  target.addEventListener("mouseover", trigger.show, options);
+  target.addEventListener("mousemove", trigger.move, options);
+  target.addEventListener("mouseout", trigger.leave, options);
+  target.addEventListener("pointerdown", trigger.suspend, options);
+  target.addEventListener("click", trigger.suspend, options);
+  target.addEventListener("contextmenu", trigger.suspend, options);
+  target.addEventListener("focusin", trigger.show, options);
+  target.addEventListener("focusout", trigger.leave, options);
+  target.addEventListener("keydown", trigger.key, options);
+  onCleanup(() => events.abort());
+  return trigger.popup();
+}
+
+/** Keep buttons direct children of measured toolbars, tab strips and dock headers. */
+export function ToolButton(props: JSX.ButtonHTMLAttributes<HTMLButtonElement> & {
+  "aria-label": string;
+  hint?: string;
+}) {
+  const [local, attributes] = splitProps(props, ["hint"]);
+  const text = () => local.hint || attributes["aria-label"];
+  const button = <button type="button" {...attributes} data-workbench-hover={text()} /> as HTMLButtonElement;
+  return <>{button}{toolPopup(button, text)}</>;
+}
+
 /** Give a host-owned icon control the workbench hover and keyboard treatment.
  * The returned disposer restores the original attributes without moving the control. */
 export function attachToolHelp(target: HTMLElement, { label, description, shortcut }: ToolHelp) {
   const doc = target.ownerDocument;
   const text = toolHint(label, shortcut, description);
   return render(() => {
-    const trigger = hoverTrigger({ wrapper: target, anchor: target, text, popupOnly: true });
-    const events = new doc.defaultView!.AbortController();
-    const options = { signal: events.signal };
     const previous = new Map<string, string | null>();
     for (const [key, value] of Object.entries({
       "aria-label": label,
@@ -330,23 +357,13 @@ export function attachToolHelp(target: HTMLElement, { label, description, shortc
       if (value === null) target.removeAttribute(key);
       else target.setAttribute(key, value);
     }
-    target.addEventListener("mouseover", trigger.show, options);
-    target.addEventListener("mousemove", trigger.move, options);
-    target.addEventListener("mouseout", trigger.leave, options);
-    target.addEventListener("pointerdown", trigger.suspend, options);
-    target.addEventListener("click", trigger.suspend, options);
-    target.addEventListener("contextmenu", trigger.suspend, options);
-    target.addEventListener("focusin", trigger.show, options);
-    target.addEventListener("focusout", trigger.leave, options);
-    target.addEventListener("keydown", trigger.key, options);
     onCleanup(() => {
-      events.abort();
       for (const [key, value] of previous) {
         if (value === null) target.removeAttribute(key);
         else target.setAttribute(key, value);
       }
     });
-    return trigger.popup();
+    return toolPopup(target, () => text);
   }, doc.createDocumentFragment());
 }
 

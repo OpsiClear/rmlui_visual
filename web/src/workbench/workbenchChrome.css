@@ -1353,34 +1353,24 @@ body:has(.app-top-bar-area:not([hidden]) > .workbench-titlebar:not(.workbench-ti
   color: var(--vscode-quickInputList-focusForeground);
 }
 .workbench-quick-pick-caption {
-  display: flex;
-  align-items: center;
   width: 100%;
-  gap: var(--space-3);
 }
 .workbench-quick-pick-label {
   flex: 1 1 auto;
 }
-.workbench-quick-pick:not(.workbench-menu) .workbench-quick-pick-caption {
-  gap: var(--space-2);
-}
-.workbench-quick-pick:not(.workbench-menu) .workbench-quick-pick-caption .workbench-keybinding-chip {
+.workbench-quick-pick-results[role="listbox"] .workbench-shortcut {
   flex: none;
   max-width: 45%;
   margin-inline-start: var(--space-2);
-  padding-block: var(--space-chip-y);
-  line-height: var(--font-caption);
 }
 .workbench-quick-pick-label .workbench-icon-label {
   max-width: 100%;
   vertical-align: top;
 }
-.workbench-quick-pick-results .workbench-quick-pick-label,
+.workbench-quick-pick-label,
 .workbench-quick-pick-detail,
 .workbench-menu-item,
-.workbench-menu-item .workbench-icon-label > span:not(.workbench-icon),
-.workbench-menu-item .workbench-keybinding-chip,
-.workbench-quick-pick-caption .workbench-keybinding-chip {
+.workbench-shortcut {
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -1392,15 +1382,8 @@ body:has(.app-top-bar-area:not([hidden]) > .workbench-titlebar:not(.workbench-ti
 .workbench-quick-pick-detail {
   line-height: var(--line-detail);
 }
-.workbench-quick-pick-row.selected :is(
-  .workbench-quick-pick-category,
-  .workbench-quick-pick-detail,
-  .workbench-keybinding-chip
-) {
+.workbench-quick-pick-row.selected :is(.workbench-quick-pick-category, .workbench-quick-pick-detail) {
   color: inherit;
-}
-.workbench-menu .workbench-quick-pick-row.selected .workbench-keybinding-chip {
-  background-color: transparent;
 }
 .workbench-quick-pick-row[aria-disabled="false"] .workbench-quick-pick-match {
   color: var(--vscode-list-highlightForeground);
@@ -1637,25 +1620,26 @@ body:has(.app-top-bar-area:not([hidden]) > .workbench-titlebar:not(.workbench-ti
   line-height: var(--line-menu-item);
 }
 .workbench-menu-item,
-.workbench-menu .workbench-quick-pick-caption {
+.workbench-quick-pick-caption {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   text-align: left;
   text-decoration: none;
 }
-.workbench-menu-item .workbench-keybinding-chip,
-.workbench-quick-pick-caption .workbench-keybinding-chip {
-  flex-shrink: 1;
+.workbench-shortcut {
+  display: flex;
+  justify-content: flex-end;
   min-width: 0;
-  max-width: none;
   margin-inline-start: auto;
-  padding-block: var(--space-1);
-  line-height: var(--line-badge);
+  font: inherit;
+  font-size: var(--font-small);
+  line-height: var(--line-tight);
+  text-align: right;
 }
-.workbench-menu .wb-context-menu-item .workbench-icon-label > span:not(.workbench-icon) {
-  white-space: normal;
-  overflow-wrap: anywhere;
+.workbench-menu-item:not(:focus, :disabled) .workbench-shortcut,
+.workbench-quick-pick-row:not(.selected, [aria-disabled="true"]) .workbench-shortcut {
+  color: var(--vscode-descriptionForeground);
 }
 .workbench-menu-item:disabled {
   color: var(--workbench-contrast-menu-muted);
@@ -1665,10 +1649,6 @@ body:has(.app-top-bar-area:not([hidden]) > .workbench-titlebar:not(.workbench-ti
 .workbench-menu .workbench-quick-pick-row.selected {
   background-color: var(--vscode-menu-selectionBackground);
   color: var(--vscode-menu-selectionForeground);
-}
-.workbench-menu-item:not(:disabled):focus .workbench-keybinding-chip {
-  color: inherit;
-  background-color: transparent;
 }
 .workbench-menu-item:focus-visible,
 .workbench-menu .workbench-quick-pick-results:where(
@@ -1684,19 +1664,10 @@ body:has(.app-top-bar-area:not([hidden]) > .workbench-titlebar:not(.workbench-ti
     background-clip: var(--wb-frame-menu-clip, border-box);
     border-image: var(--wb-frame-menu, none);
 
-    .workbench-keybinding-chip {
-      background-color: var(--wb-frame-menu-chip-fill, var(--vscode-keybindingLabel-background));
-      border-image: var(--wb-frame-menu-chip, none);
-    }
     .workbench-menu-item:focus,
     .workbench-quick-pick-row.selected {
       background-color: var(--wb-frame-menu-selection-fill, var(--vscode-menu-selectionBackground));
       border-image: var(--wb-frame-menu-selection, none);
-
-      .workbench-keybinding-chip {
-        background-color: transparent;
-        border-image: var(--wb-frame-menu-chip-selected, none);
-      }
     }
     .workbench-menu-item:is(:focus-visible, [data-workbench-focus="keyboard"]):not([data-workbench-focus="pointer"]),
     .workbench-quick-pick-results:is(

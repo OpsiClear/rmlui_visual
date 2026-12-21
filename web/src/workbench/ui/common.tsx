@@ -1,13 +1,15 @@
 import { type Component, For, type JSX } from "solid-js";
 
 // Keep the binding intact for dispatch and ARIA. Break after modifiers, never inside Ctrl++.
-export function keybindingChip(shortcut: string) {
+export function shortcutHint(shortcut: string) {
   const label = shortcut.replace(/(^|[+\s])Arrow(Left|Right|Up|Down)(?=\s|$)/g, "$1$2");
   return (
-    <kbd class="workbench-keybinding-chip">
-      <For each={label.split(/(?<=\+)(?=[^+\s])/)}>
-        {(part, index) => <>{index() > 0 && <wbr />}{part}</>}
-      </For>
+    <kbd class="workbench-shortcut">
+      <span>
+        <For each={label.split(/(?<=\+)(?=[^+\s])/)}>
+          {(part, index) => <>{index() > 0 && <wbr />}{part}</>}
+        </For>
+      </span>
     </kbd>
   );
 }

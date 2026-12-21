@@ -13,6 +13,7 @@ import {
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { accessibleIconName, parseIconLabel } from "../../icons/iconNames.ts";
 import { onEditorWindow } from "../editorDocuments.ts";
+import { ToolButton, toolHint } from "../ui/HoverTooltip.tsx";
 import { actionMenuItem, ContextMenu, type ContextMenuItem } from "../views/ContextMenu.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import { appendToolbarChoices, createChromeMenu, customizeToolbar, editorToolScope } from "./chromeVisibility.ts";
@@ -305,14 +306,8 @@ export function EditorToolbarRow(props: {
               const toolbar = action().toolbar;
               return toolbar?.role === "toggle" && !toolbar.uncheckedIcon && action().checked;
             };
-            const title = () => {
-              const { label, hint, disabledReason, shortcut } = action();
-              const text = shortcut ? `${label} (${shortcut})` : label;
-              return disabledReason || hint ? `${text}: ${disabledReason || hint}` : text;
-            };
             return (
-              <button
-                type="button"
+              <ToolButton
                 class="workbench-icon-button"
                 classList={{
                   selected: selected(),
@@ -326,7 +321,7 @@ export function EditorToolbarRow(props: {
                 aria-description={action().disabledReason || action().hint}
                 aria-pressed={action().checked}
                 aria-keyshortcuts={action().ariaKeyShortcuts ?? action().shortcut?.replace("Ctrl+", "Control+")}
-                title={title()}
+                hint={toolHint(action().label, action().shortcut, action().disabledReason || action().hint)}
                 disabled={action().enabled === false}
                 onClick={() => action().run()}
               >
@@ -337,19 +332,18 @@ export function EditorToolbarRow(props: {
                 <Show when={checkMark()}>
                   <WorkbenchIcon name="check" class="toolbar-toggle-check" />
                 </Show>
-              </button>
+              </ToolButton>
             );
           }}
         </Index>
         <Show when={hasMore()}>
-          <button
+          <ToolButton
             ref={(element) => {
               trigger = element;
               menu.trigger(element);
             }}
-            type="button"
             class="workbench-icon-button"
-            title={`${props.locked ? "Locked Group: " : ""}More tools: ${props.bar.label}, editor actions and customization`}
+            hint={`${props.locked ? "Locked Group: " : ""}More tools: ${props.bar.label}, editor actions and customization`}
             aria-label="More tools"
             aria-description={`${props.bar.label}, editor actions and customization`}
             aria-expanded={!!menu.anchor()}
@@ -357,7 +351,7 @@ export function EditorToolbarRow(props: {
             onClick={() => menu.open()}
           >
             <WorkbenchIcon name={props.locked ? "lock" : "more_horiz"} size="md" />
-          </button>
+          </ToolButton>
         </Show>
         <Show when={layout().mode}>
           <span class="workbench-editor-mode" aria-hidden="true">{layout().mode}</span>

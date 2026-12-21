@@ -5,6 +5,7 @@ import { tabShortcuts } from "../editorController.ts";
 import { canCloseEditorGroup, canCloseEditorSelection } from "../editorGroups.ts";
 import type { EditorSelectionMode } from "../editorTabSelection.ts";
 import type { EditorGroupLeaf, EditorTabItem } from "../types.ts";
+import { ToolButton, toolHint } from "../ui/HoverTooltip.tsx";
 import { ContextMenu, type ContextMenuItem } from "../views/ContextMenu.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import { type EditorToolbarModel, EditorToolbarRow, editorCloseAction } from "./EditorToolbar.tsx";
@@ -390,18 +391,17 @@ export function EditorTabStrip(props: {
           </Show>
         </button>
         <Show when={tab().closable !== false || hostedClose()}>
-          <button
-            type="button"
+          <ToolButton
             class="workbench-editor-tab-close"
             tabIndex={-1}
             aria-label={batch() ? "Close Selected Tabs" : `Close ${title()}`}
             aria-description={batch() ? "Keeps pinned and fixed tabs and protects unsaved work" : hostedClose()?.disabledReason}
-            title={batch() ? "Close Selected Tabs" : hostedClose()?.disabledReason || `Close ${title()}`}
+            hint={batch() ? "Close Selected Tabs" : toolHint(`Close ${title()}`, hostedClose()?.shortcut, hostedClose()?.disabledReason)}
             disabled={!canClose()}
             onClick={() => close(tab(), hostedClose())}
           >
             <WorkbenchIcon name="close" />
-          </button>
+          </ToolButton>
         </Show>
       </div>
     );
@@ -452,41 +452,34 @@ export function EditorTabStrip(props: {
       <Show when={!props.toolbar && !props.fixedEditor}>
         <div class="workbench-editor-actions">
           <Show when={tabs().length > 1}>
-            <button
+            <ToolButton
               class="workbench-icon-button"
-              type="button"
               aria-label="Show Editors in Group"
-              title="Show Editors in Group"
               onClick={() => store.quickOpen(props.group.id)}
             >
               <WorkbenchIcon name="expand_more" />
-            </button>
+            </ToolButton>
           </Show>
-          <button
+          <ToolButton
             class="workbench-icon-button"
-            type="button"
             aria-label="Show Open Editors"
-            title="Show Open Editors"
             onClick={() => store.quickOpen()}
           >
             <WorkbenchIcon name="search" />
-          </button>
-          <button
+          </ToolButton>
+          <ToolButton
             class="workbench-icon-button"
-            type="button"
             aria-label="Split Editor Right"
-            title="Split Editor Right"
             onClick={() => store.splitEditorGroup("horizontal", props.group.id)}
           >
             <WorkbenchIcon name="splitscreen" />
-          </button>
-          <button
+          </ToolButton>
+          <ToolButton
             class="workbench-icon-button"
-            type="button"
             aria-label="More Editor Actions"
             aria-haspopup="menu"
             aria-expanded={menu()?.label === "Editor Group"}
-            title={props.group.locked ? "Locked Group: More Editor Actions" : "More Editor Actions"}
+            hint={props.group.locked ? "Locked Group: More Editor Actions" : undefined}
             onClick={(event) => setMenu({
               group: props.group,
               label: "Editor Group",
@@ -495,7 +488,7 @@ export function EditorTabStrip(props: {
             })}
           >
             <WorkbenchIcon name={props.group.locked ? "lock" : "more_horiz"} />
-          </button>
+          </ToolButton>
         </div>
       </Show>
       <Show when={menu()} keyed>

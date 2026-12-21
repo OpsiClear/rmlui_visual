@@ -24,6 +24,7 @@ import {
 } from "../../protocol/agent.ts";
 import { DESIGN_METRIC_TOKENS } from "../../theme/generated/designTokens.generated.ts";
 import { isPlainKeyboardShortcut } from "../../utils/keyboardEventUtils.ts";
+import { ToolButton } from "../../workbench/ui/HoverTooltip.tsx";
 import "../../workbench/views/workbenchViews.css";
 import "./assistant.css";
 
@@ -109,10 +110,10 @@ function Transcript(props: { state: AgentSnapshot }) {
         </div>
       </div>
       <Show when={!following()}>
-        <button type="button" class="wb-view-action wb-agent-latest" aria-label="Jump to latest"
-          title="Jump to latest" onClick={() => { log.focus(); latest(); }}>
+        <ToolButton class="wb-view-action wb-agent-latest" aria-label="Jump to latest"
+          onClick={() => { log.focus(); latest(); }}>
           <WorkbenchIcon name="arrow_downward" />
-        </button>
+        </ToolButton>
       </Show>
     </div>
   );
@@ -193,10 +194,10 @@ function ToolPermissions(props: {
         if (!event.relatedTarget && event.target.matches(":disabled")) back.focus();
       }}>
       <div class="wb-agent-row">
-        <button ref={back} type="button" class="workbench-icon-button" aria-label="Back to chat"
-          title="Back to chat (Escape)" aria-keyshortcuts="Escape" onClick={props.back}>
+        <ToolButton ref={back} class="workbench-icon-button" aria-label="Back to chat"
+          hint="Back to chat (Escape)" aria-keyshortcuts="Escape" onClick={props.back}>
           <WorkbenchIcon name="arrow_back" />
-        </button>
+        </ToolButton>
         Tool permissions
       </div>
       <Show when={confirming()}>
@@ -591,22 +592,22 @@ export function Assistant(props: {
             </Index>
           </select>
         </InspectorChoice>
-        <button type="button" class="workbench-icon-button" aria-label="New conversation" title="New conversation"
+        <ToolButton class="workbench-icon-button" aria-label="New conversation"
           disabled={locked()} onClick={() => send({ op: "new" })}>
           <WorkbenchIcon name="add" />
-        </button>
-        <button type="button" class="workbench-icon-button" aria-label="Branch conversation" title="Branch conversation"
+        </ToolButton>
+        <ToolButton class="workbench-icon-button" aria-label="Branch conversation"
           disabled={locked() || !props.state.messages.length} onClick={() => send({ op: "branch" })}>
           <WorkbenchIcon name="account_tree" />
-        </button>
+        </ToolButton>
         <Show when={props.state.access}>
           {(access) => (
-            <button ref={settingsButton} type="button" class="workbench-icon-button wb-agent-policy-button"
+            <ToolButton ref={settingsButton} class="workbench-icon-button wb-agent-policy-button"
               aria-label="Tool permissions" aria-description={`Tool access: ${accessNames[access()]}`}
-              title={`Tool permissions — ${accessNames[access()]}`} onClick={openPermissions}>
+              hint={`Tool permissions — ${accessNames[access()]}`} onClick={openPermissions}>
               <WorkbenchIcon name="tune" />
               <Show when={access() === "ask" || access() === "off"}>{accessNames[access()]}</Show>
-            </button>
+            </ToolButton>
           )}
         </Show>
       </div>
@@ -617,10 +618,10 @@ export function Assistant(props: {
             {props.state.status || (busy() ? "Working…" : "")}
           </span>
           <Show when={props.state.canUndo && !busy()}>
-            <button type="button" class="wb-view-action" title="Undo last assistant change" disabled={locked()}
+            <ToolButton class="workbench-icon-button" aria-label="Undo last assistant change" disabled={locked()}
               onClick={() => send({ op: "undo" })}>
-              <WorkbenchIcon name="undo" /> Undo
-            </button>
+              <WorkbenchIcon name="undo" />
+            </ToolButton>
           </Show>
         </div>
       </Show>
@@ -665,34 +666,34 @@ export function Assistant(props: {
           {(image) => (
             <div class="wb-agent-row wb-agent-file" aria-busy={!image.url()}>
               <span title={image.file.name}>{image.url() ? image.file.name : `Reading ${image.file.name}…`}</span>
-              <button type="button" class="workbench-icon-button" aria-label={`Remove ${image.file.name}`} title="Remove image"
+              <ToolButton class="workbench-icon-button" aria-label={`Remove ${image.file.name}`}
                 onClick={() => { removeImage(image); composer.focus(); }}>
                 <WorkbenchIcon name="close" />
-              </button>
+              </ToolButton>
             </div>
           )}
         </For>
         <div class="wb-agent-row wb-agent-tools">
           <input ref={picker} type="file" multiple hidden accept="image/png,image/jpeg" onChange={attach} />
-          <button type="button" class="workbench-icon-button" title="Attach PNG or JPEG images" aria-label="Attach images"
+          <ToolButton class="workbench-icon-button" hint="Attach PNG or JPEG images" aria-label="Attach images"
             disabled={images().length >= AGENT_MAX_IMAGES} onClick={() => picker.click()}>
             <WorkbenchIcon name="image" />
-          </button>
+          </ToolButton>
           <label title="Include the current selection with this message">
             <input type="checkbox" checked={selection()} aria-label="Include selection"
               onChange={(event) => setSelection(event.currentTarget.checked)} />
             Selection
           </label>
           <Show when={busy()} fallback={
-            <button type="button" class="wb-view-action wb-view-primary" disabled={!canSend()} title="Send (Enter)"
-              aria-keyshortcuts="Enter" onClick={submit}>
-              <WorkbenchIcon name="arrow_upward" /> Send
-            </button>
+            <ToolButton class="wb-view-action wb-view-primary" disabled={!canSend()} aria-label="Send"
+              hint="Send (Enter)" aria-keyshortcuts="Enter" onClick={submit}>
+              <WorkbenchIcon name="arrow_upward" />
+            </ToolButton>
           }>
-            <button type="button" class="wb-view-action" title="Stop (Escape)" aria-keyshortcuts="Escape"
+            <ToolButton class="wb-view-action" aria-label="Stop" hint="Stop (Escape)" aria-keyshortcuts="Escape"
               disabled={pending()} onClick={() => send({ op: "cancel" })}>
-              <WorkbenchIcon name="stop" /> Stop
-            </button>
+              <WorkbenchIcon name="stop" />
+            </ToolButton>
           </Show>
         </div>
       </div>
@@ -723,13 +724,15 @@ export function Assistant(props: {
         </InspectorChoice>
       </div>
       <div class="wb-agent-row wb-agent-account">
-        <button type="button" class="workbench-icon-button" aria-label="Refresh"
+        <ToolButton class="workbench-icon-button" aria-label="Refresh"
           aria-description={props.state.account || (props.state.connected ? "Connected" : "Refresh account and models")}
-          title={props.state.account ? `${props.state.account} — Refresh account and models` : "Refresh account and models"}
+          hint={props.state.account ? `${props.state.account} — Refresh account and models` : "Refresh account and models"}
           disabled={locked()} onClick={() => send({ op: "status" })}>
           <WorkbenchIcon name="refresh" />
-          <span>{props.state.account || (props.state.connected ? "Connected" : "Refresh models")}</span>
-        </button>
+        </ToolButton>
+        <Show when={props.state.account || props.state.connected}>
+          <span role="status">{props.state.account || "Connected"}</span>
+        </Show>
         <Show when={accountAction()} keyed>
           {(op) => (
             <button type="button" class="wb-view-action" disabled={locked()} onClick={() => send({ op })}>

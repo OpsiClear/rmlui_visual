@@ -6,7 +6,7 @@ import { isPlainKeyboardShortcut } from "../../utils/keyboardEventUtils.ts";
 import { fitOverlay } from "../ui/overlayViewport.ts";
 import "./workbenchViews.css";
 import { ToolbarPresentation, ActionPresentation } from "../types.ts";
-import { keybindingChip } from "../ui/common.tsx";
+import { shortcutHint } from "../ui/common.tsx";
 
 export interface ContextMenuItem {
   id: string;
@@ -137,7 +137,7 @@ export function MenuItems(props: MenuContent & { menubar?: boolean }) {
                 </span>
               </Show>
               <IconLabel text={item().label} />
-              <Show when={item().shortcut} keyed>{keybindingChip}</Show>
+              <Show when={item().shortcut} keyed>{shortcutHint}</Show>
             </button>
           </>
         );

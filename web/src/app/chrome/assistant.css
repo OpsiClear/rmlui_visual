@@ -335,28 +335,19 @@
 
 .wb-agent-tools .wb-view-action {
   margin-inline-start: auto;
+  width: var(--size-control);
+  padding-inline: 0;
 }
 
 .wb-agent-models .workbench-inspector-choice {
   min-width: min(100%, calc(3 * var(--size-input) + var(--space-3)));
 }
 
-.wb-agent-account .workbench-icon-button {
-  flex: 1 1 0;
-  min-width: var(--size-control);
-  justify-content: flex-start;
-  text-align: start;
-  gap: var(--space-2);
-  padding-inline: var(--space-2);
-  color: inherit;
+.wb-agent-account .wb-view-action {
+  margin-inline-start: auto;
 }
 
-.wb-agent-account .workbench-icon-button:disabled {
-  opacity: 1;
-  color: var(--workbench-contrast-muted);
-}
-
-.wb-agent-account button > span:not(.workbench-icon),
+.wb-agent-account > span,
 .wb-agent-file > span {
   flex: 1;
   min-width: 0;

@@ -10,7 +10,8 @@ ROOT = Path(__file__).resolve().parents[2]
 # Keep the subset's artwork for controls that don't need a small-size master.
 SYMBOLS = (
     "brush", "check_circle", "chevron_left", "chevron_right", "content_copy", "content_paste", "crop_square",
-    "deployed_code", "deselect", "dock_to_bottom", "dock_to_left", "dock_to_right", "download", "error", "expand_less",
+    "deployed_code", "description", "deselect", "dock_to_bottom", "dock_to_left", "dock_to_right", "download", "error",
+    "expand_less",
     "expand_more", "filter_list", "folder_open", "history", "info", "layers", "link", "lock", "minimize", "note_add",
     "notifications", "palette", "pause", "play_arrow", "repeat", "select_all", "settings", "skip_next", "skip_previous",
     "splitscreen", "stop", "straighten", "tune", "upload", "view_in_ar", "visibility", "visibility_off", "warning",

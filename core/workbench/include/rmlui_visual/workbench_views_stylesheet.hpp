@@ -668,15 +668,13 @@ body.contrast .rv-job, body.contrast .rv-job-progress, body.contrast .rv-job-fil
 }
 .rv-agent button.has-icon { gap: var(--space-2); }
 .rv-agent button.has-icon .icon { display: block; flex-shrink: 0; }
-.rv-agent button.flat.has-icon {
+.rv-agent button.has-icon:not(.with-label) {
     width: var(--size-control);
     height: var(--size-control);
     padding: 0;
-    color: var(--vscode-icon-foreground);
 }
-.rv-agent button.flat.has-icon.with-label { width: auto; padding: 0 var(--space-2); }
-.rv-agent-button-label { display: none; pointer-events: none; }
-.rv-agent button.with-label .rv-agent-button-label { display: block; }
+.rv-agent button.flat.has-icon { color: var(--vscode-icon-foreground); }
+.rv-agent-button-label { display: block; pointer-events: none; }
 .rv-agent-compose button.flat { color: var(--vscode-input-foreground); }
 .rv-agent button.flat.rv-agent-toggle { padding: 0 var(--space-1); font-size: var(--font-small); }
 .rv-agent button.rv-agent-toggle, .rv-agent-check {
@@ -879,7 +877,8 @@ body.contrast .rv-job, body.contrast .rv-job-progress, body.contrast .rv-job-fil
     gap: var(--space-2);
     box-sizing: border-box;
     width: auto;
-    height: var(--size-menu-item);
+    height: auto;
+    min-height: var(--size-menu-item);
     line-height: var(--line-menu-item);
     padding: 0 var(--space-3);
     border: var(--border-width) transparent;
@@ -887,21 +886,25 @@ body.contrast .rv-job, body.contrast .rv-job-progress, body.contrast .rv-job-fil
     background-color: transparent;
     color: var(--vscode-menu-foreground);
     text-align: left;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
+    word-break: break-word;
     cursor: pointer;
     tab-index: auto;
 }
-.rv-context-shortcut {
+.rv-context-label, .rv-context-shortcut {
     display: block;
-    flex-shrink: 0;
-    margin-left: auto;
-    padding-left: var(--space-3);
-    font-size: var(--font-small);
-    color: var(--vscode-descriptionForeground);
+    min-width: 0;
     pointer-events: none;
 }
+.rv-context-label { flex: 1 1 auto; }
+.rv-context-shortcut {
+    text-align: right;
+    font-size: var(--font-small);
+    line-height: var(--line-tight);
+    color: var(--vscode-descriptionForeground);
+}
+button.rv-context-item:focus .rv-context-shortcut { color: var(--vscode-menu-selectionForeground); }
+button.rv-context-item:disabled .rv-context-shortcut { color: var(--workbench-contrast-menu-muted); }
 /* Pointer movement and keyboard navigation move the same focus, so only one item is highlighted. */
 button.rv-context-item:hover { background-color: transparent; }
 button.rv-context-item:focus {

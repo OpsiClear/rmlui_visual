@@ -1,6 +1,7 @@
 #pragma once
 
 #include "canvas_harness.hpp"
+#include "workbench_visual.hpp"
 
 #include <rmlui_visual/dialog_overlay.hpp>
 #include <rmlui_visual/glfw_input.hpp>
@@ -95,6 +96,16 @@ struct Window {
         }
     }
 
+    // A centered wrapper can still contain an empty line or off-center text. RmlUi positions
+    // each text run at its baseline, so check the actual line and its font metrics.
+    void centered_line(Rml::Element* block, Rect row) const {
+        auto* text = dynamic_cast<Rml::ElementText*>(block->GetFirstChild());
+        expect("one rendered text line", std::size_t{1}, text ? text->GetLines().size() : 0u);
+        const auto& font = Rml::GetFontEngineInterface()->GetFontMetrics(text->GetFontFaceHandle());
+        const auto baseline = text->GetAbsoluteOffset().y + text->GetLines().front().position.y;
+        measure("text centered in row", row.y + row.height / 2, (baseline + (font.descent - font.ascent) / 2) / scale);
+    }
+
     void menu(Rml::ElementDocument& doc, Rect viewport) const {
         const auto& menu = fixture.at("menu");
         const auto id = menu.at("action").get<std::string>();
@@ -104,14 +115,34 @@ struct Window {
         const auto request = wb.take_menu_bar_request();
         expect("File menu request", std::string("file"), request ? request->menu : "none");
         expect("File menu open", true, wb.open_menu_bar_menu(*request, {"File", ""}));
-        const auto popup = wb.place_view_menu({{id, label, {}, {}}}, request->anchor, viewport);
+        const auto popup = wb.place_view_menu({{id, label, {}, "Ctrl+S"}, {"open", "Open", {}, "Ctrl+O"},
+            {"close", "Close"}}, request->anchor, viewport);
         wb.render_quick_pick(pixels_x, pixels_y);
+        if (width == fixture.at("splitWidth").get<int>() && metrics.at("zoom") == 1) {
+            const auto* flag = std::getenv("RMLUI_VISUAL_SCREENSHOTS");
+            if (flag && std::string_view(flag) == "1") visual::publish("menu.native.png", h.pixels(), pixels_x, pixels_y);
+        }
         inside("File menu", popup);
         measure("menu left", anchor.x, popup.x, "anchorTolerancePx");
         measure("menu top", anchor.y + anchor.height, popup.y, "anchorTolerancePx");
-        const auto item = wb.quick_pick_bounds(id);
-        inside(label, item);
-        click(item, true);
+        auto* menu_doc = Rml::GetContext("rmlui-visual-quick-pick")->GetDocument(0);
+        auto* row = menu_doc->QuerySelector(".quick-pick-row");
+        const auto item = box(label, row);
+        const auto plain = box("menu item without a shortcut", row->GetNextSibling()->GetNextSibling());
+        measure("shortcut adds no row height", plain.height, item.height);
+        measure("menu hit area", item.height, wb.quick_pick_bounds(id).height);
+        auto* name = row->QuerySelector(".quick-pick-label");
+        auto* shortcut = row->QuerySelector(".quick-pick-shortcut > span");
+        const auto caption = box("menu label", name, false);
+        const auto hint = box("menu shortcut", shortcut, false);
+        separate("menu label and shortcut", caption, hint);
+        measure("shortcut ends at content edge", (row->GetAbsoluteOffset().x + row->GetBox().GetSize().x) / scale,
+            hint.x + hint.width);
+        measure("shortcut occupies only its line", shortcut->GetLineHeight() / scale,
+            wb.quick_pick_bounds(id, QuickPickPart::Shortcut).height);
+        centered_line(name, item);
+        centered_line(shortcut, item);
+        click(hint, true);
         const auto result = wb.take_quick_pick_result();
         expect("menu click", id, result ? result->id : "none");
     }
@@ -189,10 +220,13 @@ struct Window {
         expect("editable command prefix", std::string(">"), std::string(wb.quick_pick_query()));
         const auto mark = box("current item", doc->QuerySelector(".quick-pick-row.selected .menu-check"), false);
         const auto caption = box("checked label", doc->QuerySelector(".quick-pick-row.selected .quick-pick-label"), false);
-        auto* chip = doc->QuerySelector(".quick-pick-row.selected .quick-pick-shortcut");
-        const auto binding = box("checked shortcut", chip, false);
-        measure("checked shortcut has one line of text", chip->GetComputedValues().line_height().value / scale,
-            chip->GetBox().GetSize().y / scale);
+        auto* shortcut = doc->QuerySelector(".quick-pick-row.selected .quick-pick-shortcut");
+        const auto binding = box("checked shortcut", shortcut, false);
+        const auto line = shortcut->GetLineHeight() / scale;
+        const auto ink = Rml::ElementUtilities::GetStringWidth(shortcut, "Ctrl+Shift+9");
+        const bool fits = ink <= shortcut->GetBox().GetSize().x;
+        measure("checked shortcut wraps only when necessary", fits ? line : 2 * line, binding.height);
+        if (fits) centered_line(shortcut->GetFirstChild(), caption);
         expect("check precedes label and shortcut", true, mark.x + mark.width <= caption.x &&
             caption.x + caption.width <= binding.x + .01f);
         const auto page = [&](int key, const char* id) {
@@ -206,7 +240,10 @@ struct Window {
         };
         page(GLFW_KEY_PAGE_DOWN, "24");
         const auto chord = wb.quick_pick_bounds("24", QuickPickPart::Shortcut);
-        measure("long shortcut stays on one line", binding.height, chord.height);
+        auto* wrapped = doc->QuerySelector(".quick-pick-row.selected .quick-pick-shortcut > span");
+        auto* text = dynamic_cast<Rml::ElementText*>(wrapped->GetFirstChild());
+        expect("long shortcut wraps", true, text && text->GetLines().size() > 1);
+        measure("only real lines increase shortcut height", line * text->GetLines().size(), chord.height);
         expect("long shortcut leaves room for the command", true,
             chord.width + .01f >= binding.width && chord.width < wb.quick_pick_bounds("24").width / 2);
         page(GLFW_KEY_PAGE_DOWN, "48");

@@ -237,6 +237,7 @@ struct Workbench::Impl final : Rml::EventListener {
     Rml::Element* hover = nullptr;
     Rml::ObserverPtr<Rml::Element> dismissed_tooltip;
     Rml::ObserverPtr<Rml::Element> hover_tooltip_target;
+    bool pane_tooltip_active = false;
     std::chrono::steady_clock::time_point hover_tooltip_since{};
     bool focused = false, keyboard_navigation = false;
     bool visible(std::size_t index) const;
@@ -252,7 +253,7 @@ struct Workbench::Impl final : Rml::EventListener {
     bool restore_button(std::string_view id, bool keyboard, bool reveal_collection = true);
     void act_on_window(Rml::Element* button);
     void ProcessEvent(Rml::Event& event) override;
-    void update_tooltip(bool dismiss);
+    void update_tooltip(bool dismiss, bool pane_pass = false);
 };
 
 } // namespace rmlui_visual

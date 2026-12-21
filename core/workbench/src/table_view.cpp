@@ -84,12 +84,12 @@ struct TableView::Impl final : Rml::EventListener {
         clear = view_elements::append(*search, "button", "rv-table-clear");
         clear->SetInnerRML(glyph_markup("$(close)"));
         clear->SetAttribute("aria-label", "Clear filter");
-        clear->SetAttribute("title", "Clear filter (Escape)");
+        clear->SetAttribute("data-help", "Clear filter (Escape)");
         pan = view_elements::append(*toolbar, "div", "rv-table-pan");
         const auto pan_button = [this](const char* name, const char* title, const char* icon) {
             auto* button = view_elements::append(*pan, "button");
             button->SetAttribute("aria-label", name);
-            button->SetAttribute("title", title);
+            button->SetAttribute("data-help", title);
             button->SetInnerRML(glyph_markup(icon));
             return button;
         };
@@ -774,7 +774,7 @@ void TableView::Impl::describe_controls(AccessibilityFrame& frame, float framebu
             auto& control = frame.controls.emplace_back(id, root, button->GetAttribute<Rml::String>("aria-label", ""),
                 AccessibleRole::Button, clipped(button));
             control.enabled = control.invokable = control.focusable = !button->HasAttribute("disabled");
-            control.help = button->GetAttribute<Rml::String>("title", "");
+            control.help = button->GetAttribute<Rml::String>("data-help", "");
             if (focused == button) frame.focused = id;
         }
     }

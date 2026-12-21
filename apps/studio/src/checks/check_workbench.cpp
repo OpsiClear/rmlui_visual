@@ -95,7 +95,7 @@ void check_command_history(Studio& studio) {
     check(std::abs(command.height - metric("--size-row")) <= .5f && shortcut.height > 0 &&
         shortcut.height <= command.height && shortcut.width > shortcut.height &&
         std::abs(shortcut.x + shortcut.width + inset - command.x - command.width) <= .5f,
-        "Palette: F1 did not show Alt+9 in a single-line chip at the right of a compact row");
+        "Palette: F1 did not show Alt+9 on a single line at the right of a compact row");
     enabled = false;
     draw(studio);
     check(workbench.quick_pick_bounds(id).height == 0, "Palette: a disabled command remained in history");

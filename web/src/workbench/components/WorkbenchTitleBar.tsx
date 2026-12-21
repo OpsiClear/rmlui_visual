@@ -12,7 +12,7 @@ import { Portal } from "solid-js/web";
 import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import type { ActionPresentation, MenuBarMenu } from "../types.ts";
-import HoverTooltip from "../ui/HoverTooltip.tsx";
+import HoverTooltip, { ToolButton, toolHint } from "../ui/HoverTooltip.tsx";
 import { actionMenuItem, ContextMenu, type ContextMenuItem, MenuItems } from "../views/ContextMenu.tsx";
 import { type ChromeMenu, commandCenterId, createChromeMenu, type LayoutButton, layoutButtons } from "./chromeVisibility.ts";
 import "./titleBar.css";
@@ -27,13 +27,6 @@ const dockIcons = {
   Bottom: "dock_to_bottom",
   Top: "dock_to_bottom", // Rotated by workbench-panel-icon-top.
 } as const;
-
-function layoutHelp(label: string, action?: ActionPresentation) {
-  const shortcut = action?.definition.shortcut;
-  const hint = shortcut ? `${label} (${shortcut})` : label;
-  const reason = action?.status.disabledReason;
-  return reason ? `${hint}: ${reason}` : hint;
-}
 
 function MenuEntry(props: {
   store: WorkbenchStore;
@@ -515,11 +508,10 @@ export function WorkbenchTitleBar(props: {
                 {(control) => {
                   const action = createMemo(() => props.store.describeAction(control.id));
                   const label = "Toggle " + control.label;
-                  const help = createMemo(() => layoutHelp(label, action()));
+                  const help = createMemo(() => toolHint(label, action()?.definition.shortcut, action()?.status.disabledReason));
                   const position = createMemo(() => dockPosition(control.area));
                   return (
-                    <button
-                      type="button"
+                    <ToolButton
                       class="workbench-icon-button workbench-dock-toggle"
                       aria-pressed={action()?.status.checked ?? false}
                       aria-keyshortcuts={action()?.definition.shortcut?.replace("Ctrl+", "Control+")}
@@ -527,7 +519,7 @@ export function WorkbenchTitleBar(props: {
                       disabled={!action()?.status.enabled}
                       data-chrome-tool={control.id}
                       aria-label={label}
-                      title={help()}
+                      hint={help()}
                       onClick={() => props.store.invokeAction(control.id)}
                     >
                       <WorkbenchIcon
@@ -535,7 +527,7 @@ export function WorkbenchTitleBar(props: {
                         size="md"
                         class={position() === "Top" ? "workbench-panel-icon-top" : undefined}
                       />
-                    </button>
+                    </ToolButton>
                   );
                 }}
               </For>
@@ -551,15 +543,14 @@ export function WorkbenchTitleBar(props: {
               const label = createMemo(() => accessibleIconName(action().definition.title, id()));
               const pressed = createMemo(() => props.store.viewShowing(id()));
               return (
-                <button
-                  type="button"
+                <ToolButton
                   class="workbench-icon-button workbench-view-toggle"
                   classList={{ selected: pressed() }}
                   aria-label={label()}
                   aria-pressed={pressed()}
                   aria-keyshortcuts={action().definition.shortcut?.replace("Ctrl+", "Control+")}
                   aria-description={action().status.disabledReason}
-                  title={layoutHelp(label(), action())}
+                  hint={toolHint(label(), action().definition.shortcut, action().status.disabledReason)}
                   disabled={!action().status.enabled || !props.store.areaToggleStatus("SecondarySideBar").enabled}
                   onClick={(event) => {
                     event.currentTarget.focus({ preventScroll: true });
@@ -568,7 +559,7 @@ export function WorkbenchTitleBar(props: {
                   }}
                 >
                   <WorkbenchIcon name={dockIcons[dockPosition("SecondarySideBar")]} size="md" />
-                </button>
+                </ToolButton>
               );
             }}
           </Show>

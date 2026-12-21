@@ -8,7 +8,7 @@ import {
   toggleVisibility,
 } from "../workbench/components/chromeVisibility.ts";
 import type { ActionPresentation, StatusBarItem } from "../workbench/types.ts";
-import HoverTooltip, { toolHint } from "../workbench/ui/HoverTooltip.tsx";
+import HoverTooltip, { ToolButton, toolHint } from "../workbench/ui/HoverTooltip.tsx";
 import { actionMenuItem, ContextMenu, type ContextMenuItem } from "../workbench/views/ContextMenu.tsx";
 import type { WorkbenchStore } from "../workbench/workbenchStore.ts";
 
@@ -78,9 +78,8 @@ export function ApplicationToolbar(props: BarProps & {
       </Index>
       {props.children}
       <Show when={tools().length}>
-        <button
+        <ToolButton
           ref={menu.trigger}
-          type="button"
           class="workbench-icon-button"
           aria-label="Customize Toolbar"
           aria-haspopup="menu"
@@ -88,7 +87,7 @@ export function ApplicationToolbar(props: BarProps & {
           onClick={() => menu.open()}
         >
           <WorkbenchIcon name="more_horiz" />
-        </button>
+        </ToolButton>
       </Show>
       <Show when={menu.anchor()} keyed>
         {(anchor) => (

@@ -25,7 +25,6 @@ function scrollbarFill(ink: ThemeRgba | null, back: ThemeRgba | null) {
 function rasterize(
   context: CanvasRenderingContext2D, radius: number, border: number, squareLeft: boolean,
   back: ThemeRgba, edge: ThemeRgba, fill: ThemeRgba, end: ThemeRgba, solid: boolean, inset: boolean,
-  overlayOn?: ThemeRgba,
 ) {
   // One straight pixel beside the stretch strip keeps bilinear sampling
   // from pulling a partially covered corner across the entire edge.
@@ -41,9 +40,7 @@ function rasterize(
   const channel = (c: "r" | "g" | "b", outer: number, inner: number, paper: ThemeRgba, alpha: number) => {
     const ink = (paper[c] * (64 - outer) + edge[c] * (outer - inner) + fill[c] * inner + 32) >> 6;
     if (alpha === 255) return ink;
-    // The retained renderer blends the rounded premultiplied sample, not
-    // each subsample. Only unpremultiply for PNG over an unknown backdrop.
-    if (overlayOn?.a === 1) return ink + Math.round(overlayOn[c] * (255 - alpha) / 255);
+    // Unpremultiply the popup's rounded sample for PNG over an unknown backdrop.
     return alpha ? Math.round(ink * 255 / alpha) : 0;
   };
   // Pills and swatches own their center. Fields paint text as a background
@@ -54,7 +51,7 @@ function rasterize(
       const outer = coverage(x, y, radius);
       const inner = !inset && edge === fill ? outer : coverage(x - border, y - border, radius - border);
       if (solid && !(inset ? inner : outer)) continue;
-      const alpha = overlayOn ? (edgeAlpha * (outer - inner) + fillAlpha * inner + 32) >> 6 : 255;
+      const alpha = back === clear ? (edgeAlpha * (outer - inner) + fillAlpha * inner + 32) >> 6 : 255;
       const r = channel("r", outer, inner, back, alpha);
       const g = channel("g", outer, inner, back, alpha);
       const b = channel("b", outer, inner, back, alpha);
@@ -64,7 +61,7 @@ function rasterize(
       pixels[start] = left?.r ?? r;
       pixels[start + 1] = left?.g ?? g;
       pixels[start + 2] = left?.b ?? b;
-      pixels[start + 3] = overlayOn?.a === 0 ? alpha : 255;
+      pixels[start + 3] = alpha;
       pixels[right] = end === back ? r : channel("r", outer, inner, end, alpha);
       pixels[right + 1] = end === back ? g : channel("g", outer, inner, end, alpha);
       pixels[right + 2] = end === back ? b : channel("b", outer, inner, end, alpha);
@@ -154,25 +151,20 @@ function watchFrameImages(
       return resolved;
     }
     function frame(
-      name: string, back: ThemeRgba | { overlayOn: ThemeRgba } | null, surface: string | ThemeRgba | null,
+      name: string, back: ThemeRgba | null, surface: string | ThemeRgba | null,
       line?: string | null,
       metric: string | number | { radius: number; track?: string } = "--radius", splitOver?: string,
       target?: HTMLElement,
     ) {
       const variable = `--wb-frame-${name}`;
-      let overlayOn: ThemeRgba | undefined;
-      if (back && "overlayOn" in back) {
-        overlayOn = back.overlayOn;
-        back = clear;
-      }
       const pill = typeof metric !== "string";
-      const solid = pill || !!target || overlayOn?.a === 0;
+      const solid = pill || !!target || back === clear;
       const bar = typeof metric === "object" ? metric : undefined;
       const radius = pill ? (typeof metric === "number" ? metric : metric.radius) : Math.round(metrics[metric] * scale);
       const paint = typeof surface === "string" ? color(surface) : surface;
       const ink = line && color(line);
       const track = bar?.track && color(bar.track);
-      if (!radius || !back || (!overlayOn && back.a !== 1) || !paint || (line && !ink) || (bar?.track && !track)) {
+      if (!radius || !back || (back !== clear && back.a !== 1) || !paint || (line && !ink) || (bar?.track && !track)) {
         if (target) target.style.removeProperty(variable);
         else override(variable);
         return false;
@@ -185,14 +177,13 @@ function watchFrameImages(
       const edge = inset ? back : ink ? over(ink, fill) : fill;
       const border = line || inset ? stroke : 0;
       const key = `${radius}:${border}:${!!splitOver}:${solid}:${inset}:${formatCssColor(back)}` +
-        `${formatCssColor(edge)}${formatCssColor(fill)}${end === back ? "" : formatCssColor(end)}` +
-        (overlayOn ? formatCssColor(overlayOn) : "");
+        `${formatCssColor(edge)}${formatCssColor(fill)}${end === back ? "" : formatCssColor(end)}`;
       let image = images.get(key);
       if (image) {
         images.delete(key);
         images.set(key, image);
       } else {
-        image = rasterize(context, radius, border, !!splitOver, back, edge, fill, end, solid, inset, overlayOn);
+        image = rasterize(context, radius, border, !!splitOver, back, edge, fill, end, solid, inset);
         if (images.size >= 256) {
           const oldest = images.keys().next().value;
           if (oldest !== undefined) images.delete(oldest);
@@ -220,21 +211,14 @@ function watchFrameImages(
     // The text painter samples the CSS fill. Resolve it on the same surface
     // as the frame so glyphs and corners share the same rounded channels.
     const menu = color("menu-background");
-    function menuFill(name: string, role: string) {
-      const ink = color(role);
-      const fill = menu?.a === 1 && ink ? over(ink, menu) : null;
-      override(`--wb-frame-menu-${name}-fill`, fill ? formatCssColor(fill) : undefined);
-      return fill;
-    }
-    const popup = frame("menu", { overlayOn: clear }, menu?.a === 1 ? menu : null, "menu-border", "--radius-xl");
+    const popup = frame("menu", clear, menu?.a === 1 ? menu : null, "menu-border", "--radius-xl");
     override("--wb-frame-menu-clip", popup ? "content-box" : undefined);
-    const selection = menuFill("selection", "menu-selectionBackground");
-    const chip = menuFill("chip", "keybindingLabel-background");
+    const highlight = color("menu-selectionBackground");
+    const selection = menu?.a === 1 && highlight ? over(highlight, menu) : null;
+    override("--wb-frame-menu-selection-fill", selection ? formatCssColor(selection) : undefined);
     frame("menu-selection", menu, selection, undefined, "--radius-l");
     const ring = frame("menu-focus", menu, selection, "menu-selectionBorder", "--radius-l");
     override("--wb-frame-menu-outline", ring ? "none" : undefined);
-    frame("menu-chip", menu, chip, "keybindingLabel-border", "--radius-row");
-    frame("menu-chip-selected", selection && { overlayOn: selection }, clear, "keybindingLabel-border", "--radius-row");
     const rail = color("activityBar-background");
     for (const suffix of ["", "-s"]) {
       // Native badges paint only the padding box. Clamp the fill radius to

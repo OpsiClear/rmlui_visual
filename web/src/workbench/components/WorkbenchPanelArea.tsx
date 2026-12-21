@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, type JSX, onCleanup, Show } fro
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { hasOpenKeyboardDialog } from "../../utils/keyboardEventUtils.ts";
 import { isHorizontalPanel, panelResizeBounds } from "../layout/shellLayoutState.ts";
+import { ToolButton, toolHint } from "../ui/HoverTooltip.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import { createAreaTabs, SideBarTabs, WorkbenchViewContainer } from "./WorkbenchViewContainer.tsx";
 
@@ -128,34 +129,30 @@ export function WorkbenchPanelArea(
     }
   }
 
-  const closeStatus = createMemo(() => props.closeAction
-    ? props.store.describeAction(props.closeAction)?.status
-    : undefined
-  );
+  const close = createMemo(() => props.closeAction ? props.store.describeAction(props.closeAction) : undefined);
   const actions = () => (
     <div class="workbench-header-actions">
-      <button
-        type="button"
+      <ToolButton
         class="workbench-icon-button workbench-panel-maximize"
         aria-label={maximized() ? "Restore Panel" : "Maximize Panel"}
-        title={maximized() ? "Restore Panel" : "Maximize Panel"}
         onClick={() => props.store.setPanelMaximized(!maximized())}
       >
         <WorkbenchIcon name={props.store.insetSidebars()
           ? maximized() ? "filter_none" : "crop_square"
           : maximized() ? "expand_more" : "expand_less"} />
-      </button>
-      <Show when={!props.closeAction || closeStatus()?.visible}>
-        <button
-          type="button"
+      </ToolButton>
+      <Show when={!props.closeAction || close()?.status.visible}>
+        <ToolButton
           class="workbench-icon-button"
           aria-label="Close Panel"
-          title={closeStatus()?.disabledReason || "Close Panel"}
-          disabled={closeStatus()?.enabled === false}
+          aria-description={close()?.status.disabledReason}
+          aria-keyshortcuts={close()?.definition.shortcut?.replace("Ctrl+", "Control+")}
+          hint={toolHint("Close Panel", close()?.definition.shortcut, close()?.status.disabledReason)}
+          disabled={close()?.status.enabled === false}
           onClick={closePanel}
         >
           <WorkbenchIcon name="close" />
-        </button>
+        </ToolButton>
       </Show>
     </div>
   );
