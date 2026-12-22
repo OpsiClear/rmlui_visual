@@ -1,6 +1,7 @@
 #include <rmlui_visual/session.hpp>
 
 #include <rmlui_visual/animation.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/project.hpp>
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
 #include <rmlui_visual/ui_config.hpp>
@@ -357,7 +358,7 @@ bool Session::open_project(const std::filesystem::path& path, std::string* error
 
 bool Session::save_project(std::string* error) {
     if (!project_path_) {
-        if (error) *error = "No project path is set.";
+        if (error) *error = localize("No project path is set.");
         return false;
     }
     return save_project_as(*project_path_, error);
@@ -500,7 +501,7 @@ void select_timeline_items(const Document& document, TimelineController& timelin
 
 OperatorResult run_timeline_operator(const Document& document, OperatorRegistry& operators, TimelineController& timeline,
         std::string_view id, const OperatorParams& params, ActionContext context) {
-    if (context.scope != timeline.sequence()) return {false, "The active sequence changed.", {}, {}};
+    if (context.scope != timeline.sequence()) return {false, std::string(localize("The active sequence changed.")), {}, {}};
     const auto member = [&](const std::string& item) { return timeline_member(document, context.scope, item); };
     if (!context.item.empty()) {
         // A peer can pick something else between selectItems and the edit. Never operate on its replacement.
@@ -509,7 +510,7 @@ OperatorResult run_timeline_operator(const Document& document, OperatorRegistry&
                 params.count("item") || params.count("key") || params.count("clip") ||
                 items.empty() || items != timeline.selection().objects() ||
                 !std::all_of(items.begin(), items.end(), member))
-            return {false, "The timeline selection changed.", {}, {}};
+            return {false, std::string(localize("The timeline selection changed.")), {}, {}};
         context.item.clear();
     } else if (id != add_sequence_operator && id != key_property_operator) {
         std::string_view target;
@@ -520,11 +521,11 @@ OperatorResult run_timeline_operator(const Document& document, OperatorRegistry&
         else if (id == move_keys_operator || id == set_key_time_operator || id == set_key_value_operator ||
                 id == set_key_interpolation_operator || id == set_key_handles_operator) target = "key";
         else if (id == delete_timeline_items_operator) target = "item";
-        else return {false, "Not a timeline edit.", {}, {}};
+        else return {false, std::string(localize("Not a timeline edit.")), {}, {}};
         const auto named = params.find(target);
         const auto* item = named == params.end() ? nullptr : std::get_if<std::string>(&named->second);
         if (!item || (target == "sequence" ? *item != context.scope : !member(*item)))
-            return {false, "The timeline item is not in the active sequence.", {}, {}};
+            return {false, std::string(localize("The timeline item is not in the active sequence.")), {}, {}};
         if (id == set_key_handles_operator && params.size() == 2) {
             // Two field commits can arrive before the first document patch reaches the editor.
             const auto& field = named == params.begin() ? *params.rbegin() : *params.begin();
@@ -745,8 +746,8 @@ bool Session::start_web(WebBridgeOptions options, SessionWebHooks hooks, std::st
             if (!accepted) {
                 auto reason = timeline.action_status(play_pause_action).disabled_reason;
                 if (reason.empty()) {
-                    constexpr auto detached = "The timeline is not attached.";
-                    reason = translate_ ? translate_(detached) : detached;
+                    constexpr auto detached = message("The timeline is not attached.");
+                    reason = translated(translate_, detached);
                 }
                 timeline.report({false, std::move(reason), {}, {}});
             }
@@ -962,10 +963,10 @@ void Session::sync_web() {
         if (const auto refusal = web_timeline().take_refusal()) alert = refusal->reason;
         if (!alert.empty()) items.push_back({"status.alert", alert, {}, {}, 200, false, true});
         items.push_back(
-            {"status.document", undo_.modified() ? "Unsaved changes" : "Saved", {}, {}, 100, false, false});
+            {"status.document", undo_.modified() ? message("Unsaved changes") : message("Saved"), {}, {}, 100, false, false});
         if (undo_.can_undo()) {
-            const auto label = undo_.undo_label();
-            items.push_back({"status.undo", "Undo: " + std::string(label), {}, "edit.undo", 50, true, false});
+            items.push_back({"status.undo", localize("Undo: {label}", {{"label", localize(undo_.undo_label())}}), {},
+                "edit.undo", 50, true, false});
         }
         next_status = std::move(items);
     }

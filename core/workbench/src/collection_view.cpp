@@ -2,6 +2,7 @@
 #include "icon_markup.hpp"
 #include "rml_document.hpp"
 #include <rmlui_visual/design_tokens.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/workbench_policy.hpp>
 
 #include <algorithm>
@@ -146,7 +147,6 @@ void CollectionView::rebuild() {
     return;
 
   control_prefix_ = collection_control_id(snapshot_->id, {}, mount_);
-  root_->SetAttribute("aria-label", snapshot_->label);
   root_->SetAttribute("aria-busy", snapshot_->state == CollectionState::Loading
                                        ? "true"
                                        : "false");
@@ -165,16 +165,30 @@ void CollectionView::rebuild() {
         : snapshot_->state == CollectionState::Loading
             ? "<div class=\"collection-status loading\" role=\"status\">"
             : "<div class=\"collection-status\" role=\"status\">";
-    auto markup = tag + escaped(snapshot_->message) + "</div>";
+    auto markup = std::string(tag) + "</div>";
     if (snapshot_->empty_action)
-      markup += "<button class=\"collection-empty-action\">" +
-                escaped(snapshot_->empty_action->label) + "</button>";
+      markup += "<button class=\"collection-empty-action\"></button>";
     root_->SetInnerRML(markup);
     status_ = root_->GetChild(0);
-    empty_action_ = root_->GetChild(1);
+    // A list that was scrolling still has its scrollbar as the next child.
+    if (snapshot_->empty_action)
+      empty_action_ = root_->GetChild(1);
     action_control_ = collection_empty_action_id(snapshot_->id, mount_);
     set_blocked(blocked_);
   }
+  name_state();
+}
+
+// The rows are data. The view's name, its state and the action it offers are
+// interface text.
+void CollectionView::name_state() {
+  language_ = language_revision();
+  root_->SetAttribute("aria-label", std::string(localize(snapshot_->label)));
+  if (status_)
+    status_->SetInnerRML(escaped(localize(snapshot_->message)));
+  if (empty_action_)
+    empty_action_->SetInnerRML(
+        escaped(localize(snapshot_->empty_action->label)));
 }
 
 void CollectionView::present(const CollectionSnapshot &snapshot,
@@ -198,6 +212,8 @@ void CollectionView::present(std::shared_ptr<const CollectionSnapshot> snapshot,
     throw std::invalid_argument(
         "A collection requires a nonempty ID without a colon");
 
+  if (snapshot_ && language_ != language_revision())
+    name_state();
   auto *context = root_->GetContext();
   // RmlUi recognizes a double-click by element identity. Keep the row mounted
   // when the provider confirms the first click's selection, but retain the new
@@ -406,9 +422,19 @@ bool CollectionView::fit_row_details(bool mounted) {
   for (const auto &[index, item] : items_) {
     if (!item.detail || item.detail->IsClassSet("detail-hidden"))
       continue;
-    const float detail_w =
-        item.detail->GetBox().GetSize(Rml::BoxArea::Border).x;
-    if (detail_w < min_detail_px) {
+    const auto &box = item.detail->GetBox();
+    const float width = box.GetSize().x;
+    if (width >= min_detail_px)
+      continue;
+    // Hide an unusable fragment, not a complete short value such as "0". Like
+    // RmlUi's ellipsis, let the text use the right padding.
+    const auto *text =
+        rmlui_dynamic_cast<Rml::ElementText *>(item.detail->GetFirstChild());
+    if (!text || text->GetLines().empty())
+      continue;
+    const float ink = static_cast<float>(Rml::ElementUtilities::GetStringWidth(
+        item.detail, text->GetLines().front().text));
+    if (ink > width + box.GetEdge(Rml::BoxArea::Padding, Rml::BoxEdge::Right)) {
       item.detail->SetClass("detail-hidden", true);
       any_changed = true;
     }
@@ -729,10 +755,13 @@ void CollectionView::update_selection(
       continue;
     item.element->SetClass("selected", active);
     item.element->SetAttribute("aria-selected", active ? "true" : "false");
-    reflow |= snapshot_->tree && row.layout == CollectionRowLayout::Wrapped;
+    reflow |= snapshot_->tree &&
+              (item.detail || row.layout == CollectionRowLayout::Wrapped);
   }
-  // A selected tree title is bold and may occupy a different number of lines.
+  // A selected tree title is bold. It may occupy a different number of lines or
+  // leave a different width for its detail.
   if (reflow) {
+    detail_fit_width_ = -1.f;
     root_->GetOwnerDocument()->UpdateDocument();
     sync_rows();
   }
@@ -1052,7 +1081,7 @@ void CollectionView::describe_accessibility(AccessibilityFrame &frame,
   if (!visible_ || !snapshot_)
     return;
   const auto root = accessibility_id();
-  const auto label = snapshot_->label;
+  const std::string label(localize(snapshot_->label));
   const auto tree = snapshot_->tree;
   auto &parent = frame.controls.emplace_back(
       root, "", label, tree ? AccessibleRole::Tree : AccessibleRole::List,
@@ -1061,7 +1090,8 @@ void CollectionView::describe_accessibility(AccessibilityFrame &frame,
   parent.multiple = snapshot_->multiple;
   if (status_) {
     auto &status = frame.controls.emplace_back(
-        root + "/status", root, snapshot_->message, AccessibleRole::Text,
+        root + "/status", root, std::string(localize(snapshot_->message)),
+        AccessibleRole::Text,
         bounds(control_prefix_, ratio));
     status.live = true;
     status.focusable = status.enabled = !blocked_;
@@ -1070,7 +1100,8 @@ void CollectionView::describe_accessibility(AccessibilityFrame &frame,
   }
   if (empty_action_) {
     auto &action = frame.controls.emplace_back(
-        root + "/empty-action", root, snapshot_->empty_action->label,
+        root + "/empty-action", root,
+        std::string(localize(snapshot_->empty_action->label)),
         AccessibleRole::Button, bounds(action_control_, ratio));
     action.enabled = action.focusable = action.invokable =
         !blocked_ && snapshot_->empty_action->enabled;

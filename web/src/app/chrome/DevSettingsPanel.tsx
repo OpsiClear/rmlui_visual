@@ -2,6 +2,7 @@ import { type Accessor, createUniqueId, type Setter, Show } from "solid-js";
 import { Select } from "@kobalte/core/select";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import type { DevSettingsStore } from "../../session/stores/devSettingsStore.ts";
+import { message, t } from "../../workbench/locale.ts";
 
 interface DevSettingsPanelProps {
   devSettingsStore: DevSettingsStore;
@@ -11,7 +12,7 @@ interface DevSettingsPanelProps {
 }
 
 const dprOptions = [
-  { ratio: null, label: "Adaptive" },
+  { ratio: null, label: message("Adaptive") },
   { ratio: 0.5, label: "0.5" },
   { ratio: 1, label: "1.0" },
   { ratio: 1.5, label: "1.5" },
@@ -49,11 +50,11 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
     <div class="rvis-settings">
       <Show when={props.serverUrl && props.setServerUrl}>
         <label class="rvis-setting-field">
-          Server
+          {t("Server")}
           <input
             type="text"
             class="rvis-input-base"
-            title="WebSocket server address"
+            title={t("WebSocket server address")}
             spellcheck={false}
             value={props.serverUrl?.()}
             onBlur={(e) => commitServer(e.currentTarget.value)}
@@ -68,13 +69,13 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
       </Show>
 
       <Show when={props.show3DSettings !== false}>
-        <section class="rvis-settings-section" aria-label="3D viewport">
-          <h3>3D viewport</h3>
+        <section class="rvis-settings-section" aria-label={t("3D viewport")}>
+          <h3>{t("3D viewport")}</h3>
           <Select
             class="rvis-setting-field"
             options={dprOptions}
             optionValue="label"
-            optionTextValue="label"
+            optionTextValue={(option) => t(option.label)}
             value={dprOptions.find((option) =>
               option.ratio === props.devSettingsStore.state.fixedDpr
             ) ?? dprOptions[0]}
@@ -83,7 +84,7 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
             itemComponent={(itemProps) => (
               <Select.Item item={itemProps.item} class="rvis-select-item">
                 <Select.ItemLabel class="rvis-select-item-label">
-                  {itemProps.item.rawValue.label}
+                  {t(itemProps.item.rawValue.label)}
                 </Select.ItemLabel>
                 <Select.ItemIndicator class="rvis-select-item-indicator">
                   <WorkbenchIcon name="check" />
@@ -91,17 +92,17 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
               </Select.Item>
             )}
           >
-            <Select.Label>Pixel ratio</Select.Label>
+            <Select.Label>{t("Pixel ratio")}</Select.Label>
             <Select.Trigger class="kobalte-select-trigger">
               <Select.Value<typeof dprOptions[number]>>
-                {(state) => state.selectedOption().label}
+                {(state) => t(state.selectedOption().label)}
               </Select.Value>
               <Select.Icon>
                 <WorkbenchIcon name="expand_more" />
               </Select.Icon>
             </Select.Trigger>
             <Select.Description class="rvis-setting-hint">
-              Adaptive reduces resolution to maintain the frame rate.
+              {t("Adaptive reduces resolution to maintain the frame rate.")}
             </Select.Description>
             <Select.Portal>
               <Select.Content class="kobalte-select-content">
@@ -110,31 +111,31 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
             </Select.Portal>
           </Select>
           <SettingCheckbox
-            label="WebGL stats"
-            hint="Show rendering performance in the viewport."
+            label={t("WebGL stats")}
+            hint={t("Show rendering performance in the viewport.")}
             checked={props.devSettingsStore.state.showStats}
             onChange={props.devSettingsStore.actions.setShowStats}
           />
           <SettingCheckbox
-            label="Log camera"
-            hint="Write camera position and orientation to the console."
+            label={t("Log camera")}
+            hint={t("Write camera position and orientation to the console.")}
             checked={props.devSettingsStore.state.logCamera}
             onChange={props.devSettingsStore.actions.setLogCamera}
           />
           <SettingCheckbox
-            label="Orbit crosshair"
-            hint="Mark the orbit center while the camera moves."
+            label={t("Orbit crosshair")}
+            hint={t("Mark the orbit center while the camera moves.")}
             checked={props.devSettingsStore.state.enableOrbitCrosshair}
             onChange={props.devSettingsStore.actions.setEnableOrbitCrosshair}
           />
         </section>
       </Show>
 
-      <section class="rvis-settings-section" aria-label="Interface">
-        <h3>Interface</h3>
+      <section class="rvis-settings-section" aria-label={t("Interface")}>
+        <h3>{t("Interface")}</h3>
         <SettingCheckbox
-          label="UI debug labels"
-          hint="Include widget IDs and source labels in tooltips and panels."
+          label={t("UI debug labels")}
+          hint={t("Include widget IDs and source labels in tooltips and panels.")}
           checked={props.devSettingsStore.state.showUiDebugLabels}
           onChange={props.devSettingsStore.actions.setShowUiDebugLabels}
         />

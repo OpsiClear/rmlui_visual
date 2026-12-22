@@ -1,4 +1,5 @@
 #include <rmlui_visual/animation.hpp>
+#include <rmlui_visual/locale.hpp>
 
 #include "animation_schema.hpp"
 
@@ -825,14 +826,14 @@ AnimationEdit commit_value(const Document& document, const AnimationIndex& index
     const auto refuse = [](const char* reason) { return AnimationEdit{Change(), reason}; };
     const auto& object = request.object;
     const auto& property = request.property;
-    if (!document.contains(object)) return refuse("The object does not exist.");
+    if (!document.contains(object)) return refuse(message("The object does not exist."));
     const auto* stored = property.empty() ? nullptr : document.get(object, property);
-    if (!stored || components(*stored).empty()) return refuse("The property cannot be animated.");
-    if (request.value.index() != stored->index()) return refuse("The component does not fit the property.");
+    if (!stored || components(*stored).empty()) return refuse(message("The property cannot be animated."));
+    if (request.value.index() != stored->index()) return refuse(message("The component does not fit the property."));
     const auto names = components(*stored);
     for (const auto& name : names)
-        if (!std::isfinite(*component_value(request.value, name))) return refuse("A value must be a finite number.");
-    if (!within_time_limit(request.time)) return refuse("A time must lie within about 74 days of zero.");
+        if (!std::isfinite(*component_value(request.value, name))) return refuse(message("A value must be a finite number."));
+    if (!within_time_limit(request.time)) return refuse(message("A time must lie within about 74 days of zero."));
 
     const auto requested = [&](const std::string& name) { return *component_value(request.value, name); };
     const auto shown = *index.value(request.time, object, property);

@@ -69,7 +69,8 @@ class CollectionFacets {
 public:
     void reset(std::size_t size, std::vector<CollectionFacet> facets);
     const std::vector<CollectionFacetGroup>& groups() const { return groups_; }
-    const std::vector<CollectionFacetChoice>& choices() const { return choices_; }
+    // Titles, categories and counts are in the selected language.
+    const std::vector<CollectionFacetChoice>& choices() const;
     CollectionRow control() const;
     bool apply(std::string_view id);
     void clear();
@@ -89,13 +90,15 @@ private:
     };
 
     void refine();
+    void name_choices() const;
     void regroup();
 
     std::vector<Axis> axes_;
     std::size_t grouping_ = 0;
     std::vector<std::uint8_t> misses_;
     std::vector<CollectionFacetGroup> groups_;
-    std::vector<CollectionFacetChoice> choices_;
+    mutable std::vector<CollectionFacetChoice> choices_;
+    mutable std::uint64_t language_ = 0;
 };
 
 struct CollectionEmptyAction {

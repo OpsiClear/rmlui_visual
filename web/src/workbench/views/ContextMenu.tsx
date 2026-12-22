@@ -3,11 +3,13 @@ import { Portal } from "solid-js/web";
 import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { accessibleIconName } from "../../icons/iconNames.ts";
 import { isPlainKeyboardShortcut } from "../../utils/keyboardEventUtils.ts";
+import { t } from "../locale.ts";
 import { fitOverlay } from "../ui/overlayViewport.ts";
 import "./workbenchViews.css";
 import { ToolbarPresentation, ActionPresentation } from "../types.ts";
 import { shortcutHint } from "../ui/common.tsx";
 
+/** Text is shown as given. `actionMenuItem` translates a command. */
 export interface ContextMenuItem {
   id: string;
   label: string;
@@ -26,9 +28,9 @@ export interface ContextMenuItem {
 export function actionMenuItem({ definition, status }: ActionPresentation, separatorBefore = false): ContextMenuItem {
   const { id, title, shortcut, toolbar } = definition;
   return {
-    id, label: title, shortcut, toolbar, separatorBefore,
+    id, label: t(title), shortcut, toolbar, separatorBefore,
     enabled: status.enabled,
-    disabledReason: status.disabledReason,
+    disabledReason: status.disabledReason && t(status.disabledReason),
     // Legacy action status includes a default false even on ordinary commands.
     checked: toolbar?.role === "command" ? undefined : toolbar ? status.checked : status.checked || undefined,
   };
@@ -279,7 +281,7 @@ export function ContextMenu(props: MenuLocation & MenuContent & {
             ref={attach}
             class="workbench-menu wb-context-menu"
             role="menu"
-            aria-label={props.label || anchor?.getAttribute("aria-label") || anchor?.title || "Actions"}
+            aria-label={props.label || anchor?.getAttribute("aria-label") || anchor?.title || t("Actions")}
             tabIndex={-1}
             style={{ left: position().x + "px", top: position().y + "px" }}
             onKeyDown={navigate}

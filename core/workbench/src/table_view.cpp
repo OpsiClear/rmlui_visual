@@ -1,6 +1,7 @@
 #include <rmlui_visual/table_pane.hpp>
 
 #include <rmlui_visual/design_tokens.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/workbench.hpp>
 #include "icon_markup.hpp"
 #include "mounted_pane.hpp"
@@ -23,11 +24,20 @@ namespace rmlui_visual {
 namespace {
 
 constexpr auto no_index = std::numeric_limits<std::size_t>::max();
-constexpr char resize_help[] = "Left/Right to resize, Home to reset";
-constexpr char pan_help[] = "Left/Right to scroll columns, Ctrl+Left/Right for the first or last column";
+constexpr auto resize_help = message("Left/Right to resize, Home to reset");
+constexpr auto pan_help = message("Left/Right to scroll columns, Ctrl+Left/Right for the first or last column");
 
 float default_width(const TableColumn& column) {
     return std::isfinite(column.width_dp) ? std::max(1.f, column.width_dp) : 1.f;
+}
+
+std::string column_name(const TableColumn& column) {
+    return column.label.empty() ? column.id : std::string(localize(column.label));
+}
+
+std::string column_width(const TableColumn& column, long pixels) {
+    return localize("{column} column width: {pixels} pixels",
+        {{"column", column_name(column)}, {"pixels", std::to_string(pixels)}});
 }
 
 Rect client_rect(Rml::Element* element, float ratio) {
@@ -55,6 +65,7 @@ struct TableView::Impl final : Rml::EventListener {
     Interaction interact;
     TableSnapshot snapshot;
     std::string label, empty_message;
+    view_elements::Captions captions;
     bool initialized = false;
     std::optional<TableQuery> pending_query;
     std::map<std::string, ColumnHeader, std::less<>> column_headers;
@@ -78,24 +89,22 @@ struct TableView::Impl final : Rml::EventListener {
         search = view_elements::append(*toolbar, "div", "rv-table-search");
         filter = static_cast<Rml::ElementFormControlInput*>(view_elements::append(*search, "input", "rv-table-filter"));
         filter->SetAttribute("type", "text");
-        filter->SetAttribute("placeholder", "Filter rows");
-        filter->SetAttribute("aria-label", "Filter rows");
+        captions.attribute(filter, "placeholder", message("Filter rows"));
+        captions.attribute(filter, "aria-label", message("Filter rows"));
         view_elements::append(*search, "div", "rv-table-icon")->SetInnerRML(glyph_markup("$(filter_list)"));
         clear = view_elements::append(*search, "button", "rv-table-clear");
         clear->SetInnerRML(glyph_markup("$(close)"));
-        clear->SetAttribute("aria-label", "Clear filter");
-        clear->SetAttribute("data-help", "Clear filter (Escape)");
+        captions.attribute(clear, "aria-label", message("Clear filter"));
         pan = view_elements::append(*toolbar, "div", "rv-table-pan");
-        const auto pan_button = [this](const char* name, const char* title, const char* icon) {
+        const auto pan_button = [this](const char* name, const char* icon) {
             auto* button = view_elements::append(*pan, "button");
-            button->SetAttribute("aria-label", name);
-            button->SetAttribute("data-help", title);
+            captions.attribute(button, "aria-label", name);
             button->SetInnerRML(glyph_markup(icon));
             return button;
         };
-        previous_columns = pan_button("Show previous columns", "Show previous columns (Left)", "$(chevron_left)");
-        view_elements::append(*pan, "span", "rv-table-pan-label", "Columns");
-        next_columns = pan_button("Show next columns", "Show next columns (Right)", "$(chevron_right)");
+        previous_columns = pan_button(message("Show previous columns"), "$(chevron_left)");
+        captions.text(view_elements::append(*pan, "span", "rv-table-pan-label"), message("Columns"));
+        next_columns = pan_button(message("Show next columns"), "$(chevron_right)");
         status = view_elements::append(*toolbar, "div", "rv-table-count");
         status->SetAttribute("role", "status");
         status->SetAttribute("aria-live", "polite");
@@ -107,16 +116,23 @@ struct TableView::Impl final : Rml::EventListener {
         viewport = view_elements::append(*body, "div", "rv-table-viewport");
         viewport->SetAttribute("tabindex", "0");
         viewport->SetAttribute("role", "grid");
-        viewport->SetAttribute("aria-label", "Table");
+        captions.attribute(viewport, "aria-label", message("Table"));
         viewport->SetAttribute("aria-multiselectable", "true");
         content = view_elements::append(*viewport, "div", "rv-table-content");
         empty = view_elements::append(*body, "div", "rv-table-empty");
         empty->SetAttribute("role", "status");
         empty_text = static_cast<Rml::ElementText*>(empty->AppendChild(empty->GetOwnerDocument()->CreateTextNode("")));
+        name_shortcuts();
         root->AddEventListener("click", this);
         root->AddEventListener("keydown", this, true);
         root->AddEventListener("change", this);
         viewport->AddEventListener("scroll", this);
+    }
+
+    void name_shortcuts() {
+        for (const auto& [button, key] : {std::pair(clear, "Escape"), std::pair(previous_columns, "Left"),
+                std::pair(next_columns, "Right")})
+            button->SetAttribute("data-help", button->GetAttribute<Rml::String>("aria-label", "") + " (" + key + ")");
     }
 
     void send(std::string row, TableQuery query, bool ctrl = false, bool shift = false) {
@@ -157,14 +173,19 @@ struct TableView::Impl final : Rml::EventListener {
 
     void describe_count() {
         const auto total = filtered() ? snapshot.total_unfiltered : snapshot.total_rows;
-        auto count = filtered() ? std::to_string(snapshot.total_rows) + " of " : std::string{};
-        count += std::to_string(total) + (total == 1 ? " row" : " rows");
+        const auto shown = std::to_string(snapshot.total_rows), all = std::to_string(total);
+        auto count = !filtered() ? total == 1 ? std::string(localize("1 row")) :
+                localize("{total} rows", {{"total", all}}) :
+            total == 1 ? localize("{shown} of 1 row", {{"shown", shown}}) :
+                localize("{shown} of {total} rows", {{"shown", shown}, {"total", all}});
         if (!snapshot.rows.empty() && snapshot.rows.size() < snapshot.total_rows) {
             const auto offset = snapshot.query.offset;
-            count += " · Loaded " + std::to_string(offset + 1) + "–" + std::to_string(offset + snapshot.rows.size());
+            count += " · " + localize("Loaded {first}–{last}", {{"first", std::to_string(offset + 1)},
+                {"last", std::to_string(offset + snapshot.rows.size())}});
         }
         const auto selected = snapshot.selected_ids.size();
-        if (selected && detailed_count()) count += " · " + std::to_string(selected) + " selected overall";
+        if (selected && detailed_count()) 
+            count += " · " + localize("{count} selected overall", {{"count", std::to_string(selected)}});
         if (!label.empty()) count += " · " + label;
         if (status_text->GetText() != count) {
             status_text->SetText(count);
@@ -178,9 +199,9 @@ struct TableView::Impl final : Rml::EventListener {
         viewport->SetAttribute("aria-busy", pending_query || (snapshot.total_rows && no_rows) ? "true" : "false");
         empty->SetClass("visible", no_rows);
         if (no_rows) {
-            empty_text->SetText(snapshot.total_rows || pending_query ? "Loading rows…" :
-                filtered() ? "No rows match this filter. Clear the filter to see all rows." :
-                empty_message.empty() ? "No results yet." : empty_message);
+            empty_text->SetText(std::string(snapshot.total_rows || pending_query ? localize("Loading rows…") :
+                filtered() ? localize("No rows match this filter. Clear the filter to see all rows.") :
+                empty_message.empty() ? localize("No results yet.") : std::string_view(empty_message)));
         }
     }
 
@@ -212,9 +233,12 @@ struct TableView::Impl final : Rml::EventListener {
         const bool new_hint = empty_message != hint;
         if (renamed) label = caption;
         if (new_hint) empty_message = hint;
+        const bool translated = captions.follow_language();
+        if (translated) name_shortcuts();
         if (!new_view && snapshot.revision == value.revision) {
-            if (renamed) describe_count();
-            if (new_hint) describe_empty();
+            if (translated) rebuild_header();
+            if (renamed || translated) describe_count();
+            if (new_hint || translated) describe_empty();
             layout();
             return false;
         }
@@ -268,9 +292,9 @@ struct TableView::Impl final : Rml::EventListener {
         const float dp = entry.width_dp.value_or(default_width(column));
         scaled_widths[i] = std::max(1.f, dp * root->GetContext()->GetDensityIndependentPixelRatio());
         set_px(entry.cell, "width", scaled_widths[i]);
-        const auto& name = column.label.empty() ? column.id : column.label;
-        entry.cell->SetAttribute("title", name + " column width: " + std::to_string(std::lround(dp)) +
-            (column.sortable ? " pixels. Sort. " : " pixels. Reset width. ") + resize_help);
+        auto help = column_width(column, std::lround(dp)) + ". ";
+        help.append(column.sortable ? localize("Sort") : localize("Reset width")).append(". ").append(localize(resize_help));
+        entry.cell->SetAttribute("title", help);
     }
 
     bool fit_toolbar(bool wrap) {
@@ -306,7 +330,7 @@ struct TableView::Impl final : Rml::EventListener {
             toolbar->SetClass("wrap", wrap);
             pan->SetClass("visible", clipped);
             pan->SetClass("compact", compact);
-            filter->SetAttribute("placeholder", compact ? "Filter" : "Filter rows");
+            captions.attribute(filter, "placeholder", compact ? message("Filter") : message("Filter rows"));
             root->GetOwnerDocument()->UpdateDocument();
         }
         const bool resized = set_px(header, "width", viewport->GetClientWidth());
@@ -398,10 +422,12 @@ struct TableView::Impl final : Rml::EventListener {
             }
             if (new_view) entry->second.width_dp.reset();
             auto* cell = entry->second.cell;
-            if (entry->second.label->GetText() != column.label) entry->second.label->SetText(column.label);
+            if (const auto label = localize(column.label); entry->second.label->GetText() != label)
+                entry->second.label->SetText(std::string(label));
             cell->SetClass("numeric", column.numeric);
-            const auto& name = column.label.empty() ? column.id : column.label;
-            cell->SetAttribute("aria-label", column.sortable ? name : "Reset " + name + " width");
+            const auto name = column_name(column);
+            cell->SetAttribute("aria-label", column.sortable ? name :
+                localize("Reset {column} width", {{"column", name}}));
             entry->second.index = index;
             update_sort(entry->second);
             auto* position = headers->GetChild(static_cast<int>(index++));
@@ -746,7 +772,7 @@ void TableView::describe_accessibility(AccessibilityFrame& frame, float framebuf
     if (frame.modal || !p.root || !p.root->IsVisible(true)) return;
     const auto root = p.accessibility_id();
     const auto box = element_rect(p.root.get(), framebuffer_scale);
-    frame.controls.emplace_back(root, "", "Table", AccessibleRole::Group, box);
+    frame.controls.emplace_back(root, "", std::string(localize("Table")), AccessibleRole::Group, box);
     p.describe_controls(frame, framebuffer_scale, root, box);
 }
 
@@ -756,13 +782,13 @@ void TableView::Impl::describe_controls(AccessibilityFrame& frame, float framebu
     const auto clipped = [&](Rml::Element* element) { return intersect(pane, element_rect(element, framebuffer_scale)); };
     const auto clip = clipped(p.header);
     const auto* focused = p.root->GetContext()->GetFocusElement();
-    auto& filter = frame.controls.emplace_back(root + "/filter", root, "Filter rows", AccessibleRole::Edit,
+    auto& filter = frame.controls.emplace_back(root + "/filter", root, std::string(localize("Filter rows")), AccessibleRole::Edit,
         clipped(p.filter));
     filter.focusable = true;
     filter.value = p.filter->GetValue();
     if (focused == p.filter) frame.focused = filter.id;
     if (!p.query().filter_text.empty()) {
-        auto& clear = frame.controls.emplace_back(root + "/clear", root, "Clear filter", AccessibleRole::Button,
+        auto& clear = frame.controls.emplace_back(root + "/clear", root, std::string(localize("Clear filter")), AccessibleRole::Button,
             clipped(p.clear));
         clear.focusable = clear.invokable = true;
         clear.help = "Escape";
@@ -785,13 +811,14 @@ void TableView::Impl::describe_controls(AccessibilityFrame& frame, float framebu
             intersect(clip, element_rect(entry.cell, framebuffer_scale)));
         control.focusable = control.invokable = true;
         control.help = entry.cell->GetAttribute<Rml::String>("title", "");
-        if (entry.indicator) control.help += ". Sorted " + entry.cell->GetAttribute<Rml::String>("aria-sort", "");
-        control.value = "column width: " + std::to_string(std::lround(entry.width_dp.value_or(default_width(column)))) +
-            " pixels";
+        if (entry.indicator)
+            control.help.append(". ").append(p.query().ascending ? localize("Sorted ascending") :
+                localize("Sorted descending"));
+        const auto pixels = std::lround(entry.width_dp.value_or(default_width(column)));
+        control.value = localize("column width: {pixels} pixels", {{"pixels", std::to_string(pixels)}});
         if (focused == entry.cell) {
             frame.focused = control.id;
-            const auto& name = column.label.empty() ? column.id : column.label;
-            frame.controls.emplace_back(root + "/width", root, name + " " + control.value,
+            frame.controls.emplace_back(root + "/width", root, column_width(column, pixels),
                 AccessibleRole::Status, control.bounds).live = true;
         }
     }
@@ -801,9 +828,9 @@ void TableView::Impl::describe_controls(AccessibilityFrame& frame, float framebu
     }
     const auto grid = root + "/grid";
     const auto bounds = intersect(pane, client_rect(p.viewport, framebuffer_scale));
-    auto& list = frame.controls.emplace_back(grid, root, "Rows", AccessibleRole::List, bounds);
+    auto& list = frame.controls.emplace_back(grid, root, std::string(localize("Rows")), AccessibleRole::List, bounds);
     list.multiple = list.focusable = true;
-    if (p.pan->IsClassSet("visible")) list.help = pan_help;
+    if (p.pan->IsClassSet("visible")) list.help = localize(pan_help);
     if (focused == p.viewport) frame.focused = grid;
     if (p.empty->IsClassSet("visible"))
         frame.controls.emplace_back(root + "/empty", grid, p.empty_text->GetText(), AccessibleRole::Status, bounds).live = true;
@@ -904,7 +931,7 @@ struct TablePane::Impl final : MountedPane {
           table(*root(), std::move(on_table)) {
         root()->SetClass("rv-table-pane", true);
         table.impl_->pane = root();
-        attach(host, table.impl_->filter);
+        attach(host);
     }
 
     void relayout() {
@@ -941,7 +968,7 @@ struct TablePane::Impl final : MountedPane {
         if (!root()->IsVisible(true)) return;
         const auto clip = client_rect(root(), ratio);
         if (clip.width <= 0 || clip.height <= 0) return;
-        frame.controls.emplace_back(owner, "", "Table", AccessibleRole::Group, element_rect(root(), ratio));
+        frame.controls.emplace_back(owner, "", std::string(localize("Table")), AccessibleRole::Group, element_rect(root(), ratio));
         toolbar.describe_accessibility(frame, ratio, owner, clip);
         table.impl_->describe_controls(frame, ratio, owner, clip);
     }

@@ -13,6 +13,7 @@ import {
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { accessibleIconName } from "../../icons/iconNames.ts";
 import { hasOpenKeyboardDialog, isPlainKeyboardShortcut } from "../../utils/keyboardEventUtils.ts";
+import { t } from "../locale.ts";
 import type { ViewArea } from "../types.ts";
 import HoverTooltip, { toolHint } from "../ui/HoverTooltip.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
@@ -45,8 +46,10 @@ function contribution(store: WorkbenchStore, id: string) {
 }
 
 export function activityTitle(store: WorkbenchStore, id: string) {
-  const title = store.containerTitle(id);
-  return title === id ? contribution(store, id)?.title || id : title;
+  // An ID stands in for a missing title, and is never translated.
+  if (store.containerTitle(id) !== id) return store.containerLabel(id);
+  const title = contribution(store, id)?.title;
+  return title ? t(title) : id;
 }
 
 // A contribution describes the button, not its placement. Even an all-closed
@@ -191,21 +194,31 @@ export function WorkbenchActivityBar(props: {
       const action = target() && store.describeAction(target());
       return action && action.status.enabled ? action.definition.shortcut : undefined;
     });
-    const description = () => props.toolHelp?.[id] ?? props.toolHelp?.[target()];
+    const description = () => {
+      const help = props.toolHelp?.[id] ?? props.toolHelp?.[target()];
+      return help && t(help);
+    };
     const hint = createMemo(() => {
       const label = toolHint(title(), shortcut());
-      return toolHint(badge() ? `${label} (${alert() ? "Warning: " : ""}${badge()})` : label, undefined, description());
+      const count = badge();
+      const shown = !count ? label : `${label} (${alert() ? t("Warning: {count}", { count }) : count})`;
+      return toolHint(shown, undefined, description());
     });
     const badgeId = createUniqueId();
     const current = () => primarySelection() === id;
     onCleanup(() => buttons.delete(id));
 
-    function activate(event: MouseEvent) {
-      if (store.containerArea(id) !== primaryArea) return;
-      (event.currentTarget as HTMLButtonElement).focus({ preventScroll: true });
+    function activate() {
       if (props.inline && store.selectContainer(primaryArea, id)) props.onReveal?.(primaryArea);
       else if (current()) store.toggleArea(primaryArea);
       else if (store.revealContainer(primaryArea, id)) props.onReveal?.(primaryArea);
+    }
+    function click(event: MouseEvent) {
+      if (store.containerArea(id) !== primaryArea) return;
+      (event.currentTarget as HTMLButtonElement).focus({ preventScroll: true });
+      const actions = store.activityActions;
+      if (actions && Object.hasOwn(actions, id)) store.performAction(actions[id], "click", activate);
+      else activate();
     }
 
     const control = (
@@ -230,7 +243,7 @@ export function WorkbenchActivityBar(props: {
           onBlur={() => setFocused(undefined)}
           onKeyDown={(event) => navigate(event, index())}
           onPointerDown={(event) => drag.begin(event, "container", id)}
-          onClick={activate}
+          onClick={click}
         >
           <span class="workbench-activity-indicator" aria-hidden="true" />
           <WorkbenchIcon name={name()} size={iconSize()} />
@@ -259,7 +272,7 @@ export function WorkbenchActivityBar(props: {
     <Show when={position() !== "Hidden"}>
       <nav
         class="workbench-activity-bar"
-        aria-label="Activity Bar"
+        aria-label={t("Activity Bar")}
         classList={{
           "workbench-activity-bar--horizontal": horizontal(),
           "workbench-activity-bar--top": position() === "Top",
@@ -273,7 +286,7 @@ export function WorkbenchActivityBar(props: {
           ref={watchList}
           class="workbench-activity-views"
           role="toolbar"
-          aria-label="Views"
+          aria-label={t("Views")}
           aria-orientation={horizontal() ? "horizontal" : "vertical"}
           on:wheel={(event) => {
             if (!horizontal() || event.deltaX || event.ctrlKey || list.scrollWidth <= list.clientWidth) return;
@@ -288,10 +301,12 @@ export function WorkbenchActivityBar(props: {
           {props.children}
           <Show when={utility()}>
             {(action) => {
-              const title = createMemo(() => accessibleIconName(action().definition.title, action().definition.id));
+              const title = createMemo(() => accessibleIconName(t(action().definition.title), action().definition.id));
+              const reason = () => action().status.disabledReason && t(action().status.disabledReason!);
               const hint = () => {
                 const { id, shortcut } = action().definition;
-                return toolHint(title(), shortcut, action().status.disabledReason || props.toolHelp?.[id]);
+                const help = props.toolHelp?.[id];
+                return toolHint(title(), shortcut, reason() || help && t(help));
               };
               return (
                 <HoverTooltip text={hint()} popup="only">
@@ -299,14 +314,14 @@ export function WorkbenchActivityBar(props: {
                     type="button"
                     class="workbench-activity-item"
                     disabled={!action().status.enabled}
-                    aria-label={props.themeAction ? title() : "Settings"}
-                    aria-description={action().status.disabledReason || hint()}
+                    aria-label={props.themeAction ? title() : t("Settings")}
+                    aria-description={reason() || hint()}
                     aria-keyshortcuts={action().definition.shortcut?.replace("Ctrl+", "Control+")}
                     aria-haspopup={props.themeAction ? undefined : "dialog"}
                     aria-pressed={props.themeAction ? action().status.checked : undefined}
                     onClick={(event) => {
                       event.currentTarget.focus({ preventScroll: true });
-                      store.invokeAction(action().definition.id);
+                      store.invokeAction(action().definition.id, {}, "click");
                     }}
                   >
                     <Show when={props.themeAction}>

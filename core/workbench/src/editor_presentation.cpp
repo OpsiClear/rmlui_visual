@@ -1,6 +1,7 @@
 #include <rmlui_visual/widget_manager.hpp>
 
 #include <rmlui_visual/editor_tabs.hpp>
+#include <rmlui_visual/translate.hpp>
 
 #include <algorithm>
 #include <utility>
@@ -66,10 +67,10 @@ bool WorkbenchController::single_editor_tab_hidden() const {
 void WorkbenchController::place_editors(Workbench& workbench, const Rect& area) {
     editors_placed_ = true;
     editor_area_ = area;
-    const auto text = [this](std::string_view label) { return translate_ ? translate_(label) : std::string(label); };
+    const auto text = [this](std::string_view label) { return translated(translate_, label); };
     const bool tabless = single_editor_tab_hidden();
-    const auto more = tabless ? std::string{} : text("More Editors");
-    const auto close = tabless ? std::string{} : text("Close");
+    const auto more = tabless ? std::string{} : text(message("More Editors"));
+    const auto close = tabless ? std::string{} : text(message("Close {name}"));
     std::vector<SashDescriptor> sashes;
     editor_groups_ = editors_.layout_groups(area, last_scale_, &sashes);
     std::vector<EditorDropZone> drops;
@@ -103,15 +104,15 @@ void WorkbenchController::place_editors(Workbench& workbench, const Rect& area) 
                 const bool pinned = editors_.pinned(id);
                 const auto targets = editors_.target_count(id);
                 if (id == tabs.selected) self_split = tabs.tabs.size() > targets || (targets == 1 && view.duplicate);
-                strip.push_back({id, view.title, id == tabs.selected, pinned, true, editors_.dirty(id),
+                strip.push_back({id, view.document_title ? view.title : std::string(localize(view.title)), id == tabs.selected, pinned, true, editors_.dirty(id),
                     pinned_sizing_, split_rows && !pinned ? 2u : 1u, editors_.preview(id), targets > 1,
                     editor_closable(id)});
             }
             std::vector<ViewHeaderItem> actions;
             if (editors_.locked(group))
-                actions.emplace_back(ViewHeaderAction::Command, "unlock", text("Unlock Editor Group"), 1).glyph = "$(lock)";
+                actions.emplace_back(ViewHeaderAction::Command, "unlock", text(message("Unlock Editor Group")), 1).glyph = "$(lock)";
             if (editors_.maximized())
-                actions.emplace_back(ViewHeaderAction::Command, "restore", text("Restore Editor Group"), 1).glyph = "$(filter_none)";
+                actions.emplace_back(ViewHeaderAction::Command, "restore", text(message("Restore Editor Group")), 1).glyph = "$(filter_none)";
             height = workbench.place_view_header(editor_tab_header(strip, more, close,
                 blocked_, std::move(actions)), box.x, box.y, box.width, box.height, mount, true);
         }
@@ -159,7 +160,7 @@ void WorkbenchController::place_editors(Workbench& workbench, const Rect& area) 
 }
 
 void WorkbenchController::flush_editor_focus(Workbench& workbench, bool tabless) {
-    if (!editor_view(pending_focus_view_) || workbench.quick_pick_open()) return;
+    if (!editor_view(pending_focus_view_) || workbench.modal_open()) return;
     const auto view = std::exchange(pending_focus_view_, {});
     const bool focus_tab = std::exchange(pending_tab_focus_, false);
     // A view whose tab is closed shows nowhere, so it takes no focus and the workbench keeps its own.
@@ -206,18 +207,20 @@ void WorkbenchController::place_tab_menu(Workbench& workbench) {
     }
     auto rows = editor_tab_menu(editors_, tab, [&](auto& menu, const auto&, bool multi) {
         if (can_close_editors(tab, EditorClose::Selected))
-            menu.push_back({"close", multi ? "Close Selected Tabs" : "Close Tab", "close", {}, true});
+            menu.push_back({"close", localize(multi ? message("Close Selected Tabs") : message("Close Tab")), "close", {},
+                true});
         for (const auto& item : editor_close_actions)
-            if (can_close_editors(tab, item.action)) menu.push_back({item.id, item.title, "close", {}, true});
+            if (can_close_editors(tab, item.action)) menu.push_back({item.id, localize(item.title), "close", {}, true});
     });
     if (editors_.group(group).tabs.size() == 1 && it->second.descriptor.duplicate) {
         const auto focus = std::find_if(rows.begin(), rows.end(), [](const auto& row) { return row.id == "focus"; });
-        rows.insert(focus, {{"split-right", "Split Right", {}, {}, true}, {"split-down", "Split Down", {}, {}, true}});
+        rows.insert(focus, {{"split-right", localize("Split Right"), {}, {}, true},
+            {"split-down", localize("Split Down"), {}, {}, true}});
     }
     const bool duplicable = can_duplicate_editor(tab);
     if (const auto* second = editors_.companion(tab)) {
-        if (editor_closable(*second)) rows.push_back({"join-in-group", "Join in Group", {}, {}, true});
-    } else if (duplicable) rows.push_back({"split-in-group", "Split in Group", {}, {}, true});
+        if (editor_closable(*second)) rows.push_back({"join-in-group", localize("Join in Group"), {}, {}, true});
+    } else if (duplicable) rows.push_back({"split-in-group", localize("Split in Group"), {}, {}, true});
     const auto group_start = rows.size();
     if (float_editor_ && can_float_ && can_float_(tab)) {
         const auto& tabs = editors_.group(group).tabs;
@@ -225,11 +228,11 @@ void WorkbenchController::place_tab_menu(Workbench& workbench) {
             tabs.size() > 1 && std::all_of(tabs.begin(), tabs.end(), can_float_));
     }
     const bool locked = editors_.locked(group);
-    rows.push_back({locked ? "unlock" : "lock", locked ? "Unlock Editor Group" : "Lock Editor Group", {}, {}, true});
+    rows.push_back({locked ? "unlock" : "lock", localize(locked ? message("Unlock Editor Group") : message("Lock Editor Group")), {}, {}, true});
     if (editors_.grid().leaf_count() > 1) {
         const bool maximized = editors_.maximized();
         rows.push_back({maximized ? "restore" : "maximize",
-            maximized ? "Restore Editor Group" : "Maximize Editor Group", {}, {}, true});
+            localize(maximized ? message("Restore Editor Group") : message("Maximize Editor Group")), {}, {}, true});
     }
     std::vector<std::string> titles;
     if (translate_) titles.reserve(rows.size());
@@ -320,16 +323,15 @@ void WorkbenchController::dispatch_editors(Workbench& workbench) {
         }
         if (!source || editors_.location(gesture.tab) != *source) continue;
         if (gesture.outside) {
-            if (!blocked_ && !workbench.quick_pick_open() && float_editor_ && can_float_ && can_float_(gesture.tab))
+            if (!blocked_ && !workbench.modal_open() && float_editor_ && can_float_ && can_float_(gesture.tab))
                 float_editor_(gesture.tab, {gesture.extend, gesture.toggle, gesture.outside});
             continue;
         }
         if (gesture.anchor.empty() && gesture.target_mount.empty()) {
-            if (blocked_ || workbench.quick_pick_open()) continue;
+            if (blocked_ || workbench.modal_open()) continue;
             workbench.focus_control(editor_tab_control(*source, gesture.tab), workbench.focus_origin());
-            const auto title = translate_ ? translate_("Tab Actions") : std::string("Tab Actions");
-            const auto empty = translate_ ? translate_("No available tab actions.") :
-                std::string("No available tab actions.");
+            const auto title = translated(translate_, message("Tab Actions"));
+            const auto empty = translated(translate_, message("No available tab actions."));
             workbench.open_quick_pick({title, empty, QuickPickPresentation::Menu});
             if (!workbench.quick_pick_open()) continue;
             tab_menu_ = TabMenu{*source, gesture.tab, workbench.quick_pick_session(),

@@ -1,5 +1,6 @@
 #include <rmlui_visual/parameter_prompt.hpp>
 #include <rmlui_visual/document.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/property_field.hpp>
 
 #include <algorithm>
@@ -42,7 +43,7 @@ ParameterPrompt::ParameterPrompt(OperatorRegistry& operators, const Translate* t
 ParameterPrompt::~ParameterPrompt() { operators_.document().unsubscribe(subscription_); }
 
 std::string ParameterPrompt::text(std::string_view english) const {
-    return translate_ && *translate_ ? (*translate_)(english) : std::string(english);
+    return translated(translate_, english);
 }
 
 bool ParameterPrompt::begin(std::string_view id, const ActionContext& context) {
@@ -87,7 +88,7 @@ std::string_view ParameterPrompt::query() const {
 void ParameterPrompt::show_question() {
     const auto& description = questions_[current_].parameter.description;
     placeholder_ = accepted_ ? description : text(description);
-    empty_ = text("No matching choices.");
+    empty_ = text(message("No matching choices."));
 }
 
 QuickPickPrompt ParameterPrompt::prompt() const { return {placeholder_, empty_}; }
@@ -106,21 +107,21 @@ std::optional<DocumentValue> ParameterPrompt::typed_value(ParameterType type, st
     switch (type) {
     case ParameterType::String:
         if (query.find_first_not_of(" \t\r\n") != std::string_view::npos) return DocumentValue(std::string(query));
-        reason = text("Type a value.");
+        reason = text(message("Type a value."));
         return {};
     case ParameterType::Integer:
         if (const auto value = validated(PropertyKind::Integer, query)) return std::get<std::int64_t>(*value);
-        reason = text("Type a whole number.");
+        reason = text(message("Type a whole number."));
         return {};
     case ParameterType::Real:
         if (const auto value = validated(PropertyKind::Real, query)) return std::get<double>(*value);
-        reason = text("Type a number.");
+        reason = text(message("Type a number."));
         return {};
     case ParameterType::Color: {
         // The validated value is the normalized #RRGGBBAA text, which parse_color accepts.
         const auto value = validated(PropertyKind::Color, query);
         if (const auto color = value ? parse_color(std::get<std::string>(*value)) : std::nullopt) return *color;
-        reason = text("Type a color such as #FF8000.");
+        reason = text(message("Type a color such as #FF8000."));
         return {};
     }
     case ParameterType::Bool:
@@ -139,12 +140,14 @@ std::vector<CommandContribution> ParameterPrompt::items(std::string_view query) 
     const auto& question = questions_[current_].parameter;
     std::vector<CommandContribution> rows;
     if (!question.choices.empty()) {
-        for (const auto& choice : question.choices) rows.push_back({choice, choice, {}, {}});
+        const auto& labels = questions_[current_].labels;
+        for (std::size_t i = 0; i < question.choices.size(); ++i)
+            rows.push_back({question.choices[i], i < labels.size() ? labels[i] : question.choices[i], {}, {}});
         return rows;
     }
     reason_.clear();
     const bool valid = value_of(query, reason_).has_value();
-    accept_title_ = text("Use") + " \"" + std::string(query) + "\"";
+    accept_title_ = translated(translate_, message("Use \"{value}\""), {{"value", query}});
     rows.push_back({accept_item, accept_title_, {}, {}, valid, {}, valid ? std::string_view() : reason_});
     return rows;
 }
@@ -210,10 +213,11 @@ OperatorResult ParameterPrompt::guarded_run(const std::string& id, const Operato
     return run_guarded(operators_, [&] { return operators_.run(id, params, context); }, translate_);
 }
 
-OperatorResult ParameterPrompt::invoke(const ActionRegistry& actions, const ActionTarget& target) {
+OperatorResult ParameterPrompt::invoke(const ActionRegistry& actions, const ActionTarget& target,
+        ActionTrigger trigger) {
     bool ran = false;
     auto result = run_guarded(operators_, [&] {
-        ran = actions.invoke(target);
+        ran = actions.invoke(target, trigger);
         OperatorResult done;
         done.done = true;
         return done;
@@ -227,8 +231,8 @@ OperatorResult ParameterPrompt::invoke(const ActionRegistry& actions, const Acti
     }
     const auto shown = actions.present({target});
     if (shown.empty() || shown.front().status.disabled_reason.empty())
-        return refused(text("The command is not available."));
-    return refused(shown.front().status.disabled_reason);
+        return refused(text(message("The command is not available.")));
+    return refused(std::string(localize(shown.front().status.disabled_reason)));
 }
 
 }

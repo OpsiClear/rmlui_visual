@@ -107,6 +107,8 @@ export class Paint {
   hoverId: string | null = null;
   identityVisible = false;
   readonly groupHeaders: GraphRect[] = [];
+  // Guide text drawn outside the cards and headers in this frame.
+  readonly guideLabels: GraphRect[] = [];
   readonly barBox: GraphRect = { x: 0, y: 0, width: 0, height: 0 };
   // Each row array owns its indexed label and value runs. Reuse the fitted cells for one card at a time.
   private captions: Partial<Record<CaptionRole, WeakMap<object, Caption>>> = {};
@@ -131,6 +133,11 @@ export class Paint {
     return this.detail.zoom;
   }
 
+  /** A reserved band needs room for the ink and its two strokes, not leading. */
+  get bandLine() {
+    return (body + 2 * stroke) / this.zoom;
+  }
+
   begin(zoom: number, dpr: number) {
     if (zoom !== this.zoom) this.detail = new GraphDetail(zoom);
     if (dpr !== this.dpr) {
@@ -138,7 +145,7 @@ export class Paint {
       this.captions = {};
       this.alternatives = {};
     }
-    this.ticks.length = this.groupHeaders.length = 0;
+    this.ticks.length = this.groupHeaders.length = this.guideLabels.length = 0;
     this.ctx.textBaseline = "alphabetic";
     this.ctx.textAlign = "left";
   }
@@ -391,23 +398,26 @@ export class Paint {
     alternative?: string,
     compactWidth = width,
   ) {
-    // A group already reserves the band; leading clears the strokes without a second inset.
     const available = group ? height : height - gap / this.zoom;
     if (
-      !text || compactWidth <= 0 || available < (body + leading) / this.zoom
+      !text || compactWidth <= 0 ||
+      available < (group ? this.bandLine : (body + leading) / this.zoom)
     ) return;
-    const primary = available >= (this.detail.title + leading) / this.zoom;
-    const floor = this.detail.title > title &&
+    // Below natural scale every title shares the body slot. Otherwise the
+    // names that happen to be short would look more important than their peers.
+    const { full } = this.detail;
+    const primary = full &&
+      available >= (this.detail.title + leading) / this.zoom;
+    const floor = full && this.detail.title > title &&
       available >= (title + leading) / this.zoom;
     // Whole name, then whole host alternative, then a measured prefix of the name.
     for (let pass = 0; pass < 3; ++pass) {
       const alternate = pass === 1, whole = pass !== 2;
       const label = alternate ? alternative : text;
       if (!label) continue;
-      const emphasis = whole || this.detail.full;
-      const heading = (emphasis && primary &&
+      const heading = (primary &&
         this.fit(key, label, width, "title", whole, alternate)) ||
-        (emphasis && floor &&
+        (floor &&
           this.fit(key, label, width, "floor", whole, alternate)) ||
         this.fit(key, label, compactWidth, "compact", whole, alternate);
       if (heading) return heading;

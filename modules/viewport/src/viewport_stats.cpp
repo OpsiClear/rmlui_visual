@@ -1,6 +1,7 @@
 #include "viewport_stats.hpp"
 
 #include <rmlui_visual/design_tokens.hpp>
+#include <rmlui_visual/locale.hpp>
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -11,6 +12,7 @@
 #include <cstdio>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace rmlui_visual::viewport_detail {
@@ -41,10 +43,6 @@ ViewportStats::ViewportStats(Rml::Element& surface) {
     auto panel = doc->CreateElement("div");
     panel->SetClass("viewport-stats", true);
     panel->SetAttribute("role", "region");
-    panel->SetAttribute("aria-label", "Rendering statistics");
-    panel->SetAttribute("aria-description", "Frame rate and mean time between this view's submissions. "
-        "The first frame shows CPU submission time. Counts include guides, two triangles per point or splat, "
-        "and distinct geometries and textures used in the last frame.");
     panel->SetProperty("display", "none");
     panel->SetProperty("pointer-events", "none");
     panel->SetProperty("position", "absolute");
@@ -84,21 +82,32 @@ ViewportStats::ViewportStats(Rml::Element& surface) {
     fps_ = value(header, "fps");
     fps_->GetParentNode()->SetProperty("font-weight", "bold");
     ms_ = value(header, "ms");
-    const auto metric = [&](Metric field, const char* name, const char* label) {
+    const auto metric = [&](Metric field, const char* name) {
         auto* line = row(field == Calls || field == Geometries);
         auto caption = doc->CreateElement("span");
         caption->SetProperty("color", "var(--vscode-descriptionForeground)");
-        caption->AppendChild(doc->CreateTextNode(label));
+        captions_[field] = static_cast<Rml::ElementText*>(caption->AppendChild(doc->CreateTextNode("")));
         line->AppendChild(std::move(caption));
         values_[field] = value(line, name);
     };
-    metric(Calls, "calls", "Draw calls");
-    metric(Triangles, "triangles", "Triangles");
-    metric(Points, "points", "Points");
-    metric(Lines, "lines", "Lines");
-    metric(Geometries, "geometries", "Geometries");
-    metric(Textures, "textures", "Textures");
+    metric(Calls, "calls");
+    metric(Triangles, "triangles");
+    metric(Points, "points");
+    metric(Lines, "lines");
+    metric(Geometries, "geometries");
+    metric(Textures, "textures");
     panel_ = surface.AppendChild(std::move(panel))->GetObserverPtr();
+    name();
+}
+
+void ViewportStats::name() {
+    language_ = language_revision();
+    panel_->SetAttribute("aria-label", std::string(localize("Rendering statistics")));
+    panel_->SetAttribute("aria-description", std::string(
+        localize("Frame rate and mean time between this view's submissions. The first frame shows CPU submission time. Counts include guides, two triangles per point or splat, and distinct geometries and textures used in the last frame.")));
+    constexpr std::array<std::string_view, MetricCount> captions{message("Draw calls"), message("Triangles"),
+        message("Points"), message("Lines"), message("Geometries"), message("Textures")};
+    for (std::size_t i = 0; i < captions.size(); ++i) captions_[i]->SetText(std::string(localize(captions[i])));
 }
 
 ViewportStats::~ViewportStats() {
@@ -107,6 +116,7 @@ ViewportStats::~ViewportStats() {
 
 void ViewportStats::fit(int width, int height) {
     if (!panel_) return;
+    if (language_ != language_revision()) name();
     auto& panel = *panel_.get();
     const float ratio = panel.GetContext()->GetDensityIndependentPixelRatio();
     const float w = width / ratio, h = height / ratio;

@@ -73,7 +73,9 @@ function(rmlui_visual_add_tests)
     if(Python3_Interpreter_FOUND)
       add_test(NAME ui_ownership
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/contracts/check_ui_ownership.py")
-      set_tests_properties(ui_ownership PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+      add_test(NAME locales
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/contracts/check_locales.py")
+      set_tests_properties(ui_ownership locales PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
     endif()
   endif()
   add_test(NAME design_tokens_literals

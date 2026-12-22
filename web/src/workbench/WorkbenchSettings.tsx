@@ -1,62 +1,56 @@
-import { batch, createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, Show } from "solid-js";
 import {
-    appearanceForPreset,
-    presetFor,
-    type ThemeContextValue,
-    useTheme,
-    VSCODE_BUILTIN_THEMES,
-    vscodeThemePresets,
-} from "../theme/index.ts";
-import { appearanceSettings } from "../theme/generated/appearanceContract.ts";
-import { nextTab, tabId } from "./components/tabNavigation.ts";
+  createEffect,
+  createMemo,
+  createRenderEffect,
+  createSignal,
+  createUniqueId,
+  For,
+  Match,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  Switch,
+} from "solid-js";
+import { WorkbenchIcon } from "../icons/WorkbenchIcon.tsx";
+import { appearanceForPreset, presetFor, type ThemeContextValue, useTheme } from "../theme/index.ts";
+import { isPlainKeyboardShortcut } from "../utils/keyboardEventUtils.ts";
 import { onEditorDocument } from "./editorDocuments.ts";
+import { language, message, selectLanguage, t } from "./locale.ts";
+import {
+  type SettingRow,
+  settingSearchText,
+  type SettingSection,
+  settingSections,
+  SettingsList,
+  type SettingsPanel,
+  ThemeSelect,
+} from "./SettingsRows.tsx";
 import { bindWorkbenchShortcuts, type WidgetShortcut } from "./shortcutDispatcher.ts";
 import { ShortcutEditor } from "./ShortcutEditor.tsx";
 import WorkbenchDialog from "./ui/WorkbenchDialog.tsx";
 import { UserDataSettings, usePreferenceSync } from "./UserDataSettings.tsx";
-import type { ProfileTheme } from "./workbenchPreferencesData.ts";
-import {
-    defaultProfile,
-    type PreferenceScope,
-    settings,
-    type WorkbenchPreferences,
-} from "./workbenchPreferences.ts";
+import { defaultProfile, type PreferenceScope, themeSetting, type WorkbenchPreferences } from "./workbenchPreferences.ts";
+import type { SettingValue } from "./workbenchPreferencesData.ts";
+import type { PreferenceSync } from "./workbenchPreferencesSync.ts";
 import type { WorkbenchStore } from "./workbenchStore.ts";
 import "./workbenchSettings.css";
 
+type SettingValues = Readonly<Record<string, SettingValue>>;
+
 const pages = {
-  settings: "Settings",
-  shortcuts: "Keyboard Shortcuts",
-  profiles: "Profiles",
-  sync: "Settings Sync",
+  shortcuts: message("Keyboard Shortcuts"),
+  profiles: message("Profiles"),
+  sync: message("Settings Sync"),
 };
-type Page = keyof typeof pages;
-const pageKeys = Object.keys(pages) as Page[];
+/** Pages that follow the settings: editing shortcuts, named profiles, and moving user data through a file. */
+export type SettingsPage = keyof typeof pages;
+type Page = "settings" | SettingsPage;
+const allPages = Object.keys(pages) as SettingsPage[];
 const scopes = [
-  { value: "user", label: "User" },
-  { value: "workspace", label: "Workspace" },
+  { value: "user", label: message("User") },
+  { value: "workspace", label: message("Workspace") },
 ] as const;
-const visibility = {
-  hiddenTools: { title: "Hidden toolbar actions", id: "workbench.hiddenTools", category: "Layout" },
-  hiddenStatus: { title: "Hidden status items", id: "workbench.hiddenStatus", category: "Layout" },
-} as const;
-const catalog = { theme: appearanceSettings.theme, ...settings, ...visibility };
-type Row = keyof typeof catalog;
-const keys = Object.keys(catalog) as Row[];
-const categories = [...new Set(keys.map((key) => catalog[key].category))];
-const settingKeys = categories.flatMap((category) => keys.filter((key) => catalog[key].category === category));
-const { title: themeTitle, followHost } = appearanceSettings.theme;
-const builtins = Object.values(VSCODE_BUILTIN_THEMES);
-const community = appearanceSettings.theme.presets.filter((id) => !vscodeThemePresets[id].preset);
-const searchText = new Map(settingKeys.map((key) => {
-  const item = catalog[key];
-  const values = key === "theme" ? `Profile VS Code ${followHost} ${
-    appearanceSettings.theme.presets.map((id) => vscodeThemePresets[id].name).join(" ")
-  }`
-    : "choices" in item ? item.choices.map(display).join(" ") : "restore visibility";
-  const keywords = "keywords" in item ? item.keywords : "";
-  return [key, `${key} ${item.category} ${item.id} ${item.title} ${keywords} ${values}`.toLowerCase()];
-}));
 
 function bindThemes(preferences: WorkbenchPreferences, theme: ThemeContextValue) {
   const release = preferences.bindProfileThemes({
@@ -67,6 +61,7 @@ function bindThemes(preferences: WorkbenchPreferences, theme: ThemeContextValue)
   const detach = theme.bindProfileAppearance({
     read: (name) => preferences.profileAppearance(name ?? defaultProfile),
     write: (name, value) => preferences.setProfileAppearance(name ?? defaultProfile, value),
+    session: preferences.sessionAppearance,
   });
   return () => {
     detach();
@@ -74,277 +69,58 @@ function bindThemes(preferences: WorkbenchPreferences, theme: ThemeContextValue)
   };
 }
 
-function display(value: string | number | boolean) {
-  if (typeof value === "number") return `${Math.round(value * 100)}%`;
-  if (typeof value === "boolean") return value ? "On" : "Off";
-  return value[0].toUpperCase() + value.slice(1);
-}
-
-function focusAfterReset(select: HTMLSelectElement) {
-  if (select.isConnected) select.focus();
-  else select.ownerDocument.querySelector<HTMLInputElement>('.wb-preferences [type="search"]')?.focus();
-}
-
-function ThemeSelector(props: { profile?: string }) {
-  const theme = useTheme();
-  const selected = createMemo(() => presetFor(theme.retainedAppearance()) ?? "");
-  let select!: HTMLSelectElement;
-  const picker = (
-    <select
-      ref={select}
-      class="rvis-input-base"
-      aria-label={props.profile === undefined ? undefined : themeTitle}
-      onChange={(event) => {
-        const value = event.currentTarget.value;
-        if (!value) theme.resetAppearanceOverrides();
-        else theme.setThemePreset(value as ProfileTheme);
-      }}
-    >
-      <option value="">{followHost}</option>
-      <Show when={selected() === "custom"}><option value="custom" disabled>Custom theme</option></Show>
-      <optgroup label="VS Code built-in">
-        <For each={builtins}>
-          {(theme) => <option value={theme.preset}>{theme.label}</option>}
-        </For>
-      </optgroup>
-      <optgroup label="Community">
-        <For each={community}>
-          {(id) => <option value={id}>{vscodeThemePresets[id].name}</option>}
-        </For>
-      </optgroup>
-    </select>
-  );
-  // Apply the active profile after the options mount, including on a page switch.
-  createEffect(() => { select.value = selected(); });
-  if (props.profile === undefined) {
-    return <label><strong>Profile color theme</strong>{picker}</label>;
-  }
-  return (
-    <div class="wb-preference-row wb-setting-row" classList={{ "wb-setting-modified": !!selected() }}>
-      <div class="wb-preference-info">
-        <strong>{themeTitle}</strong>
-        <div class="rvis-setting-hint" aria-live="polite">
-          Effective: {theme.themeName()} · Profile: {props.profile}
-        </div>
-        <div class="rvis-setting-hint">{appearanceSettings.theme.id}</div>
-        <Show when={selected() && !theme.appearanceStatus().usesLocalModeOverride &&
-          !theme.appearanceStatus().usesLocalThemeOverride}>
-          <div class="rvis-setting-hint">The live host theme is active. Your profile selection is retained.</div>
-        </Show>
-      </div>
-      <div class="wb-setting-value">
-        {picker}
-        <button
-          type="button"
-          class="wb-setting-reset"
-          disabled={!selected()}
-          aria-label={`Reset ${themeTitle}`}
-          title={followHost}
-          onClick={() => {
-            theme.resetAppearanceOverrides();
-            focusAfterReset(select);
-          }}
-        >Reset</button>
-      </div>
-    </div>
-  );
-}
-
-function VisibilityRow(props: {
-  preferences: WorkbenchPreferences;
-  scope: PreferenceScope;
-  id: keyof typeof visibility;
-}) {
-  const { preferences, id } = props;
-  const { title } = visibility[id];
-  const hidden = () => preferences.scoped(props.scope)[id] ?? preferences.inherited(id, props.scope);
-  return (
-    <div class="wb-preference-row wb-setting-row" classList={{ "wb-setting-modified": preferences.has(id, props.scope) }}>
-      <div class="wb-preference-info">
-        <strong>{title}</strong>
-        <div class="rvis-setting-hint" aria-live="polite">
-          Hidden here: {hidden().length} · Effective: {preferences.values()[id].length}
-        </div>
-        <div class="rvis-setting-hint">{visibility[id].id}</div>
-        <For each={hidden()}>
-          {(item) => (
-            <div class="wb-preference-controls">
-              <span>{item}</span>
-              <button type="button" class="rvis-button-base rvis-button-secondary" aria-label={`Show ${item}`}
-                onClick={(event) => {
-                  const row = event.currentTarget.closest(".wb-preference-row");
-                  preferences.set(id, hidden().filter((entry) => entry !== item), props.scope);
-                  const remaining = row?.querySelector<HTMLButtonElement>("button:not(:disabled)");
-                  (remaining ?? row?.ownerDocument.querySelector<HTMLInputElement>('.wb-preferences [type="search"]'))?.focus();
-                }}>
-                Show
-              </button>
-            </div>
-          )}
-        </For>
-      </div>
-      <div class="wb-setting-value">
-        <button type="button" class="wb-setting-reset" aria-label={`Reset ${title}`}
-          disabled={!preferences.has(id, props.scope)} onClick={(event) => {
-            const doc = event.currentTarget.ownerDocument;
-            preferences.reset(id, props.scope);
-            doc.querySelector<HTMLInputElement>('.wb-preferences [type="search"]')?.focus();
-          }}>
-          Reset
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function SettingsList(props: {
-  preferences: WorkbenchPreferences;
-  scope: PreferenceScope;
-  query: string;
-  clear: () => void;
-}) {
-  const preferences = props.preferences;
-  const theme = useTheme();
-  const [category, setCategory] = createSignal("");
-  const [modified, setModified] = createSignal(false);
-  function overridden(key: Row) {
-    if (key !== "theme") return preferences.has(key, props.scope);
-    return theme.appearanceStatus().hasUserVSCodeTheme || theme.appearanceStatus().hasExplicitModePreference;
-  }
-  const rows = createMemo(() => {
-    const terms = props.query.trim().toLowerCase().split(/\s+/);
-    return settingKeys.filter((key) => {
-      if ((key === "theme" && props.scope !== "user") || (modified() && !overridden(key))) return false;
-      const item = catalog[key];
-      if (category() && category() !== item.category) return false;
-      return terms.every((term) => {
-        if (term === "@modified") return overridden(key);
-        if (term.startsWith("@id:")) return item.id.toLowerCase() === term.slice(4);
-        if (term.startsWith("@category:")) return item.category.toLowerCase() === term.slice(10);
-        return searchText.get(key)!.includes(term);
-      });
-    });
+/** Show the chosen language on the page and on the host's own element. Floating windows mirror the page. */
+function useLanguage(preferences: WorkbenchPreferences, host?: HTMLElement) {
+  const view = document.defaultView!;
+  const elements = host ? [document.documentElement, host] : [document.documentElement];
+  const before = elements.map((element) => element.getAttribute("lang"));
+  const previous = language();
+  const setting = createMemo(() => preferences.values().language);
+  createRenderEffect(on(setting, (value) => { selectLanguage(value); }));
+  createRenderEffect(() => {
+    for (const element of elements) element.setAttribute("lang", language());
   });
-  return (
-    <>
-      <div class="wb-preference-controls wb-setting-filters">
-        <select class="rvis-input-base" aria-label="Settings category" value={category()}
-          onChange={(event) => setCategory(event.currentTarget.value)}>
-          <option value="">All categories</option>
-          <For each={categories}>{(item) => <option value={item}>{item}</option>}</For>
-        </select>
-        <button type="button" aria-pressed={modified()} class="rvis-button-base"
-          classList={{ "rvis-button-secondary": !modified() }}
-          onClick={() => setModified((value) => !value)}>Modified only</button>
-        <button type="button" class="rvis-button-base rvis-button-secondary"
-          disabled={!modified() && !category() && !props.query} onClick={() => {
-            setModified(false);
-            setCategory("");
-            props.clear();
-          }}>Clear Filters</button>
-        <span role="status" class="rvis-setting-hint">{rows().length} settings</span>
-      </div>
-      <For each={rows()} fallback={<div role="status">No matching settings</div>}>
-      {(key, index) => {
-        const heading = (
-          <Show when={!index() || catalog[rows()[index() - 1]]?.category !== catalog[key].category}>
-            <h3 class="wb-setting-category">{catalog[key].category}</h3>
-          </Show>
-        );
-        if (key === "theme") return <>{heading}<ThemeSelector profile={preferences.profile()} /></>;
-        if (key === "hiddenTools" || key === "hiddenStatus") {
-          return <>{heading}<VisibilityRow preferences={preferences} scope={props.scope} id={key} /></>;
-        }
-        const { title, choices, id } = settings[key];
-        const source = () => preferences.has(key, "workspace") ? "Workspace"
-          : preferences.has(key, "user") ? "User" : "Default";
-        const inherited = () => preferences.inherited(key, props.scope);
-        const local = () => preferences.scoped(props.scope)[key];
-        let select!: HTMLSelectElement;
-        return (
-          <>
-          {heading}
-          <div class="wb-preference-row wb-setting-row" classList={{ "wb-setting-modified": local() !== undefined }}>
-            <div class="wb-preference-info">
-              <strong>{title}</strong>
-              <div class="rvis-setting-hint" aria-live="polite">
-                Effective: {display(preferences.values()[key])} · {source()}
-                <Show when={props.scope === "user" && source() === "Workspace"}>
-                  {" · Overrides the User choice"}
-                </Show>
-              </div>
-              <div class="rvis-setting-hint">{id}</div>
-            </div>
-            <div class="wb-setting-value">
-              <select
-                ref={select}
-                class="rvis-input-base"
-                aria-label={title}
-                onChange={(event) => {
-                  const index = event.currentTarget.selectedIndex - 1;
-                  if (index < 0) preferences.reset(key, props.scope);
-                  else preferences.set(key, choices[index], props.scope);
-                }}
-              >
-                <option value="" selected={local() === undefined}>
-                  Inherit ({display(inherited())})
-                </option>
-                <For each={choices as readonly (string | number | boolean)[]}>
-                  {(choice) => (
-                    <option value={String(choice)} selected={local() === choice}>
-                      {display(choice)}
-                    </option>
-                  )}
-                </For>
-              </select>
-              <button
-                type="button"
-                class="wb-setting-reset"
-                disabled={local() === undefined}
-                aria-label={`Reset ${title}`}
-                title={`Inherit ${display(inherited())}`}
-                onClick={() => {
-                  preferences.reset(key, props.scope);
-                  focusAfterReset(select);
-                }}
-              >Reset</button>
-            </div>
-          </div>
-          </>
-        );
-      }}
-      </For>
-    </>
-  );
+  const changed = () => { if (setting() === "auto") selectLanguage("auto"); };
+  view.addEventListener("languagechange", changed);
+  onCleanup(() => {
+    view.removeEventListener("languagechange", changed);
+    selectLanguage(previous);
+    for (const [index, element] of elements.entries()) {
+      const value = before[index];
+      if (value === null) element.removeAttribute("lang");
+      else element.setAttribute("lang", value);
+    }
+  });
 }
 
 function Profiles(props: { preferences: WorkbenchPreferences }) {
   const theme = useTheme();
   const preferences = props.preferences;
-  const [error, setError] = createSignal("");
+  const themeId = createUniqueId();
+  const [invalid, setInvalid] = createSignal(false);
   const [deleting, setDeleting] = createSignal<string>();
   let name!: HTMLInputElement;
   let picker!: HTMLSelectElement;
   createEffect(on(preferences.profile, () => {
     setDeleting(undefined);
-    setError("");
+    setInvalid(false);
   }));
   function save(kind: "create" | "copy" | "rename") {
     const changed = kind === "rename" ? preferences.renameProfile(name.value)
       : preferences.createProfile(name.value, kind === "copy");
     if (changed) {
       name.value = "";
-      setError("");
+      setInvalid(false);
       picker.focus();
     } else {
-      setError("Enter a unique profile name of 1–128 UTF-8 bytes with no control characters.");
+      setInvalid(true);
       name.focus();
     }
   }
   return (
     <div class="wb-profiles">
       <label>
-        <strong>Active profile</strong>
+        <strong>{t("Active profile")}</strong>
         <select
           ref={picker}
           class="rvis-input-base"
@@ -356,9 +132,16 @@ function Profiles(props: { preferences: WorkbenchPreferences }) {
         </select>
       </label>
       <div class="rvis-setting-hint">
-        Switching profiles changes the theme, User settings and shortcuts. Workspace settings stay in effect.
+        {t("Switching profiles changes the theme, User settings and shortcuts. Workspace settings stay in effect.")}
       </div>
-      <ThemeSelector />
+      <label for={themeId}>
+        <strong>{t("Profile color theme")}</strong>
+        <ThemeSelect
+          id={themeId}
+          selected={preferences.settingState(themeSetting, "user")!.value as string}
+          choose={(preset) => preferences.setSetting(themeSetting, preset)}
+        />
+      </label>
       <form
         class="wb-preference-controls"
         onSubmit={(event) => {
@@ -370,67 +153,373 @@ function Profiles(props: { preferences: WorkbenchPreferences }) {
           ref={name}
           type="text"
           class="rvis-input-base"
-          aria-label="New profile name"
-          placeholder="New profile name"
-          onInput={() => setError("")}
+          aria-label={t("New profile name")}
+          placeholder={t("New profile name")}
+          onInput={() => setInvalid(false)}
         />
-        <button type="submit" class="rvis-button-base">Create Profile</button>
+        <button type="submit" class="rvis-button-base">{t("Create Profile")}</button>
       </form>
       <div class="wb-preference-controls">
         <button type="button" class="rvis-button-base rvis-button-secondary"
-          onClick={() => save("copy")}>Copy Current Profile</button>
+          onClick={() => save("copy")}>{t("Copy Current Profile")}</button>
         <button type="button" class="rvis-button-base rvis-button-secondary"
-          disabled={preferences.profile() === defaultProfile} onClick={() => save("rename")}>Rename Profile</button>
+          disabled={preferences.profile() === defaultProfile} onClick={() => save("rename")}>{t("Rename Profile")}</button>
         <button type="button" class="rvis-button-base rvis-button-secondary"
           disabled={preferences.profile() === defaultProfile} onClick={() => setDeleting(preferences.profile())}>
-          Delete Profile
+          {t("Delete Profile")}
         </button>
       </div>
       <Show when={deleting()}>
         {(target) => (
-          <div class="wb-preference-controls" role="group" aria-label="Confirm profile deletion">
-            <span>Delete “{target()}” and its settings, theme and shortcuts?</span>
+          <div class="wb-preference-controls" role="group" aria-label={t("Confirm profile deletion")}>
+            <span>{t("Delete “{name}” and its settings, theme and shortcuts?", { name: target() })}</span>
             <button type="button" class="rvis-button-base" onClick={() => {
               if (preferences.deleteProfile(target())) picker.focus();
-            }}>Confirm Delete</button>
+            }}>{t("Confirm Delete")}</button>
             <button type="button" class="rvis-button-base rvis-button-secondary" onClick={() => {
               setDeleting(undefined);
               picker.focus();
-            }}>Cancel</button>
+            }}>{t("Cancel")}</button>
           </div>
         )}
       </Show>
-      <Show when={error()}><div role="alert">{error()}</div></Show>
-      <div role="status">Active: {preferences.profile()} · {theme.themeName()}</div>
+      <Show when={invalid()}>
+        <div role="alert">
+          {t("Enter a unique profile name of 1–128 UTF-8 bytes with no control characters.")}
+        </div>
+      </Show>
+      <div role="status">
+        {t("Active: {profile} · {theme}", { profile: preferences.profile(), theme: theme.themeName() })}
+      </div>
     </div>
   );
 }
 
+function Status(props: { preferences: WorkbenchPreferences; sync: PreferenceSync; page: Page; profiles: boolean }) {
+  const { preferences, sync } = props;
+  const theme = useTheme();
+  const problem = createMemo(() => {
+    const reason = preferences.saveProblem();
+    if (reason === "conflict") {
+      return t("Another window changed these preferences. Choose which version to keep.");
+    }
+    if (reason === "full") {
+      return t("Changes are not saved because browser storage is full. They apply until you close this page.");
+    }
+    if (reason || !theme.appearanceSaved()) {
+      return t("Changes are not saved because this browser blocks storage. They apply until you close this page.");
+    }
+    if (props.page !== "sync" && sync.file() && (sync.review() || sync.error())) {
+      return t("Settings Sync is paused. Open Settings Sync to review.");
+    }
+  });
+  const note = createMemo(() => {
+    if (!preferences.workspaceScope()) return t("Changes apply until you close this page.");
+    if (props.profiles) return t("Saved in this browser · Profile: {name}", { name: preferences.profile() });
+  });
+  return (
+    <Show when={problem() || note()}>
+      <div class="wb-settings-status">
+        <Show when={problem()} fallback={<div role="status">{note()}</div>}>
+          {(text) => <div role="alert">{text()}</div>}
+        </Show>
+        <Show when={preferences.storageConflict()}>
+          <div class="wb-preference-controls">
+            <button type="button" class="rvis-button-base"
+              onClick={() => preferences.resolveStorageConflict(true)}>{t("Load Saved Version")}</button>
+            <button type="button" class="rvis-button-base rvis-button-secondary"
+              onClick={() => preferences.resolveStorageConflict(false)}>{t("Keep This Window")}</button>
+          </div>
+        </Show>
+      </div>
+    </Show>
+  );
+}
+
+interface Destination {
+  page: Page;
+  section?: string;
+}
+
+/** The open panel. Its close button comes last in the focus order, although it is shown at the top. */
+function Panel(props: {
+  store: WorkbenchStore;
+  live: boolean;
+  sync: PreferenceSync;
+  sections: readonly SettingSection[];
+  /** Where to go. A new object goes there again. */
+  destination: Destination;
+  go: (destination: Destination) => void;
+  pages: readonly SettingsPage[];
+  workspaceSettings: boolean;
+  perform: SettingsPanel["perform"];
+  close: () => void;
+}) {
+  const { store } = props;
+  const { preferences } = store;
+  const id = createUniqueId();
+  const page = () => props.destination.page;
+  const [query, setQuery] = createSignal("");
+  const [current, setCurrent] = createSignal("");
+  const [chosenScope, setScope] = createSignal<PreferenceScope>("user");
+  // Removing the last workspace value must not take the choice away while it is in use.
+  const offersScope = createMemo<boolean>((shown) =>
+    shown || props.workspaceSettings || preferences.hasWorkspaceValues(), false);
+  const scope = () => offersScope() ? chosenScope() : "user";
+  let layout!: HTMLDivElement;
+  let search!: HTMLInputElement;
+  let content!: HTMLDivElement;
+
+  const texts = createMemo(() => new Map(
+    props.sections.flatMap(({ rows }) => rows).map((row) => [row, settingSearchText(row)]),
+  ));
+  const visible = createMemo<ReadonlySet<SettingRow>>(() => {
+    const terms = page() === "settings" ? query().toLowerCase().split(/\s+/).filter(Boolean) : [];
+    const rows = [...texts()].filter(([row, text]) => {
+      const state = preferences.settingState(row.id, scope());
+      return state && terms.every((term) => term === "@modified" ? state.modified
+        : term.startsWith("@id:") ? row.id.toLowerCase() === term.slice(4) : text.includes(term));
+    });
+    return new Set(rows.map(([row]) => row));
+  });
+  const shown = createMemo(() => props.sections.filter(({ rows }) => rows.some((row) => visible().has(row))), [], {
+    equals: (a, b) => a.length === b.length && a.every((section, index) => section === b[index]),
+  });
+  const application = () => t(preferences.catalog().title || message("Application"));
+  // A search can hide the section in view, or all of them.
+  const marked = createMemo(() => {
+    if (page() !== "settings") return page();
+    return shown().some(({ key }) => key === current()) ? current() : shown()[0]?.key;
+  });
+  const entries = createMemo(() => [
+    ...shown().map(({ key, title }) => ({ key, title })), ...props.pages.map((key) => ({ key, title: pages[key] })),
+  ]);
+
+  // A jump to a short section near the end cannot bring it to the top. It stays marked until the list moves.
+  let jump: number | undefined;
+  function reveal(key: string) {
+    const target = [...content.children].find((element) => (element as HTMLElement).dataset.section === key);
+    if (!target) return;
+    content.scrollTop += target.getBoundingClientRect().top - content.getBoundingClientRect().top;
+    jump = content.scrollTop;
+    setCurrent(key);
+  }
+  function followScroll() {
+    if (page() !== "settings" || content.scrollTop === jump) return;
+    jump = undefined;
+    const sections = [...content.children].filter((element) => (element as HTMLElement).dataset.section);
+    const { top } = content.getBoundingClientRect();
+    const atEnd = content.scrollTop + content.clientHeight >= content.scrollHeight - 1;
+    const passed = atEnd ? sections : sections.filter((element) => element.getBoundingClientRect().top <= top + 1);
+    const last = (passed.at(-1) ?? sections[0]) as HTMLElement | undefined;
+    if (last) setCurrent(last.dataset.section!);
+  }
+  createEffect(on(() => props.destination, ({ page, section }) => {
+    setQuery("");
+    if (page === "settings" && section) reveal(section);
+    else content.scrollTop = 0;
+  }));
+
+  function choose(key: string) {
+    if (Object.hasOwn(pages, key)) props.go({ page: key as Page });
+    else if (page() !== "settings") props.go({ page: "settings", section: key });
+    else reveal(key);
+  }
+  function navigate(event: KeyboardEvent & { currentTarget: HTMLElement }) {
+    if (!isPlainKeyboardShortcut(event) || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const buttons = [...event.currentTarget.querySelectorAll("button")];
+    const index = buttons.indexOf(event.target as HTMLButtonElement);
+    const next = event.key === "Home" ? buttons[0] : event.key === "End" ? buttons.at(-1)
+      : buttons[index + (event.key === "ArrowDown" ? 1 : -1)];
+    next?.focus();
+    next?.click();
+  }
+  function clear() {
+    setQuery("");
+    search.focus();
+  }
+
+  onMount(() => {
+    const overlay = layout.closest<HTMLElement>(".rvis-dialog-overlay")!;
+    const view = overlay.ownerDocument.defaultView!;
+    const listeners = new view.AbortController();
+    const { signal } = listeners;
+    onCleanup(() => listeners.abort());
+    function escape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.repeat) return;
+      event.preventDefault();
+      if (query()) clear();
+      else props.close();
+    }
+    // Chromium blurs a focused control while removing it. The dialog's focus trap would focus that control again,
+    // after which keys go nowhere and Tab leaves the dialog.
+    overlay.addEventListener("focusout", (event) => {
+      const { activeElement, body } = overlay.ownerDocument;
+      if (event.relatedTarget || activeElement !== body) return;
+      event.stopPropagation();
+      search.focus();
+    }, { signal });
+    for (const name of ["keydown", "keypress", "keyup"] as const) {
+      // The panel handles its keys itself, so none of them needs to reach a listener of the application.
+      overlay.addEventListener(name, (event) => {
+        if (name === "keydown") escape(event);
+        event.stopPropagation();
+      }, { signal });
+      // Other browsers just drop the focus. The page's keys are still for this panel.
+      view.addEventListener(name, (event) => {
+        const { body, documentElement } = overlay.ownerDocument;
+        if (event.target !== body && event.target !== documentElement) return;
+        event.stopPropagation();
+        if (name !== "keydown") return;
+        escape(event);
+        if (overlay.isConnected) search.focus();
+      }, { capture: true, signal });
+    }
+  });
+
+  const panel: SettingsPanel = { store, scope, perform: props.perform, focusSearch: () => search.focus() };
+  const entry = (key: string, title: string) => (
+    <button
+      type="button"
+      class="wb-settings-entry"
+      aria-current={marked() === key ? "true" : undefined}
+      tabIndex={(marked() ?? props.pages[0]) === key ? 0 : -1}
+      onClick={() => choose(key)}
+    >{t(title)}</button>
+  );
+  return (
+    <div class="wb-preferences">
+      <div ref={layout} class="wb-settings">
+        <div class="wb-settings-title"><WorkbenchDialog.Title>{t("Settings")}</WorkbenchDialog.Title></div>
+        <div class="wb-settings-search">
+          <WorkbenchIcon name="search" size="search" />
+          <input
+            ref={search}
+            type="search"
+            class="rvis-input-base"
+            aria-label={page() === "shortcuts" ? t("Search shortcuts") : t("Search settings")}
+            placeholder={page() === "shortcuts" ? t("Search commands or keys") : t("Search settings, @modified, @id:…")}
+            value={query()}
+            onInput={(event) => {
+              const text = event.currentTarget.value;
+              // Profiles and Settings Sync have nothing to filter. A search there is for a setting.
+              if (page() === "profiles" || page() === "sync") props.go({ page: "settings" });
+              setQuery(text);
+              content.scrollTop = 0;
+            }}
+          />
+          <Show when={offersScope() && page() === "settings"}>
+            <fieldset class="rvis-theme-choices" aria-label={t("Settings scope")}>
+              <For each={scopes}>
+                {(choice) => (
+                  <label>
+                    <input
+                      type="radio"
+                      name={id}
+                      value={choice.value}
+                      checked={scope() === choice.value}
+                      onChange={() => setScope(choice.value)}
+                    />
+                    <span>{t(choice.label)}</span>
+                  </label>
+                )}
+              </For>
+            </fieldset>
+          </Show>
+        </div>
+        <div
+          class="wb-settings-sections"
+          role="toolbar"
+          aria-orientation="vertical"
+          aria-label={t("Settings sections")}
+          on:keydown={navigate}
+        >
+          <For each={shown().filter((section) => !section.application)}>{({ key, title }) => entry(key, title)}</For>
+          <Show when={shown().some((section) => section.application)}>
+            <div role="group" aria-labelledby={`${id}-application`}>
+              <div id={`${id}-application`} class="wb-settings-application">{application()}</div>
+              <For each={shown().filter((section) => section.application)}>{({ key, title }) => entry(key, title)}</For>
+            </div>
+          </Show>
+          <Show when={props.pages.length}>
+            <div role="group" class="wb-settings-pages" aria-label={t("Shortcuts, profiles and sync")}>
+              <For each={props.pages}>{(key) => entry(key, pages[key])}</For>
+            </div>
+          </Show>
+        </div>
+        <select
+          class="wb-settings-jump rvis-input-base"
+          aria-label={t("Settings sections")}
+          onChange={(event) => choose(event.currentTarget.value)}
+        >
+          <For each={entries()}>
+            {({ key, title }) => <option value={key} selected={marked() === key}>{t(title)}</option>}
+          </For>
+        </select>
+        <div ref={content} class="wb-settings-content" on:scroll={followScroll}>
+          <Switch>
+            <Match when={page() === "settings"}>
+              <div role="status" class="rvis-setting-hint">
+                {!query().trim() ? "" : !visible().size ? t("No matching settings")
+                  : visible().size === 1 ? t("1 setting found") : t("{count} settings found", { count: visible().size })}
+              </div>
+              <Show when={!visible().size}>
+                <button type="button" class="rvis-button-base rvis-button-secondary wb-settings-clear" onClick={clear}>
+                  {t("Clear Search")}
+                </button>
+              </Show>
+              <SettingsList panel={panel} sections={props.sections} visible={visible()} application={application()} />
+            </Match>
+            <Match when={page() === "shortcuts"}>
+              <div class="wb-settings-page">
+                <ShortcutEditor store={store} live={props.live} query={query()} />
+              </div>
+            </Match>
+            <Match when={page() === "profiles"}><Profiles preferences={preferences} /></Match>
+            <Match when={page() === "sync"}><UserDataSettings preferences={preferences} sync={props.sync} /></Match>
+          </Switch>
+        </div>
+        <Status preferences={preferences} sync={props.sync} page={page()} profiles={props.pages.includes("profiles")} />
+        <WorkbenchDialog.CloseButton />
+      </div>
+    </div>
+  );
+}
+
+/** The Settings panel, and everything that makes its values take effect while it is closed. */
 export function WorkbenchSettings(props: {
   store: WorkbenchStore;
   live?: boolean;
   widgetShortcut?: WidgetShortcut;
+  /** The host's own command for this panel, which replaces Open Settings. */
+  action?: string;
+  /** The host's element, which shows the language too. */
+  host?: HTMLElement;
+  /** The host has notifications for Do Not Disturb to hold back. */
+  notifications?: boolean;
+  /** Always offer separate User and Workspace values. */
+  workspaceSettings?: boolean;
+  /** The pages that follow the settings. All of them by default. */
+  pages?: readonly SettingsPage[];
+  /** Interactions that the host's stories declare. */
+  interactions?: ReadonlySet<string>;
+  /** Every value in effect, on mount and after each change. */
+  onChange?: (values: SettingValues) => void;
+  /** Receives the function that opens the panel, at a section or page title if given. */
+  opener?: (open: (section?: string) => boolean) => void;
 }) {
   const store = props.store;
   const preferences = store.preferences;
   const theme = useTheme();
-  const id = createUniqueId();
-  const [page, setPage] = createSignal<Page>();
-  const [scope, setScope] = createSignal<PreferenceScope>("user");
-  const [query, setQuery] = createSignal("");
+  const [destination, setDestination] = createSignal<Destination>();
   const sync = usePreferenceSync(preferences);
-  let body!: HTMLDivElement;
-  const open = (next: Page) => {
-    if (next === page()) return;
-    if (page()) body.querySelector(".rvis-dialog-body")!.scrollTop = 0;
-    batch(() => {
-      if (!page()) setScope("user");
-      setQuery("");
-      setPage(next);
-    });
-  };
+  const offered = props.pages ?? allPages;
+  const sections = createMemo(() => settingSections(preferences.catalog(), !!props.notifications));
+
   onCleanup(preferences.watchStorage(document.defaultView!));
   onCleanup(bindThemes(preferences, theme));
+  useLanguage(preferences, props.host);
   createEffect(on(theme.appearanceStorageScope, (scope, prior) => {
     if (scope || prior) preferences.setWorkspace(scope ?? "");
   }));
@@ -438,144 +527,88 @@ export function WorkbenchSettings(props: {
     theme.setAppearanceProfile(name === defaultProfile ? undefined : name);
   }));
   createEffect(() => {
-    if (store.dialog()?.open) setPage(undefined);
+    if (store.dialog()?.open || store.quickPick()) setDestination(undefined);
   });
   onCleanup(onEditorDocument(store, (doc) =>
     bindWorkbenchShortcuts(store, doc, () => !!props.live, props.widgetShortcut)
   ));
+
+  const rejected = createMemo(() => preferences.rejectedSettings().join(", "));
+  createEffect(() => {
+    if (rejected()) console.warn(`Ignored saved settings that are not valid: ${rejected()}`);
+  });
+  const values = createMemo<SettingValues>(preferences.settingValues, {}, {
+    equals(a, b) {
+      const ids = Object.keys(b);
+      return ids.length === Object.keys(a).length && ids.every((id) => a[id] === b[id]);
+    },
+  });
+  const opened = createMemo(() => !!destination());
+  createEffect(() => {
+    const next: Record<string, unknown> = { settingsOpen: opened() };
+    for (const [id, value] of Object.entries(values())) next[`config.${id}`] = value;
+    store.setContextKeys((keys) => ({ ...keys, ...next }));
+  });
+  createEffect(on(values, (current) => props.onChange?.(current)));
+
+  function open(title?: string) {
+    if (store.dialog()?.open) return false;
+    const page = offered.find((key) => pages[key] === title);
+    const section = sections().find((item) => item.title === title)?.key;
+    if (title !== undefined && !page && !section) return false;
+    setDestination({ page: page ?? "settings", section });
+    return true;
+  }
+  props.opener?.(open);
+
   const commands = [
-    ["local.settings", "Open Settings", "settings", "Ctrl+,"],
-    ["local.shortcuts", "Open Keyboard Shortcuts", "shortcuts"],
-    ["local.profiles", "Switch Profile", "profiles"],
-    ["local.settingsSync", "Settings Sync: Import and Export User Data", "sync"],
+    ["local.settings", message("Open Settings"), undefined, "Ctrl+,"],
+    ["local.shortcuts", message("Open Keyboard Shortcuts"), "shortcuts"],
+    ["local.profiles", message("Switch Profile"), "profiles"],
+    ["local.settingsSync", message("Settings Sync: Import and Export User Data"), "sync"],
   ] as const;
-  for (const [order, [id, title, target, shortcut]] of commands.entries()) {
+  const { action } = props;
+  if (action) onCleanup(store.onActionInvoke((id) => { if (id === action) open(); }));
+  for (const [order, [id, title, page, shortcut]] of commands.entries()) {
+    if (page ? !offered.includes(page) : action) continue;
     onCleanup(store.registerLocalAction({
-      id, title, shortcut, category: "Preferences",
+      id, title, shortcut, category: message("Preferences"),
       placements: [{ surface: "menubar.view", group: 10, order }],
-    }, () => open(target), () => ({ enabled: !store.dialog()?.open })));
+    }, () => { open(page && pages[page]); }, () => ({ enabled: !store.dialog()?.open })));
   }
 
-  function content(key: Page) {
-    if (key === "sync") return <UserDataSettings preferences={preferences} sync={sync} />;
-    if (key === "profiles") return <Profiles preferences={preferences} />;
-    const shortcuts = key === "shortcuts";
-    return (
-      <>
-        <div class="wb-preference-controls wb-setting-search">
-          <Show when={!shortcuts}>
-            <div class="wb-preference-controls">
-              <span class="rvis-setting-hint">Scope</span>
-              <fieldset class="rvis-theme-choices" aria-label="Settings scope">
-                <For each={scopes}>
-                  {(choice) => (
-                    <label>
-                      <input
-                        type="radio"
-                        name={id}
-                        value={choice.value}
-                        checked={scope() === choice.value}
-                        onChange={() => setScope(choice.value)}
-                      />
-                      <span>{choice.label}</span>
-                    </label>
-                  )}
-                </For>
-              </fieldset>
-            </div>
-          </Show>
-          <input
-            type="search"
-            class="rvis-input-base"
-            aria-label={shortcuts ? "Search shortcuts" : "Search settings"}
-            placeholder={shortcuts ? "Search commands or keys" : "Search settings, @modified, @id:…"}
-            value={query()}
-            onInput={(event) => setQuery(event.currentTarget.value)}
-          />
-        </div>
-        {shortcuts
-          ? <ShortcutEditor store={store} live={!!props.live} query={query()} />
-          : <SettingsList preferences={preferences} scope={scope()} query={query()} clear={() => setQuery("")} />}
-      </>
-    );
-  }
-
+  const perform: SettingsPanel["perform"] = (interaction, run) => {
+    if (props.interactions?.has(interaction)) store.performAction(interaction, "click", run);
+    else run();
+  };
   return (
-    <Show when={page()}>
-      <WorkbenchDialog
-        open
-        size="lg"
-        onOpenChange={(value) => {
-          if (!value) setPage(undefined);
-        }}
-        onOpenAutoFocus={(event) => {
-          const first = body.querySelector<HTMLElement>("input[type=search], select, .wb-user-data button");
-          if (first) {
+    <Show when={destination()}>
+      {(target) => (
+        <WorkbenchDialog
+          open
+          size="lg"
+          onOpenChange={(value) => {
+            if (!value) setDestination(undefined);
+          }}
+          onOpenAutoFocus={(event) => {
             event.preventDefault();
-            first.focus();
-          }
-        }}
-      >
-        <WorkbenchDialog.Header>
-          <WorkbenchDialog.Title>Preferences · {preferences.profile()}</WorkbenchDialog.Title>
-          <WorkbenchDialog.CloseButton />
-        </WorkbenchDialog.Header>
-        <div ref={body} class="wb-preferences">
-          <div class="wb-preference-pages" role="tablist" aria-label="Preferences">
-            <For each={pageKeys}>
-              {(key) => (
-                <button
-                  type="button"
-                  class="workbench-panel-tab"
-                  id={tabId(id, key)}
-                  role="tab"
-                  aria-controls={`${tabId(id, key)}-body`}
-                  aria-selected={page() === key}
-                  tabIndex={page() === key ? 0 : -1}
-                  onClick={() => open(key)}
-                  onKeyDown={(event) => {
-                    const next = nextTab(event, pageKeys, key);
-                    if (next) {
-                      open(next);
-                      body.ownerDocument.getElementById(tabId(id, next))?.focus();
-                    }
-                  }}
-                >{pages[key]}</button>
-              )}
-            </For>
-          </div>
-          <WorkbenchDialog.Body>
-            <Show when={preferences.storageConflict()} fallback={
-              <Show when={!preferences.saving() && (!preferences.saved() || !theme.appearanceSaved())}>
-                <div role="alert">Could not save browser preferences. Export a copy before reloading.</div>
-              </Show>
-            }>
-              <div role="alert">Another window changed these preferences. Choose which version to keep.</div>
-              <div class="wb-preference-controls">
-                <button type="button" class="rvis-button-base"
-                  onClick={() => preferences.resolveStorageConflict(true)}>Load Saved Version</button>
-                <button type="button" class="rvis-button-base rvis-button-secondary"
-                  onClick={() => preferences.resolveStorageConflict(false)}>Keep This Window</button>
-              </div>
-            </Show>
-            <Show when={page() !== "sync" && sync.file() && (sync.review() || sync.error())}>
-              <div role="alert">Settings Sync is paused. Open Settings Sync to review.</div>
-            </Show>
-            <For each={pageKeys}>
-              {(key) => (
-                <div
-                  role="tabpanel"
-                  id={`${tabId(id, key)}-body`}
-                  aria-labelledby={tabId(id, key)}
-                  hidden={page() !== key}
-                >
-                  <Show when={page() === key}>{content(key)}</Show>
-                </div>
-              )}
-            </For>
-          </WorkbenchDialog.Body>
-        </div>
-      </WorkbenchDialog>
+            (event.target as HTMLElement).querySelector<HTMLInputElement>('[type="search"]')!.focus();
+          }}
+        >
+          <Panel
+            store={store}
+            live={!!props.live}
+            sync={sync}
+            sections={sections()}
+            destination={target()}
+            go={setDestination}
+            pages={offered}
+            workspaceSettings={!!props.workspaceSettings}
+            perform={perform}
+            close={() => setDestination(undefined)}
+          />
+        </WorkbenchDialog>
+      )}
     </Show>
   );
 }

@@ -1,5 +1,6 @@
 #include <rmlui_visual/agent_session.hpp>
 #include <rmlui_visual/agent_actions.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/session.hpp>
 
 #include "agent_builtin_tools.hpp"
@@ -33,9 +34,9 @@ constexpr std::size_t max_image_bytes = 8 * 1024 * 1024;
 constexpr std::size_t max_calls = 32;
 constexpr std::size_t max_arguments = 1024 * 1024;
 constexpr std::size_t max_tool_bytes = 64 * 1024;
-constexpr auto rejected_operation = "Rejected by the user";
-constexpr auto undone_edit = "Undid the last assistant edit";
-constexpr auto changed_context = "The document or selection changed; request the operation again";
+constexpr auto rejected_operation = message("Rejected by the user");
+constexpr auto undone_edit = message("Undid the last assistant edit");
+constexpr auto changed_context = message("The document or selection changed; request the operation again");
 constexpr auto overlay_schema = R"({"type":"object","properties":{"overlays":{"type":"boolean"}},)"
     R"("required":[],"additionalProperties":false})";
 
@@ -61,7 +62,7 @@ std::size_t image_bytes(std::string_view url) {
     if (data.size() % 4) throw std::invalid_argument("Invalid image padding");
     const auto padding = data.back() != '=' ? 0u : data[data.size() - 2] == '=' ? 2u : 1u;
     const auto bytes = data.size() / 4 * 3 - padding;
-    if (bytes > max_image_bytes) throw std::invalid_argument("Images must total at most 8 MiB");
+    if (bytes > max_image_bytes) throw std::invalid_argument(message("Images must total at most 8 MiB"));
     const auto digits = data.substr(0, data.size() - padding);
     if (std::any_of(digits.begin(), digits.end(), [](char c) { return base64_digit(c) < 0; }) ||
             (base64_digit(digits.back()) & ((1 << (2 * padding)) - 1)))
@@ -101,15 +102,15 @@ std::size_t validate_command(const AgentCommand& command) {
     if (op == "configure" && (!detail::valid_agent_id(command.provider) || !detail::valid_agent_model(command.model)))
         throw std::invalid_argument("Invalid assistant provider or model");
     if (op != "send") return 0;
-    if (command.text.size() > detail::agent_prompt_bytes) throw std::invalid_argument("Message exceeds 64 KiB");
+    if (command.text.size() > detail::agent_prompt_bytes) throw std::invalid_argument(message("Message exceeds 64 KiB"));
     if (command.text.find('\0') != std::string::npos || std::none_of(command.text.begin(), command.text.end(),
             [](unsigned char c) { return c > 32 && c != 127; }))
-        throw std::invalid_argument("Enter a message");
-    if (command.images.size() > detail::agent_image_count) throw std::invalid_argument("Attach at most four images");
+        throw std::invalid_argument(message("Enter a message"));
+    if (command.images.size() > detail::agent_image_count) throw std::invalid_argument(message("Attach at most four images"));
     std::size_t total = 0;
     for (const auto& image : command.images) {
         total += image_bytes(image);
-        if (total > max_image_bytes) throw std::invalid_argument("Images must total at most 8 MiB");
+        if (total > max_image_bytes) throw std::invalid_argument(message("Images must total at most 8 MiB"));
     }
     return total;
 }
@@ -393,7 +394,7 @@ struct AgentSession::Impl {
             throw std::invalid_argument("Choose a deferred tool timeout between 1 ms and 120 s");
         auto runtime = std::make_shared<RuntimeBackend>(std::move(options.runtime), wake);
         state.providers = {{"codex", "Codex"}, {"antigravity", "Antigravity"}, {"pi", "Pi"},
-            {"compatible", "Compatible", false}};
+            {"compatible", message("Compatible"), false}};
         for (const auto& provider : state.providers) backends.emplace(provider.id, runtime);
         state.dangerous_available = options.dangerous_access == AgentDangerousAccess::Available ||
             options.dangerous_access == AgentDangerousAccess::Enabled;
@@ -424,22 +425,22 @@ struct AgentSession::Impl {
         communicating = true;
         if (active) {
             auto* backend = active->backend;
-            finish("cancelled", "Stopped");
+            finish("cancelled", message("Stopped"));
             backend->stop();
         }
     }
 
     void require_outside_callback() const {
-        if (communicating || querying_policy) throw std::invalid_argument("Finish the current assistant callback first");
+        if (communicating || querying_policy) throw std::invalid_argument(message("Finish the current assistant callback first"));
     }
 
     void require_idle() const {
         require_outside_callback();
-        if (active) throw std::invalid_argument("Stop the current assistant request first");
+        if (active) throw std::invalid_argument(message("Stop the current assistant request first"));
     }
 
     bool allows_command(const ActionPresentation& action) {
-        if (querying_policy) throw std::invalid_argument("Finish the current assistant policy query first");
+        if (querying_policy) throw std::invalid_argument(message("Finish the current assistant policy query first"));
         CallbackScope scope(querying_policy);
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
         // Declared operators have a separate typed bridge API. Plain actions share its export policy.
@@ -452,7 +453,7 @@ struct AgentSession::Impl {
     const AgentProvider& provider(const std::string& id) const {
         const auto found = std::find_if(state.providers.begin(), state.providers.end(),
             [&](const AgentProvider& item) { return item.id == id; });
-        if (found == state.providers.end()) throw std::invalid_argument("Choose an available assistant provider");
+        if (found == state.providers.end()) throw std::invalid_argument(message("Choose an available assistant provider"));
         return *found;
     }
 
@@ -473,9 +474,9 @@ struct AgentSession::Impl {
         if (command.op == "permission") {
             const auto info = std::find_if(state.tools.begin(), state.tools.end(),
                 [&](const AgentToolInfo& item) { return item.id == command.tool; });
-            if (info == state.tools.end()) throw std::invalid_argument("This tool is no longer registered");
+            if (info == state.tools.end()) throw std::invalid_argument(message("This tool is no longer registered"));
             if (info->always_ask && command.rule == "allow")
-                throw std::invalid_argument("This tool does not accept a session grant");
+                throw std::invalid_argument(message("This tool does not accept a session grant"));
             if (info->rule == command.rule) return false;
             info->rule = command.rule;
             project_permission(*info);
@@ -485,7 +486,7 @@ struct AgentSession::Impl {
         std::string_view access = command.access;
         if (reset) access = "standard";
         else if (command.op == "dangerouslySkipPermissions") {
-            if (!state.dangerous_available) throw std::invalid_argument("The host does not allow skipping permissions");
+            if (!state.dangerous_available) throw std::invalid_argument(message("The host does not allow skipping permissions"));
             access = "dangerous";
         }
         const bool mode_changed = state.access != access;
@@ -556,7 +557,7 @@ struct AgentSession::Impl {
     }
 
     void remove_tool(std::string_view name) {
-        if (querying_policy) throw std::invalid_argument("Finish the current assistant policy query first");
+        if (querying_policy) throw std::invalid_argument(message("Finish the current assistant policy query first"));
         const auto tool = tools.find(name);
         if (tool == tools.end() || tool->second.builtin) return;
         if (!active || active->tool != name) {
@@ -623,15 +624,15 @@ struct AgentSession::Impl {
             stop(false);
             return true;
         } catch (const Json::exception&) {
-            state.status = "Invalid response from the assistant provider";
+            state.status = message("Invalid response from the assistant provider");
         } catch (const std::exception& error) {
             state.status = agent_line(error.what());
         } catch (...) {
-            state.status = "Assistant callback failed";
+            state.status = message("Assistant callback failed");
         }
         if (active) {
             active->backend->stop();
-            finish("error", state.status.empty() ? "Assistant request failed" : std::move(state.status));
+            finish("error", state.status.empty() ? message("Assistant request failed") : std::move(state.status));
         } else state.phase = "error";
         return true;
     }
@@ -639,7 +640,7 @@ struct AgentSession::Impl {
     void start(std::string_view op, const AgentCommand& command, std::size_t attachment_bytes) {
         const auto& selected = provider(state.provider);
         if ((op == "login" || op == "logout") && !selected.login)
-            throw std::invalid_argument("This provider does not manage sign-in");
+            throw std::invalid_argument(message("This provider does not manage sign-in"));
         const auto id = detail::agent_id();
         const bool chat = op == "send";
         Json request{{"id", id}, {"provider", selected.id}, {"op", chat ? "run" : op}};
@@ -660,7 +661,7 @@ struct AgentSession::Impl {
                 if (selection_context) {
                     if (communicate([&] { context = selection_context(); })) return;
                 } else context = agent_selection_context(session);
-                if (context.size() > max_tool_bytes) throw std::invalid_argument("Selection context exceeds 64 KiB");
+                if (context.size() > max_tool_bytes) throw std::invalid_argument(message("Selection context exceeds 64 KiB"));
                 if (!context.empty()) {
                     if (selection_context && !Json::accept(context))
                         throw std::invalid_argument("Selection context must be valid JSON");
@@ -680,7 +681,7 @@ struct AgentSession::Impl {
             }
         }
         auto line = encode(request);
-        if (line.size() > max_line_bytes) throw std::invalid_argument("Reduce the attachments or tool descriptions");
+        if (line.size() > max_line_bytes) throw std::invalid_argument(message("Reduce the attachments or tool descriptions"));
         active.emplace(Run{id, backends.at(selected.id).get(), chat, session.document().revision(),
             session.selection().revision(), detail::agent_image_count - command.images.size(),
             max_image_bytes - attachment_bytes});
@@ -689,7 +690,7 @@ struct AgentSession::Impl {
             history.append({"user", command.text, static_cast<int>(command.images.size())});
         }
         state.phase = "running";
-        state.status = chat ? "Working" : op == "login" ? "Signing in" : op == "logout" ? "Signing out" : "Checking account";
+        state.status = chat ? message("Working") : op == "login" ? message("Signing in") : op == "logout" ? message("Signing out") : message("Checking account");
         communicate([&] { active->backend->send(std::move(line)); });
     }
 
@@ -698,18 +699,18 @@ struct AgentSession::Impl {
         if (ok) {
             // A view's metadata belongs to this provider turn, not the saved conversation.
             if (const auto* command = std::get_if<AgentViewportCommand>(&run.request)) {
-                if (command->action == "fit") return "Control viewport: Fit view";
-                if (command->action == "pan") return "Control viewport: Panned";
-                if (command->action == "zoom") return "Control viewport: Zoomed";
-                if (command->action == "center") return "Control viewport: Centered view";
-                if (command->action == "frame") return "Control viewport: Framed region";
-                if (command->action == "orbit") return "Control viewport: Orbited";
+                if (command->action == "fit") return message("Control viewport: Fit view");
+                if (command->action == "pan") return message("Control viewport: Panned");
+                if (command->action == "zoom") return message("Control viewport: Zoomed");
+                if (command->action == "center") return message("Control viewport: Centered view");
+                if (command->action == "frame") return message("Control viewport: Framed region");
+                if (command->action == "orbit") return message("Control viewport: Orbited");
             } else if (const auto* render = std::get_if<ProjectRenderRequest>(&run.request)) {
                 if (std::get<ProjectRender>(tools.at(run.tool).callback).overlays)
-                    return render->overlays ? "Render project: Captured with overlays" :
-                        "Render project: Captured without overlays";
+                    return render->overlays ? message("Render project: Captured with overlays") :
+                        message("Render project: Captured without overlays");
             } else if (run.tool == "project_state" && tools.at(run.tool).builtin) {
-                return "Project state: Inspected current project";
+                return message("Project state: Inspected current project");
             }
         }
         return tool_preview(run.tool, ok, text);
@@ -728,14 +729,14 @@ struct AgentSession::Impl {
         }
         if (text.size() > max_tool_bytes) {
             ok = false;
-            text = "Tool result exceeds 64 KiB";
+            text = message("Tool result exceeds 64 KiB");
         }
         if (!ok) {
             text = agent_line(text);
-            if (text.empty()) text = "Tool request failed";
+            if (text.empty()) text = message("Tool request failed");
         }
         history.append({"tool", history_text(ok, text)});
-        state.status = ok ? "Working" : text;
+        state.status = ok ? message("Working") : text;
         Json response{{"id", run.id}, {"op", "result"}, {"callId", run.call},
             {"ok", ok}, {"text", std::move(text)}};
         if (!image.empty()) response["image"] = std::move(image);
@@ -806,19 +807,19 @@ struct AgentSession::Impl {
         } catch (const std::invalid_argument& error) {
             return result(false, error.what());
         }
-        if (bytes > active->image_bytes_left) return result(false, "Images must total at most 8 MiB per turn");
+        if (bytes > active->image_bytes_left) return result(false, message("Images must total at most 8 MiB per turn"));
         --active->images_left;
         active->image_bytes_left -= bytes;
         result(true, "Project viewport captured", std::move(image));
     }
 
     void viewport_result(std::string state_json) {
-        if (state_json.size() > max_tool_bytes) return result(false, "Viewport state exceeds 64 KiB");
-        if (state_json.find('\0') != std::string::npos) return result(false, "Invalid viewport state");
+        if (state_json.size() > max_tool_bytes) return result(false, message("Viewport state exceeds 64 KiB"));
+        if (state_json.find('\0') != std::string::npos) return result(false, message("Invalid viewport state"));
         try {
             parse_object(state_json, 32, max_tool_bytes);
         } catch (const std::invalid_argument&) {
-            return result(false, "Viewport state must be a JSON object");
+            return result(false, message("Viewport state must be a JSON object"));
         }
         result(true, std::move(state_json));
     }
@@ -838,7 +839,7 @@ struct AgentSession::Impl {
         } else {
             if (Clock::now() < active->deferred->deadline) return false;
             cancel_deferred();
-            result(false, "Tool request timed out");
+            result(false, message("Tool request timed out"));
         }
         return true;
     }
@@ -847,7 +848,7 @@ struct AgentSession::Impl {
         auto& run = *active;
         const auto* deferred = std::get_if<Deferred>(&tool.callback);
         if (deferred || !std::holds_alternative<ToolRequest>(run.request)) {
-            state.status = "Running " + tool_label(run.tool);
+            state.status = localize("Running {tool}", {{"tool", tool_label(run.tool)}});
             std::visit([](auto& request) { request.call_id = detail::agent_id(); }, run.request);
             run.deferred.emplace(DeferredCall{Clock::now() + deferred_timeout});
             if (!deferred) return;
@@ -855,12 +856,12 @@ struct AgentSession::Impl {
                 deferred->start(std::get<ToolRequest>(run.request).call_id, arguments);
             } catch (...) {
                 cancel_deferred();
-                result(false, "Tool callback failed");
+                result(false, message("Tool callback failed"));
             }
             return;
         }
         if (const auto* work = std::get_if<Work>(&tool.callback)) {
-            state.status = "Running " + tool_label(run.tool);
+            state.status = localize("Running {tool}", {{"tool", tool_label(run.tool)}});
             // The completion owns only its mailbox; cancellation or destruction can drop the run immediately.
             run.completion = std::make_shared<std::optional<JobResult<std::string>>>();
             run.job = session.jobs().submit<std::string>(
@@ -879,7 +880,7 @@ struct AgentSession::Impl {
             text = std::get<Execute>(tool.callback)(arguments);
             ok = true;
         } catch (const Json::exception&) {
-            text = "Invalid tool arguments";
+            text = message("Invalid tool arguments");
         } catch (const std::exception& error) {
             text = error.what();
         }
@@ -899,7 +900,7 @@ struct AgentSession::Impl {
         if (rejected) {
             history.append({"tool", rejected_operation});
             finish("idle", {});
-        } else finish("cancelled", "Stopped");
+        } else finish("cancelled", message("Stopped"));
     }
 
     void execute_checked(const Tool& tool, std::string arguments, AgentToolInfo* grant = nullptr) {
@@ -930,23 +931,23 @@ struct AgentSession::Impl {
         run.call = std::move(id);
         run.tool = std::move(name);
         const auto found = tools.find(run.tool);
-        if (found == tools.end()) return result(false, "Tool is not registered");
+        if (found == tools.end()) return result(false, message("Tool is not registered"));
         const auto& tool = found->second;
         const auto& effective = tool_info(run.tool)->effective;
-        if (effective == "deny") return result(false, "Tool is blocked by the current permissions");
+        if (effective == "deny") return result(false, message("Tool is blocked by the current permissions"));
         const auto& args = event.at("args");
-        if (!args.is_object()) return result(false, "Tool arguments must be a JSON object");
+        if (!args.is_object()) return result(false, message("Tool arguments must be a JSON object"));
         if (const auto* render = std::get_if<ProjectRender>(&tool.callback)) {
             bool overlays = render->overlays;
             if (!args.empty()) {
-                if (!overlays) return result(false, "Project rendering takes no arguments");
+                if (!overlays) return result(false, message("Project rendering takes no arguments"));
                 const auto option = args.find("overlays");
                 if (args.size() != 1 || option == args.end() || !option->is_boolean())
-                    return result(false, "Project rendering accepts only a boolean overlays option");
+                    return result(false, message("Project rendering accepts only a boolean overlays option"));
                 overlays = option->get<bool>();
             }
-            if (!run.images_left) return result(false, "Use at most four images per turn");
-            if (run.image_bytes_left < 3) return result(false, "Images must total at most 8 MiB per turn");
+            if (!run.images_left) return result(false, message("Use at most four images per turn"));
+            if (run.image_bytes_left < 3) return result(false, message("Images must total at most 8 MiB per turn"));
             run.request.emplace<ProjectRenderRequest>().overlays = overlays;
         } else if (const auto* viewport = std::get_if<AgentViewportKind>(&tool.callback)) {
             try {
@@ -958,14 +959,14 @@ struct AgentSession::Impl {
         auto arguments = args.dump();
         const bool ask = effective == "ask";
         if (arguments.size() > (tool.approval || ask ? max_tool_bytes : max_arguments))
-            return result(false, "Tool arguments are too large");
+            return result(false, message("Tool arguments are too large"));
         if (!ask) {
             if (!tool.approval) return execute(tool, std::move(arguments));
             run.granted_arguments = std::move(arguments);
             return;
         }
         state.phase = "approval";
-        state.status = "Review this operation";
+        state.status = message("Review this operation");
         state.approval = AgentApproval{detail::agent_id(), run.tool, std::move(arguments)};
     }
 
@@ -973,7 +974,7 @@ struct AgentSession::Impl {
         auto& run = *active;
         auto& output = *run.completion;
         if (output) {
-            if (output->cancelled) result(false, "Processing cancelled");
+            if (output->cancelled) result(false, message("Processing cancelled"));
             else if (!output->value) result(false, std::move(output->error));
             else result(true, std::move(*output->value));
             return true;
@@ -1000,7 +1001,7 @@ struct AgentSession::Impl {
         state.account = state.connected ? agent_line(event.value("account", ""), 256) : "";
         state.models = std::move(names);
         state.status = agent_line(event.value("message", ""));
-        if (state.status.empty()) state.status = state.connected ? "Connected" : "Not connected";
+        if (state.status.empty()) state.status = state.connected ? message("Connected") : message("Not connected");
         active->account_received = true;
     }
 
@@ -1030,8 +1031,8 @@ struct AgentSession::Impl {
             finish("idle", run.chat ? agent_line(event.value("text", "")) : std::move(state.status));
         } else if (kind == "error") {
             auto text = agent_line(event.value("text", ""));
-            finish("error", text.empty() ? "Assistant provider failed" : std::move(text));
-        } else if (kind == "cancelled") finish("cancelled", "Stopped");
+            finish("error", text.empty() ? message("Assistant provider failed") : std::move(text));
+        } else if (kind == "cancelled") finish("cancelled", message("Stopped"));
         else throw std::runtime_error("Unknown assistant event");
         return true;
     }
@@ -1078,16 +1079,16 @@ struct AgentSession::Impl {
             // Owner input can precede the next tick. A queued cancellation must win over a late click.
             if (state.approval && command.approval == state.approval->id) advance();
             if (!active || !state.approval || command.approval != state.approval->id)
-                throw std::invalid_argument("This approval is no longer pending");
+                throw std::invalid_argument(message("This approval is no longer pending"));
             auto* grant = op == "allow" ? &*tool_info(active->tool) : nullptr;
             if (grant && (state.access != "standard" || grant->always_ask))
-                throw std::invalid_argument("This operation requires approval every time");
+                throw std::invalid_argument(message("This operation requires approval every time"));
             communicate([&] {
                 if (op == "reject") stop(true);
                 else approve(grant);
             });
         } else if (op == "cancel") {
-            if (!active) throw std::invalid_argument("No assistant request is running");
+            if (!active) throw std::invalid_argument(message("No assistant request is running"));
             communicate([&] { stop(false); });
         } else {
             require_idle();
@@ -1118,7 +1119,7 @@ struct AgentSession::Impl {
             ++turn_sequence;
             history.create(op == "branch");
         } else if (op == "undo") {
-            if (!can_undo()) throw std::invalid_argument("There is no unchanged assistant edit to undo");
+            if (!can_undo()) throw std::invalid_argument(message("There is no unchanged assistant edit to undo"));
             CallbackScope scope(communicating);   // Undo notifies document listeners synchronously.
             session.undo().undo();
             edit.reset();

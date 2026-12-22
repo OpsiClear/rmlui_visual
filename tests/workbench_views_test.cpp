@@ -3,9 +3,13 @@
 #include <rmlui_visual/context_menu.hpp>
 #include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/dialog_overlay.hpp>
+#include <rmlui_visual/framework_settings.hpp>
 #include <rmlui_visual/glfw_input.hpp>
 #include <rmlui_visual/jobs_view_pane.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/preferences_editor.hpp>
+#include <rmlui_visual/settings_pane.hpp>
+#include <rmlui_visual/settings_store.hpp>
 #include <rmlui_visual/table_pane.hpp>
 #include <rmlui_visual/table_view.hpp>
 #include <rmlui_visual/ui_config_contract.hpp>
@@ -14,6 +18,8 @@
 #include <rmlui_visual/workbench_views_stylesheet.hpp>
 
 #include "../core/workbench/src/collection_view.hpp"
+#include "../core/workbench/src/system_fonts.hpp"
+#include "../core/workbench/src/text_font_engine.hpp"
 #include "canvas_harness.hpp"
 #include "check.hpp"
 #include "workbench_chrome.hpp"
@@ -28,13 +34,16 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <initializer_list>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <variant>
 #include <vector>
 
@@ -375,6 +384,73 @@ void table_reveals_clipped_columns_and_distinguishes_empty_filters() {
         "a truly empty source does not promise rows if the filter is cleared");
 }
 
+void view_buttons_center_rendered_lines_across_wrapped_rows() {
+  CanvasHarness h{1, 640, 480};
+  h.add_content_sheet(workbench_views_stylesheet);
+  std::string markup = "<div class='rv-view-actions'>";
+  append_view_button(markup, "pick", "Pg & Hwy");
+  append_view_button(markup, "compare", "Compare", true);
+  append_view_button(markup, "open", "Open recording");
+  append_view_button(markup, "i", "I", true);
+  h.body().SetInnerRML(markup + "</div>");
+  auto &row = *h.body().GetFirstChild();
+  Rml::ElementList buttons;
+  row.QuerySelectorAll(buttons, "button");
+  check(buttons.size() == 4, "all four view actions are present");
+  for (float ratio : {1.f, 1.5f, 2.f}) {
+    h.set_dp_ratio(ratio);
+    row.RemoveProperty("width");
+    h.frame();
+    // Leave room for the first two measured captions plus the gap, but not a third.
+    const auto pair_width = buttons[0]->GetBox().GetSize(Rml::BoxArea::Border).x +
+                            buttons[1]->GetBox().GetSize(Rml::BoxArea::Border).x +
+                            2 * design_metric(row, "--space-2") * ratio;
+    row.SetProperty("width", std::to_string(pair_width) + "px");
+    for (bool touch : {false, true}) {
+      for (auto *button : buttons) {
+        if (touch)
+          button->SetProperty("min-height", "var(--size-touch-target)");
+        else
+          button->RemoveProperty("min-height");
+      }
+      h.frame();
+      const auto height = design_metric(row, touch ? "--size-touch-target" : "--size-control") * ratio;
+      const auto minimum = design_metric(row, "--size-pointer-target") * ratio;
+      const auto top = buttons.front()->GetAbsoluteTop();
+      if (buttons[1]->GetAbsoluteTop() != top ||
+          buttons[2]->GetAbsoluteTop() < top + height)
+        throw std::runtime_error("expected two actions before wrap at scale " +
+                                 std::to_string(ratio) + ", row width " +
+                                 std::to_string(row.GetBox().GetSize().x) + ", height " +
+                                 std::to_string(height) + ", tops " + std::to_string(top) +
+                                 "/" + std::to_string(buttons[1]->GetAbsoluteTop()) +
+                                 "/" + std::to_string(buttons[2]->GetAbsoluteTop()));
+      for (auto *button : buttons) {
+        const auto size = button->GetBox().GetSize(Rml::BoxArea::Border);
+        const auto center = button->GetAbsoluteOffset(Rml::BoxArea::Border) +
+                            size * .5f;
+        check(size.x >= minimum && size.y >= minimum &&
+                  std::abs(size.y - height) < 1 &&
+                  h.context().GetElementAtPoint(center) == button,
+              "the caption hits its entire button at the scaled target size");
+        auto &label = parity::semantics::visible(*button, ".action-label");
+        auto *text = dynamic_cast<Rml::ElementText *>(label.GetFirstChild());
+        check(text && text->GetLines().size() == 1 &&
+                  text->GetText() == button->GetAttribute<Rml::String>("aria-label", ""),
+              "each accessible name matches a rendered single-line caption");
+        const auto &font = Rml::GetFontEngineInterface()->GetFontMetrics(
+            text->GetFontFaceHandle());
+        const auto baseline = text->GetAbsoluteOffset().y +
+                              text->GetLines().front().position.y;
+        const auto mid = baseline + (font.descent - font.ascent) * .5f;
+        const auto x = label.GetAbsoluteOffset().x + label.GetBox().GetSize().x * .5f;
+        check(std::abs(mid - center.y) <= 1 && std::abs(x - center.x) <= 1,
+              "the text line and caption are centered inside the border box");
+      }
+    }
+  }
+}
+
 void jobs_and_dialog_dispatch_commands_and_one_response_per_revision() {
   CanvasHarness h{1, 640, 480};
   h.add_content_sheet(workbench_views_stylesheet);
@@ -675,7 +751,7 @@ void context_menu_stays_in_bounds_and_closes() {
   auto *origin = h.body().AppendChild(
       h.body().GetOwnerDocument()->CreateElement("button"));
   origin->SetClass("rv-view-button", true);
-  origin->SetInnerRML("Actions");
+  origin->SetInnerRML("<span class='action-label'>Actions</span>");
   h.context().Update();
   check(origin->Focus(true), "a menu can be opened by a focused button");
   actions.add(
@@ -1704,6 +1780,64 @@ void header_toggle_keeps_its_name_and_updates_its_state() {
       parity::semantics::node(plain, AccessibleRole::Button, "Details");
   check(!command.checked && command.help == item.title,
         "a plain command inherits neither the toggle nor its shortcut");
+}
+
+void pointer_focus_never_shows_a_tooltip() {
+  for (const int delay : {0, 1}) {
+    Options options;
+    options.tooltip_delay_ms = delay;
+    CanvasHarness h{1, 640, 480, std::move(options)};
+    auto &wb = h.workbench();
+    std::vector<ViewHeaderItem> items{
+        {ViewHeaderAction::Command, "actions", "View actions", 0}};
+    items.front().glyph = "$(more_horiz)";
+    const auto present = [&] {
+      const auto side = wb.control_size();
+      wb.place_view_header(items, 400, 40, 4 * side, side, "actions");
+    };
+    // Outlast the delay, then let the host's frame refresh the tooltip.
+    const auto settle = [&] {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      wb.update(h.workbench_frame(), {});
+      return wb.bounds("tooltip").width > 0;
+    };
+    present();
+    const auto id = view_mount_control_id(
+        "actions", view_header_id(ViewHeaderAction::Command, "actions"));
+    check(wb.focus_control(id), "the header command accepts keyboard focus");
+    if (!delay)
+      wb.input({1, 1});
+    check(settle(), "keyboard focus shows the command's tooltip");
+
+    check(wb.focus_control(id, FocusOrigin::Pointer),
+          "the header command accepts pointer focus");
+    wb.input({1, 1});
+    check(!settle() && wb.focused_control() == id,
+          "pointer focus keeps the control but hides the keyboard tooltip");
+    items.push_back({ViewHeaderAction::Command, "other", "Other", 0});
+    items.back().glyph = "$(search)";
+    present();
+    wb.input({1, 1});
+    check(!settle() && wb.focused_control() == id,
+          "focus restored after a rebuild shows no tooltip away from the "
+          "pointer");
+
+    const auto button = wb.bounds(id);
+    const Input over{button.x + button.width / 2, button.y + button.height / 2};
+    wb.input(over);
+    check(settle(), "the pointer still shows the command's tooltip");
+    wb.input({1, 1});
+    check(!settle(), "leaving the command hides its tooltip");
+
+    const auto other = wb.bounds(view_mount_control_id(
+        "actions", view_header_id(ViewHeaderAction::Command, "other")));
+    wb.input({other.x + other.width / 2, other.y + other.height / 2});
+    check(settle(), "the pointer shows the second command's tooltip");
+    items.pop_back();
+    h.frame(present);
+    check(wb.bounds("tooltip").width == 0,
+          "the frame that removes a command also removes its tooltip");
+  }
 }
 
 void status_labels_fit_separate_icon_and_text_runs() {
@@ -2838,6 +2972,31 @@ void split_gestures_and_narrow_tab_close() {
         "closing the narrow editor failed to return focus and space to the canvas");
 }
 
+void present_reports_the_open_editor_groups() {
+  CanvasHarness h{1, 900, 600};
+  ViewLayout layout{{}};
+  ActionRegistry actions;
+  ContextKeyService keys;
+  WorkbenchController views{layout, actions, keys};
+  for (const auto *id : {"Canvas", "Detail"}) {
+    ViewPaneDescriptor editor;
+    editor.id = editor.title = id;
+    editor.default_area = ViewArea::Editor;
+    views.register_view(std::move(editor));
+  }
+  const auto split = [&] {
+    views.present(h.workbench(), h.workbench_frame(), WorkbenchInsets{});
+    return keys.truthy(ctx_multiple_editor_groups);
+  };
+  check(!split() && keys.truthy(ctx_editor_has_document),
+        "tabs in one group were presented as a split");
+  check(views.open_editor_beside("Detail", "Canvas", SplitDirection::Right) &&
+            split(),
+        "a presented split did not reach the context keys");
+  check(views.close_editor("Detail") && !split(),
+        "a closed split stayed in the context keys");
+}
+
 void docked_editors_share_pixel_edges() {
   CanvasHarness h{1, 1000, 500};
   h.set_size(1000, 500);
@@ -3848,6 +4007,153 @@ void collection_hides_unreadable_narrow_detail_slivers() {
         "keyboard reveal fits a newly mounted row before the next placement");
 }
 
+void collection_keeps_short_details_and_counts_at_fractional_scales() {
+  for (const float ratio : {1.f, 1.1f, 1.25f, 1.75f}) {
+    const auto require = [&](bool condition, const std::string &message) {
+      if (!condition)
+        throw std::runtime_error(message + " at scale " +
+                                 std::to_string(ratio));
+    };
+    // RmlUi's own ellipsis rule: the line must fit the content and padding.
+    const auto complete = [](Rml::Element &element, const std::string &text) {
+      const auto &box = element.GetBox();
+      return Rml::ElementUtilities::GetStringWidth(&element, text) <=
+             box.GetSize().x +
+                 box.GetEdge(Rml::BoxArea::Padding, Rml::BoxEdge::Right);
+    };
+    CanvasHarness h{ratio, 900, 700};
+    CollectionView view;
+    auto *doc =
+        Rml::GetContext("rmlui-visual-workbench")->GetDocument("workspace");
+    view.attach(*doc, "short", h.workbench_frame());
+    auto *root =
+        doc->GetElementById(std::string(CollectionView::root_id) + "-short");
+    const auto part = [&](const char *selector) -> Rml::Element & {
+      auto *element = root->QuerySelector(selector);
+      require(element != nullptr, std::string("missing ") + selector);
+      return *element;
+    };
+    CollectionSnapshot snap{"short",
+                            "Short",
+                            CollectionState::Ready,
+                            {},
+                            {{"find", "Find in project", "Ctrl+P"},
+                             {"role", "Role", "Actor"},
+                             {"runs", "Recordings", "12"},
+                             {"issues", "Open issues", "1"}}};
+    snap.tree = true;
+    snap.rows[2].badge = "1427";
+    // Layout rounds down only for some text widths, which change with scale.
+    for (std::size_t i = 1; i <= 10; ++i)
+      snap.rows.push_back(
+          {"width:" + std::to_string(i), "Width", std::string(i, 'l')});
+    const float wide = 420 * ratio;
+    view.present(snap, {20, 20, wide, 660}, h.workbench_frame(), true);
+
+    Rml::ElementList texts;
+    root->GetElementsByClassName(texts, "collection-detail");
+    require(texts.size() == snap.rows.size(), "not every detail is mounted");
+    for (std::size_t i = 0; i < texts.size(); ++i)
+      require(!texts[i]->IsClassSet("detail-hidden") &&
+                  complete(*texts[i], snap.rows[i].detail),
+              "a roomy row cut \"" + snap.rows[i].detail + "\"");
+    Rml::ElementList titles;
+    root->GetElementsByClassName(titles, "collection-title");
+    require(titles.size() == snap.rows.size(), "not every title is mounted");
+    for (std::size_t i = 0; i < titles.size(); ++i)
+      require(titles[i]->GetBox().GetSize().x > 0 &&
+                  complete(*titles[i], snap.rows[i].title),
+              "a roomy row cut its title \"" + snap.rows[i].title + "\"");
+    texts.insert(texts.end(), titles.begin(), titles.end());
+    auto &count = part(".collection-badge span");
+    require(complete(count, snap.rows[2].badge), "a roomy row cut its badge");
+    texts.push_back(&count);
+
+    h.frame();
+    const auto drawn = h.pixels();
+    const auto stride = static_cast<std::size_t>(h.workbench_frame().width);
+    for (auto *element : texts) {
+      const auto at = element->GetAbsoluteOffset(Rml::BoxArea::Content);
+      const auto size = element->GetBox().GetSize();
+      // RmlUi rounds the text's origin, and layout can leave its width a
+      // fraction short of a whole pixel.
+      const auto left = static_cast<std::size_t>(std::lround(at.x)),
+                 top = static_cast<std::size_t>(std::lround(at.y)),
+                 width = static_cast<std::size_t>(std::lround(size.x)),
+                 height = static_cast<std::size_t>(std::lround(size.y));
+      const auto *corner = &drawn[4 * (top * stride + left)];
+      bool ink = false;
+      for (std::size_t y = 0; y < height; ++y)
+        for (std::size_t x = 0; x < width; ++x)
+          ink |= !std::equal(corner, corner + 4,
+                             &drawn[4 * ((top + y) * stride + left + x)]);
+      require(ink, "no ink for \"" + element->GetInnerRML() + "\"");
+    }
+    // Clipped overflow never draws an ellipsis, so it is the complete text.
+    // RmlUi regenerates the text only on layout, which min-width triggers.
+    for (auto *element : texts) {
+      element->SetProperty("text-overflow", "clip");
+      element->SetProperty("min-width", "1px");
+    }
+    h.frame();
+    require(h.pixels() == drawn,
+            "a title, short detail or count was abbreviated");
+
+    snap.rows = {{"only", "Open issues", "High confidence"}};
+    const auto resize = [&](float width) {
+      view.present(snap, {20, 20, width, 200}, h.workbench_frame(), true);
+    };
+    resize(wide);
+    const float chrome = wide - part(".collection-label").GetOffsetWidth();
+    // The margin box is the space a part takes in the row, without its slack.
+    const auto space = [&](const char *selector) {
+      return part(selector).GetBox().GetSize(Rml::BoxArea::Margin).x;
+    };
+    const float name = space(".collection-title");
+    require(name > 0, "the title has no width");
+    const auto keeps_name = [&] {
+      return std::abs(space(".collection-title") - name) < .1f &&
+             complete(part(".collection-title"), snap.rows[0].title);
+    };
+    const float gap = part(".collection-detail")
+                          .GetBox()
+                          .GetEdge(Rml::BoxArea::Margin, Rml::BoxEdge::Left);
+    resize(chrome + name + space(".collection-detail") - 10 * ratio);
+    auto &detail = part(".collection-detail");
+    require(keeps_name() && !detail.IsClassSet("detail-hidden") &&
+                !complete(detail, snap.rows[0].detail),
+            "a readable detail did not give way before the title");
+    resize(chrome + name + gap + 10 * ratio);
+    require(keeps_name() && detail.IsClassSet("detail-hidden"),
+            "an unreadable detail fragment stayed beside the title");
+    resize(wide);
+    require(!detail.IsClassSet("detail-hidden") &&
+                complete(detail, snap.rows[0].detail),
+            "widening did not restore the complete detail");
+
+    snap.rows[0].detail = "1";
+    resize(wide);
+    resize(chrome + name + space(".collection-detail"));
+    auto &single = part(".collection-detail");
+    require(keeps_name() && !single.IsClassSet("detail-hidden") &&
+                complete(single, "1"),
+            "a complete one-digit count was hidden for being narrow");
+
+    snap.tree = false;
+    snap.rows = {{"long", "A name far longer than this narrow list can show"}};
+    snap.rows[0].badge = "12";
+    resize(160 * ratio);
+    auto &title = part(".collection-title");
+    require(complete(part(".collection-badge span"), "12") &&
+                !complete(title, snap.rows[0].title) &&
+                title.GetBox().GetSize().x >=
+                    design_metric(*root, "--size-icon-s") * ratio &&
+                title.GetAbsoluteLeft() + title.GetOffsetWidth() <=
+                    part(".collection-badge").GetAbsoluteLeft(),
+            "a long name squeezed the short count beside it");
+  }
+}
+
 void collection_stacks_and_wraps_tree_labels() {
   CanvasHarness h{1, 720, 520};
   CollectionView view;
@@ -4702,6 +5008,30 @@ void collection_separates_selection_from_activation() {
         "Space cannot select a disabled row");
 }
 
+void collection_empties_while_its_scrollbar_shows() {
+  CanvasHarness h{1, 640, 480};
+  auto &wb = h.workbench();
+  const Rect box{100, 100, 320, 120};
+  CollectionSnapshot list{"nav", "Files", CollectionState::Ready};
+  for (int i = 0; i < 40; ++i)
+    list.rows.push_back({"row-" + std::to_string(i), "Row " + std::to_string(i)});
+  wb.place_collection(list, box, "nav");
+  wb.render(640, 480);
+  const CollectionSnapshot empty{"nav", "Files", CollectionState::Empty,
+                                 "No files"};
+  wb.place_collection(empty, box, "nav");
+  wb.render(640, 480);
+  AccessibilityFrame tree;
+  wb.describe_accessibility(tree);
+  check(parity::semantics::node(tree, AccessibleRole::Text, "No files")
+                .bounds.height > 0 &&
+            std::none_of(tree.controls.begin(), tree.controls.end(),
+                         [](const auto &item) {
+                           return item.role == AccessibleRole::Button;
+                         }),
+        "an emptied list shows its message and offers no action");
+}
+
 void collection_rejects_invalid_tree_updates() {
   CanvasHarness h{1, 640, 480};
   auto &wb = h.workbench();
@@ -4785,6 +5115,892 @@ void collection_preserves_click_across_intervening_identical_shared_snapshot() {
         "returns an identical shared snapshot");
 }
 
+// The Settings panel of a host with settings of its own, kept in memory.
+struct SettingsPanel {
+  using Key = QuickPickKey;
+  using Action = AccessibleAction;
+
+  CanvasHarness h{1, 1000, 800};
+  std::string save_problem;
+  SettingsStore store{[this](SettingScope, std::string_view) {
+    if (!save_problem.empty())
+      throw std::runtime_error(save_problem);
+  }};
+  SettingsPane pane{h.workbench(), store};
+  Frame frame = h.workbench_frame();
+  AccessibilityFrame tree;
+
+  SettingsPanel() {
+    select_language("en");
+    store.define(definitions());
+    draw();
+  }
+  ~SettingsPanel() { select_language("en"); }
+
+  static std::vector<SettingDefinition> definitions() {
+    auto all = framework_settings({std::string(compact_rail_setting)});
+    const auto add = [&](const char *id, const char *title,
+                         const char *category,
+                         SettingValue initial) -> SettingDefinition & {
+      auto &item = all.emplace_back();
+      item.id = id;
+      item.title = title;
+      item.category = category;
+      item.initial = std::move(initial);
+      item.owner = "Garden";
+      return item;
+    };
+    auto &snap = add("garden.snap", "Snap to rows", "Beds", "off");
+    snap.choices = {"off", "on"};
+    snap.toggle = true;
+    snap.keywords = "align";
+    auto &pattern = add("garden.pattern", "Pattern", "Beds", "dots");
+    pattern.choices = {"dots", "lines", "waves"};
+    pattern.choice_labels = {
+        "Dots", "Lines", "Waves that follow the slope from the gate to the well"};
+    auto &spacing = add("garden.spacing", "Row spacing", "Beds", 28.);
+    spacing.range = SettingRange{18, 96};
+    spacing.step = 2;
+    spacing.unit = "px";
+    spacing.description = "The distance between two rows of plants.";
+    add("garden.slope", "Slope", "Beds", .2).step = .1;
+    add("garden.author", "Author", "Export", "Ada");
+    add("garden.folder", "Folder", "Export", "");
+    return all;
+  }
+
+  void draw() {
+    auto &wb = h.workbench();
+    wb.update(frame, {});
+    pane.present(frame);
+    const auto pixels = [&](int length) {
+      return static_cast<int>(length * frame.framebuffer_scale);
+    };
+    wb.render(pixels(frame.width), pixels(frame.height), h.context());
+    tree = {};
+    pane.describe_accessibility(tree, frame.framebuffer_scale);
+  }
+  void open() {
+    pane.open();
+    draw();
+  }
+
+  // A control by its ID inside the panel.
+  const AccessibleControl *find(std::string_view id) const {
+    for (const auto &control : tree.controls) {
+      const auto slash = control.id.find('/', control.id.find('/') + 1);
+      if (slash != std::string::npos && control.id.substr(slash + 1) == id)
+        return &control;
+    }
+    return nullptr;
+  }
+  const AccessibleControl &at(std::string_view id) const {
+    if (const auto *control = find(id))
+      return *control;
+    throw std::runtime_error("the panel shows no " + std::string(id));
+  }
+  bool focused(std::string_view id) const { return at(id).id == tree.focused; }
+  const std::string &text(std::string_view id) const {
+    return std::get<std::string>(store.settings().value(id));
+  }
+  double number(std::string_view id) const {
+    return std::get<double>(store.settings().value(id));
+  }
+
+  void press(Key key) {
+    check(pane.input({{}, {}, {key}}), "the open panel takes every key");
+    draw();
+  }
+  void type(std::u32string_view text) {
+    pane.input({{}, text, {}});
+    draw();
+  }
+  QuickPickInput hover(std::string_view id) {
+    const auto box = at(id).bounds;
+    if (!(box.width > 0 && box.height > 0))
+      throw std::runtime_error(std::string(id) + " is not in view");
+    QuickPickInput event;
+    event.pointer = {box.x + box.width / 2, box.y + box.height / 2};
+    pane.input(event);
+    draw();
+    return event;
+  }
+  void click(std::string_view id) {
+    auto event = hover(id);
+    event.pointer.down = true;
+    pane.input(event);
+    draw();
+    event.pointer.down = false;
+    event.pointer.up = true;
+    pane.input(event);
+    draw();
+  }
+  bool request(Action action, std::string_view id, std::string value = {}) {
+    const bool done =
+        pane.accessibility_request({action, at(id).id, std::move(value)});
+    draw();
+    return done;
+  }
+  // Types a text over a field's old one and stays in the field.
+  void replace(std::string_view id, std::u32string_view text) {
+    check(request(Action::Focus, id), "a field takes the focus");
+    type(text);
+  }
+
+  Rml::Element &root() const {
+    return *Rml::GetContext("rmlui-visual-panes")->GetDocument(0);
+  }
+};
+
+void settings_panel_saves_and_refuses_typed_values() {
+  SettingsPanel p;
+  using Key = SettingsPanel::Key;
+  using Action = SettingsPanel::Action;
+  p.open();
+  check(p.focused("search"), "the panel opens with the focus in the search");
+
+  p.replace("garden.spacing", U"48");
+  check(p.number("garden.spacing") == 28, "typing alone saves nothing");
+  p.press(Key::Accept);
+  check(p.number("garden.spacing") == 48 && p.focused("garden.spacing") &&
+            p.find("garden.spacing/modified"),
+        "Enter saves a number, marks its row and stays in the field");
+  p.replace("garden.spacing", U"960");
+  p.press(Key::Accept);
+  check(p.number("garden.spacing") == 48 &&
+            p.at("garden.spacing").value == "960" &&
+            p.at("garden.spacing/problem").name ==
+                "Enter a number from 18 to 96.",
+        "a number out of range stays in the field, unsaved, with the reason");
+  p.press(Key::Backspace);
+  check(p.number("garden.spacing") == 48 && !p.find("garden.spacing/problem"),
+        "the reason goes as soon as the text is valid");
+  p.press(Key::Tab);
+  check(p.number("garden.spacing") == 96 && !p.focused("garden.spacing"),
+        "leaving a field saves it");
+
+  p.request(Action::Focus, "garden.spacing");
+  p.press(Key::Up);
+  check(p.number("garden.spacing") == 96, "a step stays within the range");
+  p.press(Key::Down);
+  check(p.number("garden.spacing") == 94, "Down takes one step");
+  p.request(Action::Focus, "garden.slope");
+  p.press(Key::Up);
+  check(p.number("garden.slope") == .3 && p.at("garden.slope").value == "0.3",
+        "a step leaves no noise of binary fractions");
+  p.replace("garden.slope", U"2,5");
+  p.press(Key::Accept);
+  check(p.number("garden.slope") == 2.5,
+        "a comma can stand before the decimals");
+  p.replace("garden.slope", U"steep");
+  p.press(Key::Accept);
+  check(p.number("garden.slope") == 2.5 &&
+            p.at("garden.slope/problem").name == "Enter a number.",
+        "a word is no number");
+  p.pane.close();
+  p.open();
+  check(p.at("garden.slope").value == "2.5" && !p.find("garden.slope/problem"),
+        "closing drops a draft that cannot be saved");
+
+  p.replace("garden.author", U"Grace");
+  p.press(Key::Tab);
+  check(p.text("garden.author") == "Grace" && p.focused("garden.folder"),
+        "Tab saves one text and goes on to the next");
+  p.type(U"beds/");
+  p.store.set("garden.snap", "on");
+  p.draw();
+  check(p.at("garden.folder").value == "beds/" &&
+            p.text("garden.folder").empty() &&
+            p.at("garden.snap").checked == true,
+        "a draft outlives a change elsewhere, which shows at once");
+  p.type(U"new");
+  p.pane.close();
+  check(p.text("garden.author") == "Grace" &&
+            p.text("garden.folder") == "beds/new",
+        "closing saves a valid draft, and each field keeps its own text");
+  p.open();
+  check(!p.request(Action::SetValue, "garden.folder", std::string(1025, 'x')) &&
+            p.text("garden.folder") == "beds/new" &&
+            p.at("garden.folder/problem").live,
+        "a text over the limit is refused");
+
+  p.save_problem = "The disk is full.";
+  p.request(Action::SetValue, "garden.author", "Linus");
+  check(p.text("garden.author") == "Linus" && p.at("status").live &&
+            p.at("status").name.find("The disk is full.") != std::string::npos,
+        "a failed save keeps the change and tells why");
+  p.save_problem.clear();
+  p.request(Action::SetValue, "garden.author", "Grace");
+  check(!p.find("status"), "the next save clears the message");
+}
+
+void settings_panel_previews_choices_before_saving() {
+  SettingsPanel p;
+  using Key = SettingsPanel::Key;
+  p.open();
+  p.type(U"beds");
+  p.click("garden.snap");
+  check(p.text("garden.snap") == "on" && p.at("garden.snap").checked == true &&
+            p.focused("garden.snap"),
+        "a click checks a box");
+  auto &row = *p.root().QuerySelector(".rv-setting:not(.rv-hidden)");
+  const auto title = row.QuerySelector(".rv-setting-title")
+                         ->GetAbsoluteOffset(Rml::BoxArea::Border);
+  QuickPickInput press;
+  press.pointer = {title.x + 5, title.y + 5, 0, true};
+  p.pane.input(press);
+  press.pointer.down = false;
+  press.pointer.up = true;
+  p.pane.input(press);
+  p.draw();
+  check(p.text("garden.snap") == "off" && p.focused("garden.snap"),
+        "a click on the title does the same");
+  p.click("garden.snap");
+  QuickPickInput space;
+  space.pointer.space = true;
+  p.pane.input(space);
+  p.draw();
+  check(p.text("garden.snap") == "off", "Space clears it");
+  p.press(Key::Accept);
+  check(p.text("garden.snap") == "on", "Enter checks it");
+
+  p.click("garden.pattern");
+  check(p.at("garden.pattern").expanded == true, "a click opens the choices");
+  p.press(Key::Down);
+  check(p.at("garden.pattern/lines").selected == true &&
+            p.text("garden.pattern") == "dots",
+        "an arrow key only previews a choice");
+  p.press(Key::Dismiss);
+  check(p.pane.is_open() && p.at("garden.pattern").expanded == false &&
+            p.at("garden.pattern").value == "Dots" &&
+            p.text("garden.pattern") == "dots",
+        "Escape takes the preview back and leaves the panel open");
+  p.press(Key::Down);
+  p.press(Key::Accept);
+  check(p.text("garden.pattern") == "lines" &&
+            p.at("garden.pattern").value == "Lines" &&
+            p.at("garden.pattern").expanded == false,
+        "Enter saves the previewed choice");
+  // Hovering redraws, which replaces the described controls. Read them only after it.
+  const auto tooltip = [&] {
+    p.hover("garden.pattern");
+    auto &tip = *p.root().QuerySelector(".rv-pane-tooltip");
+    return tip.IsVisible() ? tip.GetInnerRML() : std::string();
+  };
+  const auto explains_its_value = [&] {
+    const auto shown = tooltip();
+    return shown == p.at("garden.pattern").value;
+  };
+  p.click("garden.pattern");
+  p.click("garden.pattern/waves");
+  check(p.text("garden.pattern") == "waves" && explains_its_value(),
+        "a value that is cut off shows whole in a tooltip");
+  p.pane.close();
+  p.open();
+  p.type(U"beds");
+  check(explains_its_value(), "and does so as soon as the panel opens");
+  p.click("garden.pattern");
+  p.click("garden.pattern/dots");
+  check(p.text("garden.pattern") == "dots" &&
+            !p.find("garden.pattern/modified") && tooltip().empty(),
+        "a click saves a choice, and the default counts as unmodified");
+}
+
+void settings_panel_follows_new_definitions() {
+  SettingsPanel p;
+  p.open();
+  p.replace("garden.author", U"Grace");
+  auto all = SettingsPanel::definitions();
+  auto &hives = all.emplace_back();
+  hives.id = "extension.bees.hives";
+  hives.title = "Hives";
+  hives.category = "Bees";
+  hives.owner = "Beekeeper";
+  hives.initial = 2.;
+  p.store.define(all);
+  p.draw();
+  check(p.at(hives.id).value == "2" && p.at("garden.author").value == "Grace" &&
+            p.text("garden.author") == "Grace" && p.focused("garden.author"),
+        "a new extension adds its row and disturbs neither edit nor focus");
+  // A reload removes the extension and adds the next version of it.
+  p.request(AccessibleAction::Focus, hives.id);
+  hives.title = "Beehives";
+  p.store.define(SettingsPanel::definitions());
+  p.store.define(all);
+  p.draw();
+  check(p.at(hives.id).name == "Beehives" && p.focused(hives.id),
+        "a reload between two frames updates the row in place");
+  p.store.define(SettingsPanel::definitions());
+  p.draw();
+  check(!p.find(hives.id) && p.focused("search"),
+        "the search takes the focus of a row that goes away");
+}
+
+void settings_panel_searches_and_resets() {
+  SettingsPanel p;
+  using Action = SettingsPanel::Action;
+  const auto sections = [&] {
+    return std::count_if(p.tree.controls.begin(), p.tree.controls.end(),
+                         [](const auto &control) {
+                           return control.role == AccessibleRole::ListItem;
+                         });
+  };
+  p.open();
+  const auto all = sections();
+  p.type(U"align");
+  check(p.find("garden.snap") && !p.find("garden.pattern") &&
+            !p.find(theme_setting) && sections() == 1 &&
+            p.at("found").name == "1 setting found",
+        "a keyword finds its setting and hides the other rows and sections");
+  p.click("clear");
+  check(p.at("search").value.empty() && p.focused("search") &&
+            p.find(theme_setting) && !p.find("found") && sections() == all,
+        "the clear button brings every row back");
+
+  p.type(U"@modified");
+  check(p.at("found").name == "No matching settings" && sections() == 0,
+        "nothing is modified at first");
+  p.click("clear-search");
+  check(p.focused("search") && sections() == all,
+        "the empty result offers to clear the search");
+  p.store.set("garden.spacing", 40.);
+  p.store.set(density_setting, "compact");
+  p.request(Action::SetValue, "search", "@modified");
+  check(p.at("found").name == "2 settings found" &&
+            p.at("garden.spacing/reset").name == "Reset Row spacing" &&
+            p.at("garden.spacing").help.find("Modified") != std::string::npos,
+        "@modified lists the changed settings");
+  p.click("garden.spacing/reset");
+  check(p.number("garden.spacing") == 28 && !p.find("garden.spacing") &&
+            p.focused("search"),
+        "a reset row leaves the result, and the search takes the focus");
+  p.request(Action::SetValue, "search", "");
+  p.request(Action::Focus, density_setting);
+  p.click(std::string(density_setting) + "/reset");
+  check(p.text(density_setting) == "default" &&
+            !p.find(std::string(density_setting) + "/reset") &&
+            p.focused(density_setting),
+        "the focus moves from the vanished button to its control");
+}
+
+void settings_panel_tells_the_scopes_apart() {
+  SettingsPanel p;
+  using Action = SettingsPanel::Action;
+  p.open();
+  check(!p.find("scope"), "a host without workspace values offers no scopes");
+  const auto help = [&](std::string_view text) {
+    return p.at("garden.pattern").help.find(text) != std::string::npos;
+  };
+  p.store.set("garden.pattern", "lines", SettingScope::Workspace);
+  p.draw();
+  check(p.at("scope/user").selected == true &&
+            p.at("garden.pattern").value == "Dots" &&
+            !p.find("garden.pattern/reset") &&
+            help("This workspace uses Lines instead."),
+        "the user's own value shows, with the workspace's named below");
+  p.request(Action::SetValue, "search", "@modified");
+  check(!p.find("garden.pattern") && p.find("clear-search"),
+        "the user has modified nothing");
+  p.request(Action::Invoke, "scope/workspace");
+  check(p.find("garden.pattern") && p.at("found").name == "1 setting found",
+        "the workspace has");
+  p.request(Action::SetValue, "search", "");
+  p.request(Action::Invoke, "scope/workspace");
+  check(p.at("garden.pattern").value == "Lines" &&
+            p.request(Action::Invoke, "garden.pattern/reset") &&
+            p.text("garden.pattern") == "dots" && p.find("scope"),
+        "a reset removes the workspace's last value and keeps the scopes in "
+        "view");
+  p.request(Action::SetValue, "garden.author", "Bed team");
+  check(p.store.settings().override_value(SettingScope::Workspace,
+                                          "garden.author") &&
+            !p.store.settings().override_value(SettingScope::User,
+                                               "garden.author"),
+        "an edit goes to the selected scope");
+
+  p.replace("garden.folder", U"shared");
+  p.request(Action::Invoke, "scope/user");
+  check(p.store.settings().override_value(SettingScope::Workspace,
+                                          "garden.folder") &&
+            p.text("garden.folder") == "shared" &&
+            p.at("garden.folder").value.empty(),
+        "a change of the scope first saves the draft in the old one");
+  p.store.set("garden.pattern", "lines", SettingScope::Session);
+  p.draw();
+  check(p.at("garden.pattern").value == "Lines" &&
+            !p.find("garden.pattern/modified") &&
+            help("Set for this session only."),
+        "a session value shows as such and not as modified");
+  p.request(Action::Expand, "garden.pattern");
+  p.request(Action::Select, "garden.pattern/dots");
+  check(p.text("garden.pattern") == "dots" &&
+            !p.store.settings().override_value(SettingScope::Session,
+                                               "garden.pattern") &&
+            !help("session"),
+        "a choice ends the session value");
+
+  p.frame.contrast.emplace();
+  p.draw();
+  check(p.at(theme_setting).help.find("Your choice is kept.") !=
+            std::string::npos,
+        "the theme's row tells when the system's colors replace it");
+}
+
+void settings_panel_closes_in_steps_and_returns_the_focus() {
+  SettingsPanel p;
+  using Key = SettingsPanel::Key;
+  auto &wb = p.h.workbench();
+  wb.set_activity({{"files", "Files", "$(search)", true}});
+  wb.place_rail(0, 0, 480);
+  p.draw();
+  check(wb.focus_section(Section::Activity) && !wb.modal_open(),
+        "an Activity Bar button has the focus");
+  p.open();
+  check(wb.modal_open() && !wb.keyboard_active() && p.pane.caret(),
+        "the open panel takes the keyboard from the workbench");
+  p.type(U"pattern");
+  p.click("garden.pattern");
+  p.press(Key::Dismiss);
+  check(p.pane.is_open() && p.at("garden.pattern").expanded == false &&
+            p.at("search").value == "pattern",
+        "the first Escape closes the open list");
+  p.press(Key::Dismiss);
+  check(p.pane.is_open() && p.at("search").value.empty() &&
+            p.focused("search"),
+        "the next one clears the search");
+  p.press(Key::Dismiss);
+  check(!p.pane.is_open() && !wb.modal_open() &&
+            wb.focused_control() == "files" && !p.pane.input({}),
+        "the last one closes the panel, and the button has the focus again");
+
+  TablePane table(wb, [](auto &&...) {}, {});
+  table.place({80, 40, 480, 300});
+  table.set_visible(true);
+  table.update(mounted_records(), "Records");
+  p.draw();
+  AccessibilityFrame tree;
+  wb.describe_accessibility(tree);
+  const auto filter =
+      parity::semantics::node(tree, AccessibleRole::Edit, "Filter rows").id;
+  const auto filter_text = [&] {
+    AccessibilityFrame now;
+    wb.describe_accessibility(now);
+    return parity::semantics::node(now, AccessibleRole::Edit, "Filter rows")
+        .value;
+  };
+  table.accessibility_request({AccessibleAction::Focus, filter, {}});
+  table.input({{}, U"Row", {}});
+  check(filter_text() == "Row", "a table's filter takes text");
+  p.open();
+  table.input({{}, U"x", {}});
+  p.type(U"slope");
+  check(p.at("search").value == "slope", "the search has the focus now");
+  p.pane.close();
+  p.draw();
+  table.input({{}, U" 1", {}});
+  check(filter_text() == "Row 1",
+        "a covered field takes no text and continues where it was");
+}
+
+void settings_panel_takes_all_input_of_the_window() {
+  SettingsPanel p;
+  auto &wb = p.h.workbench();
+  wb.set_activity({{"files", "Files", "$(search)", true}});
+  wb.place_rail(0, 0, 480);
+
+  struct Counter final : Rml::EventListener {
+    int events = 0;
+    void ProcessEvent(Rml::Event &) override { ++events; }
+  } content;
+  auto &body = p.h.body();
+  body.SetInnerRML("<input type=\"text\" id=\"note\" style=\"display: block; "
+                   "width: 900px; height: 700px;\"/>");
+  auto *note = static_cast<Rml::ElementFormControlInput *>(
+      body.GetOwnerDocument()->GetElementById("note"));
+  for (const char *type : {"mousedown", "mouseup", "click", "mousemove",
+                           "mousescroll", "keydown", "keyup", "textinput"})
+    body.AddEventListener(type, &content, true);
+
+  int shortcuts = 0;
+  GlfwInputOptions options;
+  options.key = [&](int, int action, int) {
+    shortcuts += action == GLFW_PRESS;
+    return false;
+  };
+  options.cycle_focus = [&](int) { ++shortcuts; };
+  auto *window = glfwGetCurrentContext();
+  GlfwInput router(window, wb, p.h.context(), std::move(options));
+  const auto key = glfwSetKeyCallback(window, nullptr);
+  glfwSetKeyCallback(window, key);
+  const auto character = glfwSetCharCallback(window, nullptr);
+  glfwSetCharCallback(window, character);
+  const auto cursor = glfwSetCursorPosCallback(window, nullptr);
+  glfwSetCursorPosCallback(window, cursor);
+  const auto wheel = glfwSetScrollCallback(window, nullptr);
+  glfwSetScrollCallback(window, wheel);
+  // A key held long enough to repeat.
+  const auto tap = [&](int code, int mods = 0) {
+    for (const int action : {GLFW_PRESS, GLFW_REPEAT, GLFW_RELEASE})
+      key(window, code, 0, action, mods);
+    p.h.context().Update();
+    p.draw();
+  };
+  const auto write = [&](unsigned code) {
+    character(window, code);
+    p.h.context().Update();
+    p.draw();
+  };
+  // GlfwInput reads the position of a press from the real cursor, so presses go
+  // to the panel and to the workbench directly.
+  const auto click = [&](float x, float y, auto &&send) {
+    Input pointer;
+    pointer.x = x;
+    pointer.y = y;
+    for (const bool down : {true, false}) {
+      pointer.down = down;
+      pointer.up = !down;
+      send(pointer);
+    }
+    p.draw();
+  };
+
+  p.h.frame();
+  note->Focus();
+  tap(GLFW_KEY_A);
+  write('a');
+  cursor(window, 500, 400);
+  check(note->GetValue() == "a" && shortcuts == 1 && content.events > 0,
+        "without the panel the content has the input");
+
+  p.open();
+  content.events = shortcuts = 0;
+  for (const char32_t code : U"beds")
+    if (code)
+      write(code);
+  tap(GLFW_KEY_F6);
+  tap(GLFW_KEY_P, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT);
+  tap(GLFW_KEY_ENTER);
+  check(p.at("search").value == "beds" && p.focused("search"),
+        "typed text goes to the search");
+  cursor(window, 500, 400);
+  wheel(window, 0, -1);
+  tap(GLFW_KEY_ESCAPE);
+  check(p.pane.is_open(), "a held Escape only clears the search");
+  tap(GLFW_KEY_ESCAPE);
+  check(!p.pane.is_open() && content.events == 0 && shortcuts == 0 &&
+            note->GetValue() == "a",
+        "neither the content nor the host's shortcuts see any of it");
+  write('b');
+  check(note->GetValue() == "ab", "the content's field has the focus again");
+
+  p.open();
+  const auto rail = wb.bounds("files");
+  const float x = rail.x + rail.width / 2, y = rail.y + rail.height / 2;
+  const auto to_workbench = [&](const Input &pointer) { wb.input(pointer); };
+  click(x, y, to_workbench);
+  check(p.pane.is_open() && wb.contains(500, 5) && wb.take_commands().empty(),
+        "the workbench claims the whole window and does nothing with it");
+  click(x, y, [&](const Input &pointer) { p.pane.input({pointer, {}, {}}); });
+  check(!p.pane.is_open() && wb.take_commands().empty(),
+        "a click beside the panel only closes it");
+  click(x, y, to_workbench);
+  check(wb.take_commands() == std::vector<std::string>{"files"} &&
+            !wb.contains(500, 5),
+        "the next click reaches the workbench");
+}
+
+void settings_panel_follows_the_language() {
+  SettingsPanel p;
+  using Action = SettingsPanel::Action;
+  const auto draw = [&] {
+    apply_framework_settings(p.store.settings(), {}, p.h.workbench(), p.frame);
+    p.draw();
+  };
+  const auto choose = [&](const char *language) {
+    const std::string id = language_setting;
+    p.request(Action::Expand, id);
+    p.request(Action::Select, id + "/" + language);
+    draw();
+  };
+  p.open();
+  p.replace("garden.author", U"Gr");
+  choose("de");
+  check(current_language() == "de" &&
+            p.at("search").name == localize("Search settings") &&
+            p.at("search").name != "Search settings" &&
+            p.at(scale_setting).name == localize("Interface scale") &&
+            p.at(scale_setting).name != "Interface scale" &&
+            p.at(language_setting).value == "Deutsch",
+        "a chosen language renames the open panel");
+  check(p.text("garden.author") == "Gr" && p.focused(language_setting),
+        "the switch keeps the edits and the focus");
+  p.request(Action::SetValue, "search", std::string(localize("Interface scale")));
+  check(p.find(scale_setting) && !p.find("garden.snap"),
+        "the search finds the translated title");
+  p.request(Action::SetValue, "search", "Interface scale");
+  check(p.find(scale_setting) && !p.find("garden.snap"),
+        "and still the English one");
+
+  p.request(Action::SetValue, "search", "");
+  p.request(Action::Expand, density_setting);
+  select_language(pseudo_language);
+  p.draw();
+  check(p.at(density_setting).expanded == false,
+        "a switch closes a list in the old language");
+  const std::set<std::string_view> data{language_setting, theme_setting};
+  for (const auto &control : p.tree.controls) {
+    if (control.name.find("\302\253") == std::string::npos)
+      throw std::runtime_error(control.id + " keeps \"" + control.name + "\"");
+    if (control.role == AccessibleRole::List && control.id != p.tree.controls[0].id + "/sections" &&
+        !data.count(std::string_view(control.id).substr(control.id.find_last_of('/') + 1)) &&
+        control.value.find('%') == std::string::npos &&
+        control.value.find("\302\253") == std::string::npos)
+      throw std::runtime_error(control.id + " keeps \"" + control.value + "\"");
+  }
+}
+
+// Whether a box lies inside another, give or take a rounded pixel.
+bool holds(Rect outer, Rect inner) {
+  return inner.x >= outer.x - 1 && inner.y >= outer.y - 1 &&
+         inner.x + inner.width <= outer.x + outer.width + 1 &&
+         inner.y + inner.height <= outer.y + outer.height + 1;
+}
+
+// Reports text that sticks out of its own box or out of the panel.
+void check_text_fits(Rml::Element &element, Rect panel) {
+  const auto offset = element.GetAbsoluteOffset(Rml::BoxArea::Border);
+  const auto size = element.GetBox().GetSize(Rml::BoxArea::Border);
+  if (auto *text = dynamic_cast<Rml::ElementText *>(&element)) {
+    if (text->GetText().empty())
+      return;
+    auto &parent = *element.GetParentNode();
+    for (const auto &line : text->GetLines()) {
+      const float right =
+          offset.x + line.position.x +
+          static_cast<float>(
+              Rml::ElementUtilities::GetStringWidth(text, line.text));
+      if (right > panel.x + panel.width + 1 ||
+          parent.GetScrollWidth() > parent.GetClientWidth() + 1)
+        throw std::runtime_error("\"" + line.text + "\" is cut off");
+    }
+    return;
+  }
+  // A field scrolls its text, and a list elides its value.
+  if (!element.IsVisible() || element.GetTagName() == "input" ||
+      element.GetTagName() == "select")
+    return;
+  if (offset.x < panel.x - 1 || offset.x + size.x > panel.x + panel.width + 1)
+    throw std::runtime_error(element.GetAddress() + " leaves the panel");
+  for (int i = 0; i < element.GetNumChildren(); ++i)
+    check_text_fits(*element.GetChild(i), panel);
+}
+
+void settings_panel_fits_every_window() {
+  SettingsPanel p;
+  using Key = SettingsPanel::Key;
+  using Action = SettingsPanel::Action;
+  p.store.set("garden.spacing", 40.);
+  p.store.set("garden.pattern", "lines", SettingScope::Workspace);
+  p.open();
+  p.request(Action::SetValue, "garden.slope", "steep");
+  struct Case {
+    int width, height;
+    float scale, text;
+    std::string_view language;
+    bool narrow;
+    float pixels = 1;  // Framebuffer pixels per unit of the window.
+  };
+  for (const auto &c : {Case{1000, 800, 1, 1, "en", false},
+                        Case{1000, 800, 1.1f, 1, "de", false},
+                        Case{1000, 800, 1.75f, 1, "ru", true},
+                        Case{1000, 800, 1, 1.3f, "fr", false},
+                        Case{360, 640, 1, 1, "de", true},
+                        Case{360, 640, 1, 1.3f, "pt-BR", true},
+                        Case{720, 800, 2, 1, pseudo_language, true},
+                        Case{500, 400, 1, 1, "nl", true, 2}}) {
+    try {
+      select_language(c.language);
+      p.h.set_size(int(c.width * c.pixels), int(c.height * c.pixels));
+      p.frame.width = c.width;
+      p.frame.height = c.height;
+      p.frame.scale = c.scale;
+      p.frame.framebuffer_scale = c.pixels;
+      p.frame.appearance.text_size = c.text;
+      p.draw();
+      const Rect window{0, 0, float(c.width), float(c.height)};
+      const auto panel = p.tree.controls.at(0).bounds;
+      check(holds(window, panel) && panel.width >= .8f * std::min(c.width, 640),
+            "the panel uses the window and stays inside it");
+      check((p.at("sections").value.empty() == false) == c.narrow,
+            "a narrow window has a list of sections above the rows");
+      check_text_fits(*p.root().QuerySelector(".rv-settings"),
+                      {panel.x * c.pixels, panel.y * c.pixels,
+                       panel.width * c.pixels, panel.height * c.pixels});
+
+      Rml::ElementList rows;
+      p.root().GetElementsByClassName(rows, "rv-setting");
+      check(rows.size() == p.store.settings().definitions().size(),
+            "every setting has a row");
+      for (auto *row : rows) {
+        const auto box = [&](const char *selector) {
+          auto &part = *row->QuerySelector(selector);
+          const auto at = part.GetAbsoluteOffset(Rml::BoxArea::Border);
+          const auto size = part.GetBox().GetSize(Rml::BoxArea::Border);
+          return Rect{at.x, at.y, size.x, size.y};
+        };
+        const auto info = box(".rv-setting-info"),
+                   control = box(".rv-setting-control");
+        check(control.x >= info.x + info.width - 1 ||
+                  control.y >= info.y + info.height - 1,
+              "a control stays clear of its title and description");
+      }
+
+      // Tab goes through every control, brings it into view and returns.
+      p.request(Action::Focus, "search");
+      std::set<std::string> reached;
+      do {
+        p.press(Key::Tab);
+        const auto at = std::find_if(
+            p.tree.controls.begin(), p.tree.controls.end(),
+            [&](const auto &control) { return control.id == p.tree.focused; });
+        check(at != p.tree.controls.end() && at->bounds.width > 0 &&
+                  at->bounds.height > 0 && holds(panel, at->bounds),
+              "a focused control is in view");
+        check(reached.insert(at->id).second, "Tab visits a control once");
+      } while (!p.focused("search"));
+      for (const auto &item : p.store.settings().definitions())
+        check(reached.count(p.at(item.id).id), "Tab reaches every setting");
+      check(reached.count(p.at("close").id) &&
+                reached.count(p.at("garden.spacing/reset").id),
+            "Tab reaches the buttons");
+
+      expect("panel background", p.h.theme_color("editorWidget.background"),
+             p.h.pixel(int((panel.x + panel.width / 2) * c.pixels),
+                       int((panel.y + 3) * c.pixels)));
+      check(p.h.pixel(1, 1) != p.h.theme_color("editorWidget.background"),
+            "the window around the panel is not the panel");
+    } catch (const std::exception &error) {
+      throw std::runtime_error(std::string(c.language) + " in " +
+                               std::to_string(c.width) + " x " +
+                               std::to_string(c.height) + " at " +
+                               std::to_string(c.scale) + ": " + error.what());
+    }
+  }
+}
+
+void framework_settings_apply_over_the_hosts_defaults() {
+  CanvasHarness h{1, 640, 480};
+  auto &wb = h.workbench();
+  select_language("en");
+  SettingsStore store;
+  store.define(framework_settings());
+  auto garden = std::make_shared<ColorTheme>(
+      builtin_color_theme(BuiltinTheme::Light2026));
+  garden->label = "Garden";
+  garden->colors["editor.background"] = {10, 60, 20};
+  const auto background = [&] {
+    return css_color(*wb.theme_color("editor.background"));
+  };
+  Frame frame = h.workbench_frame();
+  frame.appearance.compact = true;
+  const auto apply = [&](bool system_reduces_motion = false) {
+    apply_framework_settings(store.settings(),
+                             {garden, 1.5f, system_reduces_motion}, wb, frame);
+    wb.update(frame, {});
+  };
+  store.set(scale_setting, "200%");
+  apply();
+  apply();
+  check(frame.scale == 3, "the scale multiplies the host's own, once");
+  expect("the host's own theme", css_color({10, 60, 20}), background());
+  check(!frame.appearance.compact && frame.appearance.text_size == 1 &&
+            !frame.appearance.reduced_motion,
+        "the settings own density, text size and motion");
+  apply(true);
+  check(frame.appearance.reduced_motion,
+        "the system's reduced motion stays on");
+
+  store.set(theme_setting, "dark");
+  store.set(text_size_setting, "130%");
+  store.set(density_setting, "compact");
+  store.set(reduced_motion_setting, "on");
+  store.set(language_setting, "fr");
+  apply();
+  check(wb.theme_type() == ColorThemeType::Dark &&
+            background() == css_color(builtin_color_theme(BuiltinTheme::Dark2026)
+                                          .colors.at("editor.background")) &&
+            frame.appearance.compact && frame.appearance.reduced_motion &&
+            std::abs(frame.appearance.text_size - 1.3f) < 1e-6f &&
+            current_language() == "fr",
+        "every core setting takes effect");
+  store.reset(theme_setting);
+  apply();
+  expect("the default brings the host's theme back", css_color({10, 60, 20}),
+         background());
+
+  store.define({});
+  frame.scale = 1.25f;
+  apply();
+  check(frame.scale == 1.25f && frame.appearance.compact &&
+            current_language() == "fr",
+        "a host without these settings keeps control of them");
+  select_language("en");
+}
+
+void installed_fonts_draw_every_language() {
+  CanvasHarness h{1, 640, 200};
+  struct English {
+    ~English() { select_language("en"); }
+  } restore;
+  const auto show = [&](std::string_view text, std::string_view attributes) {
+    h.body().SetInnerRML("<div style=\"font-size: 64px; color: white;\"" +
+                         std::string(attributes) + ">" + std::string(text) +
+                         "</div>");
+    h.frame();
+    return h.pixels();
+  };
+  select_language("en");
+  const auto missing = show("\xef\xbf\xbe", ""); // No font draws U+FFFE.
+  check(font_covers_language("en") && font_covers_language("de"),
+        "the bundled font has the letters of Western Europe");
+  for (const auto &info : locales()) {
+    const auto letters = language_letters(info.locale);
+    // A computer without a font for a language cannot choose it.
+    if (letters.empty() || !font_covers_language(info.locale))
+      continue;
+    std::set<std::vector<std::uint8_t>> shapes{missing};
+    for (const char32_t letter : letters) {
+      const auto text = Rml::StringUtilities::ToUTF8(
+          static_cast<Rml::Character>(letter));
+      const auto drawn =
+          show(text, " lang=\"" + std::string(info.locale) + "\"");
+      if (drawn == missing || drawn == show(" ", ""))
+        throw std::runtime_error(std::string(info.locale) + " lacks " + text);
+    }
+  }
+
+  // The same character, as Chinese and as Japanese readers write it.
+  const auto own_font = [](std::string_view region) {
+    for (const auto *font : system_fonts(region))
+      if (font->language == region && !find_system_font(font->regular).empty())
+        return true;
+    return false;
+  };
+  if (!own_font("zh-CN") || !own_font("ja"))
+    return;
+  constexpr auto character = "直";
+  const auto chinese = show(character, " lang=\"zh-CN\""),
+             japanese = show(character, " lang=\"ja\"");
+  check(chinese != japanese, "a language tag selects the regional shape");
+  select_language("zh-CN");
+  check(show(character, "") == chinese,
+        "text without a tag has the shape of the interface language");
+  select_language("ja");
+  h.frame();
+  check(h.pixels() == japanese,
+        "a switch of the language redraws text that stays the same");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -4793,10 +6009,26 @@ int main(int argc, char **argv) {
   return run_cases(
       "workbench_views_test.cpp",
       {
+          {"Settings typed values",
+           settings_panel_saves_and_refuses_typed_values},
+          {"Settings choices", settings_panel_previews_choices_before_saving},
+          {"Settings definitions", settings_panel_follows_new_definitions},
+          {"Settings search and reset", settings_panel_searches_and_resets},
+          {"Settings scopes", settings_panel_tells_the_scopes_apart},
+          {"Settings Escape and focus return",
+           settings_panel_closes_in_steps_and_returns_the_focus},
+          {"Settings input isolation",
+           settings_panel_takes_all_input_of_the_window},
+          {"Settings language switch", settings_panel_follows_the_language},
+          {"Settings layout", settings_panel_fits_every_window},
+          {"framework settings",
+           framework_settings_apply_over_the_hosts_defaults},
+          {"fonts for every language", installed_fonts_draw_every_language},
           {"native host surface isolation", native_host_surfaces_are_isolated},
           {"docked editor pixel edges", docked_editors_share_pixel_edges},
           {"single fixed editor slot", fixed_editor_uses_its_full_slot},
           {"split gestures and narrow tab close", split_gestures_and_narrow_tab_close},
+          {"presented editor groups", present_reports_the_open_editor_groups},
           {"retained Assistant mount",
            retained_assistant_survives_reload_and_routes_input},
           {"Assistant tool permissions",
@@ -4839,6 +6071,8 @@ int main(int argc, char **argv) {
            mounted_table_routes_input_and_scopes_queries},
           {"mounted table capture and lifecycle",
            mounted_table_releases_capture_and_pending_navigation},
+          {"view button alignment",
+           view_buttons_center_rendered_lines_across_wrapped_rows},
           {"jobs and dialog",
            jobs_and_dialog_dispatch_commands_and_one_response_per_revision},
           {"context menu", context_menu_stays_in_bounds_and_closes},
@@ -4880,6 +6114,10 @@ int main(int argc, char **argv) {
            controller_primary_sidebar_never_orphans_containers},
           {"collection hides unreadable narrow detail slivers",
            collection_hides_unreadable_narrow_detail_slivers},
+          {"pointer focus never shows a tooltip",
+           pointer_focus_never_shows_a_tooltip},
+          {"collection keeps short details and counts at fractional scales",
+           collection_keeps_short_details_and_counts_at_fractional_scales},
           {"collection stacks and wraps tree labels",
            collection_stacks_and_wraps_tree_labels},
           {"collection retains nested focus and scoped disclosures",
@@ -4898,6 +6136,8 @@ int main(int argc, char **argv) {
            controller_unified_regions_inline_bar_and_zen_mode},
           {"collection separates selection from activation",
            collection_separates_selection_from_activation},
+          {"collection empties while its scrollbar shows",
+           collection_empties_while_its_scrollbar_shows},
           {"collection rejects invalid tree updates",
            collection_rejects_invalid_tree_updates},
           {"collection preserves click across intervening identical shared "

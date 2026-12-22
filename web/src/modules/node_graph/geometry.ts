@@ -7,6 +7,7 @@ import {
   outer_gap,
   pointer_target,
   radius,
+  stroke,
   title,
   unit,
 } from "../../theme/generated/designScale.ts";
@@ -727,6 +728,7 @@ export class GraphGeometry {
     zoom: number,
     projected: readonly GraphRect[],
     occupied: readonly number[],
+    clearance = 2 * gap / zoom,
   ) {
     const dx = b.x - a.x, dy = b.y - a.y;
     const pad = gap / zoom, headerPad = inset / (2 * zoom);
@@ -761,7 +763,7 @@ export class GraphGeometry {
     for (;;) {
       const prev = before, next = after;
       for (const n of this.nodes) {
-        block(n.x, n.y, n.x + n.width, n.y + n.height, 2 * pad);
+        block(n.x, n.y, n.x + n.width, n.y + n.height, clearance);
       }
       for (let i = 0; i < this.headers.length; ++i) {
         if (this.groups[i].shape === "lane") continue;
@@ -792,13 +794,46 @@ export class GraphGeometry {
     return true;
   }
 
-  minimapOccludes(box: GraphRect, selected: string | null) {
-    const node = selected !== null && this.byId.get(selected);
-    if (node && overlaps(box, node)) return true;
+  /** The height for a group's title at the current floor. Below the header's
+   * own height it may use the empty strip above the members, never a card. */
+  titleBand(index: number, line: number, zoom: number) {
+    const g = this.groups[index], header = this.headers[index].height;
+    const height = line + stroke / zoom;
+    if (header >= line || g.height < height) return header;
+    const band = { x: g.x, y: g.y, width: g.width, height };
+    for (const n of this.nodes) if (overlaps(band, n)) return header;
+    for (const other of this.groups) {
+      if (other.y > g.y && overlaps(band, other)) return header;
+    }
+    return line;
+  }
+
+  /** Whether an overview at this world rectangle covers a card, a painted
+   * header or guide label, a chart mark, or a packed caption from `first` on. */
+  minimapOccludes(
+    box: GraphRect,
+    zoom: number,
+    painted: readonly (readonly GraphRect[])[],
+    captions: readonly number[],
+    first: number,
+  ) {
+    const margin = gap / zoom;
+    for (const n of this.nodes) if (overlaps(box, n, margin)) return true;
+    for (const labels of painted) {
+      for (const label of labels) if (overlaps(box, label, margin)) return true;
+    }
     if (this.scene.guides) {
       for (const g of this.scene.guides) {
-        if (g.kind === "bar" && overlaps(box, g)) return true;
+        if (g.kind === "bar" && overlaps(box, g, margin)) return true;
       }
+    }
+    for (let i = first; i < captions.length; i += 4) {
+      if (
+        box.x < captions[i + 2] + margin &&
+        box.x + box.width > captions[i] - margin &&
+        box.y < captions[i + 3] + margin &&
+        box.y + box.height > captions[i + 1] - margin
+      ) return true;
     }
     return false;
   }

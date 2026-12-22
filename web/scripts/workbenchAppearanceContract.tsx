@@ -329,7 +329,7 @@ export async function check_appearance() {
     const icon = element(".workbench-collection-title .workbench-icon");
     for (const zoom of [0.8, 1.5, 1.75, 2]) {
       prefs.set("zoom", zoom);
-      for (const text of settings.textSize.choices) {
+      for (const { value: text } of settings.textSize.choices) {
         prefs.set("textSize", text);
         const label = `A03 at ${zoom}× zoom, ${text}× text`;
         near(label, fontSize(), body * text * zoom);

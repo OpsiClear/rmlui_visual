@@ -1,10 +1,14 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { accessibleIconName } from "../../icons/iconNames.ts";
+import { message, t } from "../locale.ts";
 import type { ActionPresentation, CollectionEmptyAction, CollectionState, JobCommand, JobsSnapshot } from "../types.ts";
 import "./workbenchViews.css";
 
-const commandLabels = { cancel: "Cancel", dismiss: "Dismiss" };
+const states = {
+  Failed: message("Failed"), Cancelled: message("Cancelled"), Completed: message("Completed"),
+  Running: message("Running"), Queued: message("Queued"),
+};
 
 export function JobsView(props: {
   snapshot: JobsSnapshot;
@@ -28,12 +32,12 @@ export function JobsView(props: {
         <div
           class="workbench-view-empty workbench-view-empty--guide wb-jobs-empty"
           role="region"
-          aria-label="Jobs"
+          aria-label={t("Jobs")}
           aria-busy={loading()}
         >
           <span role={props.emptyState === "Error" ? "alert" : "status"}>
-            {props.emptyMessage || (loading() ? "Loading jobs..."
-              : props.emptyState === "Error" ? "Could not load jobs." : "No jobs.")}
+            {props.emptyMessage || (loading() ? t("Loading jobs...")
+              : props.emptyState === "Error" ? t("Could not load jobs.") : t("No jobs."))}
           </span>
           <Show when={!loading() && props.onAction && props.emptyAction}>
             {(action) => (
@@ -52,17 +56,21 @@ export function JobsView(props: {
         </div>
       }
     >
-      <ul class="wb-jobs workbench-list" aria-label="Jobs">
+      <ul class="wb-jobs workbench-list" aria-label={t("Jobs")}>
         <For each={ids()}>
           {(id) => {
             const job = () => byId().get(id)!;
             const open = createMemo(() => props.onAction && props.openAction?.(id));
-            const action = createMemo<keyof typeof commandLabels | undefined>(() => {
+            const openReason = () => {
+              const reason = open()!.status.disabledReason;
+              return reason && t(reason);
+            };
+            const action = createMemo<"cancel" | "dismiss" | undefined>(() => {
               const { running, cancellable, cancelled, finished, error } = job();
               if (running && cancellable && !cancelled && !finished) return "cancel";
               if (!running && (finished || cancelled || error)) return "dismiss";
             });
-            const state = createMemo(() => {
+            const state = createMemo<keyof typeof states>(() => {
               const { error, cancelled, finished, running } = job();
               if (error) return "Failed";
               if (cancelled) return "Cancelled";
@@ -71,10 +79,9 @@ export function JobsView(props: {
             });
             const detail = createMemo(() => {
               const phase = job().phase;
-              if (!phase) return state();
-              return state() !== "Running" && phase !== state()
-                ? `${phase} - ${state()}`
-                : phase;
+              // The phase is the host's text. Only the state is ours to translate.
+              if (!phase || phase === state()) return t(states[state()]);
+              return state() !== "Running" ? `${phase} - ${t(states[state()])}` : phase;
             });
             const percent = createMemo(() => {
               const fraction = job().fraction;
@@ -104,8 +111,8 @@ export function JobsView(props: {
                   <Show when={job().error || job().cancelled || job().finished}>
                     <WorkbenchIcon
                       name={job().error ? "error" : job().cancelled ? "stop" : "check_circle"}
-                      aria-label={state()}
-                      title={state()}
+                      aria-label={t(states[state()])}
+                      title={t(states[state()])}
                     />
                   </Show>
                   <strong title={job().label}>{job().label}</strong>
@@ -114,13 +121,13 @@ export function JobsView(props: {
                       <button
                         type="button"
                         class="wb-job-action"
-                        aria-label={`${accessibleIconName(open()!.definition.title, "Open task")} ${job().label}`}
+                        aria-label={`${accessibleIconName(t(open()!.definition.title), t("Open task"))} ${job().label}`}
                         disabled={!open()!.status.enabled}
-                        title={open()!.status.disabledReason}
-                        aria-description={open()!.status.disabledReason}
+                        title={openReason()}
+                        aria-description={openReason()}
                         onClick={() => props.onAction?.(actionId, id)}
                       >
-                        <IconLabel text={open()!.definition.title} />
+                        <IconLabel text={t(open()!.definition.title)} />
                       </button>
                     )}
                   </Show>
@@ -131,7 +138,8 @@ export function JobsView(props: {
                         class="wb-job-action"
                         aria-disabled={submitted() || undefined}
                         aria-busy={submitted() || undefined}
-                        aria-label={`${commandLabels[command]} ${job().label}`}
+                        aria-label={command === "cancel" ? t("Cancel {job}", { job: job().label })
+                          : t("Dismiss {job}", { job: job().label })}
                         onClick={() => {
                           if (submitted()) return;
                           setSubmittedKey(key());
@@ -142,7 +150,7 @@ export function JobsView(props: {
                           });
                         }}
                       >
-                        {commandLabels[command]}
+                        {command === "cancel" ? t("Cancel") : t("Dismiss")}
                       </button>
                     )}
                   </Show>

@@ -2,13 +2,20 @@
 // Do not hand-edit.
 
 export const appearanceSettings = Object.freeze({
+  language: Object.freeze({
+    id: "appearance.language",
+    title: "Display language",
+    category: "General",
+    default: "auto",
+    choices: Object.freeze(["auto", "en", "es", "fr", "de", "pt-BR", "it", "zh-CN", "zh-TW", "ja", "ko", "ru", "tr", "nl", "pl", "id", "vi"] as const),
+    keywords: "locale translation",
+  } as const),
   theme: Object.freeze({
     id: "appearance.theme",
-    title: "Color Theme",
+    title: "Color theme",
     category: "Appearance",
     default: "dark",
     choices: Object.freeze(["dark", "light"] as const),
-    followHost: "Follow host or built-in default",
     presets: Object.freeze(["dark-2026", "light-2026", "high-contrast-dark", "high-contrast-light", "dark-plus", "light-plus", "dark-modern", "light-modern", "visual-studio-dark", "visual-studio-light", "abyss", "kimbie-dark", "monokai", "monokai-dimmed", "quiet-light", "red", "solarized-dark", "solarized-light", "tomorrow-night-blue", "dracula", "one-dark-pro", "github-dark", "nord", "catppuccin-mocha", "gruvbox-dark"] as const),
     keywords: "color colour dark light system",
   } as const),
@@ -21,7 +28,7 @@ export const appearanceSettings = Object.freeze({
   } as const),
   zoom: Object.freeze({
     id: "appearance.scale",
-    title: "Workbench zoom",
+    title: "Interface scale",
     category: "Appearance",
     default: 1,
     choices: Object.freeze([0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2] as const),

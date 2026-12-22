@@ -208,6 +208,75 @@ Keep keyboard shortcuts in the trailing column of menus and pickers, on
 the same line as the command when space allows. Use plain text there;
 reserve keycaps for teaching or editing a binding.
 
+### User stories for actions
+
+A host can describe what its commands are for and check that they do it.
+Write the stories in a separate JSON document:
+
+```json
+{
+  "interactions": [{ "id": "row.pick", "title": "Pick a row" }],
+  "stories": [{
+    "id": "review-report",
+    "role": "analyst",
+    "want": "review the report for one row",
+    "benefit": "I can explain its total",
+    "steps": [
+      { "actions": ["row.pick"], "result": "The row is marked", "changes": ["row"] },
+      { "actions": ["report.open"], "triggers": ["click", "menu"],
+        "result": "The report opens", "expect": "page == 'report'" }
+    ]
+  }]
+}
+```
+
+An interaction is a user action without a registered command. Its ID may not
+repeat a command ID. Any one of a step's `actions` performs the step.
+`triggers` narrows it to `click`, `shortcut`, `menu`, `palette`, `gesture`,
+`agent` or `program`; without it, every trigger except `program` counts. Each
+step needs `expect`, a `when` clause that holds after the action, or
+`changes`, context keys of which at least one must differ afterwards. Give a
+story or an interaction `hosts` (`desktop`, `web`) if it exists on one host
+only. Steps other than the first and last can be `optional`.
+
+On desktop, `parse_action_stories()` reads the document and
+`action_story_problems()` compares it with the host's command IDs. Both report
+every problem, including commands without a story. Attach an `ActionRecorder`
+to follow the user:
+
+```cpp
+ActionRecorder recorder{catalog, "desktop", controller.context_keys()};
+actions.observe(&recorder);
+recorder.perform("row.pick", ActionTrigger::Click, [&] { pick(row); });
+recorder.refresh();  // Each frame, after controller.present()
+```
+
+The workbench passes the trigger for its own buttons, menus, palette and
+shortcuts. Pass one to `ActionRegistry::invoke()` for the host's own controls.
+A result that has not appeared yet is `Pending`. It becomes `Met` when a later
+`refresh()` finds it, or `Unmet` when the user goes on without it. Records
+stay in memory, in a ring of 256 by default, and hold only IDs and states.
+
+`layout.activityActions` maps activity container IDs to command IDs, such as
+`{"project.reports": "report.show"}`. A click on that icon is then reported as
+that command. The click still does what it did before.
+
+Stories can check these workbench context keys on both hosts:
+
+| Keys | Values |
+|---|---|
+| `sideBarVisible`, `auxiliaryBarVisible`, `panelVisible`, `panelMaximized`, `inZenMode`, `multipleEditorGroups` | `true` or `false` |
+| `editorGroupCount` | A number |
+| `activeViewlet`, `activeAuxiliary`, `activePanel` | The container shown in the primary side bar, secondary side bar or Panel, or `''` |
+| `viewContainer.<id>.location` | `PrimarySideBar`, `SecondarySideBar`, `Panel`, or `''` when closed |
+| `activityBarPosition` | `side`, `top`, `bottom` or `hidden` |
+| `sideBarPosition` | `left` or `right` |
+| `panelPosition` | `bottom`, `left`, `right` or `top` |
+| `panelAlignment` | `full`, `editor`, `left` or `right` |
+
+In the browser, the `when` and `enablement` clauses of actions still see the
+last four keys in the manifest's spelling, such as `Side` or `FullWidth`.
+
 ### Panel geometry and input
 
 A panel owns its left and right gutters once. Embedded forms use the space
@@ -253,11 +322,158 @@ moves only the attached endpoint of a crossing timeline edge. An unrelated
 orthogonal route is recalculated if blocked at the drop position, not just
 because the pointer passed over it.
 
+### Settings panel
+
+Every host gets the same Settings panel. It begins with settings that the
+workbench defines and applies itself: display language, color theme, interface
+scale, UI text size, density and reduced motion. The application's own settings
+follow under its title. Declare them in the manifest's UI configuration:
+
+```json
+{
+  "ui": {
+    "schemaVersion": 1,
+    "title": "Garden",
+    "workbench": { "settings": ["workbench.compactRail", "workbench.quickInput"] },
+    "contributions": {
+      "actions": [{ "id": "garden.settings", "title": "Settings", "shortcut": "Ctrl+," }],
+      "settings": [
+        {
+          "id": "garden.grid", "title": "Map grid", "description": "Pattern behind every map.",
+          "section": "Maps", "default": "dots",
+          "choices": [{ "value": "dots", "label": "Dots" }, { "value": "lines", "label": "Lines" }]
+        },
+        {
+          "id": "garden.depth", "title": "Bed depth", "section": "Beds", "default": 3,
+          "minimum": 1, "maximum": 12, "step": 0.5, "unit": "m"
+        }
+      ]
+    }
+  },
+  "layout": { "settingsAction": "garden.settings" }
+}
+```
+
+The default decides the control. A Boolean is a checkbox, a number is a number
+field, text with `choices` is a list and other text is a text field of up to
+1,024 bytes. `description`, `keywords`, `minimum`, `maximum`, `step` and `unit`
+are optional, and values between two steps are valid. IDs must not start with
+`appearance.`, `accessibility.`, `workbench.`, `editor.`, `notifications.`,
+`extension.` or `local.`. An invalid setting stops the manifest from loading,
+and the error names the setting.
+
+`workbench.settings` lists the optional framework settings to show. List the
+ones that the host acts on, from `accessibility.signals`,
+`workbench.compactRail`, `workbench.quickInput`, `workbench.statusBarVisible`,
+`workbench.centeredLayout`, `workbench.hiddenTools`, `workbench.hiddenStatus`,
+`editor.enablePreview`, `editor.pinnedSizing`, `editor.pinnedRow`,
+`editor.dimInactive` and `notifications.doNotDisturb`. Without the list, a
+browser host shows all of them and a desktop host none.
+
+`layout.settingsAction` names the command that opens the panel. The workbench
+binds it and puts its button at the bottom of the Activity Bar. With
+`layout.workspaceSettings`, users can also give a setting another value in one
+workspace.
+
+On desktop, a `SettingsStore` holds the values and saves them as JSON:
+
+```cpp
+SettingsStore settings(user_settings_file("garden"));
+registration.use_settings(settings, [&](std::string_view id, const SettingValue& value) {
+    if (id == "garden.depth") beds.set_depth(std::get<double>(value));
+});
+registration.register_workbench(controller, actions);
+// Each frame, before registration.update():
+registration.apply_settings(workbench, frame, controller);
+```
+
+In the browser, `mountWorkbench` does the rest. Without `workspace`, changes
+last until the page closes.
+
+```ts
+const workbench = mountWorkbench(manifest, {
+  root, views, workspace: "garden",
+  onSettingsChange: (values) => beds.setDepth(values["garden.depth"] as number),
+});
+```
+
+In a browser the panel also has pages for keyboard shortcuts, profiles and
+Settings Sync. `settingsPages: ["shortcuts"]` keeps only the named ones, and
+`settingsPages: []` none.
+
+The callback gets every value once at the start, and again after each change by
+the panel, a command or the application. The application changes a value with
+`settings.set(id, value)` or `workbench.setSetting(id, value)`. Give a value
+from a command line or a link `SettingScope::Session`, or `{ session: true }`
+in the browser: it wins over the saved one and is never saved.
+
+An invalid value in the file falls back to its default without touching the
+others, and `settings.problem()` names it. Entries that this version does not
+know stay in the file, and two open windows keep each other's changes. A host
+with its own file format passes a save function to `SettingsStore` instead of a
+path.
+
+`when` and `enablement` clauses can read every setting as `config.<id>`, for
+example `config.garden.grid == 'dots'`, and `settingsOpen` while the panel is
+open.
+
+### Display language
+
+The workbench's own text comes in English and 15 other languages. **Display
+language** is **Automatic (system)** by default: the first of the user's system
+languages that the workbench has, or English. A new choice takes effect at once,
+in open menus and dialogs too.
+
+Write the application's text in English, in the code and in the manifest, and
+supply one table with its translations. Each row holds one text per language:
+
+```json
+{
+  "languages": ["de", "ja"],
+  "messages": {
+    "Map grid": ["Kartenraster", "地図のグリッド"],
+    "{count} beds": ["{count} Beete", "花壇 {count} 面"],
+    "Plant": ["Pflanze", "植物"],
+    "verb|Plant": ["Pflanzen", "植える"]
+  }
+}
+```
+
+A language without a column, or a text without a row, stays English. When one
+English text needs two translations, start one key with a lowercase word and
+`|`. The prefix is never shown.
+
+| | Desktop | Browser |
+|---|---|---|
+| Add the table | `add_messages(json)` | `messages` option of `mountWorkbench` |
+| Show a text | `localize("Save")` | `t("Save")` |
+| Fill in values | `localize("{count} beds", {{"count", "3"}})` | `t("{count} beds", { count: 3 })` |
+| Mark a text that is stored first | `message("Save")` | `message("Save")` |
+| Read the language in use | `current_language()` | `language()` |
+
+The workbench translates the titles of commands, menus, views and settings when
+it shows them, so register those in English. Translate whole sentences instead
+of joining parts, and never compare a translated text or use it as a key. Markup
+that the host keeps goes stale with the language: compare `language_revision()`
+on desktop, or watch `appearance.language` in the settings callback.
+
+On desktop, a language that the interface font cannot draw uses a font of the
+operating system.
+
+`python tools/contracts/check_locales.py --host PATH` checks the application's
+table for missing and unused rows and for lost `{name}` fields. The table can
+leave out a text that the workbench itself shows on the same side, desktop or
+browser. Each side has only the rows it shows. The workbench's own table is
+`specs/messages.json`. After changing interface text or moving it between
+desktop and browser code, update the table, run
+`python tools/contracts/generate.py` and then `check_locales.py` without `--host`.
+
 ### Framework preferences and host layout
 
-The framework owns theme, text size, zoom, keyboard navigation and overflow.
-Native hosts can use `appearance_settings()` and assign `ui_text_scale(settings)`
-to `frame.appearance.text_size`. **UI Text Size** changes typography independently
+The framework owns theme, text size, scale, keyboard navigation and overflow. A
+native host without the [Settings panel](#settings-panel) can use
+`appearance_settings()` and assign `ui_text_scale(settings)` to
+`frame.appearance.text_size`. **UI text size** changes typography independently
 of interface scale. Keep tool choices out of user appearance preferences.
 
 The application owns its commands and their placement. For a web `viewport2d`
@@ -284,8 +500,9 @@ from host policy. For example, the framework frames a rectangle and composites
 visible layers; the application chooses which objects to expose and supplies
 their geometry. When adding a shared feature, register its public SDK and web
 entry points and the SDK calls or types a full integration must use. Keep
-product-specific choices in the host. Change universal appearance options in
-`specs/appearance.json`, then run `python tools/contracts/generate.py`.
+product-specific choices in the host. Change the framework's settings in
+`specs/appearance.json` or `specs/settings.json`, then run
+`python tools/contracts/generate.py`.
 
 Run `python tools/contracts/check_ui_ownership.py` to check the registry and
 native/web boundaries. Add `--host PATH` to check an application for forks
@@ -352,7 +569,8 @@ each integration; listing a file never exempts it from the boundary rules.
   **New note** and **More tools** in every group's strip instead of a toolbar
   row, and each acts on its own group. Its editor body starts directly below
   the strip.
-- Mount `PreferencesEditor` when opening Settings or Keyboard Shortcuts.
+- Mount `PreferencesEditor` when opening Keyboard Shortcuts or profiles. It can
+  also list settings, for a host without the [Settings panel](#settings-panel).
   Supply the typed values and shortcut profiles, pass the host's physical
   chord to `record()`, and commit a successful edit through the host's normal
   persistence callback. `Extensions::use_shortcuts()` attaches the same
@@ -2848,6 +3066,11 @@ history. A nonempty secondary label adds a host command reported by
 `take_events()` as `NodeGraphEventType::NodeSecondaryAction` with the original
 `node_id`. Leave `show_node_context_menu` off for host-managed menus.
 
+`visible_labels()` lists the card titles and tags, group titles and route
+captions on screen with their final shortened text, size and bounds. Pass the `guide_index`
+from a `SelectionChanged` event to `set_selection()` to restore a picked
+interval after replacing the scene.
+
 Call `update()` each frame. For separate shortcut routing, let RmlUi handle
 menu keys while `node_menu_open()` and Escape while `node_details_visible()`.
 Use the graph's `describe_accessibility()` and `handle_accessibility()` in
@@ -3176,14 +3399,20 @@ operation appropriate for its document.
 
 Settings declare an ID, title, default choice and available choices.
 Add `setting_definitions()` to the host's `Settings` model before reading
-its saved layers. Attach that model with `use_settings()`. Its setting IDs
-are `extension.<package-id>.<local-id>`. The default shortcut accepts F1–F24
+its saved layers. Attach that model with `use_settings()`. With a
+`SettingsStore`, pass the definitions to `define()` and `store.settings()` to
+`use_settings()`, and call `define()` again after a package change. The setting
+IDs are `extension.<package-id>.<local-id>`. The default shortcut accepts F1–F24
 or a letter or digit with Ctrl, Alt or Super. Write modifiers in
 Ctrl, Alt, Shift, Super order. Use `reserve_shortcuts()` for host bindings and
 `invoke_shortcut()` with the active view when keyboard input is available.
 Host bindings take priority. Conflicting active package defaults are suppressed
 until the conflict clears. The menu and palette use the same effective label
 and action availability as keyboard dispatch.
+
+Version 8 accepts the setting rows of an [application](#settings-panel), with a
+local ID and with the package title as the default section. A condition compares
+a checkbox with `true` or `false`.
 
 Version 7 adds `container.activityIcon`, a Material Symbols name such as `description`, for a primary sidebar.
 Set `container.activityGroup` to place its button in a named activity group.
@@ -3407,6 +3636,17 @@ These changes can affect a host that worked with an earlier release. See
   `ViewportModule` takes back the drag's edits. A host that drives a
   `ViewportView` itself sets that callback to revert what the drag changed.
 
+**Settings and language.**
+- `appearance.language` and the optional settings listed under
+  [Settings panel](#settings-panel) now belong to the framework. `Settings`
+  throws `std::invalid_argument` for a definition of one of them with another
+  default or other choices. Take the rows from `framework_settings()` instead.
+- `SettingScope` gains `Session`. Add the case to an exhaustive `switch`.
+- `Settings::restore()` keeps the saved values of settings that the host does
+  not define, where it dropped them. `restore_valid()` also takes a payload with
+  invalid values, keeps the others and returns the IDs of the invalid ones.
+- Portable profiles can hold `language`. An earlier release refuses such a file.
+
 ## Workbench data views
 
 The headless `model` component provides polygon geometry in `polygon2d.hpp`,
@@ -3607,7 +3847,7 @@ controls whether they can be reopened.
 A new preview can replace the group's previous clean preview. Try **Preview
 a Copy of the Active Editor** in Studio. **Keep Open** (`Ctrl+Enter` on a
 preview), pinning or editing keeps it from being replaced. Turn off **Enable
-Preview Tabs** to open permanent tabs instead.
+preview tabs** to open permanent tabs instead.
 
 - Drag a tab to an edge or choose **Split Right** or **Split Down** from
   its menu. `Ctrl+1` through `Ctrl+9` focus groups; `Ctrl+Alt` plus an arrow
@@ -3627,17 +3867,19 @@ Preview Tabs** to open permanent tabs instead.
 **Keyboard and accessibility.** `Alt+F1` opens **Accessibility Help** for
 the focused region. `Alt+F2` opens **Accessible View** for hover text,
 notifications and progress. To lock a hover and focus its actions, press
-`Ctrl+Alt+H` in Studio or `Ctrl+F1` on Web. **Accessibility Signals** opts
+`Ctrl+Alt+H` in Studio or `Ctrl+F1` on Web. **Accessibility signals** opts
 into progress and error sounds. **Show Notifications** in Studio and **Show
 Notification Center** on Web reopen history. **Do Not Disturb** hides routine
 pop-ups, not errors.
 
-**Settings and shortcuts.** Open Settings with `Ctrl+,`. Search with
-`@modified`, `@id:` or `@category:`. **Workspace** overrides **User** even
-after **Switch Profile**. Studio uses the document folder or, for an untitled
-document, the startup folder. Web stores preferences in the browser for the
-viewer path and server or standalone configuration. In **Keyboard Shortcuts**,
-find a command or key, record the combination and apply or save it. **Remove**
+**Settings and shortcuts.** Open Settings with `Ctrl+,`. Changes apply at once,
+including **Display language**. Search by name, description or choice, or with
+`@modified` or `@id:`. A changed setting has a marker and a **Reset** button.
+**Workspace** overrides **User** even after **Switch Profile**. Studio uses the
+document folder or, for an untitled document, the startup folder. Web stores
+preferences in the browser for the viewer path and server or standalone
+configuration. In **Keyboard Shortcuts**, find a command or key, record the
+combination and apply or save it. **Remove**
 unbinds a shortcut; **Reset** restores the inherited binding. Web shortcut
 edits belong to the active profile; Studio also offers Workspace bindings.
 

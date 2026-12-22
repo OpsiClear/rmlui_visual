@@ -3,6 +3,7 @@
 #include <rmlui_visual/workbench.hpp>
 #include <rmlui_visual/workbench_layout.hpp>
 
+#include "mounted_pane.hpp"
 #include "quick_pick_view.hpp"
 #include "workbench_impl.hpp"
 
@@ -23,8 +24,8 @@ namespace {
 
 constexpr Input outside_pointer{-1.f, -1.f};
 
-enum class Surface { Content, Workbench, Picker };
-enum class Modal { None, Host, Picker };
+enum class Surface { Content, Workbench, Picker, Pane };
+enum class Modal { None, Host, Picker, Pane };
 
 Input pointer(double x, double y, int mods = 0) {
   Input input{static_cast<float>(x), static_cast<float>(y)};
@@ -166,6 +167,8 @@ public:
     if (workbench_.quick_pick_open() &&
         (!buttons || capture_ != Surface::Picker))
       send_picker(outside_pointer);
+    if (!buttons || capture_ != Surface::Pane)
+      send_pane(outside_pointer);
     if (buttons && capture_ == Surface::Content) {
       for (int button = 0; button <= GLFW_MOUSE_BUTTON_LAST; ++button) {
         if (buttons & (1u << button))
@@ -179,6 +182,8 @@ public:
       input.middle_up = (buttons & (1u << GLFW_MOUSE_BUTTON_MIDDLE)) != 0;
       if (capture_ == Surface::Picker)
         send_picker(input);
+      else if (capture_ == Surface::Pane)
+        send_pane(input);
       else
         send_workbench(input);
     }
@@ -206,6 +211,12 @@ private:
   // An Alt key pressed with no other key or button since. Its release toggles
   // the menu bar, as in VS Code.
   bool alt_alone_ = false;
+  // The last key gave a covering pane's text field the focus, so the character
+  // that GLFW reports next was not typed there.
+  bool skip_character_ = false;
+  // The last key pressed in a picker or a covering pane. When the press closed
+  // it, nothing below may see the key's repeats and release.
+  std::optional<int> covered_key_;
   // The content element Alt took focus from, and the document focus it parked
   // there, restored when the menu bar returns focus to the host unless
   // something else took content focus since.
@@ -243,6 +254,7 @@ private:
     const auto next = popup || (options_.modal_open && options_.modal_open())
                           ? Modal::Host
                       : workbench_.quick_pick_open() ? Modal::Picker
+                      : workbench_.modal_open()      ? Modal::Pane
                                                      : Modal::None;
     if (next == modal_ && popup == popup_)
       return;
@@ -276,6 +288,8 @@ private:
       return Surface::Content;
     if (modal_ == Modal::Picker)
       return Surface::Picker;
+    if (modal_ == Modal::Pane)
+      return Surface::Pane;
     if (workbench_.contains(point.x, point.y))
       return Surface::Workbench;
     if (options_.controller &&
@@ -303,15 +317,31 @@ private:
     content_parked_.reset();
   }
 
-  void send_picker(const Input &input, std::u32string_view text = {},
-                   std::optional<QuickPickKey> key = {}) {
+  QuickPickInput modal_event(const Input &input, std::u32string_view text,
+                             std::optional<QuickPickKey> key) const {
     QuickPickInput event;
     event.pointer = input;
     event.text = text;
     event.alt = (mods_ & GLFW_MOD_ALT) != 0;
     if (key)
       event.keys.push_back(*key);
-    workbench_.input_quick_pick(event);
+    return event;
+  }
+
+  void send_picker(const Input &input, std::u32string_view text = {},
+                   std::optional<QuickPickKey> key = {}) {
+    workbench_.input_quick_pick(modal_event(input, text, key));
+  }
+
+  void send_pane(const Input &input, std::u32string_view text = {},
+                 std::optional<QuickPickKey> key = {}) {
+    if (auto *pane = workbench_.impl_->modal_pane())
+      pane->input(modal_event(input, text, key));
+  }
+
+  Rml::Element *pane_text() const {
+    const auto *pane = workbench_.impl_->modal_pane();
+    return pane ? pane->focused_text() : nullptr;
   }
 
   void move_content(const Input &input) {
@@ -354,6 +384,8 @@ private:
       content_.ProcessMouseLeave();
       if (surface == Surface::Picker)
         send_picker(input);
+      else if (surface == Surface::Pane)
+        send_pane(input);
       else
         send_workbench(input);
     }
@@ -364,6 +396,7 @@ private:
     send_workbench(outside_pointer);
     if (workbench_.quick_pick_open())
       send_picker(outside_pointer);
+    send_pane(outside_pointer);
   }
 
   void focus_content_document() {
@@ -432,9 +465,25 @@ private:
   }
 
   void key(int key, int, int action, int mods) {
+    const auto *before = pane_text();
+    route_key(key, action, mods);
+    const auto *after = pane_text();
+    const bool prints =
+        key >= GLFW_KEY_SPACE && key <= GLFW_KEY_WORLD_2 &&
+        !(mods & (GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER));
+    skip_character_ =
+        prints && action != GLFW_RELEASE && after && after != before;
+  }
+
+  void route_key(int key, int action, int mods) {
     mods_ = mods;
     return_from_menu_bar();
     sync_modal();
+    const bool covered = modal_ == Modal::Picker || modal_ == Modal::Pane;
+    if (action == GLFW_PRESS)
+      covered_key_ = covered ? std::optional(key) : std::nullopt;
+    else if (covered_key_ == key && !covered)
+      return;
     const bool alt = key == GLFW_KEY_LEFT_ALT || key == GLFW_KEY_RIGHT_ALT;
     if (action == GLFW_PRESS)
       alt_alone_ =
@@ -462,6 +511,20 @@ private:
         } else if (command)
           send_picker(cursor(), {}, command);
       }
+      return;
+    }
+    if (modal_ == Modal::Pane) {
+      const auto command = picker_key(key, mods);
+      const bool space = key == GLFW_KEY_SPACE && !command;
+      // A repeat must not act on what the first press opened.
+      const bool acts = space || command == QuickPickKey::Accept ||
+                        command == QuickPickKey::Dismiss;
+      if (action == GLFW_RELEASE || (acts && action != GLFW_PRESS))
+        return;
+      auto point = cursor();
+      point.space = space;
+      if (space || command)
+        send_pane(point, {}, command);
       return;
     }
     if (modal_ == Modal::None) {
@@ -554,7 +617,12 @@ private:
   void character(unsigned int codepoint) {
     return_from_menu_bar();
     sync_modal();
-    if (modal_ == Modal::Picker) {
+    if (std::exchange(skip_character_, false))
+      return;
+    if (modal_ == Modal::Pane) {
+      const auto character = static_cast<char32_t>(codepoint);
+      send_pane(cursor(), {&character, 1});
+    } else if (modal_ == Modal::Picker) {
       if ((mods_ & GLFW_MOD_SUPER) && workbench_.impl_->quick_pick->menu())
         return;
       const auto character = static_cast<char32_t>(codepoint);
@@ -631,7 +699,7 @@ private:
                                           mods);
     } else {
       if (button == GLFW_MOUSE_BUTTON_LEFT) {
-        if (down)
+        if (down && capture_ != Surface::Pane)
           focus_content_document();
         input.down = down;
         input.up = !down;

@@ -31,6 +31,9 @@ struct StudioChrome {
     std::deque<StudioNotification> notifications;
     std::uint64_t serial = 0;
     std::optional<OverlayWidgetSpec> toast;
+    // The toast's untranslated message, and the language that its texts were written in.
+    std::string toast_message;
+    std::uint64_t toast_language = 0;
     double expires = 0;
     bool placed = false, paused = false, alert_toast = false;
 };

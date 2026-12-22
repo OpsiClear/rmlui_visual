@@ -1,4 +1,5 @@
 #include <rmlui_visual/animation.hpp>
+#include <rmlui_visual/locale.hpp>
 
 #include "animation_naming.hpp"
 #include "animation_schema.hpp"
@@ -487,31 +488,31 @@ bool set_component(DocumentValue& value, std::string_view component, double numb
 
 AnimationEdit key_property(const Document& document, const KeyRequest& request) {
     const auto refuse = [](const char* reason) { return AnimationEdit{Change(), reason}; };
-    if (!document.contains(request.object)) return refuse("The object does not exist.");
+    if (!document.contains(request.object)) return refuse(message("The object does not exist."));
     const auto* stored = request.property.empty() ? nullptr : document.get(request.object, request.property);
-    if (!stored || components(*stored).empty()) return refuse("The property cannot be animated.");
+    if (!stored || components(*stored).empty()) return refuse(message("The property cannot be animated."));
     std::vector<std::string> keyed;
     for (const auto& component : request.components.empty() ? components(*stored) : request.components)
         if (std::find(keyed.begin(), keyed.end(), component) == keyed.end()) keyed.push_back(component);
-    if (request.value.index() != stored->index()) return refuse("The component does not fit the property.");
+    if (request.value.index() != stored->index()) return refuse(message("The component does not fit the property."));
     for (const auto& component : keyed)
-        if (!component_value(*stored, component)) return refuse("The component does not fit the property.");
+        if (!component_value(*stored, component)) return refuse(message("The component does not fit the property."));
     for (const auto& component : keyed)
         if (!std::isfinite(*component_value(request.value, component)))
-            return refuse("A value must be a finite number.");
+            return refuse(message("A value must be a finite number."));
     // The property's own order, so the request's order changes neither the placement nor the new IDs.
     const auto order = components(*stored);
     std::sort(keyed.begin(), keyed.end(), [&](const std::string& a, const std::string& b) {
         return std::find(order.begin(), order.end(), a) < std::find(order.begin(), order.end(), b);
     });
     const auto time = request.time;
-    const char* beyond = "A time must lie within about 74 days of zero.";
+    const char* beyond = message("A time must lie within about 74 days of zero.");
     if (!within_time_limit(time)) return refuse(beyond);
     std::string sequence = request.sequence;
     if (!sequence.empty()) {
         if (!document.contains(sequence) || document.type(sequence) != sequence_type ||
                 !document.parent(sequence).empty())
-            return refuse("The sequence does not exist.");
+            return refuse(message("The sequence does not exist."));
     } else {
         for (const auto& root : document.roots())
             if (document.type(root) == sequence_type) {

@@ -1,6 +1,35 @@
 import { appearanceSettings } from "../theme/generated/appearanceContract.ts";
+import { message } from "./locale.ts";
 import { canRecordShortcut, normalizeShortcut } from "./shortcutKeys.ts";
 import type { PreferenceValues } from "./workbenchPreferences.ts";
+
+export type SettingValue = string | number | boolean;
+
+/** A setting an application declares. The type of `default` decides its control. */
+export interface SettingDefinition {
+  id: string;
+  title: string;
+  description?: string;
+  section: string;
+  default: SettingValue;
+  /** Turns text into a list. */
+  choices?: { value: string; label: string }[];
+  minimum?: number;
+  maximum?: number;
+  /** Increment of the number field. Values between steps are valid. */
+  step?: number;
+  /** Shown after the number. */
+  unit?: string;
+  keywords?: string;
+}
+
+export interface SettingsCatalog {
+  /** Heading for the application's sections. */
+  title: string;
+  settings: readonly SettingDefinition[];
+  /** Optional framework settings to offer, or all of them when omitted. */
+  framework?: readonly string[];
+}
 
 export type ProfileTheme = typeof appearanceSettings.theme.presets[number];
 export interface UserProfile {
@@ -14,9 +43,34 @@ export interface UserData {
   active: string;
 }
 
+/** A problem to show the user. The text stays in English until then. */
+export class UserDataError extends Error {
+  constructor(source: string, readonly values?: Readonly<Record<string, string>>) {
+    super(source);
+  }
+}
+
 export const maxUserDataBytes = 1024 * 1024;
+const maxSettingBytes = 1024;
 const format = "rmlui_visual.user-data";
 const utf8 = new TextEncoder();
+
+interface SettingLimits {
+  default: unknown;
+  choices?: readonly { value: unknown }[];
+  minimum?: number;
+  maximum?: number;
+}
+
+/** Whether a value has the setting's type and stays within its choices, range or length. */
+export function fitsSetting(limits: SettingLimits, value: unknown): value is SettingValue {
+  const { choices, minimum = -Infinity, maximum = Infinity } = limits;
+  if (typeof value !== typeof limits.default) return false;
+  if (choices) return choices.some((choice) => choice.value === value);
+  if (typeof value === "number") return Number.isFinite(value) && value >= minimum && value <= maximum;
+  return typeof value !== "string" ||
+    (value.length <= maxSettingBytes && value.isWellFormed() && utf8.encode(value).length <= maxSettingBytes);
+}
 
 function identifier(value: unknown, maxBytes = 512): value is string {
   if (typeof value !== "string" || !value || value.length > maxBytes ||
@@ -35,13 +89,13 @@ export const validProfileTheme = (value: unknown): value is ProfileTheme =>
 function object(value: unknown, fields?: readonly string[]): asserts value is Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value) ||
     (fields && Object.keys(value).some((key) => !fields.includes(key)))) {
-    throw new Error("Invalid or unsupported user data fields.");
+    throw new UserDataError(message("Invalid or unsupported user data fields."));
   }
 }
 
 function checkBytes(json: string) {
   if (json.length > maxUserDataBytes || utf8.encode(json).length > maxUserDataBytes) {
-    throw new Error("User data files must not exceed 1 MiB.");
+    throw new UserDataError(message("User data files must not exceed 1 MiB."));
   }
 }
 
@@ -53,11 +107,11 @@ export function readUserData(json: string, validSetting: SettingValidator): User
   try {
     data = JSON.parse(json);
   } catch {
-    throw new Error("Invalid user data JSON.");
+    throw new UserDataError(message("Invalid user data JSON."));
   }
   object(data, ["format", "version", "active", "profiles"]);
   if (data.format !== format || data.version !== 1 || !Array.isArray(data.profiles)) {
-    throw new Error("Expected a workbench user data file (version 1).");
+    throw new UserDataError(message("Expected a workbench user data file (version 1)."));
   }
   return checkedProfiles(data.profiles, data.active, validSetting, true);
 }
@@ -70,13 +124,15 @@ function checkedProfiles(
   for (const item of items) {
     object(item, ["name", "user", "bindings", "theme"]);
     const { name, user, bindings, theme } = item;
-    if (!validProfileName(name) || names.has(name)) throw new Error("Invalid or duplicate profile name.");
+    if (!validProfileName(name) || names.has(name)) {
+      throw new UserDataError(message("Invalid or duplicate profile name."));
+    }
     names.add(name);
     object(user);
     object(bindings);
     const profile: UserProfile = { name, user: {}, bindings: {} };
     if (theme !== undefined) {
-      if (!validProfileTheme(theme)) throw new Error("Unsupported color theme.");
+      if (!validProfileTheme(theme)) throw new UserDataError(message("Unsupported color theme."));
       profile.theme = theme;
     }
     for (const field of Object.keys(user).sort()) {
@@ -84,7 +140,7 @@ function checkedProfiles(
       const value = user[field];
       if ((importing && field === "quickInput") || !validSetting(key, value) ||
         (Array.isArray(value) && (new Set(value).size !== value.length || !value.every((id) => identifier(id))))) {
-        throw new Error("Unsupported user setting or invalid setting value.");
+        throw new UserDataError(message("Unsupported user setting or invalid setting value."));
       }
       (profile.user as Record<string, unknown>)[key] = value;
     }
@@ -92,14 +148,14 @@ function checkedProfiles(
       const label = bindings[id];
       const key = typeof label === "string" && identifier(label) && normalizeShortcut(label);
       if (!identifier(id) || (label !== null && (!key || !canRecordShortcut(key)))) {
-        throw new Error("Invalid or reserved keyboard shortcut.");
+        throw new UserDataError(message("Invalid or reserved keyboard shortcut."));
       }
       return [id, key || null];
     }));
     profiles.push(profile);
   }
   if (!names.has("Default") || typeof active !== "string" || !names.has(active)) {
-    throw new Error("The Default and active profiles must both be present.");
+    throw new UserDataError(message("The Default and active profiles must both be present."));
   }
   return { profiles, active };
 }

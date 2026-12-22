@@ -1,3 +1,4 @@
+#include <rmlui_visual/translate.hpp>
 #include <rmlui_visual/view_header.hpp>
 
 #include <algorithm>
@@ -43,7 +44,7 @@ std::vector<ViewHeaderItem> mounted_view_tabs(const ViewLayout& layout,
     for (const auto id : members) {
         if (!layout.visible(id)) continue;
         const auto label = layout.view_title(id);
-        items.emplace_back(ViewHeaderAction::View, id, translate ? translate(label) : std::string(label),
+        items.emplace_back(ViewHeaderAction::View, id, translated(translate, label),
             1, id == selected, !blocked);
     }
     return items;
@@ -74,9 +75,7 @@ const std::vector<ViewHeaderItem>& ViewHeader::present(const Translate& translat
     auto containers = layout_.containers(area_);
     containers.erase(std::remove_if(containers.begin(), containers.end(),
         [&](auto id) { return layout_.views(id).empty(); }), containers.end());
-    const auto title = [&](std::string_view caption) {
-        return translate ? translate(caption) : std::string(caption);
-    };
+    const auto title = [&](std::string_view caption) { return translated(translate, caption); };
     auto add = [&](ViewHeaderAction op, std::string_view target, std::string caption,
                    unsigned row, bool checked = false, bool enabled = true) -> ViewHeaderItem& {
         return items_.emplace_back(op, target, std::move(caption), row, checked, enabled && !blocked);
@@ -130,7 +129,7 @@ const std::vector<ViewHeaderItem>& ViewHeader::present(const Translate& translat
         if (!row.status.disabled_reason.empty()) item.disabled_reason = title(row.status.disabled_reason);
     }
     if (managed && (!actions_ || !context_)) return items_;
-    add(ViewHeaderAction::Menu, selected, title("View actions"), 0, !options_for_.empty()).glyph = "$(more_horiz)";
+    add(ViewHeaderAction::Menu, selected, title(message("View actions")), 0, !options_for_.empty()).glyph = "$(more_horiz)";
 
     if (!options_for_.empty()) {
         const auto entry = [&](ViewHeaderAction op, std::string_view target, std::string caption,
@@ -145,18 +144,16 @@ const std::vector<ViewHeaderItem>& ViewHeader::present(const Translate& translat
             if (!row.status.disabled_reason.empty()) item.disabled_reason = title(row.status.disabled_reason);
         }
         if (managed) return items_;
-        entry(ViewHeaderAction::Collapse, selected, title(layout_.view_collapsed(selected) ? "Expand view" : "Collapse view"));
-        entry(ViewHeaderAction::Earlier, selected, title("Move view earlier"), false, !adjacent_view(layout_, selected, true).empty());
-        entry(ViewHeaderAction::Later, selected, title("Move view later"), false, !adjacent_view(layout_, selected, false).empty());
+        entry(ViewHeaderAction::Collapse, selected, title(layout_.view_collapsed(selected) ?
+            message("Expand view") : message("Collapse view")));
+        entry(ViewHeaderAction::Earlier, selected, title(message("Move view earlier")), false, !adjacent_view(layout_, selected, true).empty());
+        entry(ViewHeaderAction::Later, selected, title(message("Move view later")), false, !adjacent_view(layout_, selected, false).empty());
         for (const auto group : layout_.view_destinations(selected)) {
-            auto label = title("Move to %s");
-            const auto placeholder = label.find("%s");
             const auto name = title(layout_.container_title(group));
-            if (placeholder != std::string::npos) label.replace(placeholder, 2, name);
-            else label += " " + name;
-            entry(ViewHeaderAction::Move, group, std::move(label));
+            entry(ViewHeaderAction::Move, group,
+                translated(&translate, message("Move to {name}"), {{"name", name}}));
         }
-        entry(ViewHeaderAction::Reset, selected, title("Reset View Location"), false, layout_.can_reset_view_location(selected));
+        entry(ViewHeaderAction::Reset, selected, title(message("Reset View Location")), false, layout_.can_reset_view_location(selected));
     }
     return items_;
 }
@@ -186,7 +183,7 @@ bool ViewHeader::invoke(std::string_view id) {
         } else dismiss_options();
         return true;
     case ViewHeaderAction::Command:
-        return actions_ && actions_->invoke(target);
+        return actions_ && actions_->invoke(target, {}, ActionTrigger::Click);
     default:
         if (!item->menu_entry || options_for_ != selected) return false;
         if (item->action != ViewHeaderAction::ContextCommand && layout_.host_managed(selected)) return false;
@@ -199,7 +196,7 @@ bool ViewHeader::invoke(std::string_view id) {
     case ViewHeaderAction::ContextCommand: {
         const auto action = std::find_if(captured.begin(), captured.end(),
             [&](const auto& command) { return command.id() == target; });
-        return actions_ && action != captured.end() && actions_->invoke(*action);
+        return actions_ && action != captured.end() && actions_->invoke(*action, ActionTrigger::Menu);
     }
     case ViewHeaderAction::Collapse:
         layout_.set_view_collapsed(selected, !layout_.view_collapsed(selected));

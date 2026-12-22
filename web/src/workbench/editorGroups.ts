@@ -1,3 +1,4 @@
+import { message } from "./locale.ts";
 import type {
   BreadcrumbItem,
   EditorGroupLeaf,
@@ -35,7 +36,7 @@ export interface PrimaryViewportView {
 
 const primaryViewport: EditorTabItem = {
   id: "viewer3d",
-  title: "3D Viewport",
+  title: message("3D Viewport"),
   icon: "view_in_ar",
   kind: "viewport3d",
   closable: false,

@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, type JSX, 
 import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { accessibleIconName } from "../../icons/iconNames.ts";
 import { isPlainKeyboardShortcut } from "../../utils/keyboardEventUtils.ts";
+import { t } from "../locale.ts";
 import { ToolButton } from "../ui/HoverTooltip.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import { createDockDrag } from "./dockDrag.ts";
@@ -15,6 +16,7 @@ interface Tabs {
   panelId: string;
   ids: () => string[];
   selected: () => string;
+  /** On screen, in the current language. */
   title: (id: string) => string;
   activate: (id: string) => void;
 }
@@ -30,6 +32,8 @@ export interface AreaTabs extends Tabs {
   area: "PrimarySideBar" | "SecondarySideBar" | "Panel";
   viewTabs: () => boolean;
   nested: () => boolean;
+  /** The English title behind `title`, to compare with a host's own labels. */
+  source: (id: string) => string;
   heading: () => string;
   views: ViewTabs;
 }
@@ -48,7 +52,7 @@ function createViews(store: WorkbenchStore, container: () => string): ViewTabs {
     panelId: createUniqueId(),
     stacked: createMemo(() => ids().length > 1 && store.containerStacked(container())),
     selected: createMemo(() => store.preferredView(container())),
-    title: store.viewTitle,
+    title: store.viewLabel,
     activate: store.revealView,
   };
 }
@@ -75,17 +79,29 @@ export function createAreaTabs(
   });
   const ids = createMemo(() => viewTabs() ? views.ids() : containers());
   const selected = createMemo(() => viewTabs() ? views.selected() : views.container());
+  /** The view a tab is named after. Other tabs carry their container's name. */
+  function namesake(id: string) {
+    if (viewTabs()) return id;
+    if (area === "Panel" && containers().length === 1 && views.ids().length === 1) return views.selected();
+  }
   function title(id: string) {
-    if (viewTabs()) return views.title(id);
-    if (area === "Panel" && containers().length === 1 && views.ids().length === 1) return views.title(views.selected());
-    return area === "PrimarySideBar" ? activityTitle(store, id) : store.containerTitle(id);
+    const view = namesake(id);
+    if (view !== undefined) return store.viewLabel(view);
+    return area === "PrimarySideBar" ? activityTitle(store, id) : store.containerLabel(id);
+  }
+  function source(id: string) {
+    const view = namesake(id);
+    if (view !== undefined) return store.viewTitle(view);
+    const name = store.containerTitle(id);
+    if (area !== "PrimarySideBar" || name !== id) return name;
+    return store.activityDestinations().find((entry) => entry.id === id)?.title || id;
   }
   function activate(id: string) {
     if (viewTabs()) views.activate(id);
     else if (store.containerStacked(id) && store.viewsInContainer(id, true).length > 1) store.selectContainer(area, id);
     else store.revealContainer(area, id);
   }
-  return { area, views, viewTabs, nested, heading, ids, selected, title, activate, panelId: createUniqueId() };
+  return { area, views, viewTabs, nested, source, heading, ids, selected, title, activate, panelId: createUniqueId() };
 }
 
 function activateAndFocus(list: HTMLElement, tabs: Tabs, id: string) {
@@ -143,7 +159,7 @@ function TabButtons(props: {
             data-dock-container={group()}
             data-dock-view={view()}
             aria-label={name()}
-            aria-description={collapsed() ? "Collapsed. Activate to expand." : undefined}
+            aria-description={collapsed() ? t("Collapsed. Activate to expand.") : undefined}
             aria-controls={tabs.selected() ? tabs.panelId : undefined}
             aria-selected={selected()}
             aria-hidden={hidden() || undefined}
@@ -203,8 +219,10 @@ export function SideBarTabs(props: { tabs: AreaTabs; onReset?: () => void; child
   const primary = area === "PrimarySideBar";
   const panel = area === "Panel";
   const inline = createMemo(() => panel && panelTabsInHeader(store));
-  const label = panel ? "Panel views" : primary ? "Primary Side Bar" : "Secondary Side Bar";
-  const menuLabel = panel ? "View actions" : `${label} Layout`;
+  const label = () => panel ? t("Panel views") : primary ? t("Primary Side Bar") : t("Secondary Side Bar");
+  const menuLabel = () => panel ? t("View actions") : primary ? t("Primary Side Bar Layout") : t("Secondary Side Bar Layout");
+  const menuHint = () => panel || !overflow() ? menuLabel()
+    : primary ? t("More views and Primary Side Bar layout") : t("More views and Secondary Side Bar layout");
   const [overflow, setOverflow] = createSignal<Set<string>>();
   let list!: HTMLDivElement;
   let layout!: HTMLButtonElement;
@@ -320,8 +338,8 @@ export function SideBarTabs(props: { tabs: AreaTabs; onReset?: () => void; child
       }
     }
     menu.open(anchor, {
-      label: menuLabel, container: id, view, choices, onReset: props.onReset,
-      groupTitle: group || anchor === layout ? primary ? activityTitle(store, id) : store.containerTitle(id) : undefined,
+      label: menuLabel(), container: id, view, choices, onReset: props.onReset,
+      groupTitle: group || anchor === layout ? primary ? activityTitle(store, id) : store.containerLabel(id) : undefined,
       panelId: panel ? nested() ? views.panelId : panelId : undefined,
     });
   }
@@ -338,10 +356,10 @@ export function SideBarTabs(props: { tabs: AreaTabs; onReset?: () => void; child
         id={heading() ? `${panelId}-title` : undefined}
         role={heading() ? "heading" : !inline() && ids().length ? "tablist" : undefined}
         aria-level={heading() ? 2 : undefined}
-        aria-label={inline() ? undefined : name() || label}
+        aria-label={inline() ? undefined : name() || label()}
         aria-keyshortcuts={heading() ? "Shift+F10" : undefined}
         tabIndex={collapsedHeading() ? 0 : -1}
-        aria-description={collapsedHeading() ? "Collapsed. Activate to expand." : undefined}
+        aria-description={collapsedHeading() ? t("Collapsed. Activate to expand.") : undefined}
         title={name() || undefined}
         data-dock-container={heading() ? container() : undefined}
         data-dock-view={heading() && !stacked() ? views.selected() : undefined}
@@ -370,12 +388,12 @@ export function SideBarTabs(props: { tabs: AreaTabs; onReset?: () => void; child
               class="workbench-sidebar-tabs workbench-panel-tab-group"
               role="tablist"
               aria-hidden={nested() && overflow()?.has(tabId(panelId, selected())) || undefined}
-              aria-label={viewTabs() ? "Panel views" : "View containers"}
+              aria-label={viewTabs() ? t("Panel views") : t("View containers")}
             >
               <TabButtons tabs={props.tabs} overflow={overflow} openMenu={layoutMenu} />
             </div>
             <Show when={nested()}>
-              <div class="workbench-sidebar-tabs workbench-panel-tab-group" role="tablist" aria-label="Views">
+              <div class="workbench-sidebar-tabs workbench-panel-tab-group" role="tablist" aria-label={t("Views")}>
                 <TabButtons tabs={views} overflow={overflow} openMenu={layoutMenu} />
               </div>
             </Show>
@@ -390,11 +408,11 @@ export function SideBarTabs(props: { tabs: AreaTabs; onReset?: () => void; child
         <ToolButton
           ref={layout}
           class="workbench-icon-button workbench-sidebar-layout"
-          aria-label={menuLabel}
+          aria-label={menuLabel()}
           aria-haspopup="menu"
           aria-expanded={menu.anchor() === layout}
           aria-keyshortcuts="Shift+F10"
-          hint={!panel && overflow() ? `More views and ${label} layout` : menuLabel}
+          hint={menuHint()}
           onContextMenu={triggerMenu}
           onKeyDown={triggerMenu}
           onClick={triggerMenu}
@@ -408,6 +426,7 @@ export function SideBarTabs(props: { tabs: AreaTabs; onReset?: () => void; child
 }
 
 export function WorkbenchViewContainer(props: {
+  /** `visibleTitle` is the English title above the view, for comparison only. */
   renderView?: (viewId: string, visibleTitle: () => string | undefined) => JSX.Element;
 } & ({ tabs: AreaTabs } | { store: WorkbenchStore; containerId: string; showTabs?: boolean })) {
   const outer = "tabs" in props ? props.tabs : undefined;
@@ -417,7 +436,7 @@ export function WorkbenchViewContainer(props: {
     ? props.tabs.nested
     : createMemo(() => !stacked() && views.ids().length > 1 && props.showTabs !== false);
   const renderView = (id: string) => props.renderView?.(id, () =>
-    stacked() || nested() ? views.title(id) : outer?.title(outer.selected())
+    stacked() || nested() ? store.viewTitle(id) : outer?.source(outer.selected())
   ) ?? <IconLabel text={views.title(id)} />;
   const expanded = createMemo(() => !!selected() && !store.viewCollapsed(selected()));
   let panel!: HTMLDivElement;
@@ -457,8 +476,8 @@ export function WorkbenchViewContainer(props: {
           fallback={
             <>
               <Show when={nested() && !(outer?.area === "Panel" && panelTabsInHeader(store))}>
-                <ViewTabList tabs={views} label={outer?.area === "PrimarySideBar" ? "Primary Side Bar views"
-                  : outer?.area === "SecondarySideBar" ? "Secondary Side Bar views" : "Views"} />
+                <ViewTabList tabs={views} label={outer?.area === "PrimarySideBar" ? t("Primary Side Bar views")
+                  : outer?.area === "SecondarySideBar" ? t("Secondary Side Bar views") : t("Views")} />
               </Show>
               <div
                 ref={content}

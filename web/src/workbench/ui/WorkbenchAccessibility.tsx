@@ -8,6 +8,7 @@ import {
   untrack,
 } from "solid-js";
 import { activeEditorDocument, suspendEditorWindows } from "../editorDocuments.ts";
+import { message, t } from "../locale.ts";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import { accessibilityCommands, accessibilityHelp, activeDescendantText } from "./accessibilityHelp.ts";
 import {
@@ -46,7 +47,7 @@ function LockedHover(props: { content: HoverContent; read: () => void; button: (
         {props.content.text}
       </WorkbenchDialog.Description>
       <button type="button" ref={props.button} class="wb-view-action" onClick={props.read}>
-        Open in Accessible View
+        {t("Open in Accessible View")}
       </button>
     </div>
   );
@@ -154,9 +155,9 @@ export function WorkbenchAccessibility(props: {
     const lines: string[] = [];
     const target = page() ? invoker : activeEditorDocument(store).activeElement;
     const hint = locked()?.text ?? currentHover(target)?.text;
-    if (hint) lines.push(`Hover: ${hint}`);
+    if (hint) lines.push(t("Hover: {text}", { text: hint }));
     const activeItem = activeDescendantText(target);
-    if (activeItem && activeItem !== hint) lines.push(`Current item: ${activeItem}`);
+    if (activeItem && activeItem !== hint) lines.push(t("Current item: {item}", { item: activeItem }));
     const dialog = store.dialog();
     if (dialog?.open) lines.push(`${dialog.title}\n${dialog.message}`);
     const visible = props.notifications;
@@ -172,12 +173,19 @@ export function WorkbenchAccessibility(props: {
     for (const source of [jobs(), collections()]) {
       for (const item of source.values()) lines.push(item.text);
     }
-    if (recentHover && recentHover !== hint) lines.push(`Recent hover: ${recentHover}`);
-    open({ kind: "view", text: lines.join("\n\n") || "No messages or hover text to read." });
+    if (recentHover && recentHover !== hint) lines.push(t("Recent hover: {text}", { text: recentHover }));
+    open({ kind: "view", text: lines.join("\n\n") || t("No messages or hover text to read.") });
+  }
+
+  function pageTitle({ kind }: Page) {
+    return kind === "hover" ? t("Locked Hover") : kind === "help" ? t("Accessibility Help") : t("Accessible View");
+  }
+  function readerLabel({ kind }: Page) {
+    return kind === "help" ? t("Accessibility help text") : t("Accessible view text");
   }
 
   const commands = accessibilityCommands;
-  const category = "Accessibility";
+  const category = message("Accessibility");
   const placement = (order: number) => [{ surface: "menubar.help", group: 1, order }];
   onCleanup(store.registerLocalAction(
     { ...commands.help, category, placements: placement(0) },
@@ -197,20 +205,20 @@ export function WorkbenchAccessibility(props: {
     },
     () => {
       const enabled = !page() && !!currentHover(activeEditorDocument(store).activeElement);
-      return { enabled, disabledReason: enabled ? undefined : "Focus a control with hover text first" };
+      return { enabled, disabledReason: enabled ? undefined : message("Focus a control with hover text first") };
     },
   ));
   onCleanup(store.registerLocalAction(
     {
       id: "local.accessibilitySignals",
-      title: "Toggle Accessibility Signals",
+      title: message("Toggle Accessibility Signals"),
       category,
-      keywords: "sound mute unmute progress errors",
+      keywords: message("sound mute unmute progress errors"),
       placements: placement(3),
     },
     () => {
       preferences.setEffective("signals", !audible());
-      setAnnouncement({ text: audible() ? "Accessibility signals enabled" : "Accessibility signals muted" });
+      setAnnouncement({ text: audible() ? t("Accessibility signals enabled") : t("Accessibility signals muted") });
     },
     () => ({ checked: audible() }),
   ));
@@ -235,8 +243,7 @@ export function WorkbenchAccessibility(props: {
           >
             <WorkbenchDialog.Header>
               <WorkbenchDialog.Title>
-                {current().kind === "hover" ? "Locked Hover" :
-                  current().kind === "help" ? "Accessibility Help" : "Accessible View"}
+                {pageTitle(current())}
               </WorkbenchDialog.Title>
               <WorkbenchDialog.CloseButton />
             </WorkbenchDialog.Header>
@@ -246,11 +253,11 @@ export function WorkbenchAccessibility(props: {
                 fallback={
                   <div class="workbench-reader">
                     <WorkbenchDialog.Description class="workbench-reader-instructions">
-                      Use the arrow keys to read. Shift+Arrow selects text. Escape returns to the previous control.
+                      {t("Use the arrow keys to read. Shift+Arrow selects text. Escape returns to the previous control.")}
                     </WorkbenchDialog.Description>
                     <textarea
                       ref={(element) => initialFocus = element}
-                      aria-label={current().kind === "help" ? "Accessibility help text" : "Accessible view text"}
+                      aria-label={readerLabel(current())}
                       readOnly
                       value={current().text}
                     />

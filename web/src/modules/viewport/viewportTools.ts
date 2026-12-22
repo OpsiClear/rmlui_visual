@@ -3,12 +3,13 @@ import type { Layer1GizmoMode, ViewerContextValue } from "../../session/ViewerCo
 import { listEditorGroups } from "../../workbench/editorGroups.ts";
 import { defaultShortcut } from "../../workbench/shortcutKeys.ts";
 import type { ViewLayout } from "../../workbench/viewLayout.ts";
+import { message } from "../../workbench/locale.ts";
 
 interface ViewportTool {
   id: string;
   title: string;
   icon: string;
-  keywords?: string;
+  keywords: string;
   showLabel?: boolean;
   choice?: boolean;
   checked?: () => boolean;
@@ -16,6 +17,8 @@ interface ViewportTool {
   visible?: () => boolean;
   run: () => void;
 }
+
+const viewportKeywords = message("3D viewport");
 
 function timelineTool(viewer: ViewerContextValue, getLayout: () => ViewLayout | undefined): ViewportTool {
   const store = viewer.workbenchStore;
@@ -36,7 +39,7 @@ function timelineTool(viewer: ViewerContextValue, getLayout: () => ViewLayout | 
       : layout.preferredView(container) === "timeline");
   };
   return {
-    id: "local.viewport.timeline", title: "Toggle Timeline", icon: "history",
+    id: "local.viewport.timeline", title: message("Toggle Timeline"), icon: "history", keywords: viewportKeywords,
     visible: () => getLayout() ? !store.editorToolbar() : !!viewer.timelineOverlayController()?.visible(),
     enabled: available,
     checked: open,
@@ -80,7 +83,7 @@ export function useViewportTools(
       run();
     };
   }
-  function mode(tool: Layer1GizmoMode, title: string, icon: string, keywords?: string): ViewportTool {
+  function mode(tool: Layer1GizmoMode, title: string, icon: string, keywords: string): ViewportTool {
     return {
       id: `local.gizmo.${tool}`, title, icon, keywords, choice: true, enabled: canSwitch,
       checked: () => !viewer.showOrbitOriginTool() && !viewer.boxSelectArmed() && viewer.layer1GizmoMode() === tool,
@@ -92,12 +95,13 @@ export function useViewportTools(
     };
   }
   const transform: ViewportTool[] = [
-    mode("select", "Select", "arrow_selector_tool", "pointer hide gizmo"),
-    mode("translate", "Translate", "arrow_forward", "move gizmo"),
-    mode("rotate", "Rotate", "3d_rotation", "gizmo"),
-    mode("scale", "Scale", "fit_screen", "resize gizmo"),
+    mode("select", message("Select"), "arrow_selector_tool", message("3D viewport pointer hide gizmo")),
+    mode("translate", message("Translate"), "arrow_forward", message("3D viewport move gizmo")),
+    mode("rotate", message("Rotate"), "3d_rotation", message("3D viewport gizmo")),
+    mode("scale", message("Scale"), "fit_screen", message("3D viewport resize gizmo")),
     {
-      id: "local.viewport.boxSelect", title: "Box Select", icon: "select_all", keywords: "marquee rectangle",
+      id: "local.viewport.boxSelect", title: message("Box Select"), icon: "select_all",
+      keywords: message("3D viewport marquee rectangle"),
       checked: viewer.boxSelectArmed, enabled: canSwitch,
       run: inViewport(() => viewer.setBoxSelectArmed((armed) => !armed)),
     },
@@ -105,15 +109,16 @@ export function useViewportTools(
   const editingOrbitOrigin = () => viewer.showOrbitOriginTool() && !viewer.boxSelectArmed();
   const guides: ViewportTool[] = [
     {
-      id: "local.viewport.grid", title: "Grid", icon: "layers", showLabel: true,
+      id: "local.viewport.grid", title: message("Grid"), icon: "layers", keywords: viewportKeywords, showLabel: true,
       checked: viewer.showGrid, run: inViewport(() => viewer.setShowGrid((show) => !show)),
     },
     {
-      id: "local.viewport.axes", title: "Axes", icon: "hub", showLabel: true,
+      id: "local.viewport.axes", title: message("Axes"), icon: "hub", keywords: viewportKeywords, showLabel: true,
       checked: viewer.showAxes, run: inViewport(() => viewer.setShowAxes((show) => !show)),
     },
     {
-      id: "local.viewport.orbitOrigin", title: "Edit Orbit Origin", icon: "donut_large", keywords: "camera target",
+      id: "local.viewport.orbitOrigin", title: message("Edit Orbit Origin"), icon: "donut_large",
+      keywords: message("3D viewport camera target"),
       checked: editingOrbitOrigin, enabled: canSwitch,
       run: inViewport(() => batch(() => {
         // Toggle the visible tool before releasing Box Select's temporary override.
@@ -124,24 +129,27 @@ export function useViewportTools(
   ];
   const actions: ViewportTool[] = [
     {
-      id: "local.viewport.resetView", title: "Reset View", icon: "restart_alt", keywords: "camera",
+      id: "local.viewport.resetView", title: message("Reset View"), icon: "restart_alt",
+      keywords: message("3D viewport camera"),
       run: inViewport(() => viewport.resetCameraView?.()),
     },
     {
-      id: "local.viewport.saveImage", title: "Save Image as PNG", icon: "image", keywords: "screenshot capture",
+      id: "local.viewport.saveImage", title: message("Save Image as PNG"), icon: "image",
+      keywords: message("3D viewport screenshot capture"),
       run: saveImage,
     },
     {
-      id: "local.viewport.stats", title: "Rendering Statistics", icon: "scatter_plot", keywords: "stats fps",
+      id: "local.viewport.stats", title: message("Rendering Statistics"), icon: "scatter_plot",
+      keywords: message("3D viewport stats fps"),
       checked: () => devSettingsStore.state.showStats,
       run: inViewport(() => devSettingsStore.actions.setShowStats(!devSettingsStore.state.showStats)),
     },
     timelineTool(viewer, getLayout),
   ];
   const groups = [
-    { label: "Transform", tools: transform, visible: () => available() && viewer.layer1SessionActive() },
-    { label: "View guides", tools: guides, visible: available },
-    { label: "Viewport actions", tools: actions, visible: available },
+    { label: message("Transform"), tools: transform, visible: () => available() && viewer.layer1SessionActive() },
+    { label: message("View guides"), tools: guides, visible: available },
+    { label: message("Viewport actions"), tools: actions, visible: available },
   ];
   groups.forEach(({ tools, visible }, group) => {
     // Tab edits must not replace live command bindings. Dispatch still checks the current group.
@@ -149,8 +157,8 @@ export function useViewportTools(
     createRenderEffect(() => {
       if (!registered()) return;
       const release = tools.map((tool, order) => store.registerLocalAction({
-        id: tool.id, title: tool.title, category: "Viewport",
-        keywords: tool.keywords ? `3D viewport ${tool.keywords}` : "3D viewport",
+        id: tool.id, title: tool.title, category: message("Viewport"),
+        keywords: tool.keywords,
         shortcut: defaultShortcut(tool.id),
         placements: [{ surface: "viewport.tools", group, order }],
         toolbar: tool.choice ? { role: "choice", group: "local.gizmo" }

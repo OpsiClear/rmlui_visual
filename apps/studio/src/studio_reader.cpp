@@ -10,6 +10,7 @@
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Factory.h>
 #include <RmlUi/Core/Input.h>
+#include <RmlUi/Core/StringUtilities.h>
 #include <RmlUi/Core/StyleSheetContainer.h>
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -22,7 +23,7 @@ namespace rmlui_visual {
 namespace {
 
 constexpr auto context_name = "studio-reader";
-constexpr auto instructions = "Up/Down and Page Up/Down to read. Tab for actions. Esc to return.";
+constexpr auto instructions = message("Up/Down and Page Up/Down to read. Tab for actions. Esc to return.");
 constexpr char styles[] = R"rcss(
 body { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0;
     font-family: Studio Sans; font-size: var(--font-body); line-height: var(--line-body); }
@@ -48,14 +49,15 @@ scrollbarvertical sliderbar { min-height: var(--space-5); background-color: var(
 scrollbarvertical sliderbar:hover { background-color: var(--vscode-scrollbarSlider-hoverBackground); }
 )rcss";
 
-const char* caption(ReaderMode mode) {
-    if (mode == ReaderMode::Help) return "Accessibility Help";
-    if (mode == ReaderMode::Hover) return "Locked Hover";
-    return "Accessible View";
+std::string caption(ReaderMode mode) {
+    if (mode == ReaderMode::Help) return std::string(localize("Accessibility Help"));
+    if (mode == ReaderMode::Hover) return std::string(localize("Locked Hover"));
+    return std::string(localize("Accessible View"));
 }
 
-const char* action_name(ReaderMode mode) {
-    return mode == ReaderMode::Hover ? "Open Accessible View" : "Copy Text (Ctrl+C)";
+std::string action_name(ReaderMode mode) {
+    if (mode == ReaderMode::Hover) return std::string(localize("Open Accessible View"));
+    return std::string(localize("Copy Text")) + " (Ctrl+C)";
 }
 
 Rect bounds(Rml::Element& element, float ratio) {
@@ -72,8 +74,8 @@ StudioReader::StudioReader(StudioHost& studio) : studio_(studio), context_(Rml::
     const auto markup = "<rml><head><style>" + sheet_ + styles + "</style></head><body>"
         "<div id=\"reader\" role=\"dialog\" aria-modal=\"true\"><div id=\"reader-title\"/>"
         "<div id=\"reader-text\" role=\"textbox\" aria-multiline=\"true\" aria-readonly=\"true\"/>"
-        "<div id=\"reader-hint\">" + instructions + "</div><div id=\"reader-buttons\">"
-        "<button id=\"reader-action\"/><button id=\"reader-close\">Close</button></div></div></body></rml>";
+        "<div id=\"reader-hint\"/><div id=\"reader-buttons\">"
+        "<button id=\"reader-action\"/><button id=\"reader-close\"/></div></div></body></rml>";
     document_ = context_->LoadDocumentFromMemory(markup);
     if (!document_) {
         Rml::RemoveContext(context_name);
@@ -82,6 +84,7 @@ StudioReader::StudioReader(StudioHost& studio) : studio_(studio), context_(Rml::
     panel_ = document_->GetElementById("reader");
     title_ = document_->GetElementById("reader-title");
     text_ = document_->GetElementById("reader-text");
+    hint_ = document_->GetElementById("reader-hint");
     action_ = document_->GetElementById("reader-action");
     close_ = document_->GetElementById("reader-close");
     document_->AddEventListener("keydown", this, true);
@@ -92,7 +95,7 @@ StudioReader::~StudioReader() { Rml::RemoveContext(context_name); }
 
 void StudioReader::open(ReaderMode mode, std::string message, Rect anchor) {
     auto& workbench = studio_.workbench;
-    if (!workbench.quick_pick_open()) {
+    if (!workbench.modal_open()) {
         if (workbench.keyboard_active()) return_control_ = workbench.focused_control();
         else if (auto* focused = studio_.content->GetFocusElement()) {
             if (focused == studio_.content_parked.get() && studio_.content_return)
@@ -109,14 +112,25 @@ void StudioReader::open(ReaderMode mode, std::string message, Rect anchor) {
     present(mode, text_);
 }
 
+void StudioReader::write_labels() {
+    const auto write = [](Rml::Element& element, std::string_view text) {
+        element.SetInnerRML(Rml::StringUtilities::EncodeRml(Rml::String(text)));
+    };
+    const auto name = caption(mode_);
+    panel_->SetAttribute("aria-label", name);
+    text_->SetAttribute("aria-label", name);
+    write(*title_, name);
+    write(*hint_, localize(instructions));
+    write(*action_, action_name(mode_));
+    write(*close_, localize("Close"));
+    language_ = language_revision();
+}
+
 void StudioReader::present(ReaderMode mode, Rml::Element* focus) {
     mode_ = mode;
     id_ = "host/reader/" + std::to_string(++serial_);
     panel_->SetClass("locked", mode == ReaderMode::Hover);
-    panel_->SetAttribute("aria-label", caption(mode));
-    title_->SetInnerRML(caption(mode));
-    text_->SetAttribute("aria-label", caption(mode));
-    action_->SetInnerRML(action_name(mode));
+    write_labels();
     layout();
     panel_->SetScrollTop(0);
     text_->SetScrollTop(focus == action_ ? hover_scroll_ : 0);
@@ -126,6 +140,7 @@ void StudioReader::present(ReaderMode mode, Rml::Element* focus) {
 }
 
 void StudioReader::layout() {
+    if (language_ != language_revision()) write_labels();
     const auto size = studio_.content->GetDimensions();
     const float scale = studio_.content->GetDensityIndependentPixelRatio();
     set_reduced_motion(*context_, studio_.frame.appearance.reduced_motion);
@@ -172,7 +187,7 @@ void StudioReader::dismiss() {
     visible_ = false;
     document_->Hide();
     auto& workbench = studio_.workbench;
-    if (!workbench.quick_pick_open()) {
+    if (!workbench.modal_open()) {
         if (!return_control_.empty()) workbench.focus_control(return_control_, workbench.focus_origin());
         else if (return_content_ && return_content_->IsVisible(true) && !workbench.keyboard_active() &&
                 studio_.content->GetFocusElement() != return_content_.get())
@@ -232,9 +247,9 @@ void StudioReader::describe(AccessibilityFrame& frame) {
     frame.modal = true;
     const float ratio = studio_.frame.framebuffer_scale;
     frame.controls.emplace_back(id_, "", caption(mode_), AccessibleRole::Dialog, bounds(*panel_, ratio));
-    const auto add = [&](Rml::Element* element, const char* suffix, const char* label, AccessibleRole role)
+    const auto add = [&](Rml::Element* element, const char* suffix, std::string label, AccessibleRole role)
             -> AccessibleControl& {
-        auto& control = frame.controls.emplace_back(id_ + suffix, id_, label, role, bounds(*element, ratio));
+        auto& control = frame.controls.emplace_back(id_ + suffix, id_, std::move(label), role, bounds(*element, ratio));
         control.focusable = true;
         control.invokable = role == AccessibleRole::Button;
         if (context_->GetFocusElement() == element) frame.focused = control.id;
@@ -243,9 +258,9 @@ void StudioReader::describe(AccessibilityFrame& frame) {
     auto& text = add(text_, "/text", caption(mode_), AccessibleRole::Edit);
     text.read_only = text.multiline = true;
     text.value = message_;
-    text.help = instructions;
+    text.help = localize(instructions);
     add(action_, "/action", action_name(mode_), AccessibleRole::Button);
-    add(close_, "/close", "Close", AccessibleRole::Button);
+    add(close_, "/close", std::string(localize("Close")), AccessibleRole::Button);
 }
 
 bool StudioReader::route(const AccessibilityRequest& request) {

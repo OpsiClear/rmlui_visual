@@ -387,12 +387,6 @@ bool part_tab(const ViewHeaderItem& item) {
     return (!item.view_tab().empty() && !item.stack_section()) || !item.container_tab().empty();
 }
 
-// The text RmlUi draws for an uppercase label. Its text-transform maps ASCII letters only.
-std::string uppercase(std::string text) {
-    for (auto& c : text) if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
-    return text;
-}
-
 std::vector<Rml::Element*> render_activity(Rml::Element* root, const std::vector<ActivityItem>& items, const Options& options) {
     std::string markup;
     for (const auto& item : items) {

@@ -7,12 +7,15 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace rmlui_visual {
+
+class SettingsStore;
 
 struct WorkbenchLayoutDefaults {
   float primary_fraction = .3f, secondary_fraction = .3f, panel_fraction = .3f;
@@ -36,6 +39,13 @@ struct WorkbenchLayoutDefaults {
   bool activity_bar_labels = false;
   std::map<std::string, std::string, std::less<>> tool_help{};
   std::string compact_rail_action{};
+  // Container IDs and the actions that a click on their activity icons is
+  // reported as.
+  std::map<std::string, std::string, std::less<>> activity_actions{};
+  // The command that opens the Settings panel. The registration binds it.
+  std::string settings_action{};
+  // Offers a workspace value beside the user's for each setting.
+  bool workspace_settings = false;
 };
 
 enum class WorkbenchPolicyOperation {
@@ -88,6 +98,7 @@ load_workbench_manifest_file(const std::filesystem::path &path);
 // and its action registry form one instance; the handlers capture that
 // controller, not the registration.
 class WorkbenchRegistration {
+  struct SettingsHost;
   struct Shortcut {
     int key, modifiers;
     std::string_view id;
@@ -103,7 +114,18 @@ class WorkbenchRegistration {
   std::vector<Shortcut> shortcuts_;
   std::vector<ViewArea> control_areas_;
   std::vector<ControlState> controls_;
-  std::string theme_label_, theme_hint_, theme_disabled_reason_;
+  std::vector<std::string_view> control_titles_;
+  std::uint64_t language_ = 0;
+  std::string utility_label_, utility_hint_, utility_disabled_reason_;
+  // The Settings command's chord when the manifest gives it none.
+  std::string_view default_settings_shortcut_;
+  // Shared with the handlers of the commands that change settings.
+  std::shared_ptr<SettingsHost> settings_;
+  // The command at the bottom of the rail: Settings, or else light/dark.
+  const std::string &utility_action() const;
+  void name_controls();
+  void bind_settings(WorkbenchController &controller,
+                     ActionRegistry &actions) const;
   void open_menu(Workbench &workbench, const ActionRegistry &actions,
                  MenuBarRequest request, const ActionContext &context);
 
@@ -112,10 +134,33 @@ public:
   WorkbenchRegistration(WorkbenchManifest &&) = delete;
   const WorkbenchManifest &manifest() const { return manifest_; }
 
+  // Gives the workbench its Settings panel. Defines the framework's settings
+  // and the manifest's own in the store, which must outlive the registration
+  // and the action registry. on_change gets every setting once now, and later
+  // each one whose value changes. It must stay valid as long as the store.
+  // Call this once, before register_workbench(), which then binds
+  // settingsAction, themeAction, colorThemeAction and compactRailAction.
+  void use_settings(
+      SettingsStore &store,
+      std::function<void(std::string_view id, const SettingValue &value)>
+          on_change = {});
+  // Puts the settings into effect and publishes their context keys. Call it
+  // each frame before update(), with a new Frame that holds the window's own
+  // scale and the system's reduced motion, since the settings are combined with
+  // both in place. Does nothing without a store.
+  void apply_settings(Workbench &workbench, Frame &frame,
+                      WorkbenchController &controller);
+  // For a host that routes input itself instead of using GlfwInput. True while
+  // the Settings panel is open, which then owns every event.
+  bool input(const QuickPickInput &input);
+  // Whether the open Quick Pick is the one of colorThemeAction.
+  bool picking_color_theme() const;
+
+  // English here; place_title() shows it in the selected language.
   TitleBarContent title_bar;
   // Call before constructing Workbench. With extra host controls, combine
   // sync() with the host's states in Options::controls order and call
-  // Workbench::update directly.
+  // Workbench::update directly. Only update() shows the Settings panel.
   void configure(Options &options) const;
   const std::vector<ControlState> &sync(const WorkbenchController &controller,
                                         const ActionRegistry &actions);
@@ -146,10 +191,11 @@ public:
   // position unchanged.
   bool dispatch(const WorkbenchController &controller,
                 const ActionRegistry &actions, std::string_view id,
-                const ActionContext &context = {}) const;
+                const ActionContext &context = {},
+                ActionTrigger trigger = ActionTrigger::Program) const;
   bool dispatch_policy(const WorkbenchController &controller,
-                       const ActionRegistry &actions,
-                       std::string_view label) const;
+                       const ActionRegistry &actions, std::string_view label,
+                       ActionTrigger trigger = ActionTrigger::Program) const;
   // Call on key press using the GLFW key and modifier values. Returns true when
   // consumed.
   bool dispatch_shortcut(const ActionRegistry &actions, int key, int mods,
@@ -167,8 +213,8 @@ public:
                     const ActionContext &context = {});
   void dispatch_title(Workbench &workbench, const ActionRegistry &actions,
                       const ActionContext &context = {});
-  // Call after host picker requests. False leaves the picker's session and
-  // result to its owner.
+  // Call after host picker requests. Also shows the color theme picker. False
+  // leaves the picker's session and result to its owner.
   bool present_popups(Workbench &workbench, const ActionRegistry &actions,
                       const Frame &frame, float title_height);
 };

@@ -5,6 +5,7 @@
  */
 import { type Component, createSignal, Show } from "solid-js";
 import { useFrame } from "./three/useFrame.ts";
+import { t } from "../../workbench/locale.ts";
 
 interface StatsData {
   fps: number;
@@ -42,23 +43,23 @@ export const WebGLStats: Component = () => {
   });
 
   return (
-    <section class="rvis-viewport3d-stats" aria-label="Rendering statistics">
-      <Show when={stats()} fallback="Sampling frames…">
+    <section class="rvis-viewport3d-stats" aria-label={t("Rendering statistics")}>
+      <Show when={stats()} fallback={t("Sampling frames…")}>
         {(sample) => (
           <>
             <header>
-              <strong>{sample().fps} FPS</strong>
-              <span>{sample().ms.toFixed(2)} ms</span>
+              <strong>{t("{count} FPS", { count: sample().fps })}</strong>
+              <span>{t("{value} ms", { value: sample().ms.toFixed(2) })}</span>
             </header>
             <dl>
-              <div><dt>Draw calls</dt><dd>{sample().calls.toLocaleString()}</dd></div>
-              <div><dt>Triangles</dt><dd>{sample().triangles.toLocaleString()}</dd></div>
-              <div><dt>Points</dt><dd>{sample().points.toLocaleString()}</dd></div>
-              <div><dt>Lines</dt><dd>{sample().lines.toLocaleString()}</dd></div>
+              <div><dt>{t("Draw calls")}</dt><dd>{sample().calls.toLocaleString()}</dd></div>
+              <div><dt>{t("Triangles")}</dt><dd>{sample().triangles.toLocaleString()}</dd></div>
+              <div><dt>{t("Points")}</dt><dd>{sample().points.toLocaleString()}</dd></div>
+              <div><dt>{t("Lines")}</dt><dd>{sample().lines.toLocaleString()}</dd></div>
             </dl>
             <dl>
-              <div><dt>Geometries</dt><dd>{sample().geometries.toLocaleString()}</dd></div>
-              <div><dt>Textures</dt><dd>{sample().textures.toLocaleString()}</dd></div>
+              <div><dt>{t("Geometries")}</dt><dd>{sample().geometries.toLocaleString()}</dd></div>
+              <div><dt>{t("Textures")}</dt><dd>{sample().textures.toLocaleString()}</dd></div>
             </dl>
           </>
         )}

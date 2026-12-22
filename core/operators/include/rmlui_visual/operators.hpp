@@ -195,7 +195,7 @@ private:
     OperatorResult admit(const Entry& entry, const OperatorParams& params, const ActionContext& context,
         OperatorParams& filled, bool require_visible = false) const;
     OperatorResult run_impl(std::string_view id, const OperatorParams& params, const ActionContext& context,
-        const ActionTarget* target);
+        const ActionTarget* target, ActionTrigger trigger = ActionTrigger::Program);
     // The status of the operator as an action, which passes no parameters. Sets prompts when the action would call
     // the prompt instead of running.
     ActionStatus action_status(const Entry& entry, const ActionContext& context, bool& prompts) const;
@@ -224,8 +224,10 @@ public:
     // with that reason, without the message, because hosts ask for it every frame.
     OperatorResult run(std::string_view id, const OperatorParams& params = {}, const ActionContext& context = {});
     // As run, but only for a declared operator whose captured action is still bound, visible and enabled
-    // with these parameters. The caller cannot substitute a different context.
-    OperatorResult run_captured(const ActionTarget& target, const OperatorParams& params = {});
+    // with these parameters. The caller cannot substitute a different context. The action registry's observer sees
+    // an accepted run as that action.
+    OperatorResult run_captured(const ActionTarget& target, const OperatorParams& params = {},
+        ActionTrigger trigger = ActionTrigger::Program);
     // Answers as run() would without executing: the same refusal and reason, or done with nothing created. It
     // checks the current document, so it cannot foresee a refusal that an earlier run of a batch would cause.
     OperatorResult poll(std::string_view id, const OperatorParams& params = {},
@@ -266,8 +268,8 @@ public:
 // whose reason is the exception's message as a sentence, or "The command failed." without one, and whose error is
 // the message for the host's log. When the document changed before the exception, the reason adds that the change
 // was made, and that the undo history was cleared when the registry's UndoStack was cleared meanwhile, as after a
-// listener throws. A group that ends while the exception unwinds keeps its step. Built-in texts go through translate
-// when it is set.
+// listener throws. A group that ends while the exception unwinds keeps its step. Built-in texts go through translate,
+// or through localize() without one, and so does the refusal's reason, which is for the user.
 OperatorResult run_guarded(const OperatorRegistry& operators, const std::function<OperatorResult()>& run,
     const Translate* translate = nullptr);
 

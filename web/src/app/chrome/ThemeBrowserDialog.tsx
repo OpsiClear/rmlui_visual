@@ -24,6 +24,7 @@ import {
   type VSCodeTheme,
 } from "../../theme/VSCodeTheme.ts";
 import WorkbenchDialog from "../../workbench/ui/WorkbenchDialog.tsx";
+import { message, t } from "../../workbench/locale.ts";
 
 interface ThemeBrowserDialogProps {
   open: boolean;
@@ -31,16 +32,16 @@ interface ThemeBrowserDialogProps {
 }
 
 const filters = [
-  { value: "all", label: "All" },
-  { value: "dark", label: "Dark" },
-  { value: "light", label: "Light" },
-  { value: "contrast", label: "High contrast" },
+  { value: "all", label: message("All") },
+  { value: "dark", label: message("Dark") },
+  { value: "light", label: message("Light") },
+  { value: "contrast", label: message("High contrast") },
 ] as const;
 
 const importMethods = [
-  { value: "url", label: "From URL" },
-  { value: "json", label: "Paste JSON" },
-  { value: "file", label: "Upload file" },
+  { value: "url", label: message("From URL") },
+  { value: "json", label: message("Paste JSON") },
+  { value: "file", label: message("Upload file") },
 ] as const;
 
 function ThemeChoices<T extends string>(props: {
@@ -67,7 +68,7 @@ function ThemeChoices<T extends string>(props: {
               checked={props.value === option.value}
               onChange={() => props.onChange(option.value)}
             />
-            <span>{option.label}</span>
+            <span>{t(option.label)}</span>
           </label>
         )}
       </For>
@@ -89,8 +90,10 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
   const [searchQuery, setSearchQuery] = createSignal("");
   const [jsonInput, setJsonInput] = createSignal("");
   const [urlInput, setUrlInput] = createSignal("");
-  const [importError, setImportError] = createSignal("");
-  const [loading, setLoading] = createSignal("");
+  // Messages stay functions so that one on screen follows a language change.
+  const [importError, setErrorText] = createSignal<() => string>();
+  const setImportError = (text?: () => string) => setErrorText(() => text);
+  const [loading, setLoading] = createSignal<() => string>();
   const busy = () => !!loading();
   let status!: HTMLDivElement;
   let disposed = false;
@@ -115,25 +118,25 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
     const status = theme.appearanceStatus();
     const reset = status.hasUserVSCodeTheme || status.hasExplicitModePreference;
     const retained = reset && !status.usesLocalThemeOverride && !status.usesLocalModeOverride;
-    const mode = theme.resolvedMode() === "light" ? "Light" : "Dark";
+    const mode = theme.resolvedMode() === "light" ? t("Light") : t("Dark");
     const source = status.usesLocalThemeOverride
       ? theme.themeName()
       : status.usesLocalModeOverride
-      ? "Local mode"
+      ? t("Local mode")
       : status.source === "server-default"
-      ? "Server default"
-      : "Built-in default";
+      ? t("Server default")
+      : t("Built-in default");
     return {
       title: `${source} · ${mode}`,
       detail: retained
-        ? "A live host update is active. Your profile still has a saved appearance override."
+        ? t("A live host update is active. Your profile still has a saved appearance override.")
         : viewer.messageSource === "websocket"
-        ? "Changes apply only to this viewer for the current server."
-        : "Changes apply only to this viewer.",
-      resetLabel: retained ? "Clear saved override" : reset
+        ? t("Changes apply only to this viewer for the current server.")
+        : t("Changes apply only to this viewer."),
+      resetLabel: retained ? t("Clear saved override") : reset
         ? status.hasServerDefaultVSCodeTheme
-          ? "Use server default"
-          : "Use built-in default"
+          ? t("Use server default")
+          : t("Use built-in default")
         : "",
     };
   });
@@ -142,8 +145,8 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
     request: () => VSCodeTheme | Promise<VSCodeTheme>,
     item?: CatalogTheme,
   ) => {
-    setImportError("");
-    setLoading(item ? `Loading ${item.name}…` : "Loading theme…");
+    setImportError();
+    setLoading(() => () => item ? t("Loading {name}…", { name: item.name }) : t("Loading theme…"));
     try {
       const data = await request();
       // A remote request can finish after the viewer dismissed this dialog.
@@ -151,34 +154,34 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
       theme.setVSCodeTheme(data.colors, item?.type ?? data.type, item?.name ?? data.name);
       props.onOpenChange(false);
     } catch (error) {
-      const name = item?.name ?? "theme";
-      setImportError(
-        `Could not load ${name}: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
+      const reason = error instanceof Error ? error.message : String(error);
+      setImportError(() =>
+        item
+          ? t("Could not load {name}: {reason}", { name: item.name, reason })
+          : t("Could not load theme: {reason}", { reason })
       );
     } finally {
-      setLoading("");
+      setLoading(undefined);
     }
   };
 
   return (
     <WorkbenchDialog open={props.open} onOpenChange={props.onOpenChange} size="lg">
       <WorkbenchDialog.Header>
-        <WorkbenchDialog.Title>VS Code Themes</WorkbenchDialog.Title>
+        <WorkbenchDialog.Title>{t("VS Code Themes")}</WorkbenchDialog.Title>
         <WorkbenchDialog.CloseButton>
-          <WorkbenchIcon name="close" aria-label="Close" />
+          <WorkbenchIcon name="close" aria-label={t("Close")} />
         </WorkbenchDialog.CloseButton>
       </WorkbenchDialog.Header>
       <Tabs
         class="rvis-theme-browser"
         defaultValue="browse"
         disabled={busy()}
-        onChange={() => setImportError("")}
+        onChange={() => setImportError()}
       >
-        <Tabs.List class="workbench-panel-tabs rvis-theme-tabs" aria-label="Theme source">
-          <Tabs.Trigger class="workbench-panel-tab" value="browse">Browse themes</Tabs.Trigger>
-          <Tabs.Trigger class="workbench-panel-tab" value="import">Import custom</Tabs.Trigger>
+        <Tabs.List class="workbench-panel-tabs rvis-theme-tabs" aria-label={t("Theme source")}>
+          <Tabs.Trigger class="workbench-panel-tab" value="browse">{t("Browse themes")}</Tabs.Trigger>
+          <Tabs.Trigger class="workbench-panel-tab" value="import">{t("Import custom")}</Tabs.Trigger>
         </Tabs.List>
 
         <WorkbenchDialog.Body>
@@ -193,7 +196,7 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
                 class="rvis-button-base rvis-button-secondary"
                 disabled={busy()}
                 onClick={() => {
-                  setImportError("");
+                  setImportError();
                   theme.resetAppearanceOverrides();
                   status.focus();
                 }}
@@ -208,32 +211,32 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
               <input
                 type="search"
                 class="rvis-input-base"
-                aria-label="Search themes by name, author or tag"
-                placeholder="Search by name, author or tag"
+                aria-label={t("Search themes by name, author or tag")}
+                placeholder={t("Search by name, author or tag")}
                 value={searchQuery()}
                 disabled={busy()}
                 onInput={(e) => {
-                  setImportError("");
+                  setImportError();
                   setSearchQuery(e.currentTarget.value);
                 }}
               />
               <ThemeChoices
-                label="Theme type"
+                label={t("Theme type")}
                 options={filters}
                 value={themeFilter()}
                 disabled={busy()}
                 onChange={(value) => {
-                  setImportError("");
+                  setImportError();
                   setThemeFilter(value);
                 }}
               />
             </div>
             <div class="rvis-theme-count" role="status">
               {filteredCatalog().length === 0
-                ? "No matching themes. Try another search or filter."
-                : `${filteredCatalog().length} ${
-                  filteredCatalog().length === 1 ? "theme" : "themes"
-                }`}
+                ? t("No matching themes. Try another search or filter.")
+                : filteredCatalog().length === 1
+                ? t("{count} theme", { count: 1 })
+                : t("{count} themes", { count: filteredCatalog().length })}
             </div>
             <div class="rvis-theme-grid" aria-busy={busy()}>
               <For each={filteredCatalog()}>
@@ -242,7 +245,7 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
                     type="button"
                     class="rvis-theme-card"
                     title={item.description}
-                    aria-label={`Apply ${item.name} by ${item.author}`}
+                    aria-label={t("Apply {name} by {author}", { name: item.name, author: item.author })}
                     aria-disabled={busy()}
                     aria-pressed={item.preset ? activePreset() === item.preset : undefined}
                     onClick={() => {
@@ -276,12 +279,12 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
 
           <Tabs.Content value="import" class="rvis-theme-import">
             <ThemeChoices
-              label="Import method"
+              label={t("Import method")}
               options={importMethods}
               value={importMethod()}
               disabled={busy()}
               onChange={(value) => {
-                setImportError("");
+                setImportError();
                 setImportMethod(value);
               }}
             />
@@ -295,7 +298,7 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
                 }}
               >
                 <label class="rvis-setting-field">
-                  Theme URL
+                  {t("Theme URL")}
                   <input
                     type="text"
                     inputmode="url"
@@ -306,36 +309,35 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
                     disabled={busy()}
                     required
                     onInput={(e) => {
-                      setImportError("");
+                      setImportError();
                       setUrlInput(e.currentTarget.value);
                     }}
                   />
                 </label>
                 <div class="rvis-setting-hint">
-                  Link directly to the JSON file. On GitHub, open the theme file
-                  and copy the URL from the Raw view.
+                  {t("Link directly to the JSON file. On GitHub, open the theme file and copy the URL from the Raw view.")}
                 </div>
                 <button
                   type="submit"
                   class="rvis-button-base"
                   disabled={!urlInput().trim() || busy()}
                 >
-                  Fetch and apply
+                  {t("Fetch and apply")}
                 </button>
               </form>
             </Show>
 
             <Show when={importMethod() === "json"}>
               <label class="rvis-setting-field">
-                Theme JSON
+                {t("Theme JSON")}
                 <textarea
                   class="rvis-input-base"
                   spellcheck={false}
                   rows={9}
-                  placeholder="Paste the contents of a VS Code theme file"
+                  placeholder={t("Paste the contents of a VS Code theme file")}
                   value={jsonInput()}
                   onInput={(e) => {
-                    setImportError("");
+                    setImportError();
                     setJsonInput(e.currentTarget.value);
                   }}
                 />
@@ -346,13 +348,13 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
                 disabled={!jsonInput().trim()}
                 onClick={() => applyTheme(() => parseThemeJson(jsonInput()))}
               >
-                Apply theme
+                {t("Apply theme")}
               </button>
             </Show>
 
             <Show when={importMethod() === "file"}>
               <label class="rvis-setting-field">
-                Theme file
+                {t("Theme file")}
                 <input
                   type="file"
                   accept=".json,.jsonc"
@@ -366,20 +368,22 @@ export const ThemeBrowserDialog: Component<ThemeBrowserDialogProps> = (
                 />
               </label>
               <div class="rvis-setting-hint">
-                Choose a VS Code theme file to apply it. Installed themes are
-                usually in <code>~/.vscode/extensions/[extension]/themes/</code>.
+                {(() => {
+                  const [before, after] = t(
+                    "Choose a VS Code theme file to apply it. Installed themes are usually in {path}.",
+                  ).split("{path}");
+                  return <>{before}<code>~/.vscode/extensions/[extension]/themes/</code>{after}</>;
+                })()}
               </div>
             </Show>
           </Tabs.Content>
         </WorkbenchDialog.Body>
 
         <Show when={loading()}>
-          <div role="status" class="rvis-theme-message">{loading()}</div>
+          {(text) => <div role="status" class="rvis-theme-message">{text()()}</div>}
         </Show>
         <Show when={importError()}>
-          <div role="alert" class="rvis-theme-message" tabIndex={0}>
-            {importError()}
-          </div>
+          {(text) => <div role="alert" class="rvis-theme-message" tabIndex={0}>{text()()}</div>}
         </Show>
       </Tabs>
     </WorkbenchDialog>

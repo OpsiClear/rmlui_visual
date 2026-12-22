@@ -77,6 +77,10 @@ import { listEditorGroups } from "../workbench/editorGroups.ts";
 import "../App.css";
 import "../index.css";
 import { installWorkbenchText } from "../workbench/typography/dom.ts";
+import { addMessages, t } from "../workbench/locale.ts";
+import { appMessages } from "./generated/messages.ts";
+
+addMessages(appMessages);
 
 // A static import would fetch Three.js even for sessions with only 2D editors.
 const LazyViewport3D = lazy(async () => {
@@ -317,7 +321,7 @@ const ViewerContents: Component<{
   createEffect(() => {
     const groupCount = listEditorGroups(workbench.editorGroups()).length;
     const zenMode = layoutCommands.zenMode();
-    workbench.setContextKeys({
+    const next = {
       inZenMode: zenMode,
       centeredLayout: preferences().centeredLayout,
       sideBarVisible: !zenMode && shellLayout.primaryVisible(),
@@ -336,7 +340,9 @@ const ViewerContents: Component<{
       editorHasDocument: viewer.documentStore.roots().length > 0,
       inQuickOpen: workbench.quickPick() !== null,
       modalOpen: Boolean(activeDialog()) || layoutCommands.customizing(),
-    });
+    };
+    // Settings publishes its own keys.
+    workbench.setContextKeys((keys) => ({ ...keys, ...next }));
   });
 
   onCleanup(workbench.onActionInvoke((id) => {
@@ -426,7 +432,7 @@ const ViewerContents: Component<{
             <LeftPanel
               expanded
               onToggle={() => workbench.toggleArea("PrimarySideBar")}
-              title="Explorer"
+              title={t("Explorer")}
               minWidth={shellLayout.state().minLeftWidthPx}
               maxWidth={shellLayout.state().maxLeftWidthPx}
               width={shellLayout.state().presentation.leftPanelWidthPx}
@@ -479,7 +485,7 @@ const ViewerContents: Component<{
         open={layoutCommands.customizing()}
         onOpenChange={layoutCommands.setCustomizing}
       />
-      <WorkbenchSettings store={workbench} live={viewer.layer1SessionActive()} />
+      <WorkbenchSettings store={workbench} live={viewer.layer1SessionActive()} notifications workspaceSettings />
       <WorkbenchQuickPick store={workbench} />
       <Show when={activeDialog()}>
         {(dialog) => (

@@ -1,22 +1,23 @@
 import type { StandaloneDefaults } from "../protocol/config/index.ts";
+import { message } from "../workbench/locale.ts";
 
 // Keep offline boot usable without bundling a second copy of the Studio fixture.
 export const studioStandaloneDefaults: StandaloneDefaults = {
   configUrl: "./configs/studio_workbench.json",
   offline: {
     schemaVersion: 1,
-    title: "Studio Workbench",
+    title: message("Studio Workbench"),
     mode: "web",
     contributions: {
       views: [
-        { id: "scene.tree", title: "Scene", defaultArea: "PrimarySideBar" },
+        { id: "scene.tree", title: message("Scene"), defaultArea: "PrimarySideBar" },
         {
           id: "inspector.properties",
-          title: "Properties",
+          title: message("Properties"),
           defaultArea: "SecondarySideBar",
         },
-        { id: "output.log", title: "Output", defaultArea: "Panel" },
-        { id: "viewport.main", title: "Viewport", defaultArea: "Editor" },
+        { id: "output.log", title: message("Output"), defaultArea: "Panel" },
+        { id: "viewport.main", title: message("Viewport"), defaultArea: "Editor" },
       ],
     },
     views: {

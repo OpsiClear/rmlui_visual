@@ -9,6 +9,7 @@ import { actionMenuItem, ContextMenu, type ContextMenuItem } from "../../workben
 import {
   appendToolbarChoices, type ChromeMenu, commandCenterId, createChromeMenu, customizeToolbar, layoutButtons,
 } from "../../workbench/components/chromeVisibility.ts";
+import { message, t } from "../../workbench/locale.ts";
 
 const icons: Record<string, string> = {
   "object.add": "add",
@@ -33,9 +34,9 @@ const preferences = ["local.shortcuts", "local.profiles", "local.chrome.develope
 const editorPreferences = ["local.settings", "local.chrome.theme", ...preferences];
 const more = "local.toolbar.more";
 const sections = {
-  "local.toolbar.viewport": { title: "Viewport Tools", icon: "view_in_ar" },
-  "local.toolbar.customize": { title: "Customize Toolbar", icon: "more_horiz" },
-  "local.toolbar.preferences": { title: "Preferences", icon: "settings" },
+  "local.toolbar.viewport": { title: message("Viewport Tools"), icon: "view_in_ar" },
+  "local.toolbar.customize": { title: message("Customize Toolbar"), icon: "more_horiz" },
+  "local.toolbar.preferences": { title: message("Preferences"), icon: "settings" },
 };
 type ToolbarPage = keyof typeof sections | typeof more;
 
@@ -57,7 +58,7 @@ export function createToolbarMenu(): ToolbarMenu {
 }
 
 function name(action: ActionPresentation) {
-  return accessibleIconName(action.definition.title, action.definition.id);
+  return accessibleIconName(t(action.definition.title), action.definition.id);
 }
 
 export function TitleActions(props: { actions: readonly ActionPresentation[]; limit?: number }) {
@@ -77,7 +78,7 @@ export function TitleActions(props: { actions: readonly ActionPresentation[]; li
         const label = createMemo(() => name(action()));
         const help = createMemo(() => {
           const { definition, status } = action();
-          if (status.disabledReason) return status.disabledReason;
+          if (status.disabledReason) return t(status.disabledReason);
           const text = definition.shortcut ? `${label()} (${definition.shortcut})` : label();
           return definition.id.startsWith("local.") ? debug.appendClientSuffix(text) : text;
         });
@@ -100,7 +101,7 @@ export function TitleActions(props: { actions: readonly ActionPresentation[]; li
               disabled={!action().status.enabled}
               onClick={() => store.invokeAction(action().definition.id)}
             >
-              <Show when={icon()} fallback={<IconLabel text={action().definition.title} />}>
+              <Show when={icon()} fallback={<IconLabel text={t(action().definition.title)} />}>
                 {(symbol) => <WorkbenchIcon name={symbol()} />}
               </Show>
             </button>
@@ -127,7 +128,7 @@ export function TitleToolbar(props: {
     commandCenter() && store.preferences.values().hiddenTools.includes(commandCenterId);
   const [limit, setLimit] = createSignal(Infinity);
   let trigger!: HTMLButtonElement;
-  const label = () => props.compact ? "Open navigation menu" : "More Actions";
+  const label = () => props.compact ? t("Open navigation menu") : t("More Actions");
 
   function page(): ToolbarPage {
     if (!store.editorToolbar()) return more;
@@ -137,8 +138,8 @@ export function TitleToolbar(props: {
 
   function menuLabel() {
     const id = page();
-    if (id !== more) return sections[id].title;
-    return props.compact ? "Navigation menu" : "More Actions";
+    if (id !== more) return t(sections[id].title);
+    return props.compact ? t("Navigation menu") : t("More Actions");
   }
 
   function attachRow(row: HTMLDivElement) {
@@ -189,10 +190,12 @@ export function TitleToolbar(props: {
     }
     if (layout()) {
       for (const { id, label } of layoutButtons) {
-        if (!tools.some((tool) => tool.id === id)) tools.push({ id, label: editor ? `${label} Button` : `Toggle ${label}` });
+        if (tools.some((tool) => tool.id === id)) continue;
+        const area = t(label);
+        tools.push({ id, label: editor ? t("{area} Button", { area }) : t("Toggle {area}", { area }) });
       }
     }
-    if (commandCenter()) tools.push({ id: commandCenterId, label: "Command Center" });
+    if (commandCenter()) tools.push({ id: commandCenterId, label: t("Command Center") });
     appendToolbarChoices(result, tools, hidden, menu.anchor());
   }
 
@@ -210,7 +213,7 @@ export function TitleToolbar(props: {
     }
     function section(id: keyof typeof sections, separate = false) {
       const { title, icon } = sections[id];
-      result.push({ id, label: `${title}...`, icon, keepOpen: true, separatorBefore: separate && result.length > 0 });
+      result.push({ id, label: `${t(title)}...`, icon, keepOpen: true, separatorBefore: separate && result.length > 0 });
     }
     const current = page();
     if (current !== more) {
@@ -229,7 +232,7 @@ export function TitleToolbar(props: {
         if (menu.anchor() === trigger) for (const item of result) item.keepOpen = true;
       }
       result.push({
-        id: more, label: props.compact ? "Back to Navigation" : "Back to More Actions",
+        id: more, label: props.compact ? t("Back to Navigation") : t("Back to More Actions"),
         icon: "arrow_back", keepOpen: true, separatorBefore: result.length > 0,
       });
       return result;
@@ -281,7 +284,7 @@ export function TitleToolbar(props: {
           class="workbench-titlebar-slot workbench-custom-toolbar"
           classList={{ "workbench-editor-command-bar": props.editor }}
           role="group"
-          aria-label="Toolbar"
+          aria-label={t("Toolbar")}
           hidden={props.editor && store.zenMode()}
           onContextMenu={menu.contextMenu}
           onKeyDown={menu.keyDown}

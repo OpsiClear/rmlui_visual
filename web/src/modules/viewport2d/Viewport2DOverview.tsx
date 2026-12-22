@@ -1,5 +1,6 @@
 import { onCleanup, Show } from "solid-js";
 import type { Viewport2DCamera } from "../../workbench/types.ts";
+import { t } from "../../workbench/locale.ts";
 import { overviewCenter, overviewFrame, type OverviewLayout } from "./overviewGeometry.ts";
 
 interface Props {
@@ -47,8 +48,8 @@ export function Viewport2DOverview(props: Props) {
           <div class="rvis-viewport2d-overview" style={placement(map())}>
           <svg
             role="img"
-            aria-label="Image overview"
-            aria-description="The outline marks the visible area. Click or drag to center the view, or use the arrow keys in the viewport to pan."
+            aria-label={t("Image overview")}
+            aria-description={t("The outline marks the visible area. Click or drag to center the view, or use the arrow keys in the viewport to pan.")}
             width="100%"
             height="100%"
             viewBox={`0 0 ${map().box.width} ${map().box.height}`}

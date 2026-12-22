@@ -563,6 +563,7 @@ export function createNodeGraphViewport(
       if (frame !== undefined) view.cancelAnimationFrame(frame);
       canvas.style.cursor = cursor;
       if (addTabStop) canvas.removeAttribute("tabindex");
+      renderer.resetMinimap();
       if (minimap) minimap.hidden = mapHidden;
     },
   };

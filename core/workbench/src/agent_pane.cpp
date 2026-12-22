@@ -1,12 +1,13 @@
 #include <rmlui_visual/agent_pane.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/workbench.hpp>
 
 #include "icon_markup.hpp"
 #include "mounted_pane.hpp"
+#include "select_menu.hpp"
 #include "view_elements.hpp"
 
 #include <RmlUi/Core/ElementText.h>
-#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Elements/ElementFormControlTextArea.h>
 #include <RmlUi/Core/Input.h>
 
@@ -29,92 +30,45 @@ using Rml::Element;
 using Rml::ElementText;
 using Select = Rml::ElementFormControlSelect;
 using TextArea = Rml::ElementFormControlTextArea;
+using Picker = view_elements::SelectMenu;
 using view_elements::append;
+using view_elements::disable;
+using view_elements::option_label;
+using view_elements::value_of;
 
 constexpr std::size_t max_message_bytes = 65536;
 constexpr std::size_t max_images = 4;
 constexpr std::size_t max_image_bytes = 8 * 1024 * 1024;
-constexpr auto invitation = "What would you like to process?";
+constexpr auto invitation = message("What would you like to process?");
+// The history stores this title in English.
+constexpr std::string_view new_conversation = message("New conversation");
 constexpr auto dangerous_warning =
-    "Current and future eligible tools, including SDK tools, will run without review. They can edit projects or "
-    "disclose data. This affects all conversations and clients in this session only. Host limits and explicit "
-    "Ask and Block rules still apply.";
+    message("Current and future eligible tools, including SDK tools, will run without review. They can edit projects or disclose data. This affects all conversations and clients in this session only. Host limits and explicit Ask and Block rules still apply.");
 
 ElementText* text_node(Element* parent) {
     return static_cast<ElementText*>(parent->AppendChild(parent->GetOwnerDocument()->CreateTextNode("")));
-}
-
-const std::string& value_of(const Element* element) {
-    static const std::string empty;
-    const auto* value = element->GetAttribute("value");
-    return value ? value->GetReference<Rml::String>() : empty;
 }
 
 void show(Element* element, bool visible) {
     element->SetClass("agent-hidden", !visible);
 }
 
-void disable(Element* element, bool disabled) {
-    if (element->HasAttribute("disabled") == disabled) return;
-    if (disabled) element->SetAttribute("disabled", "");
-    else element->RemoveAttribute("disabled");
-    element->SetPseudoClass("disabled", disabled);
-}
-
-const std::string& option_label(Element* option) {
-    static const std::string empty;
-    if (!option) return empty;
-    const auto* text = rmlui_dynamic_cast<ElementText*>(option->GetFirstChild());
-    return text ? text->GetText() : empty;
-}
-
-struct Picker {
-    Select* menu = nullptr;
-    int selected = -1;
-
-    template<class Options>
-    void update(const std::string& active, bool busy, Options options, bool inspect_single = false) {
-        int count = 0;
-        selected = -1;
-        bool changed = false;
-        auto add = [&](const std::string& value, const std::string& label) {
-            auto* existing = count < menu->GetNumOptions() ? menu->GetOption(count) : nullptr;
-            if (!existing || value_of(existing) != value || option_label(existing) != label) {
-                if (existing) menu->Remove(count);
-                auto* document = menu->GetOwnerDocument();
-                auto item = document->CreateElement("option");
-                item->SetAttribute("value", value);
-                item->AppendChild(document->CreateTextNode(label));
-                menu->Add(std::move(item), count);
-                changed = true;
-            }
-            if (active == value) selected = count;
-            ++count;
-        };
-        options(add);
-        if (selected == -1 && !active.empty()) add(active, active);
-        while (menu->GetNumOptions() > count) {
-            menu->Remove(count);
-            changed = true;
-        }
-        if (changed || selected != menu->GetSelection()) {
-            menu->SetSelection(selected);
-            if (selected >= 0) menu->SetAttribute("title", option_label(menu->GetOption(selected)));
-        }
-        disable(menu, busy || (count < 2 && !inspect_single));
-    }
-};
-
 std::string tool_origin(const AgentToolInfo& item) {
-    const char* source = item.source == "builtin" ? "Built-in" : item.source == "python" ? "Python" :
-        item.source == "remote" ? "Remote SDK" : "Host";
+    const auto source = localize(item.source == "builtin" ? message("Built-in") : item.source == "python" ?
+        message("Python") : item.source == "remote" ? message("Remote SDK") : message("Host"));
     return std::string(source) + " · " + item.name;
+}
+
+std::string image_count(std::size_t images) {
+    return localize(images == 1 ? message("{count} image") : message("{count} images"),
+        {{"count", std::to_string(images)}});
 }
 
 struct MessageRow {
     Element* row;
     ElementText *author, *text, *attachments;
     int images = 0;
+    std::uint64_t language = 0;
 
     explicit MessageRow(Element& parent) {
         row = append(parent, "div", "rv-agent-message");
@@ -123,14 +77,18 @@ struct MessageRow {
         attachments = text_node(append(*row, "div", "rv-agent-muted"));
     }
 
-    void update(const AgentMessage& message) {
-        row->SetClass("assistant", message.role == "assistant");
-        row->SetClass("tool", message.role == "tool");
-        author->SetText(message.role == "user" ? "You" : message.role == "tool" ? "Tool" : "Assistant");
-        text->SetText(message.text);
-        if (images != message.images) {
-            images = message.images;
-            attachments->SetText(images ? std::to_string(images) + (images == 1 ? " image" : " images") : "");
+    void update(const AgentMessage& entry) {
+        row->SetClass("assistant", entry.role == "assistant");
+        row->SetClass("tool", entry.role == "tool");
+        author->SetText(std::string(localize(entry.role == "user" ? message("You") :
+            entry.role == "tool" ? message("Tool") : message("Assistant"))));
+        // The session writes fixed English sentences for the user's decisions and the view tools.
+        if (entry.role == "tool") text->SetText(std::string(localize(entry.text)));
+        else text->SetText(entry.text);
+        const bool translated = std::exchange(language, language_revision()) != language_revision();
+        if (images != entry.images || translated) {
+            images = entry.images;
+            attachments->SetText(images ? image_count(static_cast<std::size_t>(images)) : std::string());
         }
     }
 };
@@ -163,6 +121,9 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
     Element *risk = nullptr, *cancel = nullptr, *enable = nullptr;
     ElementText *skipped, *notice, *origin, *description, *effective;
     std::uint64_t intent = 0;
+    view_elements::Captions captions;
+    // The dynamic texts still show the last language, until the next update().
+    bool stale_words = false;
     bool dangerous_available = false;
     std::vector<AgentToolInfo> catalog;
     std::string mode, tool_id, approval_tool;
@@ -170,12 +131,13 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
     float history_top = 0;
     Element *new_chat, *branch, *transcript, *empty, *feedback, *status_row, *undo, *approval;
     Element *preview = nullptr, *approve = nullptr, *reject = nullptr, *allow = nullptr;
-    ElementText *status, *account, *arguments = nullptr;
+    ElementText *status, *account, *clear_caption, *arguments = nullptr;
     TextArea* composer;
     Element *clear_images, *attach, *selection, *send, *stop, *refresh, *login, *logout;
     std::optional<std::uint64_t> revision;
     std::vector<MessageRow> rows;
-    std::string conversation, provider, approval_id, session_status, problem;
+    std::string conversation, provider, approval_id, approval_name, approval_label, session_status, problem;
+    ElementText* approval_origin = nullptr;
     std::map<std::string, std::string> drafts;
     enum class ImagePick { None, Pending, Discard };
     ImagePick image_pick = ImagePick::None;
@@ -200,33 +162,31 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         dismiss_confirmation(false);
     }
 
-    Element* identify(Element* element, const char* id, const std::string& label) const {
+    Element* identify(Element* element, const char* id, std::string_view label) {
         element->SetId(prefix + id);
-        element->SetAttribute("aria-label", label);
+        captions.attribute(element, "aria-label", label);
         return element;
     }
 
-    Element* button(Element& row, const char* id, const char* caption, const std::string& label,
-            const char* style = "flat", std::string_view glyph = {}) const {
-        auto* node = identify(append(row, "button", "rv-view-button", glyph.empty() ? caption : ""), id, label);
+    // The caption and the label are literals marked with message().
+    Element* button(Element& row, const char* id, const char* caption, std::string_view label,
+            const char* style = "flat", std::string_view glyph = {}) {
+        auto* node = identify(view_elements::append_button(row, {},
+            glyph.empty() ? std::string{} : glyph_markup(glyph)), id, label);
+        if (*caption) captions.text(append(*node, "span", "action-label"), caption);
         node->SetAttribute("data-agent-action", id);
-        node->SetAttribute(!glyph.empty() && !*caption ? "data-help" : "title", label);
+        captions.attribute(node, !glyph.empty() && !*caption ? "data-help" : "title", label);
         if (style) node->SetClass(style, true);
         if (!glyph.empty()) {
             node->SetClass("has-icon", true);
-            node->SetInnerRML(glyph_markup(glyph));
-            if (*caption) {
-                node->SetClass("with-label", true);
-                append(*node, "span", "rv-agent-button-label", caption);
-            }
+            node->SetClass("with-label", *caption != 0);
         }
         return node;
     }
 
-    void picker(Element& row, Picker& picker, const char* id, const char* label) const {
-        auto& field = *append(row, "div", "rv-agent-picker");
-        picker.menu = static_cast<Select*>(identify(append(field, "select"), id, label));
-        append(field, "span", "rv-agent-arrow")->SetInnerRML(glyph_markup("$(expand_more)"));
+    void picker(Element& row, Picker& picker, const char* id, const char* label) {
+        picker.create(row);
+        identify(picker.menu, id, label);
     }
 
     Impl(Element& parent, Command on_command, PickImage picker_callback, Workbench* host = nullptr)
@@ -235,7 +195,7 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         if (!command) throw std::invalid_argument("Agent pane needs a command callback");
         if (parent.GetOwnerDocument()->GetElementById("agent-pane"))
             prefix += std::to_string(view_elements::next_overlay_session()) + "-";
-        auto* panel = identify(root(), "pane", "Assistant");
+        auto* panel = identify(root(), "pane", message("Assistant"));
         panel->SetClass("rv-agent", true);
         panel->SetAttribute("role", "region");
 
@@ -244,27 +204,27 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         marker->SetId(prefix + "skipped");
         marker->SetAttribute("role", "status");
         marker->SetAttribute("aria-live", "assertive");
-        skipped = text_node(marker);
-        skipped->SetText("Approvals skipped");
-        restore = button(*banner, "restore", "Restore approvals", "Restore approvals", nullptr);
-        restore->SetAttribute("title", "Return to Standard tool access");
+        captions.text(marker, message("Approvals skipped"));
+        skipped = static_cast<ElementText*>(marker->GetFirstChild());
+        restore = button(*banner, "restore", message("Restore approvals"), message("Restore approvals"), nullptr);
+        captions.attribute(restore, "title", message("Return to Standard tool access"));
         show(banner, false);
 
         // Keep the session-wide warning and exit action visible even when a short pane scrolls to the composer.
         content = append(*panel, "div", "rv-agent-content");
         auto& header = *append(*content, "div", "rv-agent-row");
         header.SetClass("rv-agent-heading", true);
-        picker(header, conversations, "conversation", "Conversation");
-        new_chat = button(header, "new", "", "New conversation", "flat", "$(add)");
-        branch = button(header, "branch", "", "Branch this conversation", "flat", "$(account_tree)");
-        permissions = button(header, "permissions", "", "Tool permissions", "flat", "$(tune)");
+        picker(header, conversations, "conversation", message("Conversation"));
+        new_chat = button(header, "new", "", message("New conversation"), "flat", "$(add)");
+        branch = button(header, "branch", "", message("Branch this conversation"), "flat", "$(account_tree)");
+        permissions = button(header, "permissions", "", message("Tool permissions"), "flat", "$(tune)");
         show(permissions, false);
         auto& body = *append(*content, "div", "rv-agent-body");
-        transcript = identify(append(body, "div", "rv-agent-log"), "transcript", "Conversation history");
+        transcript = identify(append(body, "div", "rv-agent-log"), "transcript", message("Conversation history"));
         transcript->SetAttribute("role", "log");
         transcript->SetAttribute("aria-live", "polite");
         empty = append(*transcript, "div", "rv-agent-empty");
-        append(*empty, "div", "rv-agent-invitation", invitation);
+        captions.text(append(*empty, "div", "rv-agent-invitation"), invitation);
 
         feedback = append(*content, "div", "rv-agent-feedback");
         status_row = append(*feedback, "div", "rv-agent-row");
@@ -272,7 +232,7 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         indicator->SetId(prefix + "status");
         indicator->SetAttribute("aria-live", "polite");
         status = text_node(indicator);
-        undo = button(*status_row, "undo", "", "Undo the last assistant change", "flat", "$(undo)");
+        undo = button(*status_row, "undo", "", message("Undo the last assistant change"), "flat", "$(undo)");
         undo->SetClass("end", true);
         show(undo, false);
         approval = append(*feedback, "div", "rv-agent-approval");
@@ -283,21 +243,26 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         compose.AddEventListener("focus", this, true);
         compose.AddEventListener("blur", this, true);
         composer = static_cast<TextArea*>(identify(append(compose, "textarea", "rv-agent-composer"),
-            "composer", "Message the assistant"));
+            "composer", message("Message the assistant")));
         composer->SetNumRows(3);
-        composer->SetAttribute("placeholder", "Message the assistant…");
-        composer->SetAttribute("title", "Enter to send, Shift+Enter for a new line, Escape to stop");
+        captions.attribute(composer, "placeholder", message("Message the assistant…"));
+        captions.attribute(composer, "title", message("Enter to send, Shift+Enter for a new line, Escape to stop"));
         auto& actions = *append(compose, "div", "rv-agent-row");
-        attach = button(actions, "attach", "", "Attach a PNG or JPEG image", "flat", "$(image)");
+        attach = button(actions, "attach", "", message("Attach a PNG or JPEG image"), "flat", "$(image)");
         show(attach, bool(pick_image));
-        clear_images = button(actions, "clear-images", "Clear", "Remove all attached images");
-        selection = button(actions, "selection", "", "Include the current selection");
+        clear_images = view_elements::append_button(actions, {});
+        clear_images->SetId(prefix + "clear-images");
+        clear_images->SetAttribute("data-agent-action", "clear-images");
+        clear_images->SetClass("flat", true);
+        captions.attribute(clear_images, "title", message("Remove all attached images"));
+        clear_caption = text_node(append(*clear_images, "span", "action-label"));
+        selection = button(actions, "selection", "", message("Include the current selection"));
         selection->SetClass("rv-agent-toggle", true);
-        append(*selection, "span", "rv-agent-check")->SetInnerRML(glyph_markup("$(check)"));
-        append(*selection, "span", "rv-agent-toggle-label", "Selection");
+        append(*selection, "span", "rv-check")->SetInnerRML(glyph_markup("$(check)"));
+        captions.text(append(*selection, "span", "action-label"), message("Selection"));
         include_selection(false);
-        send = button(actions, "send", "", "Send message (Enter)", "primary", "$(arrow_upward)");
-        stop = button(actions, "stop", "", "Stop the current request (Escape)", nullptr, "$(stop)");
+        send = button(actions, "send", "", message("Send message (Enter)"), "primary", "$(arrow_upward)");
+        stop = button(actions, "stop", "", message("Stop the current request (Escape)"), nullptr, "$(stop)");
         send->SetClass("end", true);
         stop->SetClass("end", true);
         show(stop, false);
@@ -305,14 +270,14 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         update_draft();
 
         auto& backend = *append(*content, "div", "rv-agent-row");
-        picker(backend, providers, "provider", "Provider");
-        picker(backend, models, "model", "Model");
+        picker(backend, providers, "provider", message("Provider"));
+        picker(backend, models, "model", message("Model"));
         auto& connection = *append(*content, "div", "rv-agent-row");
-        refresh = button(connection, "refresh", "", "Refresh account and models", "flat", "$(refresh)");
+        refresh = button(connection, "refresh", "", message("Refresh account and models"), "flat", "$(refresh)");
         account = text_node(append(connection, "div", "rv-agent-account"));
         account->GetParentNode()->SetId(prefix + "account");
-        login = button(connection, "login", "Sign in", "Sign in to the selected provider", nullptr);
-        logout = button(connection, "logout", "Sign out", "Sign out of the selected provider", nullptr);
+        login = button(connection, "login", message("Sign in"), message("Sign in to the selected provider"), nullptr);
+        logout = button(connection, "logout", message("Sign out"), message("Sign out of the selected provider"), nullptr);
         login->SetClass("end", true);
         logout->SetClass("end", true);
         show(login, false);
@@ -320,31 +285,31 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
 
         auto& settings = *append(*content, "div", "rv-agent-settings");
         auto& heading = *append(settings, "div", "rv-agent-row");
-        back = button(heading, "back", "", "Back to chat", "flat", "$(arrow_back)");
-        back->SetAttribute("data-help", "Back to chat (Escape)");
-        append(heading, "div", "rv-agent-title", "Tool permissions");
+        back = button(heading, "back", "", message("Back to chat"), "flat", "$(arrow_back)");
+        captions.attribute(back, "data-help", message("Back to chat (Escape)"));
+        captions.text(append(heading, "div", "rv-agent-title"), message("Tool permissions"));
         fields = append(settings, "div", "rv-agent-fields");
         notice = text_node(append(*fields, "div", "rv-agent-muted"));
         notice->GetParentNode()->SetId(prefix + "notice");
         notice->GetParentNode()->SetAttribute("aria-live", "polite");
         const auto setting = [&](Element& parent, Picker& choice, const char* id, const char* label) {
-            append(parent, "div", "rv-agent-label", label);
+            captions.text(append(parent, "div", "rv-agent-label"), label);
             picker(parent, choice, id, label);
         };
-        setting(*fields, access, "access", "Tool access");
-        setting(*fields, tool, "tool", "Tool");
+        setting(*fields, access, "access", message("Tool access"));
+        setting(*fields, tool, "tool", message("Tool"));
         tool_details = append(*fields, "div", "rv-agent-details");
         origin = text_node(append(*tool_details, "div", "rv-agent-muted"));
         origin->GetParentNode()->SetId(prefix + "origin");
         description = text_node(identify(append(*tool_details, "div", "rv-agent-description"),
-            "description", "Tool description"));
+            "description", message("Tool description")));
         description->GetParentNode()->SetAttribute("role", "region");
-        setting(*tool_details, permission, "permission", "Permission");
+        setting(*tool_details, permission, "permission", message("Permission"));
         effective = text_node(append(*tool_details, "div", "rv-agent-effective"));
         effective->GetParentNode()->SetId(prefix + "effective");
         effective->GetParentNode()->SetAttribute("aria-live", "polite");
-        reset = button(*fields, "resetPermissions", "Reset permissions", "Reset permissions", nullptr);
-        reset->SetAttribute("title", "Restore Standard access and all default tool permissions");
+        reset = button(*fields, "resetPermissions", message("Reset permissions"), message("Reset permissions"), nullptr);
+        captions.attribute(reset, "title", message("Restore Standard access and all default tool permissions"));
         confirmation = append(settings, "div", "rv-agent-confirmation");
         show(confirmation, false);
 
@@ -355,7 +320,7 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         panel->AddEventListener("change", this);
         panel->AddEventListener("keydown", this, true);
         panel->AddEventListener("textinput", this, true);
-        if (host) MountedPane::attach(*host, composer);
+        if (host) MountedPane::attach(*host);
     }
 
     void include_selection(bool include) {
@@ -367,9 +332,11 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         show(clear_images, !images.empty());
         disable(attach, images.size() == max_images);
         if (!images.empty()) {
-            const auto count = std::to_string(images.size()) + (images.size() == 1 ? " image" : " images");
-            static_cast<ElementText*>(clear_images->GetFirstChild())->SetText("Clear " + count);
-            clear_images->SetAttribute("aria-label", "Remove " + count);
+            const auto count = std::to_string(images.size());
+            clear_caption->SetText(localize(images.size() == 1 ? message("Clear {count} image") :
+                message("Clear {count} images"), {{"count", count}}));
+            clear_images->SetAttribute("aria-label", localize(images.size() == 1 ? message("Remove {count} image") :
+                message("Remove {count} images"), {{"count", count}}));
         }
     }
 
@@ -403,8 +370,8 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         const bool too_long = text.size() > max_message_bytes;
         disable(send, busy || too_long || text.find_first_not_of(" \t\r\n") == std::string::npos);
         const bool error = too_long || !problem.empty() || failed;
-        if (too_long) status->SetText("Shorten the message to 65,536 UTF-8 bytes or fewer");
-        else status->SetText(problem.empty() ? session_status : problem);
+        status->SetText(std::string(localize(too_long ? message("Shorten the message to 65,536 UTF-8 bytes or fewer") :
+            problem.empty() ? std::string_view(session_status) : std::string_view(problem))));
         auto* label = status->GetParentNode();
         if (!label->HasAttribute("role") || label->IsClassSet("error") != error) {
             label->SetClass("error", error);
@@ -424,11 +391,11 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         else if (payload.substr(0, jpeg.size()) == jpeg) payload.remove_prefix(jpeg.size());
         else payload = {};
         if (payload.size() < 4 || payload.size() % 4) {
-            problem = "Choose a PNG or JPEG image";
+            problem = message("Choose a PNG or JPEG image");
         } else {
             const auto bytes = payload.size() / 4 * 3 - (payload.back() == '=') - (payload[payload.size() - 2] == '=');
             if (images.size() == max_images || bytes > max_image_bytes - image_bytes) {
-                problem = "Attach up to 4 images, 8 MiB total";
+                problem = message("Attach up to 4 images, 8 MiB total");
             } else {
                 image_bytes += bytes;
                 images.push_back(std::move(image));
@@ -464,13 +431,12 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         auto* label = notice->GetParentNode();
         label->SetClass("error", error != nullptr);
         label->SetAttribute("role", error ? "alert" : "status");
-        if (error) notice->SetText(error);
-        else if (busy) notice->SetText("This session only. Finish the request to change permissions.");
-        else if (mode == "dangerous") notice->SetText(
-            "This session only. Eligible tools run without review. Host limits and explicit Ask and Block rules still apply.");
-        else if (mode == "off") notice->SetText("This session only. All tools are blocked. Individual permissions are kept.");
-        else if (mode == "ask") notice->SetText("This session only. Each call needs approval. Blocked tools stay blocked.");
-        else notice->SetText("This session only. Default uses the permission set when the tool was registered.");
+        notice->SetText(std::string(localize(error ? error : busy ?
+                message("This session only. Finish the request to change permissions.") :
+            mode == "dangerous" ? message("This session only. Eligible tools run without review. Host limits and explicit Ask and Block rules still apply.") :
+            mode == "off" ? message("This session only. All tools are blocked. Individual permissions are kept.") :
+            mode == "ask" ? message("This session only. Each call needs approval. Blocked tools stay blocked.") :
+                message("This session only. Default uses the permission set when the tool was registered."))));
     }
 
     const AgentToolInfo* selected_tool() const {
@@ -484,32 +450,35 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         if (!item) return disable(permission.menu, true);
         auto label = tool_origin(*item);
         if (item->always_ask)
-            label += item->effective == "ask" ? " · Requires approval" : " · Session grants unavailable";
+            label.append(" · ").append(item->effective == "ask" ? localize("Requires approval") :
+                localize("Session grants unavailable"));
         origin->SetText(label);
         description->SetText(item->description);
         permission.update(item->rule, busy, [&](auto add) {
-            add("default", "Default");
-            add("ask", "Ask");
-            if (!item->always_ask) add("allow", "Allow for session");
-            add("deny", "Block");
+            add("default", std::string(localize("Default")));
+            add("ask", std::string(localize("Ask")));
+            if (!item->always_ask) add("allow", std::string(localize("Allow for session")));
+            add("deny", std::string(localize("Block")));
         });
-        effective->SetText(item->effective == "allow" ? "Effective: Allowed" :
-            item->effective == "ask" ? "Effective: Ask every time" : "Effective: Blocked");
+        effective->SetText(localize("Effective: {permission}", {{"permission",
+            item->effective == "allow" ? localize("Allowed") :
+                item->effective == "ask" ? localize("Ask every time") : localize("Blocked")}}));
     }
 
     void sync_permissions() {
         permission_notice();
         access.update(mode, busy, [&](auto add) {
-            add("standard", "Standard");
-            add("ask", "Ask every time");
-            add("off", "Chat only");
-            if (dangerous_available) add("dangerous", "Dangerously skip permissions");
+            add("standard", std::string(localize("Standard")));
+            add("ask", std::string(localize("Ask every time")));
+            add("off", std::string(localize("Chat only")));
+            if (dangerous_available) add("dangerous", std::string(localize("Dangerously skip permissions")));
         });
         if (tool_id.empty() && !catalog.empty()) tool_id = catalog.front().id;
         const auto* item = selected_tool();
         // Never retarget an open permission editor to a replacement registration, even one with the same name.
         tool.update(tool_id, catalog.empty(), [&](auto add) {
-            if (!item) add(tool_id, tool_id.empty() ? "No tools registered" : "Tool removed — choose another");
+            if (!item) add(tool_id, std::string(tool_id.empty() ? localize("No tools registered") :
+                localize("Tool removed — choose another")));
             for (const auto& entry : catalog) add(entry.id, entry.name);
         }, true);
         if (!item) disable(tool.menu->GetOption(0), true);
@@ -534,16 +503,17 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         show(fields, false);
         show(confirmation, true);
         ++intent;
-        append(*confirmation, "div", "rv-agent-warning", "Dangerously skip permissions?");
-        risk = identify(append(*confirmation, "div", "rv-agent-preview", dangerous_warning),
-            "risk", "Dangerously skip permissions?");
+        captions.text(append(*confirmation, "div", "rv-agent-warning"), message("Dangerously skip permissions?"));
+        risk = identify(captions.text(append(*confirmation, "div", "rv-agent-preview"), dangerous_warning),
+            "risk", message("Dangerously skip permissions?"));
         risk->SetAttribute("role", "alert");
         risk->SetAttribute("aria-live", "assertive");
         auto& actions = *append(*confirmation, "div", "rv-agent-row");
-        cancel = button(actions, "cancel-dangerous", "Cancel", "Cancel", nullptr);
-        enable = button(actions, "dangerouslySkipPermissions", "Enable without prompts", "Enable without prompts",
+        cancel = button(actions, "cancel-dangerous", message("Cancel"), message("Cancel"), nullptr);
+        enable = button(actions, "dangerouslySkipPermissions", message("Enable without prompts"),
+            message("Enable without prompts"),
             "destructive", "$(warning)");
-        enable->SetAttribute("title", dangerous_warning);
+        captions.attribute(enable, "title", dangerous_warning);
         root()->GetOwnerDocument()->UpdateDocument();
         content->SetScrollTop(0);
         if (cancel->Focus(true)) cancel->ScrollIntoView(Rml::ScrollAlignment::Nearest);
@@ -553,6 +523,7 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         if (!enable) return;
         // Retire the actual buttons as well as their accessibility IDs before another confirmation can open.
         risk = cancel = enable = nullptr;
+        captions.forget(*confirmation);
         view_elements::clear(*confirmation);
         show(confirmation, false);
         show(fields, true);
@@ -604,9 +575,10 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
             mode = snapshot.access;
             show(permissions, !mode.empty());
             show(banner, mode == "dangerous");
-            permissions->SetAttribute("data-help", mode == "dangerous" ? "Tool permissions — Approvals skipped" :
-                mode == "ask" ? "Tool permissions — Ask every time" :
-                mode == "off" ? "Tool permissions — Chat only" : "Tool permissions — Standard");
+            captions.attribute(permissions, "data-help",
+                mode == "dangerous" ? message("Tool permissions — Approvals skipped") :
+                mode == "ask" ? message("Tool permissions — Ask every time") :
+                mode == "off" ? message("Tool permissions — Chat only") : message("Tool permissions — Standard"));
         }
         disable(restore, busy);
         if (configuring && (changed || mode_changed || availability_changed || busy_changed)) {
@@ -623,7 +595,9 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         if (pending && pending->id == approval_id && can_allow == bool(allow) &&
                 (item == catalog.end() ? approval_tool.empty() : approval_tool == item->id)) return;
         // Replace the buttons as well: a press on one request must never approve the next one on release.
+        captions.forget(*approval);
         view_elements::clear(*approval);
+        approval_origin = nullptr;
         preview = approve = reject = allow = nullptr;
         arguments = nullptr;
         show(approval, bool(pending));
@@ -639,28 +613,54 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
             if (c == '_' || c == '-') c = ' ';
         if (!label.empty() && label.front() >= 'a' && label.front() <= 'z') label.front() -= 'a' - 'A';
         append(*approval, "div", "rv-agent-operation", label)->SetAttribute("title", pending->name);
+        approval_label = std::move(label);
+        approval_name = pending->name;
         if (item != catalog.end()) {
             approval_tool = item->id;
-            append(*approval, "div", "rv-agent-muted", tool_origin(*item));
+            approval_origin = text_node(append(*approval, "div", "rv-agent-muted"));
         }
         auto& details = *append(*approval, "div", "rv-agent-arguments");
-        preview = identify(append(details, "div", "rv-agent-preview"), "preview", label + " arguments");
+        preview = append(details, "div", "rv-agent-preview");
+        preview->SetId(prefix + "preview");
         preview->SetAttribute("role", "region");
-        preview->SetAttribute("title", item == catalog.end() ? pending->name : tool_origin(*item));
         arguments = text_node(preview);
         arguments->SetText(pending->arguments);
-        if (can_allow) append(*approval, "div", "rv-agent-muted",
-            "Approve runs once. Allow for session also approves future calls to this tool.");
+        if (can_allow) captions.text(append(*approval, "div", "rv-agent-muted"),
+            message("Approve runs once. Allow for session also approves future calls to this tool."));
         auto& row = *append(*approval, "div", "rv-agent-row");
         row.SetClass("rv-agent-decisions", true);
-        reject = button(row, "reject", "Reject", "Reject", nullptr);
-        reject->SetAttribute("title", "Reject " + pending->name);
-        approve = button(row, "approve", "Approve", "Approve", "primary");
-        approve->SetAttribute("title", "Approve " + pending->name + " once");
-        if (can_allow) {
-            allow = button(row, "allow", "Allow for session", "Allow for session", nullptr);
-            allow->SetAttribute("title", "Approve this and future calls to " + pending->name + " for this session");
-        }
+        reject = button(row, "reject", message("Reject"), message("Reject"), nullptr);
+        approve = button(row, "approve", message("Approve"), message("Approve"), "primary");
+        if (can_allow) allow = button(row, "allow", message("Allow for session"), message("Allow for session"), nullptr);
+        describe_approval();
+    }
+
+    // The words that name the pending call.
+    void describe_approval() {
+        if (!preview) return;
+        const auto item = std::find_if(catalog.begin(), catalog.end(),
+            [&](const AgentToolInfo& entry) { return entry.id == approval_tool; });
+        const auto source = item == catalog.end() ? approval_name : tool_origin(*item);
+        if (approval_origin) approval_origin->SetText(source);
+        preview->SetAttribute("title", source);
+        preview->SetAttribute("aria-label", localize("{tool} arguments", {{"tool", approval_label}}));
+        reject->SetAttribute("title", localize("Reject {tool}", {{"tool", approval_name}}));
+        approve->SetAttribute("title", localize("Approve {tool} once", {{"tool", approval_name}}));
+        if (allow) allow->SetAttribute("title",
+            localize("Approve this and future calls to {tool} for this session", {{"tool", approval_name}}));
+    }
+
+    void follow_language() {
+        if (!captions.follow_language()) return;
+        stale_words = true;
+        close_menus();
+        update_attachments();
+        update_draft();
+        describe_approval();
+        if (!configuring) return;
+        syncing = true;
+        sync_permissions();
+        syncing = false;
     }
 
     bool near_bottom() const {
@@ -679,7 +679,10 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
 
     void update(const AgentSnapshot& snapshot) {
         if (!root()) return;
-        if (revision == snapshot.revision && conversation == snapshot.conversation) return scroll_to_end();
+        follow_language();
+        if (revision == snapshot.revision && conversation == snapshot.conversation && !stale_words)
+            return scroll_to_end();
+        stale_words = false;
         const bool focused = belongs_to(root()->GetContext()->GetFocusElement(), root());
         follow = follow || conversation != snapshot.conversation || (visible && near_bottom());
         // Select controls emit change even for programmatic updates. Only user changes are commands.
@@ -697,35 +700,38 @@ struct AgentPane::Impl final : Rml::EventListener, MountedPane {
         conversation = snapshot.conversation;
         provider = snapshot.provider;
         conversations.update(conversation, busy, [&](auto add) {
-            if (snapshot.conversations.empty() || conversation.empty()) add(conversation, "New conversation");
+            if (snapshot.conversations.empty() || conversation.empty()) 
+                add(conversation, std::string(localize(new_conversation)));
             for (const auto& chat : snapshot.conversations) {
-                if (chat.title.empty()) add(chat.id, "New conversation");
+                if (chat.title.empty() || chat.title == new_conversation)
+                    add(chat.id, std::string(localize(new_conversation)));
                 else add(chat.id, chat.title);
             }
         });
         bool supports_login = false;
         providers.update(provider, busy, [&](auto add) {
             for (const auto& item : snapshot.providers) {
-                add(item.id, item.label);
+                add(item.id, std::string(localize(item.label)));
                 if (item.id == provider) supports_login = item.login;
             }
         });
         models.update(snapshot.model, busy, [&](auto add) {
-            add("", "Default");
+            add("", std::string(localize("Default")));
             for (const auto& model : snapshot.models) add(model, model);
         });
         syncing = false;
         for (auto* action : {new_chat, branch, refresh, login, logout}) disable(action, busy);
         show(login, supports_login && !snapshot.connected);
         show(logout, supports_login && snapshot.connected);
-        if (snapshot.account.empty()) account->SetText(snapshot.connected ? "Connected" : "");
+        if (snapshot.account.empty()) account->SetText(snapshot.connected ? std::string(localize("Connected")) :
+            std::string());
         else account->SetText(snapshot.account);
         show(account->GetParentNode(), !account->GetText().empty());
         show(send, !busy);
         show(stop, busy);
         show(undo, snapshot.can_undo && !busy);
         session_status = snapshot.status;
-        if (snapshot.approval && session_status.empty()) session_status = "Review this operation";
+        if (snapshot.approval && session_status.empty()) session_status = message("Review this operation");
         failed = snapshot.phase == "error";
         update_approval(snapshot.approval);
         update_draft();
@@ -986,6 +992,7 @@ AgentPane::~AgentPane() { impl_->detach(); }
 
 void AgentPane::place(Rect bounds, float framebuffer_scale) {
     auto& p = *impl_;
+    if (p.root()) p.follow_language();
     const float width = bounds.width * framebuffer_scale, height = bounds.height * framebuffer_scale;
     if (p.width != width || p.height != height) {
         if (p.visible && p.root()) p.follow = p.follow || p.near_bottom();
@@ -1031,7 +1038,7 @@ void AgentPane::Impl::describe_accessibility(AccessibilityFrame& frame, float ra
     if (frame.modal || !p.visible || !p.root() || !p.root()->IsVisible(true)) return;
     const auto* focus = p.root()->GetContext()->GetFocusElement();
     const auto clip = element_rect(p.root(), ratio);
-    frame.controls.emplace_back(p.owner, "", "Assistant", AccessibleRole::Group, clip);
+    frame.controls.emplace_back(p.owner, "", std::string(localize("Assistant")), AccessibleRole::Group, clip);
     const auto viewport = intersect(clip, element_rect(p.content, ratio));
     for (auto* node : p.controls()) {
         if (!node || !node->IsVisible(true)) continue;
@@ -1061,13 +1068,14 @@ void AgentPane::Impl::describe_accessibility(AccessibilityFrame& frame, float ra
             control.checked = node->IsClassSet("selected");
         } else if (node == p.risk) {
             control.name += " ";
-            control.name += dangerous_warning;
+            control.name += localize(dangerous_warning);
             control.live = true;
         } else if (node == p.preview || node == p.description->GetParentNode()) {
             control.name += ": " + (node == p.preview ? p.arguments : p.description)->GetText();
             control.live = node == p.preview;
         } else if (node == p.transcript) {
-            if (p.rows.empty()) frame.controls.emplace_back(id + "/empty", id, invitation, AccessibleRole::Text, bounds);
+            if (p.rows.empty()) frame.controls.emplace_back(id + "/empty", id, std::string(localize(invitation)),
+                AccessibleRole::Text, bounds);
             for (const auto& row : p.rows) {
                 const auto box = intersect(bounds, element_rect(row.row, ratio));
                 if (box.height <= 0) continue;

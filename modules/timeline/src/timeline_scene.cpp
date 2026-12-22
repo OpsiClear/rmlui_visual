@@ -1,5 +1,6 @@
 #include <rmlui_visual/timeline_scene.hpp>
 #include <rmlui_visual/animation.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/scene.hpp>
 
 #include "timeline_preview.hpp"
@@ -60,11 +61,6 @@ std::string name_of(const Document& document, const std::string& id) {
     const auto* name = document.contains(id) ? stored<std::string>(document, id, "name") : nullptr;
     return name && !name->empty() ? *name : id;
 }
-
-std::string translated(const Translate* translate, std::string_view english) {
-    return translate && *translate ? (*translate)(english) : std::string(english);
-}
-
 
 // Fills every {frame} field of a translated pattern in one pass.
 std::string with_frame(std::string_view pattern, std::string_view frame) {
@@ -362,8 +358,8 @@ TimelineScene build_scene(const Document& document, std::string_view sequence, c
     const auto span = sequence_span(document, id);
     const auto x = [&](Time time) { return frame_at(time, span.rate); };
     const double left = x(span.low), right = x(span.high);
-    const auto key_name = translated(translate, "Key at frame {frame}");
-    const auto summary_name = translated(translate, "Keys at frame {frame}");
+    const auto key_name = translated(translate, message("Key at frame {frame}"));
+    const auto summary_name = translated(translate, message("Keys at frame {frame}"));
     std::unordered_map<std::string_view, std::size_t> row_at;
     for (std::size_t i = 0; i < rows.rows.size(); ++i) row_at.emplace(rows.rows[i].id, i);
     const auto find_row = [&](const std::string& row) -> const std::size_t* {

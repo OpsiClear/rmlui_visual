@@ -1,0 +1,120 @@
+{
+  "core": [
+    "appearance.language",
+    "appearance.theme",
+    "appearance.scale",
+    "appearance.textSize",
+    "appearance.density",
+    "accessibility.reducedMotion"
+  ],
+  "optional": [
+    "accessibility.signals",
+    "workbench.compactRail",
+    "workbench.quickInput",
+    "workbench.statusBarVisible",
+    "workbench.centeredLayout",
+    "workbench.hiddenTools",
+    "workbench.hiddenStatus",
+    "editor.enablePreview",
+    "editor.pinnedSizing",
+    "editor.pinnedRow",
+    "editor.dimInactive",
+    "notifications.doNotDisturb"
+  ],
+  "settings": {
+    "workbench.compactRail": {
+      "title": "Compact Activity Bar",
+      "description": "Use a narrower Activity Bar with smaller icons.",
+      "category": "Layout",
+      "portable": "compactRail",
+      "default": false,
+      "keywords": "rail side icons"
+    },
+    "workbench.quickInput": {
+      "title": "Quick Input position",
+      "description": "Where the Command Palette and other pickers open.",
+      "category": "Layout",
+      "portable": "quickInputPosition",
+      "default": "top",
+      "choices": [
+        { "value": "top", "label": "Top" },
+        { "value": "center", "label": "Center" }
+      ],
+      "keywords": "quick open command palette picker"
+    },
+    "workbench.statusBarVisible": {
+      "title": "Show Status Bar",
+      "description": "Show the Status Bar at the bottom of the window.",
+      "category": "Layout",
+      "portable": "statusBarVisible",
+      "default": true
+    },
+    "workbench.centeredLayout": {
+      "title": "Centered layout",
+      "description": "Keep the editor in a centered column on wide windows.",
+      "category": "Layout",
+      "portable": "centeredLayout",
+      "default": false
+    },
+    "workbench.hiddenTools": {
+      "title": "Hidden toolbar actions",
+      "description": "Toolbar buttons that you have hidden.",
+      "category": "Layout",
+      "portable": "hiddenTools",
+      "default": [],
+      "keywords": "restore show visibility"
+    },
+    "workbench.hiddenStatus": {
+      "title": "Hidden status items",
+      "description": "Status Bar items that you have hidden.",
+      "category": "Layout",
+      "portable": "hiddenStatus",
+      "default": [],
+      "keywords": "restore show visibility"
+    },
+    "editor.enablePreview": {
+      "title": "Enable preview tabs",
+      "description": "Reuse one tab for items that you open with a single click.",
+      "category": "Editor",
+      "portable": "enablePreview",
+      "constant": "preview",
+      "default": true,
+      "keywords": "temporary reuse single click"
+    },
+    "editor.pinnedSizing": {
+      "title": "Pinned tab sizing",
+      "description": "Width of pinned tabs.",
+      "category": "Editor",
+      "portable": "pinnedSizing",
+      "default": "normal",
+      "choices": [
+        { "value": "normal", "label": "Normal" },
+        { "value": "shrink", "label": "Shrink" },
+        { "value": "compact", "label": "Compact" }
+      ],
+      "keywords": "width size"
+    },
+    "editor.pinnedRow": {
+      "title": "Separate pinned tab row",
+      "description": "Show pinned tabs in their own row above the others.",
+      "category": "Editor",
+      "portable": "pinnedRow",
+      "default": false
+    },
+    "editor.dimInactive": {
+      "title": "Dim inactive editor groups",
+      "description": "Fade the editor groups that do not have focus.",
+      "category": "Editor",
+      "portable": "dimInactive",
+      "default": false
+    },
+    "notifications.doNotDisturb": {
+      "title": "Do Not Disturb",
+      "description": "Show new notifications only in the Notification Center.",
+      "category": "Notifications",
+      "portable": "doNotDisturb",
+      "default": false,
+      "keywords": "silence mute toast"
+    }
+  }
+}

@@ -129,8 +129,8 @@ public:
         const int last = options.last < 0 ? final_frame : std::clamp(options.last, first, final_frame);
         const int position = std::clamp(options.position, first, last);
         const bool enabled = options.enabled && count > 0;
-        if (GetAttribute<Rml::String>("aria-label", "") != options.label)
-            SetAttribute("aria-label", options.label);
+        if (const auto label = localize(options.label); GetAttribute<Rml::String>("aria-label", "") != label)
+            SetAttribute("aria-label", std::string(label));
         if (count == count_ && first == scrubber_.first() && last == scrubber_.last() &&
                 position == scrubber_.position() && enabled == enabled_ && !dirty_) return;
         count_ = count;

@@ -17,6 +17,7 @@ import type {
   TimelineSequenceRangeEdge,
   TimelineSequenceRangeKind,
 } from "../../session/timelineTypes.ts";
+import { t } from "../../workbench/locale.ts";
 
 export const SEEK_FENCE_TIMEOUT_MS = 800;
 export const CONTROL_OPTIMISM_TIMEOUT_MS = 1200;
@@ -27,17 +28,18 @@ export function formatBindingRowStatus(row: TimelineBindingRow): string {
     return row.statusText;
   }
   if (!row.selectable) {
-    return "Read-only";
+    return t("Read-only");
   }
   if (row.hasKeyAtCurrentTime) {
-    return "Key at playhead";
+    return t("Key at playhead");
   }
   if (row.markerCount <= 0) {
-    return "No keys";
+    return t("No keys");
   }
-  return `${formatTimelineFrameCount(row.markerCount)} ${
-    row.markerCount === 1 ? "key" : "keys"
-  }`;
+  const count = formatTimelineFrameCount(row.markerCount);
+  return row.markerCount === 1
+    ? t("{count} key", { count })
+    : t("{count} keys", { count });
 }
 
 export function markerPercentsForLane(

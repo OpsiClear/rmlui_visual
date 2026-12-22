@@ -71,6 +71,7 @@ struct Studio final : StudioHost {
     bool save_as(const std::filesystem::path& file);
     // The file's name without its extension, or "Untitled", after "• " while the document has unsaved changes.
     std::string document_title() const override;
+    std::string shared_title() const override;
     // Attaches a module of the studio and records it as attached, in the studio's order of ticks. Attaching an attached
     // module throws, and a module whose attach() throws is detached again, so none of its contributions remain.
     void attach(Module& module);

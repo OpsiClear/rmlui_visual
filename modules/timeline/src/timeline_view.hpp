@@ -211,8 +211,11 @@ class TimelineView final : private Rml::EventListener {
     std::optional<bool> shown_playing_, shown_loop_, shown_empty_;
     Rect bounds_;
     float ratio_ = 0;
+    std::uint64_t language_ = 0;
 
     std::string text(std::string_view english) const;
+    // Names the retained controls in the selected language, and marks what the rest was built from as out of date.
+    void translate_controls();
     // Whether the pane's element still exists; a host that dropped its content document took it.
     bool alive();
     void build();

@@ -17,6 +17,7 @@ inline constexpr std::string_view ctx_sidebar_visible = "sideBarVisible";
 inline constexpr std::string_view ctx_auxiliary_visible = "auxiliaryBarVisible";
 inline constexpr std::string_view ctx_panel_visible = "panelVisible";
 inline constexpr std::string_view ctx_panel_maximized = "panelMaximized";
+inline constexpr std::string_view ctx_zen_mode = "inZenMode";
 inline constexpr std::string_view ctx_panel_position = "panelPosition";
 inline constexpr std::string_view ctx_panel_alignment = "panelAlignment";
 inline constexpr std::string_view ctx_activity_bar_position = "activityBarPosition";
@@ -30,6 +31,9 @@ inline constexpr std::string_view ctx_multiple_editor_groups = "multipleEditorGr
 inline constexpr std::string_view ctx_editor_has_document = "editorHasDocument";
 inline constexpr std::string_view ctx_in_quick_open = "inQuickOpen";
 inline constexpr std::string_view ctx_modal_open = "modalOpen";
+inline constexpr std::string_view ctx_settings_open = "settingsOpen";
+// A setting's value is at this prefix followed by its ID. See publish_settings().
+inline constexpr std::string_view ctx_config_prefix = "config.";
 
 // Hierarchical key-value store for VS Code-style `when` clauses.
 class ContextKeyService {

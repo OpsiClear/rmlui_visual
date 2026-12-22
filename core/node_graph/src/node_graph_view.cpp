@@ -3,6 +3,7 @@
 #include "node_graph_theme.hpp"
 
 #include <rmlui_visual/canvas_navigation.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/node_graph.hpp>
 
 #include <RmlUi/Core/Context.h>
@@ -90,6 +91,7 @@ struct NodeGraphView::Impl {
   double projected_scale = 0.0;
   float projected_ratio = 0.0f;
   std::size_t seq = 0;
+  std::uint64_t language = 0;
 
   bool pending_fit = false;
   bool auto_fit_active = false;
@@ -152,6 +154,7 @@ struct NodeGraphView::Impl {
   void rebuild_scene_layers() {
     const double sc = canvas.view().scale_x;
     active_lod = lod_for_scale(sc, options.forced_lod);
+    language = language_revision();
     projected_scale = sc;
     projected_ratio = pixel_ratio();
     has_small_nodes = std::any_of(
@@ -821,8 +824,9 @@ void NodeGraphView::set_grid_style(GraphGridStyle style) {
   impl_->rebuild_grid(true);
 }
 
-void NodeGraphView::set_selection(const std::vector<std::string> &ids) {
-  impl_->apply_selection(ids, false);
+void NodeGraphView::set_selection(const std::vector<std::string> &ids,
+                                  std::optional<std::size_t> guide_index) {
+  impl_->apply_selection(ids, false, guide_index);
 }
 
 const std::vector<std::string> &NodeGraphView::selection() const {
@@ -1198,6 +1202,10 @@ void NodeGraphView::update() {
        impl_->last_grid_size.y != cur_vs.y ||
        !same_view(impl_->last_grid_view, impl_->canvas.view())))
     impl_->refresh_view();
+  if (impl_->language != language_revision()) {
+    impl_->overlay.reset();
+    impl_->rebuild_scene_layers();
+  }
   const CanvasView before_view = impl_->canvas.view();
   const bool returning = impl_->overlay.menu_closed();
   if (returning) {
@@ -1722,6 +1730,10 @@ std::vector<NodeGraphEvent> NodeGraphView::take_events() {
 }
 
 CanvasStats NodeGraphView::stats() const { return impl_->canvas.stats(); }
+
+std::vector<GraphLabel> NodeGraphView::visible_labels() const {
+  return drawn_labels(impl_->canvas, impl_->render_out);
+}
 Canvas &NodeGraphView::canvas() { return impl_->canvas; }
 const Canvas &NodeGraphView::canvas() const { return impl_->canvas; }
 

@@ -1,18 +1,30 @@
 import { createSignal } from "solid-js";
+import { message, t } from "../locale.ts";
 import type { ContextMenuItem } from "../views/ContextMenu.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 
 export const commandCenterId = "workbench.commandCenter";
+/** Labels are English keys. Call `t` where they are shown. */
 export const layoutButtons = [
-  { id: "workbench.action.toggleSidebarVisibility", area: "PrimarySideBar", label: "Primary Side Bar" },
-  { id: "workbench.action.togglePanel", area: "Panel", label: "Panel" },
-  { id: "workbench.action.toggleAuxiliaryBar", area: "SecondarySideBar", label: "Secondary Side Bar" },
+  {
+    id: "workbench.action.toggleSidebarVisibility", area: "PrimarySideBar",
+    label: message("Primary Side Bar"), toggle: message("Toggle Primary Side Bar"),
+  },
+  {
+    id: "workbench.action.togglePanel", area: "Panel",
+    label: message("Panel"), toggle: message("Toggle Panel"),
+  },
+  {
+    id: "workbench.action.toggleAuxiliaryBar", area: "SecondarySideBar",
+    label: message("Secondary Side Bar"), toggle: message("Toggle Secondary Side Bar"),
+  },
 ] as const;
 
 export interface LayoutButton {
   id: string;
   area: (typeof layoutButtons)[number]["area"];
   label: string;
+  toggle: string;
 }
 
 const togglePrefix = "local.toolbar.toggle.";
@@ -95,6 +107,7 @@ export function toggleVisibility(
   preferences.setEffective(key, index < 0 ? [...hidden, id] : hidden.toSpliced(index, 1));
 }
 
+/** Tool labels are shown as given. */
 export function appendToolbarChoices(
   items: ContextMenuItem[],
   tools: readonly { id: string; label: string }[],
@@ -110,7 +123,7 @@ export function appendToolbarChoices(
     const shown = !hidden.includes(key);
     const item: ContextMenuItem = {
       id: togglePrefix + key,
-      label: `${shown ? "Hide" : "Show"} ${label}`,
+      label: shown ? t("Hide {tool}", { tool: label }) : t("Show {tool}", { tool: label }),
       icon: shown ? "visibility_off" : "visibility",
     };
     // A context gesture offers the targeted button first, before overflow commands.
@@ -125,7 +138,7 @@ export function appendToolbarChoices(
   }
   items.push({
     id: "local.toolbar.reset",
-    label: scope ? "Reset Editor Toolbar" : "Reset Toolbar",
+    label: scope ? t("Reset Editor Toolbar") : t("Reset Toolbar"),
     icon: "restart_alt",
     enabled: hidden.some((key) => belongsToToolbar(key, scope)),
   });

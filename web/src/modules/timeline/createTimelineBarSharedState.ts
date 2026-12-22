@@ -66,6 +66,7 @@ import type {
 } from "../../session/timelineTypes.ts";
 import type { TimelineBarSharedState } from "./TimelineBarContext.ts";
 import { onEditorWindow } from "../../workbench/editorDocuments.ts";
+import { t } from "../../workbench/locale.ts";
 import {
     type ActiveTimelineLaneEdit,
     type ActiveTimelineRangeEdit,
@@ -400,16 +401,16 @@ export function createTimelineBarSharedState(
       return currentValue;
     }
     if ((activeBindingEnumValues()?.length ?? 0) > 0) {
-      return "Set key value";
+      return t("Set key value");
     }
     return null;
   };
   const boolValueTriggerLabel = () => {
     const currentValue = activeBindingValue();
     if (typeof currentValue === "boolean") {
-      return currentValue ? "True" : "False";
+      return currentValue ? t("True") : t("False");
     }
-    return "Set key value";
+    return t("Set key value");
   };
   const interpolationTriggerLabel = () => {
     const interpolation = activeKeyframeInterpolation();
@@ -630,7 +631,7 @@ export function createTimelineBarSharedState(
     );
   const formatRangeSummary = (range: TimelineSequenceRange | null) =>
     range === null
-      ? "Set"
+      ? t("Set")
       : `${formatSegmentTime(range.startTime)} - ${
         formatSegmentTime(range.endTime)
       }`;

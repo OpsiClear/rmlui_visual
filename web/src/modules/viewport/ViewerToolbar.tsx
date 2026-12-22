@@ -4,6 +4,7 @@ import { useViewer } from "../../session/ViewerContext.tsx";
 import { onEditorWindow } from "../../workbench/editorDocuments.ts";
 import HoverTooltip from "../../workbench/ui/HoverTooltip.tsx";
 import type { ViewLayout } from "../../workbench/viewLayout.ts";
+import { t } from "../../workbench/locale.ts";
 import { useThree } from "./three/useThree.ts";
 import { mountViewportGuide } from "./viewportGuides.ts";
 import { useViewportTools } from "./viewportTools.ts";
@@ -78,7 +79,7 @@ export const ViewerToolbar: Component<{ timelineLayout?: ViewLayout }> = (props)
       <div
         class="rvis-viewport3d-tools"
         role="group"
-        aria-label="3D viewport tools"
+        aria-label={t("3D viewport tools")}
         data-viewer-toolbar
         onClick={(event) => event.stopPropagation()}
         onPointerDown={(event) => event.stopPropagation()}
@@ -88,18 +89,18 @@ export const ViewerToolbar: Component<{ timelineLayout?: ViewLayout }> = (props)
             <div
               classList={{ "rvis-viewport3d-transform": group.tools[0].choice }}
               role="group"
-              aria-label={group.label}
+              aria-label={t(group.label)}
             >
               <For each={group.tools}>{(tool) => {
                 const shortcut = () => store.preferences.shortcut(tool.id);
                 return (
                   <Show when={tool.visible?.() ?? true}>
-                    <HoverTooltip text={shortcut() ? `${tool.title} (${shortcut()})` : tool.title} popup>
+                    <HoverTooltip text={shortcut() ? `${t(tool.title)} (${shortcut()})` : t(tool.title)} popup>
                       <button
                         type="button"
                         class="workbench-icon-button"
                         classList={{ selected: tool.checked?.() }}
-                        aria-label={tool.title}
+                        aria-label={t(tool.title)}
                         aria-keyshortcuts={shortcut()?.replace("Ctrl+", "Control+")}
                         aria-pressed={tool.checked?.()}
                         disabled={tool.enabled?.() === false}
@@ -107,7 +108,7 @@ export const ViewerToolbar: Component<{ timelineLayout?: ViewLayout }> = (props)
                       >
                         <WorkbenchIcon name={tool.icon} />
                         <Show when={tool.showLabel}>
-                          <span class="rvis-viewport3d-label">{tool.title}</span>
+                          <span class="rvis-viewport3d-label">{t(tool.title)}</span>
                         </Show>
                       </button>
                     </HoverTooltip>

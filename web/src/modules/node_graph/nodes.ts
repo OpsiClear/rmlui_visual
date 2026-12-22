@@ -3,6 +3,7 @@ import { text_width } from "../../theme/generated/fontAdvances.ts";
 import {
     actor_height, folder_tab_height, folder_tab_width, lollipop_height
 } from "../../theme/generated/visualLayout.ts";
+import { captionQuantity } from "./edges.ts";
 import { isFlowShape, type LinkPresentation } from "./geometry.ts";
 import type { Paint } from "./paint.ts";
 import { actorArms } from "./routing.ts";
@@ -61,7 +62,8 @@ function content(p: Paint, n: GraphNode, left: number, top: number, width: numbe
   // A readable prefix can own a summary, but not a competing tag or badge.
   const complete = heading.fitted === heading.line;
   const support = (complete || detail.summary) && style !== "title" && style !== "centerTitle";
-  const metadata = support && complete && heading.size === detail.title && heading.text === n.label;
+  const metadata = support && complete && detail.summary &&
+    heading.size === (detail.full ? detail.title : design.body) && heading.text === n.label;
   const descriptions = n.details !== n.rows ? n.details : undefined;
   const first = descriptions?.length ?? 0, split = first + (n.rows?.length ?? 0);
   const total = support ? split + (n.lowerRows?.length ?? 0) : 0;
@@ -101,6 +103,15 @@ function content(p: Paint, n: GraphNode, left: number, top: number, width: numbe
   if (gap) p.line(n.x + rim, rule, n.x + n.width - rim, rule, palette.rule, p.stroke(pen));
   if (plan.show_tag) p.caption(n, tag, tx, y - line / 2, width, "tag", align, palette.secondary);
   p.ink(heading, tx, titleY, width, align);
+  const shallowTab = n.shape === "folder" && folder_tab_height * zoom < design.body;
+  if (shallowTab && detail.compact && complete && heading.text === n.label) {
+    // The tab is too shallow for its caption. Keep the count beside the name.
+    const quantity = captionQuantity(n.tag ?? "");
+    const advance = quantity ? p.captionWidth(n, quantity, 0) : 0;
+    if (advance && advance + 2 * design.gap / zoom <= width - p.advance(heading)) {
+      p.caption(n, quantity, right - advance, titleY, advance, 0, "left", palette.secondary);
+    }
+  }
   if (p.hoverId === n.id) {
     p.identityVisible = detail.full && complete && heading.text === n.label &&
       (!n.subtitle || plan.show_subtitle && subtitle?.text === n.subtitle);
@@ -108,7 +119,8 @@ function content(p: Paint, n: GraphNode, left: number, top: number, width: numbe
   const trailing = center ? spare / 2 : spare;
   if (metadata && detail.full && n.badge && titleHeight * zoom >= detail.micro + design.leading + 2 * pen) {
     p.badge(n, n.badge, right, titleY, trailing);
-  } else if (metadata && n.stacked && !n.badge && detail.summary && trailing * zoom >= design.inset + design.gap) {
+  } else if (metadata && n.stacked && !n.badge && detail.summary && !shallowTab &&
+    trailing * zoom >= design.inset + design.gap) {
     // Explicit stacks use only spare header ink, never a second card outside the hit box.
     const c = p.ctx, r = design.inset / zoom / 2, x = right - r;
     c.beginPath();
@@ -247,10 +259,22 @@ function notation(p: Paint, n: GraphNode, stroke: string, fill: string, accent: 
       }
       p.line(x, by, x + tab, by, stroke, sw);
       const metadata = content(p, n, x + pad, by, w - 2 * pad, h - folder_tab_height, "rule", sw / 2, "");
-      if (metadata && detail.full && detail.micro + design.leading <= folder_tab_height * p.zoom) {
-        const name = tag || "PACKAGE", width = tab - pad - design.gap;
-        if (p.captionWidth(n, name, "micro") <= width)
-          p.caption(n, name, x + pad, y + folder_tab_height / 2, width, "micro", "left", colors.secondary);
+      if (metadata && detail.micro <= folder_tab_height * p.zoom) {
+        // The tab narrows with the zoom, but its text stops at the body slot.
+        // Give up the inset first, then the words around the count.
+        const name = tag || "PACKAGE", mid = y + folder_tab_height / 2;
+        const width = tab - pad - design.gap, tight = design.gap / p.zoom;
+        const advance = p.captionWidth(n, name, "micro");
+        if (advance <= width) {
+          p.caption(n, name, x + pad, mid, width, "micro", "left", colors.secondary);
+        } else if (advance <= tab - 2 * tight) {
+          p.caption(n, name, x + tight, mid, tab - 2 * tight, "micro", "left", colors.secondary);
+        } else {
+          const quantity = captionQuantity(name);
+          if (quantity && p.captionWidth(n, quantity, 0) <= width) {
+            p.caption(n, quantity, x + pad, mid, width, 0, "left", colors.secondary);
+          }
+        }
       }
       return;
     }

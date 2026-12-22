@@ -15,6 +15,7 @@ endforeach()
 file(CONFIGURE OUTPUT "${icon_generated}/icon_table.inc" CONTENT "${icon_table}" @ONLY)
 
 add_library(rmlui_visual_model STATIC
+  src/action_stories.cpp
   src/actions.cpp
   src/activity_bar.cpp
   src/collection.cpp
@@ -24,6 +25,7 @@ add_library(rmlui_visual_model STATIC
   src/grid.cpp
   src/icon_names.cpp
   src/layout_state.cpp
+  src/locale.cpp
   src/polygon2d.cpp
   src/property_field.cpp
   src/quick_pick.cpp
@@ -47,6 +49,12 @@ add_library(rmlui_visual::model ALIAS rmlui_visual_model)
 set_target_properties(rmlui_visual_model PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME model)
 target_compile_features(rmlui_visual_model PUBLIC cxx_std_17)
 target_compile_definitions(rmlui_visual_model PRIVATE UTF8PROC_STATIC)
+if(MSVC)
+  target_compile_options(rmlui_visual_model PRIVATE /utf-8)
+endif()
+if(APPLE)
+  target_link_libraries(rmlui_visual_model PRIVATE "-framework CoreFoundation")
+endif()
 target_include_directories(rmlui_visual_model PRIVATE "${PROJECT_SOURCE_DIR}/third_party/utf8proc" src "${icon_generated}")
 target_include_directories(rmlui_visual_model PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"

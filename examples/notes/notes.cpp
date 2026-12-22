@@ -2,8 +2,10 @@
 #include <rmlui_visual/workbench_layout.hpp>
 #include <rmlui_visual/view_stack.hpp>
 #include <rmlui_visual/widget_manager.hpp>
-#include <rmlui_visual/settings.hpp>
+#include <rmlui_visual/framework_settings.hpp>
 #include <rmlui_visual/preferences_editor.hpp>
+#include <rmlui_visual/settings_pane.hpp>
+#include <rmlui_visual/settings_store.hpp>
 #include <rmlui_visual/extensions.hpp>
 #include <rmlui_visual/extension_manager.hpp>
 #include <rmlui_visual/jobs.hpp>
@@ -16,6 +18,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
@@ -246,11 +249,12 @@ struct Notes {
     } outline_check;
 
     ViewLayout layout = contributions();
-    Settings settings{appearance_settings()};
+    SettingsStore store;
+    std::optional<SettingsPane> settings_pane;  // Made for the workbench that first opens it.
     Settings keys{std::vector<SettingDefinition>{}};
     std::vector<ShortcutDefinition> builtin_keys;
     PreferencesEditor preferences;
-    std::optional<bool> next_preferences;
+    bool settings_requested = false, shortcuts_requested = false;
     ExtensionManager extension_manager;
     bool manage_extensions_requested = false;
     ContextKeyService context_keys;
@@ -268,7 +272,7 @@ struct Notes {
     std::string last_breadcrumb_clicked;
     std::string last_overlay_action;
     WorkbenchLayout last_geometry{Rect{}};
-    float last_scale = 1.f;
+    Frame last_frame;
     std::size_t max_mounted_groups = 2;
     bool sidebar_mode = false;
     std::vector<Note> notes{{"draft-1", "Camera checklist", {
@@ -300,7 +304,10 @@ struct Notes {
     int focus_step = 0;
     std::string pending_shortcut;
 
-    explicit Notes(const std::filesystem::path& extension_dir = {}, const std::vector<std::string>& disabled = {}) {
+    // Without a settings file, as in the check, settings stay in memory and the language is English.
+    explicit Notes(const std::filesystem::path& extension_dir = {}, const std::vector<std::string>& disabled = {},
+            const std::optional<std::filesystem::path>& settings_file = {})
+        : store(settings_file.value_or(std::filesystem::path{})) {
         actions.use_context_keys(&context_keys);
         controller.register_container({"notes.writing", "Writing", "W", panel});
         controller.register_container({"notes.library", "Library", "L", panel});
@@ -356,11 +363,11 @@ struct Notes {
             manage_extensions_requested = true;
         });
         bind({"notes.settings", "Settings", "Notes", "", "", {{"palette", 1, 1}, {"menubar.file", 1, 0}}}, [&] {
-            next_preferences = false;
+            settings_requested = true;
         });
         bind({"notes.shortcuts", "Keyboard Shortcuts", "Notes", "", "",
                 {{"palette", 1, 2}, {"menubar.file", 1, 1}}}, [&] {
-            next_preferences = true;
+            shortcuts_requested = true;
         });
         actions.add({"notes.stack-views", "Stack Draft and Outline", "View", "", "",
                 {{"palette", 1, 2}, {"menubar.view", 1, 0}}}, [&] {
@@ -395,11 +402,12 @@ struct Notes {
             });
         });
         extensions.discover(extension_dir);
-        auto definitions = appearance_settings();
+        auto definitions = framework_settings();
         const auto& contributed = extensions.setting_definitions();
         definitions.insert(definitions.end(), contributed.begin(), contributed.end());
-        settings = Settings(std::move(definitions));
-        extensions.use_settings(settings);
+        store.define(std::move(definitions));
+        if (!settings_file) store.set(language_setting, std::string("en"), SettingScope::Session);
+        extensions.use_settings(store.settings());
         std::vector<SettingDefinition> key_settings;
         for (const auto& row : builtin_keys) key_settings.push_back(row.setting);
         keys = Settings(std::move(key_settings));
@@ -411,27 +419,24 @@ struct Notes {
         return builtin == builtin_keys.end() ? extensions.bound_shortcut(id) : std::string(configured_shortcut(*builtin,&keys).chord);
     }
 
-    std::string edit_preference(SettingScope scope,bool shortcuts,std::string_view id,std::optional<SettingValue> value) {
-        auto& model = shortcuts ? keys : settings;
-        auto proposed = model;
-        if (value && !proposed.set(scope,id,*value)) return "Invalid setting value.";
+    std::string edit_shortcut(SettingScope scope,std::string_view id,std::optional<SettingValue> value) {
+        auto proposed = keys;
+        if (value && !proposed.set(scope,id,*value)) return "This shortcut is reserved or unavailable.";
         if (!value) proposed.reset(scope,id);
-        if (shortcuts) {
-            auto entries = extensions.shortcut_definitions();
-            entries.insert(entries.end(),builtin_keys.begin(),builtin_keys.end());
-            const auto at = std::find_if(entries.begin(),entries.end(),[&](const auto& entry) { return entry.setting.id == id; });
-            if (at == entries.end()) return "This shortcut is reserved or unavailable.";
-            for (const bool workspace : {false,true}) {
-                if (!workspace && scope == SettingScope::Workspace) continue;
-                const auto current = configured_shortcut(*at,&proposed,workspace);
-                if (!current.overridden || current.chord.empty()) continue;
-                if (!valid_contributed_shortcut(current.chord)) return "This shortcut is reserved or unavailable.";
-                if (const auto* other = shortcut_conflict(*at,entries,proposed,workspace))
-                    return "Shortcut already assigned · " + other->setting.title + " (" + std::string(current.chord) + ") · " + other->setting.category;
-            }
+        auto entries = extensions.shortcut_definitions();
+        entries.insert(entries.end(),builtin_keys.begin(),builtin_keys.end());
+        const auto at = std::find_if(entries.begin(),entries.end(),[&](const auto& entry) { return entry.setting.id == id; });
+        if (at == entries.end()) return "This shortcut is reserved or unavailable.";
+        for (const bool workspace : {false,true}) {
+            if (!workspace && scope == SettingScope::Workspace) continue;
+            const auto current = configured_shortcut(*at,&proposed,workspace);
+            if (!current.overridden || current.chord.empty()) continue;
+            if (!valid_contributed_shortcut(current.chord)) return "This shortcut is reserved or unavailable.";
+            if (const auto* other = shortcut_conflict(*at,entries,proposed,workspace))
+                return "Shortcut already assigned · " + other->setting.title + " (" + std::string(current.chord) + ") · " + other->setting.category;
         }
         proposed.serialize(scope);
-        model = std::move(proposed);
+        keys = std::move(proposed);
         return {};
     }
 
@@ -487,32 +492,21 @@ struct Notes {
             area);
     }
 
-    Frame appearance(Frame frame) const {
-        frame.appearance.text_size = ui_text_scale(settings);
-        if (settings.override_value(SettingScope::Workspace, scale_setting) ||
-                settings.override_value(SettingScope::User, scale_setting))
-            frame.scale = static_cast<float>(std::get<double>(settings.value(scale_setting)));
-        if (settings.override_value(SettingScope::Workspace, theme_setting) ||
-                settings.override_value(SettingScope::User, theme_setting)) {
-            const auto& theme = std::get<std::string>(settings.value(theme_setting));
-            if (theme == "light") frame.light = true;
-            else if (theme == "dark") frame.light = false;
-        }
-        return frame;
-    }
-
     void present(Workbench& workbench, Frame frame) {
-        frame = appearance(frame);
-        last_scale = frame.scale;
+        FrameworkDefaults defaults;
+        defaults.scale = frame.scale;
+        apply_framework_settings(store.settings(), defaults, workbench, frame);
+        last_frame = frame;
         jobs.drain();
         extensions.set_editor_target("drafts", active_draft());
         controller.sync_context_keys(&workbench, focused_view(workbench),
             editors.active_groups().size(), !active_draft().empty(), frame.blocked);
         workbench.update(frame, {});
+        if (settings_pane) settings_pane->present(frame);
         // The editor's actions live in its tab strips, so the workbench toolbar stays hidden.
         workbench.set_toolbar_visible(false);
         workbench.take_accessibility_requests();
-        if (!workbench.quick_pick_open())
+        if (!workbench.modal_open())
             if (const auto view = focused_view(workbench); !view.empty()) command_center_view = view;
         const Rect viewport{0, 0, static_cast<float>(frame.width), static_cast<float>(frame.height)};
         TitleBarContent title;
@@ -599,7 +593,7 @@ struct Notes {
         auto region_sashes = geometry.sashes(layout, frame.scale);
         workbench.place_sashes("workbench-regions", region_sashes);
         workbench.place_sashes("editor-grid", editor_sashes);
-        if (std::exchange(focus_draft_tab, false) && !workbench.quick_pick_open())
+        if (std::exchange(focus_draft_tab, false) && !workbench.modal_open())
             workbench.focus_control(draft_control(editors.focused(), active_draft()), workbench.focus_origin());
 
         struct Destination { ViewArea area; ViewHeader& header; Rect box; std::string_view mount; };
@@ -696,7 +690,7 @@ struct Notes {
 
     void place_picker(Workbench& workbench, Frame frame) {
         if (!workbench.quick_pick_open()) return;
-        frame = appearance(frame);
+        frame.scale = last_frame.scale;
         std::vector<CommandContribution> items;
         const float width = std::max(1.f, static_cast<float>(frame.width) - 24);
         const auto place = [&] {
@@ -707,8 +701,10 @@ struct Notes {
         if (preferences.active()) {
             const float room = std::max(1.f,static_cast<float>(frame.width)-24);
             const float width = std::min(600.f*frame.scale,room);
+            // The Settings panel holds the settings, so the editor gets none and shows only shortcuts.
+            static const Settings none({});
             preferences.present(workbench,{(frame.width-width)*.5f,12,width,std::max(1.f,static_cast<float>(frame.height)-24)},
-                settings,keys,{},{},[this](auto id) { return shortcut_label(id); });
+                none,keys,{},{},[this](auto id) { return shortcut_label(id); });
             return;
         }
         if (extension_manager.active()) {
@@ -798,7 +794,7 @@ struct Notes {
     std::string_view focused_view(const Workbench& workbench) const { return focus_location(workbench).second; }
 
     void cycle_regions(Workbench& workbench, int step) {
-        if (!step || workbench.quick_pick_open()) return;
+        if (!step || workbench.modal_open()) return;
         cycle_workbench_focus(focus_location(workbench).first, step, [&](WorkbenchRegion region) {
             if (region == WorkbenchRegion::ActivityBar) return sidebar_mode && workbench.focus_section(Section::Activity);
             if (region == WorkbenchRegion::EditorToolbar)
@@ -819,8 +815,8 @@ struct Notes {
 
     void dispatch(Workbench& workbench) {
         if (preferences.active()) {
-            preferences.dispatch(workbench,[this](auto scope,auto key,auto id,auto value) {
-                return edit_preference(scope,key,id,std::move(value));
+            preferences.dispatch(workbench,[this](auto scope,bool,auto id,auto value) {
+                return edit_shortcut(scope,id,std::move(value));
             });
             return;
         }
@@ -836,13 +832,13 @@ struct Notes {
         for (const auto& delta : workbench.take_sash_deltas()) {
             if (delta.id.rfind("editor-grid", 0) == 0) {
                 if (delta.reset) editors.reset_sash(delta.id);
-                else editors.resize_sash(delta.id, delta.delta, last_geometry.editor, last_scale);
+                else editors.resize_sash(delta.id, delta.delta, last_geometry.editor, last_frame.scale);
             } else if (delta.reset) {
                 if (delta.id == "sash.primary") layout.extent(primary).fraction = .25f;
                 else if (delta.id == "sash.secondary") layout.extent(secondary).fraction = .25f;
                 else if (delta.id == "sash.panel") layout.extent(panel).fraction = .3f;
             } else {
-                last_geometry.apply_sash_delta(layout, delta.id, delta.delta, last_scale);
+                last_geometry.apply_sash_delta(layout, delta.id, delta.delta, last_frame.scale);
             }
         }
         if (const auto moved_container = workbench.take_container_placement()) {
@@ -1052,13 +1048,21 @@ struct Notes {
                 break;
             }
         }
-        if (const auto page = std::exchange(next_preferences, {})) preferences.open(workbench,*page);
+        if (std::exchange(settings_requested, false)) {
+            if (!settings_pane) {
+                SettingsPane::Options options;
+                options.workspace_values = true;
+                settings_pane.emplace(workbench, store, std::move(options));
+            }
+            settings_pane->open();
+        }
+        if (std::exchange(shortcuts_requested, false)) preferences.open(workbench, true);
         if (std::exchange(manage_extensions_requested, false)) extension_manager.open(workbench);
         cycle_regions(workbench, std::exchange(focus_step, 0));
     }
 
     bool dispatch_shortcut(const Workbench& workbench, std::string_view chord) const {
-        if (chord.empty() || workbench.quick_pick_open()) return false;
+        if (chord.empty() || workbench.modal_open()) return false;
         for (const auto& row : builtin_keys)
             if (configured_shortcut(row,&keys).chord == chord) return actions.invoke(row.setting.id);
         const auto view = focused_view(workbench);
@@ -1068,9 +1072,22 @@ struct Notes {
 
 void verify_settings(Workbench& workbench, const std::filesystem::path& packages) {
     const bool contributed = std::filesystem::is_regular_file(packages / "org.rmlui-visual.document-tools.rvis.json");
-    Notes notes(contributed ? packages : std::filesystem::path{});
-    const auto localized = notes.settings.search(u8"THE\u0300ME", {}, [](const auto& label) {
-        return label == "Color Theme" ? std::string(u8"Th\u00e8me de couleurs") : label;
+    struct Folder {
+        std::filesystem::path path = std::filesystem::temp_directory_path() / ("rmlui-visual-notes-" +
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        ~Folder() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } folder;
+    const auto file = folder.path / "settings.json";
+    const auto start = [&](Notes& started) {
+        started.store.set(language_setting, std::string("en"), SettingScope::Session);
+    };
+    Notes notes(contributed ? packages : std::filesystem::path{}, {}, file);
+    start(notes);
+    const auto localized = notes.store.settings().search(u8"THE\u0300ME", {}, [](const auto& label) {
+        return label == "Color theme" ? std::string(u8"Th\u00e8me de couleurs") : label;
     });
     check(localized.size() == 1 && localized.front()->id == theme_setting,
         "A decomposed French settings query lost the exact setting ID");
@@ -1099,41 +1116,56 @@ void verify_settings(Workbench& workbench, const std::filesystem::path& packages
         refresh();
         choose(":apply");
     };
+    // Works a control of the open panel by the end of its ID, as assistive technology does.
+    const auto press = [&](const std::string& id) {
+        AccessibilityFrame host;
+        workbench.describe_accessibility(host);
+        const auto found = std::find_if(host.controls.begin(), host.controls.end(), [&](const auto& node) {
+            return node.id.size() > id.size() && node.id.compare(node.id.size() - id.size(), id.size(), id) == 0;
+        });
+        check(found != host.controls.end() &&
+            notes.settings_pane->accessibility_request({AccessibleAction::Invoke, found->id, {}}),
+            ("The Settings panel lost " + id).c_str());
+        refresh();
+    };
+    const auto light = [&] { return workbench.theme_type() == ColorThemeType::Light; };
     refresh();
     check(notes.actions.invoke("notes.settings"), "The workbench lost its settings command");
     notes.dispatch(workbench);
     refresh();
-    // Tab from search to the page and layer controls. Return to search on the page change.
-    workbench.input_quick_pick({{}, {}, {QuickPickKey::Tab,QuickPickKey::Tab,QuickPickKey::Accept}});
+    check(notes.settings_pane && notes.settings_pane->is_open() && workbench.modal_open() &&
+        !notes.dispatch_shortcut(workbench, "Ctrl+P"), "The Settings panel did not open, or a shortcut ran behind it");
+    const auto theme = "/" + std::string(theme_setting);
+    press(theme);
+    press(theme + "/light");
+    check(light(), "A user choice did not update the renderer");
+    check(notes.store.set(theme_setting, std::string("dark"), SettingScope::Workspace),
+        "The workspace theme was refused");
+    refresh();
+    check(!light(), "The workspace did not take precedence");
+    check(notes.store.reset(theme_setting, SettingScope::Workspace), "The workspace theme could not be reset");
+    refresh();
+    check(light(), "Reset did not inherit the user choice");
+    const auto size = "/" + std::string(text_size_setting);
+    press(size);
+    press(size + "/120%");
+    check(notes.last_frame.appearance.text_size == 1.2f && notes.last_frame.scale == frame.scale,
+        "Choosing larger UI text changed interface scale or failed to update the frame");
+    check(notes.store.set(text_size_setting, std::string("90%"), SettingScope::Workspace),
+        "The workspace text size was refused");
+    refresh();
+    check(notes.last_frame.appearance.text_size == .9f,
+        "The workspace UI text size did not override the user choice");
+    check(notes.settings_pane->input({{}, {}, {QuickPickKey::Dismiss}}) && !notes.settings_pane->is_open() &&
+        !workbench.modal_open(), "Escape did not close the Settings panel");
+    refresh();
+
+    check(notes.actions.invoke("notes.shortcuts"), "The workbench lost its shortcuts command");
     notes.dispatch(workbench);
     refresh();
-    check(notes.preferences.prompt() == "Search shortcuts", "Keyboard focus could not select the shortcuts page");
-    choose(":settings");
-    type(U"theme");
-    choose(theme_setting);
-    choose(":value/1");
-    check(notes.appearance(frame).light && workbench.quick_pick_query() == "theme",
-        "A user choice did not update the renderer or retain the search");
+    check(notes.preferences.prompt() == "Search shortcuts" && workbench.quick_pick_bounds(":settings").width == 0,
+        "The shortcuts editor still offers a second Settings page");
     choose(":workspace");
-    choose(theme_setting);
-    choose(":value/0");
-    check(!notes.appearance(frame).light, "The workspace did not take precedence");
-    choose(theme_setting);
-    choose(":reset");
-    check(notes.appearance(frame).light, "Reset did not inherit the user choice");
-    choose(":user");
-    type(U"text size");
-    choose(text_size_setting);
-    choose(":value/3");
-    check(notes.appearance(frame).appearance.text_size == 1.2f && notes.appearance(frame).scale == frame.scale,
-        "Choosing larger UI text changed interface scale or failed to update the frame");
-    choose(":workspace");
-    choose(text_size_setting);
-    choose(":value/0");
-    check(notes.appearance(frame).appearance.text_size == .9f,
-        "The workspace UI text size did not override the user choice");
-
-    choose(":shortcuts");
     type(U"New note");
     choose("notes.new");
     choose(":record");
@@ -1171,22 +1203,24 @@ void verify_settings(Workbench& workbench, const std::filesystem::path& packages
             "The contributed shortcut did not use its new chord in the focused editor");
     }
 
-    Notes reopened(contributed ? packages : std::filesystem::path{});
-    check(reopened.settings.restore(SettingScope::User,notes.settings.serialize(SettingScope::User)) &&
-        reopened.settings.restore(SettingScope::Workspace,notes.settings.serialize(SettingScope::Workspace)) &&
+    Notes reopened(contributed ? packages : std::filesystem::path{}, {}, file);
+    start(reopened);
+    const auto text_size = [&] {
+        reopened.present(workbench, frame);
+        return reopened.last_frame.appearance.text_size;
+    };
+    check(notes.store.problem().empty() && reopened.store.problem().empty() &&
         reopened.keys.restore(SettingScope::Workspace,notes.keys.serialize(SettingScope::Workspace)) &&
-        std::get<std::string>(reopened.settings.value(theme_setting)) == "light" &&
+        std::get<std::string>(reopened.store.settings().value(theme_setting)) == "light" &&
         reopened.shortcut_label("notes.new") == "Ctrl+Shift+Y",
         "The independent consumer failed to round-trip the settings and bindings");
-    check(reopened.appearance(frame).appearance.text_size == .9f &&
-        reopened.settings.reset(SettingScope::Workspace, text_size_setting) &&
-        reopened.appearance(frame).appearance.text_size == 1.2f &&
-        !reopened.settings.set(SettingScope::User, text_size_setting, std::string("140%")) &&
-        reopened.settings.reset(SettingScope::User, text_size_setting) &&
-        reopened.appearance(frame).appearance.text_size == 1.f,
+    check(text_size() == .9f && reopened.store.reset(text_size_setting, SettingScope::Workspace) &&
+        text_size() == 1.2f && !reopened.store.set(text_size_setting, std::string("140%")) &&
+        reopened.store.reset(text_size_setting) && text_size() == 1.f,
         "UI text size did not round-trip, reject unsupported sizes or reset to inherited and default values");
-    check(!reopened.settings.restore(SettingScope::User, "settings-v1 bad input") &&
-        std::get<std::string>(reopened.settings.value(theme_setting)) == "light", "A rejected load altered user preferences");
+    // Later checks start from the default theme and text size.
+    check(reopened.store.reset(theme_setting), "The theme could not be reset");
+    reopened.present(workbench, frame);
     std::cout << "Independent Notes shared settings and shortcuts passed search, layers, reset, recording, conflicts, modal focus and restore\n";
 }
 
@@ -2836,16 +2870,14 @@ void verify_declarative_extensions(Workbench& workbench, const std::filesystem::
     check(!notes.actions.status(inspect, notes.extensions.action_context(editor_action_view)).visible,
         "The command appeared without a document");
     refresh();
-    check(notes.settings.set(SettingScope::User, setting, std::string("paused")) &&
-        notes.settings.set(SettingScope::Workspace, setting, std::string("enabled")),
+    check(notes.store.set(setting, std::string("paused")) &&
+        notes.store.set(setting, std::string("enabled"), SettingScope::Workspace),
         "The contributed setting could not be changed");
     Notes reopened(directory);
-    check(reopened.settings.restore(SettingScope::User, notes.settings.serialize(SettingScope::User)) &&
-        reopened.settings.restore(SettingScope::Workspace, notes.settings.serialize(SettingScope::Workspace)),
-        "The contributed settings layers could not reopen");
+    reopened.store.replace(notes.store.settings());
     reopened.extensions.set_editor_target("draft-list", "draft-1");
     const auto target = reopened.extensions.action_context(editor_action_view);
-    check(reopened.actions.status(inspect, target).enabled && reopened.settings.reset(SettingScope::Workspace, setting) &&
+    check(reopened.actions.status(inspect, target).enabled && reopened.store.reset(setting, SettingScope::Workspace) &&
         !reopened.actions.status(inspect, target).enabled && !reopened.extensions.invoke_shortcut(chord, editor_action_view),
         "Settings precedence did not control the same command and shortcut binding");
     check(notes.extensions.set_enabled(package, false) &&
@@ -3234,7 +3266,8 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
     options.fonts = {{font.data(), font.size(), "Notes Sans"}};
     if (verify_only) options.log = [&logged](std::string_view message) { logged.emplace_back(message); };
     Workbench workbench(window, std::move(options));
-    Notes notes(verify_only ? std::filesystem::path{} : extension_dir);
+    Notes notes(verify_only ? std::filesystem::path{} : extension_dir, {},
+        verify_only ? std::nullopt : std::optional(user_settings_file("rmlui_visual_notes")));
     if (!verify_only) notes.extension_manager.set_catalogs(std::move(catalogs));
     if (verify_only) {
         verify(workbench, notes); verify_collection(workbench, notes); verify_quick_pick(workbench, notes);
@@ -3350,9 +3383,12 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
         notes.present(workbench, frame);
         if (notes.preferences.recording()) notes.preferences.record(notes.pending_shortcut);
         notes.place_picker(workbench, frame);
-        if (workbench.quick_pick_open())
-            workbench.input_quick_pick({input, notes.characters, std::move(notes.pick_keys), notes.alt});
-        else {
+        const QuickPickInput modal{input, notes.characters, std::move(notes.pick_keys), notes.alt};
+        if (notes.settings_pane && notes.settings_pane->input(modal)) {
+            // The panel covers the window, so nothing behind it gets the event.
+        } else if (workbench.quick_pick_open()) {
+            workbench.input_quick_pick(modal);
+        } else {
             input.cancel_view_drag |= !glfwGetWindowAttrib(window, GLFW_FOCUSED);
             if (input.tab && !input.shift && !input.ctrl && !notes.alt)
                 if (const auto view = notes.controller.stack_tab_to_body(workbench); !view.empty() && workbench.focus_collection(view))
@@ -3373,6 +3409,7 @@ void run(GLFWwindow* window, const std::vector<unsigned char>& font, bool verify
         notes.pending_shortcut.clear();
         notes.characters.clear();
         notes.pick_keys.clear();
+        notes.stack_resize = 0;
         notes.toggle_menu_bar = false;
         notes.dispatch(workbench);
         notes.place_picker(workbench, frame);

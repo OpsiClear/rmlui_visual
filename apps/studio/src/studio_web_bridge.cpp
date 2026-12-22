@@ -57,13 +57,15 @@ constexpr StudioAction exported_actions[] = {
     {studio_search::center_action},
 };
 
+// Browsers translate for themselves, so everything the bridge sends is English.
 UiConfig build_studio_ui_config(const StudioHost& studio, bool share_agent) {
     UiConfig config;
     config.schema_version = 1;
     config.title = "Studio";
     config.mode = UiDeploymentMode::Hybrid;
     config.theme.type = studio.workbench.theme_type();
-    if (!studio.frame.contrast) config.theme.builtin = studio.preferences.values().theme_override;
+    if (!studio.frame.contrast)
+        config.theme.builtin = find_builtin_color_theme(studio.preferences.value(theme_setting));
 
     auto& title = config.workbench.title_bar;
     title.visible = true;
@@ -71,8 +73,8 @@ UiConfig build_studio_ui_config(const StudioHost& studio, bool share_agent) {
     title.title = "Studio";
     title.command_center = true;
     title.layout_controls = true;
-    title.menus = {{"file", "File", "menubar.file"}, {"edit", "Edit", "menubar.edit"},
-        {"view", "View", "menubar.view"}};
+    title.menus = {{"file", message("File"), "menubar.file"}, {"edit", message("Edit"), "menubar.edit"},
+        {"view", message("View"), "menubar.view"}};
     config.workbench.activity_bar_position = ActivityBarPosition::Hidden;
     config.workbench.side_bar_position = SideBarPosition::Left;
     config.workbench.panel_position = PanelPosition::Bottom;
@@ -81,17 +83,17 @@ UiConfig build_studio_ui_config(const StudioHost& studio, bool share_agent) {
     config.workbench.editor_toolbar = true;
 
     config.containers = {
-        {{outliner_view, ViewArea::PrimarySideBar, {outliner_view}, "Outliner", {}}, {}, true},
-        {{properties_view, ViewArea::SecondarySideBar, {properties_view}, "Properties", {}}, {}, true},
-        {{controls_view, ViewArea::SecondarySideBar, {controls_view}, "Controls", {}}, {}, true},
-        {{timeline_view, ViewArea::Panel, {timeline_view}, "Timeline", {}}, {}, false},
+        {{outliner_view, ViewArea::PrimarySideBar, {outliner_view}, message("Outliner"), {}}, {}, true},
+        {{properties_view, ViewArea::SecondarySideBar, {properties_view}, message("Properties"), {}}, {}, true},
+        {{controls_view, ViewArea::SecondarySideBar, {controls_view}, message("Controls"), {}}, {}, true},
+        {{timeline_view, ViewArea::Panel, {timeline_view}, message("Timeline"), {}}, {}, false},
     };
     config.views = {
-        {{outliner_view, ViewArea::PrimarySideBar, true, "Outliner"}, outliner_view},
-        {{properties_view, ViewArea::SecondarySideBar, true, "Properties"}, properties_view},
-        {{controls_view, ViewArea::SecondarySideBar, true, "Controls"}, controls_view},
-        {{timeline_view, ViewArea::Panel, true, "Timeline"}, timeline_view},
-        {{viewport_view, ViewArea::Editor, true, "Viewport"}, {}},
+        {{outliner_view, ViewArea::PrimarySideBar, true, message("Outliner")}, outliner_view},
+        {{properties_view, ViewArea::SecondarySideBar, true, message("Properties")}, properties_view},
+        {{controls_view, ViewArea::SecondarySideBar, true, message("Controls")}, controls_view},
+        {{timeline_view, ViewArea::Panel, true, message("Timeline")}, timeline_view},
+        {{viewport_view, ViewArea::Editor, true, message("Viewport")}, {}},
     };
     config.actions.reserve(std::size(exported_actions) + share_agent);
     for (const auto& action : exported_actions) {
@@ -105,10 +107,11 @@ UiConfig build_studio_ui_config(const StudioHost& studio, bool share_agent) {
     }
 
     if (share_agent) {
-        config.containers.push_back({{agent_view, ViewArea::SecondarySideBar, {agent_view}, "Assistant",
+        config.containers.push_back({{agent_view, ViewArea::SecondarySideBar, {agent_view}, message("Assistant"),
             {false, true}}, {}, false});
-        config.views.push_back({{agent_view, ViewArea::SecondarySideBar, false, "Assistant", {}, true}, agent_view});
-        config.view_bindings.emplace(agent_view, UiViewBinding{UiViewKind::Custom, "Assistant"});
+        config.views.push_back({{agent_view, ViewArea::SecondarySideBar, false, message("Assistant"), {}, true},
+            agent_view});
+        config.view_bindings.emplace(agent_view, UiViewBinding{UiViewKind::Custom, message("Assistant")});
         // The browser toggles its own pane. This command must not be added to the native action allowlist.
         config.actions.push_back(studio.actions.describe(agent_toggle_action)->definition);
     }
@@ -121,27 +124,27 @@ UiConfig build_studio_ui_config(const StudioHost& studio, bool share_agent) {
 
     UiViewBinding outliner;
     outliner.kind = UiViewKind::Collection;
-    outliner.title = "Outliner";
+    outliner.title = message("Outliner");
     config.view_bindings.emplace(outliner_view, std::move(outliner));
 
     UiViewBinding properties;
     properties.kind = UiViewKind::PropertyPanel;
-    properties.title = "Properties";
+    properties.title = message("Properties");
     config.view_bindings.emplace(properties_view, std::move(properties));
 
     UiViewBinding controls;
     controls.kind = UiViewKind::Custom;
-    controls.title = "Controls";
+    controls.title = message("Controls");
     config.view_bindings.emplace(controls_view, std::move(controls));
 
     UiViewBinding timeline;
     timeline.kind = UiViewKind::Custom;
-    timeline.title = "Timeline";
+    timeline.title = message("Timeline");
     config.view_bindings.emplace(timeline_view, std::move(timeline));
 
     UiViewBinding viewport;
     viewport.kind = UiViewKind::Viewport3D;
-    viewport.title = "Viewport";
+    viewport.title = message("Viewport");
     config.view_bindings.emplace(viewport_view, std::move(viewport));
 
     return config;
@@ -153,17 +156,17 @@ std::vector<UiStatusBarItemConfig> build_studio_status_bar(const StudioHost& stu
     last_op.id = "studio.last_operator";
     if (studio.undo.can_undo()) {
         last_op.text = studio.undo.undo_label();
-        last_op.tooltip = "Undo";
+        last_op.tooltip = message("Undo");
         last_op.command = undo_action;
     } else {
-        last_op.text = "No changes";
+        last_op.text = message("No changes");
     }
     last_op.priority = 100;
     items.push_back(std::move(last_op));
     if (studio.file_operation != FileOperation::None) {
         UiStatusBarItemConfig job;
         job.id = "studio.file_job";
-        job.text = studio.file_operation == FileOperation::Save ? "Saving…" : "Opening…";
+        job.text = studio.file_operation == FileOperation::Save ? message("Saving…") : message("Opening…");
         job.priority = 50;
         items.push_back(std::move(job));
     }
@@ -172,8 +175,9 @@ std::vector<UiStatusBarItemConfig> build_studio_status_bar(const StudioHost& stu
         alert_item.id = "studio.alert";
         // File errors can contain an absolute path and OS details meant only for the local user.
         alert_item.text = studio.alert == studio.file_alert ?
-            "$(warning) Project file operation failed. See the host for details." : "$(warning) " + escape_icons(studio.alert);
-        alert_item.tooltip = "Dismiss";
+            message("$(warning) Project file operation failed. See the host for details.") :
+            "$(warning) " + escape_icons(studio.alert);
+        alert_item.tooltip = message("Dismiss");
         alert_item.command = dismiss_alert_action;
         alert_item.warning = true;
         alert_item.priority = 10;
@@ -257,7 +261,7 @@ void StudioWebBridge::start() {
         const bool renamed = title_path_ != studio_.path;
         if (renamed) title_path_ = studio_.path;
         if (renamed || keys.revision() != revision)
-            keys.set("workbench.documentTitle", ContextValue{studio_.document_title()});
+            keys.set("workbench.documentTitle", ContextValue{studio_.shared_title()});
     };
     hooks.status_bar = [this] { return build_studio_status_bar(studio_); };
     hooks.on_stream_change = [this] {
@@ -291,8 +295,8 @@ bool StudioWebBridge::request_new(bool (*prepare)(StudioHost&), void (*create)(S
 
     const auto ready = [this, bridge, prepare] {
         if (prepare(studio_)) return true;
-        bridge->request_dialog({new_action, DialogKind::Info, "New Document",
-            "Finish the current edit or file operation in Studio, then try again."});
+        bridge->request_dialog({new_action, DialogKind::Info, message("New Document"),
+            message("Finish the current edit or file operation in Studio, then try again.")});
         return false;
     };
     if (!studio_.undo.modified()) {
@@ -303,9 +307,9 @@ bool StudioWebBridge::request_new(bool (*prepare)(StudioHost&), void (*create)(S
         }
     }
 
-    DialogState question{new_action, DialogKind::Confirm, "New Document",
-        "Discard all unsaved changes to the shared document and start a new one? This cannot be undone."};
-    question.actions = {{"cancel", "Cancel", true, false}, {"discard", "Discard", false, true}};
+    DialogState question{new_action, DialogKind::Confirm, message("New Document"),
+        message("Discard all unsaved changes to the shared document and start a new one? This cannot be undone.")};
+    question.actions = {{"cancel", message("Cancel"), true, false}, {"discard", message("Discard"), false, true}};
     const auto unchanged = [this, generation = studio_.generation, revision = studio_.document.revision(),
             state = studio_.undo.state()] {
         return studio_.generation == generation && studio_.document.revision() == revision &&
@@ -334,7 +338,7 @@ void StudioWebBridge::sync(bool style_changed) {
             search_types_ != studio_.types.revision() || search_generation_ != studio_.generation) {
         CollectionSnapshot objects;
         objects.id = studio_search::objects_id;
-        objects.label = "Objects";
+        objects.label = message("Objects");
         objects.scope = studio_search::scope(studio_);
         studio_search::objects(studio_, [&](const CommandContribution& result) {
             auto& row = objects.rows.emplace_back();

@@ -42,6 +42,8 @@ import type {
 } from "../../workbench/types.ts";
 import { isValidIconName } from "../../icons/iconNames.ts";
 import type { VSCodeTheme } from "../../theme/types.ts";
+import { frameworkSettings } from "../../workbench/generated/settingsContract.ts";
+import { fitsSetting, type SettingDefinition } from "../../workbench/workbenchPreferencesData.ts";
 
 export type UiDeploymentMode = "native" | "web" | "headless" | "hybrid";
 export type UiBuiltinThemeId = typeof UI_BUILTIN_THEMES[number];
@@ -69,6 +71,8 @@ export interface UiWorkbenchConfig {
   insetSidebars?: boolean;
   quickOpenCollection?: string;
   editorToolbar?: boolean;
+  /** IDs of the optional framework settings to offer. All of them when omitted. */
+  settings?: string[];
 }
 export interface UiContainerConfig
   extends Omit<ContainerContribution, "views"> {
@@ -111,6 +115,7 @@ export interface UiConfig {
     views?: UiViewConfig[];
     actions?: UiActionConfig[];
     statusBar?: UiStatusBarItemConfig[];
+    settings?: SettingDefinition[];
   };
   views?: Record<string, UiViewBinding>;
 }
@@ -337,6 +342,77 @@ const statusBarItemShape = {
 const readStatusBarItems = array(object(statusBarItemShape));
 const readStrictStatusBarItems = array(object(statusBarItemShape, true));
 
+const label: Read<string> = (value, path) =>
+  /\S/.test(string(value, path)) ? value as string : invalid(path, "nonblank text");
+const frameworkPrefix = /^(?:appearance|accessibility|workbench|editor|notifications|extension|local)\./;
+const settingFields = object({
+  id,
+  title: label,
+  description: text,
+  section: label,
+  default: (value, path): SettingDefinition["default"] =>
+    typeof value === "boolean" || typeof value === "string" ? value
+      : typeof value === "number" ? number(value, path)
+      : invalid(path, "a boolean, number or string"),
+  choices: optional(array(object({ value: string, label }, true))),
+  minimum: optional(number),
+  maximum: optional(number),
+  step: optional(number),
+  unit: text,
+  keywords: text,
+}, true);
+
+const readSetting: Read<SettingDefinition> = (value, path) => {
+  const name = id(record(value, path).id, `${path}.id`);
+  const where = `Setting "${name}"`;
+  if (frameworkPrefix.test(name)) throw new Error(`${where} uses a prefix reserved for the framework`);
+  const setting = settingFields(value, where);
+  const { choices, minimum = -Infinity, maximum = Infinity, step } = setting;
+  if (choices) {
+    if (typeof setting.default !== "string") invalid(`${where}.choices`, "omitted unless the default is a string");
+    if (!choices.length || new Set(choices.map((choice) => choice.value)).size !== choices.length) {
+      invalid(`${where}.choices`, "a nonempty list of unique values");
+    }
+    // Without its choices, a value only has to be text that can be stored.
+    if (!choices.every((choice) => fitsSetting({ default: "" }, choice.value))) {
+      invalid(`${where}.choices`, "a list of values of at most 1024 bytes");
+    }
+  }
+  for (const field of ["minimum", "maximum", "step", "unit"] as const) {
+    if (setting[field] !== undefined && typeof setting.default !== "number") {
+      invalid(`${where}.${field}`, "omitted unless the default is a number");
+    }
+  }
+  if (minimum > maximum) invalid(`${where}.minimum`, "at most the maximum");
+  if (step !== undefined && step <= 0) invalid(`${where}.step`, "above 0");
+  if (!fitsSetting(setting, setting.default)) {
+    invalid(`${where}.default`, choices ? "one of its choices" : "within the setting's limits");
+  }
+  return setting;
+};
+
+const readSettings: Read<SettingDefinition[]> = (value, path) => {
+  const seen = new Set<string>();
+  return array((item, entry) => {
+    const setting = readSetting(item, entry);
+    if (seen.has(setting.id)) throw new Error(`Setting "${setting.id}" is declared twice`);
+    seen.add(setting.id);
+    return setting;
+  })(value, path);
+};
+
+const optionalSettings = new Set<string>(
+  Object.values(frameworkSettings).flatMap((setting) => setting.kind === "optional" ? [setting.id] : []),
+);
+const readFrameworkSettings: Read<string[]> = (value, path) => {
+  const ids = array(id)(value, path);
+  for (const name of ids) {
+    if (!optionalSettings.has(name)) invalid(path, `optional framework settings, not "${name}"`);
+  }
+  if (new Set(ids).size !== ids.length) invalid(path, "a list of unique IDs");
+  return ids;
+};
+
 function readColor(value: unknown, path: string, diagnostics: string[]) {
   const raw = string(value, path);
   if (hex.test(raw)) return raw.toLowerCase();
@@ -512,6 +588,7 @@ function readConfig(input: unknown, diagnostics: string[]): UiConfig {
       insetSidebars: flag,
       quickOpenCollection: text,
       editorToolbar: flag,
+      settings: optional(readFrameworkSettings),
     })),
     contributions: optional(object({
       containers: optional(array(object({
@@ -561,6 +638,7 @@ function readConfig(input: unknown, diagnostics: string[]): UiConfig {
         ),
       }))),
       statusBar: optional(readStatusBarItems),
+      settings: optional(readSettings),
     })),
     views: optional(dictionary(bindingReader(diagnostics))),
   })(input, "UI config");
@@ -706,6 +784,8 @@ export function serializeUiConfig(config: UiConfig): string {
   config.contributions?.actions?.forEach((action, index) => {
     if (action.toolbar !== undefined) readToolbar(action.toolbar, `contributions.actions[${index}].toolbar`);
   });
+  optional(readSettings)(config.contributions?.settings, "contributions.settings");
+  optional(readFrameworkSettings)(config.workbench?.settings, "workbench.settings");
   const workbench = config.workbench;
   if (workbench) {
     titleBarHeight(workbench.titleBarHeightDp, "workbench.titleBarHeightDp");

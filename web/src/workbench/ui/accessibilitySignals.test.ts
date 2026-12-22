@@ -2,6 +2,7 @@ import {
   assertEquals,
   assertMatch,
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { selectPseudoLocale } from "../locale.ts";
 import {
   activityChanges,
   collectionActivity,
@@ -48,6 +49,24 @@ Deno.test("A phase change within a milestone is readable; Do Not Disturb filters
   assertMatch(urgent.announcement, /Error: Render.*Disk full/);
   assertEquals(urgent.sound, "error");
   assertEquals(activityChanges(failure, failure, true).announcement, "");
+});
+
+Deno.test("A language switch translates activity without announcing or sounding it again", () => {
+  const read = () => jobActivity({
+    render: { viewId: "render", revision: 1, entries: [{
+      id: "frame", label: "Render", running: false, cancelled: false, finished: true,
+      phase: "", fraction: 1, error: "Disk full", cancellable: false,
+    }] },
+  });
+  const english = read();
+  try {
+    selectPseudoLocale((source) => source.replace("Error", "Fehler"));
+    const german = read();
+    assertEquals([...german.values()][0].text, "Fehler: Render — Disk full");
+    assertEquals(activityChanges(english, german, true), { announcement: "", sound: undefined });
+  } finally {
+    selectPseudoLocale();
+  }
 });
 
 Deno.test("An error replaces a loading notification even with the same ID; removing it is silent", () => {

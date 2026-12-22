@@ -12,7 +12,9 @@
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/ElementText.h>
 #include <RmlUi/Core/Factory.h>
+#include <RmlUi/Core/StringUtilities.h>
 #include <RmlUi/Core/StyleSheetContainer.h>
 #define GLFW_INCLUDE_NONE
 #include <RmlUi_Platform_GLFW.h>
@@ -66,6 +68,7 @@ constexpr auto floating_sheet = R"rcss(
 #strip button { height: var(--size-control); box-sizing: border-box; padding: 0 var(--space-2);
     line-height: var(--line-control); color: var(--vscode-foreground); border: var(--border-width) transparent;
     border-radius: var(--radius-s); white-space: nowrap; tab-index: auto; }
+#strip > button { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #strip > button.selected { border-bottom-color: var(--vscode-panelTitle-activeBorder);
     background-color: var(--vscode-list-inactiveSelectionBackground); color: var(--vscode-list-inactiveSelectionForeground); }
 #strip button:hover { background-color: var(--vscode-toolbar-hoverBackground); border-color: var(--vscode-contrastActiveBorder); }
@@ -83,7 +86,7 @@ GLFWwindow* create_window(const StudioHost& studio) {
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     auto* window = glfwCreateWindow(800, 600, "Viewport", nullptr, nullptr);
     glfwWindowHint(GLFW_VISIBLE, glfwGetWindowAttrib(studio.window, GLFW_VISIBLE));
-    if (!window) throw std::runtime_error("Could not create the floating editor window");
+    if (!window) throw std::runtime_error(message("Could not create the floating editor window"));
     glfwSetWindowSizeLimits(window, 220, 140, GLFW_DONT_CARE, GLFW_DONT_CARE);
     return window;
 }
@@ -119,7 +122,7 @@ struct StudioWindow::Impl final : Rml::EventListener {
     Rml::ElementDocument* body;
     Rml::Element* strip;
     bool compact = false, focus_pending = true;
-    std::uint64_t last_revision = 0;
+    std::uint64_t last_revision = 0, language = 0;
     int mods = 0;
     bool left_down = false, dirty = true, initial = true, retry = false, suspended = false;
 
@@ -127,18 +130,15 @@ struct StudioWindow::Impl final : Rml::EventListener {
         : owner(owner), studio(studio), window(create_window(studio), glfwDestroyWindow),
           surface(studio.gpu, {studio.window_content_scale ? window.get() : nullptr}),
           context(Rml::CreateContext(name, {1, 1}), RemoveContext{name}) {
-        if (!context) throw std::runtime_error("Could not create the floating editor context");
+        if (!context) throw std::runtime_error(message("Could not create the floating editor context"));
         // The shared RmlUi system interface controls the main window's cursor only.
         context->EnableMouseCursor(false);
         body = context->LoadDocumentFromMemory("<rml><head></head><body style=\"font-family: Studio Sans\">"
-            "<div id=\"strip\"><button id=\"dock\" aria-label=\"Move Back to Main Window (Ctrl+W)\">Dock</button>"
-            "<div id=\"pages\" role=\"tablist\"></div>"
-            "<button id=\"split\" class=\"optional\" aria-label=\"Split Right\">Right</button>"
-            "<button id=\"down\" class=\"optional\" aria-label=\"Split Down\">Down</button>"
-            "<button id=\"join\" class=\"optional\" aria-label=\"Join Editor Groups\">Join</button>"
-            "<button id=\"compact\" aria-label=\"Toggle Compact Mode\">Compact</button>"
-            "<button id=\"top\" aria-label=\"Toggle Always on Top\">Top</button></div></body></rml>");
-        if (!body) throw std::runtime_error("Could not load the floating editor document");
+            "<div id=\"strip\"><button id=\"dock\"/><div id=\"pages\" role=\"tablist\"></div>"
+            "<button id=\"split\" class=\"optional\"/><button id=\"down\" class=\"optional\"/>"
+            "<button id=\"join\" class=\"optional\"/><button id=\"compact\"/><button id=\"top\"/></div></body></rml>");
+        if (!body) throw std::runtime_error(message("Could not load the floating editor document"));
+        write_labels();
         theme();
         strip = body->GetElementById("strip");
         strip->AddEventListener(Rml::EventId::Click, this);
@@ -151,6 +151,35 @@ struct StudioWindow::Impl final : Rml::EventListener {
     ~Impl() override {
         body->RemoveEventListener(Rml::EventId::Focus, this, true);
         strip->RemoveEventListener(Rml::EventId::Click, this);
+    }
+
+    void write_labels() {
+        const auto write = [this](const char* id, std::string_view text, std::string name) {
+            auto* button = body->GetElementById(id);
+            button->SetInnerRML(Rml::StringUtilities::EncodeRml(Rml::String(text)));
+            button->SetAttribute("aria-label", name);
+        };
+        write("dock", localize("window|Dock"), std::string(localize("Move Back to Main Window")) + " (Ctrl+W)");
+        write("split", localize("split|Right"), std::string(localize("Split Right")));
+        write("down", localize("split|Down"), std::string(localize("Split Down")));
+        write("join", localize("window|Join"), std::string(localize("Join Editor Groups")));
+        write("compact", localize("window|Compact"), std::string(localize("Toggle Compact Mode")));
+        write("top", localize("window|Top"), std::string(localize("Toggle Always on Top")));
+        for (auto& panel : panels) if (panel.tab) label_tab(panel);
+        language = language_revision();
+        dirty = true;
+    }
+
+    std::string tab_label(const std::string& id) const {
+        return std::string(localize(studio.controller.editor_title(id))) + " · " + id;
+    }
+
+    void label_tab(Panel& panel) {
+        const auto label = tab_label(panel.id);
+        panel.tab->SetAttribute("aria-label", label);
+        // The label follows the modified marker and the indicator.
+        rmlui_static_cast<Rml::ElementText*>(panel.tab->GetLastChild())->SetText(label);
+        panel.close->SetAttribute("aria-label", localize("Close {name}", {{"name", label}}));
     }
 
     bool valid() const {
@@ -169,19 +198,17 @@ struct StudioWindow::Impl final : Rml::EventListener {
         editors.open(id);
         if (studio.controller.editors().pinned(id)) editors.set_pinned(id, true);
         auto node = body->CreateElement("button");
-        const auto label = std::string(studio.controller.editor_title(id)) + " · " + id;
         node->SetAttribute("role", Rml::String("tab"));
-        node->SetAttribute("aria-label", label);
         node->SetInnerRML("<span class=\"tab-modified\" aria-hidden=\"true\">*</span>"
             "<span class=\"tab-indicator\" aria-hidden=\"true\" />");
-        node->AppendChild(body->CreateTextNode(label));
+        node->AppendChild(body->CreateTextNode(tab_label(id)));
         auto* pages = body->GetElementById("pages");
         panel.tab = pages->AppendChild(std::move(node));
         auto close = body->CreateElement("button");
         close->SetClass("close", true);
-        close->SetAttribute("aria-label", "Close " + label);
         close->SetInnerRML("<rv-symbol class=\"icon\" aria-hidden=\"true\" name=\"close\" />");
         panel.close = pages->AppendChild(std::move(close));
+        label_tab(panel);
     }
 
     void changed() {
@@ -233,7 +260,7 @@ struct StudioWindow::Impl final : Rml::EventListener {
     void theme() {
         const auto& next = studio.workbench.theme_stylesheet();
         auto styles = Rml::Factory::InstanceStyleSheetString(next + studio_stylesheet + workbench_views_stylesheet + floating_sheet);
-        if (!styles) throw std::runtime_error("Could not load the floating editor styles");
+        if (!styles) throw std::runtime_error(message("Could not load the floating editor styles"));
         body->SetStyleSheetContainer(std::move(styles));
         const auto type = studio.workbench.theme_type();
         body->SetClass("vs", type == ColorThemeType::Light);
@@ -333,11 +360,11 @@ struct StudioWindow::Impl final : Rml::EventListener {
     void key(int key, int action, int held) {
         mods = held;
         const int chord = mods & (GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SHIFT | GLFW_MOD_SUPER);
-        if (key == GLFW_KEY_W && chord == GLFW_MOD_CONTROL) {
+        if (key == GLFW_KEY_W && chord == GLFW_MOD_CONTROL && !studio.settings_pane.is_open()) {
             if (action == GLFW_PRESS) close_tab(editors.active());
             return;
         }
-        if (studio.workbench.quick_pick_open()) {
+        if (studio.workbench.modal_open()) {
             if (action == GLFW_PRESS) focus_main(studio);
             return;
         }
@@ -363,7 +390,7 @@ struct StudioWindow::Impl final : Rml::EventListener {
         if (((chord & GLFW_MOD_CONTROL) || key == GLFW_KEY_I) && studio.shortcut(key, action, mods)) {
             // A handled shortcut can also be disabled. Only an actual focus request moves keyboard input out.
             const auto target = studio.controller.pending_focus();
-            if (studio.workbench.quick_pick_open() || (!target.empty() && target == studio.controller.editors().active()))
+            if (studio.workbench.modal_open() || (!target.empty() && target == studio.controller.editors().active()))
                 focus_main(studio);
             return;
         }
@@ -396,7 +423,7 @@ struct StudioWindow::Impl final : Rml::EventListener {
         });
         glfwSetCharCallback(target, [](GLFWwindow* w, unsigned int codepoint) {
             auto& self = input(w);
-            if (!self.studio.workbench.quick_pick_open()) RmlGLFW::ProcessCharCallback(self.context.get(), codepoint);
+            if (!self.studio.workbench.modal_open()) RmlGLFW::ProcessCharCallback(self.context.get(), codepoint);
         });
         glfwSetCursorEnterCallback(target, [](GLFWwindow* w, int entered) {
             RmlGLFW::ProcessCursorEnterCallback(input(w).context.get(), entered);
@@ -408,7 +435,7 @@ struct StudioWindow::Impl final : Rml::EventListener {
         });
         glfwSetMouseButtonCallback(target, [](GLFWwindow* w, int button, int action, int mods) {
             auto& self = input(w);
-            if (action == GLFW_PRESS && self.studio.workbench.quick_pick_open()) return focus_main(self.studio);
+            if (action == GLFW_PRESS && self.studio.workbench.modal_open()) return focus_main(self.studio);
             self.mods = mods;
             if (button == GLFW_MOUSE_BUTTON_LEFT) {
                 if (action == GLFW_RELEASE && !self.left_down) return;
@@ -418,7 +445,7 @@ struct StudioWindow::Impl final : Rml::EventListener {
         });
         glfwSetScrollCallback(target, [](GLFWwindow* w, double, double y) {
             auto& self = input(w);
-            if (!self.studio.workbench.quick_pick_open()) RmlGLFW::ProcessScrollCallback(self.context.get(), y, self.mods);
+            if (!self.studio.workbench.modal_open()) RmlGLFW::ProcessScrollCallback(self.context.get(), y, self.mods);
         });
     }
 
@@ -449,7 +476,8 @@ struct StudioWindow::Impl final : Rml::EventListener {
             suspended = true;
             return;
         }
-        const auto title = std::string(studio.controller.editor_title(editors.active())) + " — " + studio.caption;
+        if (language != language_revision()) write_labels();
+        const auto title = std::string(localize(studio.controller.editor_title(editors.active()))) + " — " + studio.caption;
         if (caption != title) {
             caption = title;
             glfwSetWindowTitle(window.get(), caption.c_str());
@@ -462,7 +490,7 @@ struct StudioWindow::Impl final : Rml::EventListener {
         }
         float scale = 1, scale_y = 1;
         glfwGetWindowContentScale(window.get(), &scale, &scale_y);
-        const float density = scale * studio.preferences.values().zoom;
+        const float density = scale * studio.preferences.zoom();
         if (context->GetDensityIndependentPixelRatio() != density) {
             context->SetDensityIndependentPixelRatio(density);
             refresh_design_metrics(*body);
@@ -571,21 +599,23 @@ void StudioWindow::register_actions(StudioHost& studio) {
             return ActionStatus{enabled, enabled, false, {}};
         }, {}, 4);
     };
-    add(float_action, "Move Editor into Floating Window", false, false);
-    add("studio.ui.float-copy", "Copy Editor into Floating Window", false, true);
-    add("studio.ui.float-group", "Move Editor Group into Floating Window", true, false);
-    add("studio.ui.float-copy-group", "Copy Editor Group into Floating Window", true, true);
+    add(float_action, message("Move Editor into Floating Window"), false, false);
+    add("studio.ui.float-copy", message("Copy Editor into Floating Window"), false, true);
+    add("studio.ui.float-group", message("Move Editor Group into Floating Window"), true, false);
+    add("studio.ui.float-copy-group", message("Copy Editor Group into Floating Window"), true, true);
     const auto control = [this, &studio](const char* id, const char* title, auto invoke, auto checked) {
         studio.add_ui_action(id, title, [this, invoke] { if (current_) invoke(*current_); },
             [this, checked] { return ActionStatus{current_ != nullptr, current_ != nullptr, current_ && checked(*current_), {}}; },
             {}, 4);
     };
-    control(dock_action, "Move Editor Back to Main Window", [](auto& child) { child.request_dock(); },
+    control(dock_action, message("Move Editor Back to Main Window"), [](auto& child) { child.request_dock(); },
         [](const auto&) { return false; });
-    control("studio.ui.float-compact", "Toggle Floating Window Compact Mode", [](auto& child) { child.toggle_compact(); },
+    control("studio.ui.float-compact", message("Toggle Floating Window Compact Mode"),
+        [](auto& child) { child.toggle_compact(); },
         [](const auto& child) { return child.compact; });
     if (floating_supported())
-        control("studio.ui.float-top", "Toggle Floating Window Always on Top", [](auto& child) { child.toggle_top(); },
+        control("studio.ui.float-top", message("Toggle Floating Window Always on Top"),
+            [](auto& child) { child.toggle_top(); },
             [](const auto& child) { return child.on_top(); });
 }
 
@@ -620,16 +650,16 @@ void StudioWindow::update(StudioHost& studio) {
             std::string tab = original;
             if (operation_.copy) {
                 const auto copy = controller.duplicate_editor_here(original);
-                if (!copy) throw std::runtime_error("Could not copy the editor");
+                if (!copy) throw std::runtime_error(message("Could not copy the editor"));
                 tab = *copy;
                 copies.push_back(tab);
                 if (editors.companion(original) && !controller.split_editor_in_group(tab))
-                    throw std::runtime_error("Could not copy the split editor");
+                    throw std::runtime_error(message("Could not copy the split editor"));
                 if (original == id) id = tab;
             }
             const auto* second = editors.companion(tab);
             if (!pane_for(studio, tab) || (second && !pane_for(studio, *second)))
-                throw std::runtime_error("The editor cannot be moved to a window");
+                throw std::runtime_error(message("The editor cannot be moved to a window"));
             child->add(tab, true);
             if (second) {
                 child->add(*second, false);

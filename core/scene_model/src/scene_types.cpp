@@ -1,4 +1,5 @@
 #include <rmlui_visual/scene_types.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/scene_types_data.hpp>
 
 #include <algorithm>
@@ -11,7 +12,8 @@
 namespace rmlui_visual {
 namespace {
 
-std::string translated(const Translate* translate, std::string_view english) {
+// Registered text stays English without a host translation; whatever shows it localizes it.
+std::string registered(const Translate* translate, std::string_view english) {
     return translate && *translate ? (*translate)(english) : std::string(english);
 }
 
@@ -87,19 +89,19 @@ AddObjectPlan plan_add_object(const Document& document, const OperatorParams& pa
     AddObjectPlan plan;
     const auto* type = find_string(params, "type");
     if (!type || type->empty()) {
-        plan.refusal = "Specify an object type.";
+        plan.refusal = message("Specify an object type.");
         return plan;
     }
     const auto* schema = find_scene_type_schema(*type);
     if (!schema) {
-        plan.refusal = "Unknown scene object type.";
+        plan.refusal = message("Unknown scene object type.");
         return plan;
     }
     plan.type = *type;
 
     if (const auto* given_id = find_string(params, "id"); given_id && !given_id->empty()) {
         if (document.contains(*given_id)) {
-            plan.refusal = "The object already exists.";
+            plan.refusal = message("The object already exists.");
             return plan;
         }
         plan.id = *given_id;
@@ -111,22 +113,22 @@ AddObjectPlan plan_add_object(const Document& document, const OperatorParams& pa
 
     if (const auto* parent = find_string(params, "parent"); parent && !parent->empty()) {
         if (!document.contains(*parent)) {
-            plan.refusal = "The parent does not exist.";
+            plan.refusal = message("The parent does not exist.");
             return plan;
         }
         if (depth_of(document, *parent) >= document_max_depth) {
-            plan.refusal = "Hierarchy too deep.";
+            plan.refusal = message("Hierarchy too deep.");
             return plan;
         }
         if (schema->spatial) {
             if (types && !types->spatial(document.type(*parent))) {
-                plan.refusal = "Only scene objects can be parents.";
+                plan.refusal = message("Only scene objects can be parents.");
                 return plan;
             }
         } else {
             const auto* parent_schema = find_scene_type_schema(document.type(*parent));
             if (!parent_schema || parent_schema->category != SceneTypeCategory::Gui) {
-                plan.refusal = "GUI controls can only be parented under GUI containers.";
+                plan.refusal = message("GUI controls can only be parented under GUI containers.");
                 return plan;
             }
         }
@@ -163,9 +165,9 @@ std::string validate_set_property(const Document& document, const OperatorParams
     const auto* object = find_string(params, "object");
     const auto* property = find_string(params, "property");
     const auto val_it = params.find("value");
-    if (!object || object->empty() || !document.contains(*object)) return "The object does not exist.";
-    if (!property || property->empty()) return "Specify a property name.";
-    if (val_it == params.end()) return "Specify a property value.";
+    if (!object || object->empty() || !document.contains(*object)) return message("The object does not exist.");
+    if (!property || property->empty()) return message("Specify a property name.");
+    if (val_it == params.end()) return message("Specify a property value.");
     if (const auto* schema = find_scene_type_schema(document.type(*object))) {
         if (const auto* spec = find_prop(*schema, *property)) {
             const auto coerced = coerce_parameter_value(spec->type, val_it->second);
@@ -227,7 +229,7 @@ std::vector<std::string> register_canonical_scene_types(ObjectTypes& types, cons
     try {
         for (const auto& schema : canonical_scene_types()) {
             if (types.find(schema.id)) continue;
-            types.add(schema.id, {translated(translate, schema.label), schema.outliner, schema.spatial});
+            types.add(schema.id, {registered(translate, schema.label), schema.outliner, schema.spatial});
             added.push_back(schema.id);
         }
     } catch (...) {
@@ -239,10 +241,10 @@ std::vector<std::string> register_canonical_scene_types(ObjectTypes& types, cons
 
 std::vector<std::string> register_scene_type_operators(OperatorRegistry& operators, const ObjectTypes* types,
         const Translate* translate) {
-    const auto category = translated(translate, "Scene");
+    const auto category = registered(translate, message("Scene"));
     std::vector<std::string> added;
     try {
-        operators.add({scene_add_object_operator, translated(translate, "Add Scene Object"), category},
+        operators.add({scene_add_object_operator, registered(translate, message("Add Scene Object")), category},
             [types](const Document& doc, const OperatorParams& params, const ActionContext&) {
                 auto plan = plan_add_object(doc, params, types);
                 if (!plan.refusal.empty()) return Change();
@@ -253,11 +255,11 @@ std::vector<std::string> register_scene_type_operators(OperatorRegistry& operato
             },
             [types, translate](const Document& doc, const OperatorParams& params, const ActionContext&) {
                 const auto plan = plan_add_object(doc, params, types);
-                return plan.refusal.empty() ? ActionStatus() : disabled_status(translated(translate, plan.refusal));
+                return plan.refusal.empty() ? ActionStatus() : disabled_status(registered(translate, plan.refusal));
             });
         added.push_back(scene_add_object_operator);
 
-        operators.add({scene_set_property_operator, translated(translate, "Set Scene Property"), category},
+        operators.add({scene_set_property_operator, registered(translate, message("Set Scene Property")), category},
             [](const Document& doc, const OperatorParams& params, const ActionContext&) {
                 DocumentValue value = false;
                 if (!validate_set_property(doc, params, &value).empty()) return Change();
@@ -267,7 +269,7 @@ std::vector<std::string> register_scene_type_operators(OperatorRegistry& operato
             },
             [translate](const Document& doc, const OperatorParams& params, const ActionContext&) {
                 const auto refusal = validate_set_property(doc, params, nullptr);
-                return refusal.empty() ? ActionStatus() : disabled_status(translated(translate, refusal));
+                return refusal.empty() ? ActionStatus() : disabled_status(registered(translate, refusal));
             });
         added.push_back(scene_set_property_operator);
 
@@ -282,7 +284,7 @@ std::vector<std::string> register_scene_type_operators(OperatorRegistry& operato
         visible_param.type = ParameterType::Bool;
         visible_param.required = true;
         operators.add(
-            OperatorDefinition({scene_set_visible_operator, translated(translate, "Set Visibility"), category},
+            OperatorDefinition({scene_set_visible_operator, registered(translate, message("Set Visibility")), category},
                 "Sets the visibility flag on a scene or GUI object.", {object_param, visible_param}),
             [](const Document& doc, const OperatorParams& params, const ActionContext& run) {
                 const auto* object = find_string(params, "object");
@@ -297,7 +299,7 @@ std::vector<std::string> register_scene_type_operators(OperatorRegistry& operato
                 const auto* object = find_string(params, "object");
                 const std::string target = object ? *object : run.item;
                 return !target.empty() && doc.contains(target) ? ActionStatus() :
-                    disabled_status(translated(translate, "Select an object."));
+                    disabled_status(registered(translate, message("Select an object.")));
             });
         added.push_back(scene_set_visible_operator);
     } catch (...) {

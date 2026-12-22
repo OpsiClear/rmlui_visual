@@ -1,6 +1,7 @@
 import { type Accessor, createEffect, onCleanup } from "solid-js";
 import type { CollectionSnapshot, JobsSnapshot } from "../types.ts";
 import { stripIcons } from "../../icons/iconNames.ts";
+import { t } from "../locale.ts";
 
 export interface AccessibleNotice {
   id: string;
@@ -12,18 +13,22 @@ export interface AccessibleNotice {
 }
 
 export function noticeText(notice: AccessibleNotice) {
-  const kind = notice.color === "red" ? "Error" : notice.loading ? "Progress"
-    : notice.color === "yellow" || notice.color === "orange" ? "Warning"
-    : notice.color === "green" || notice.color === "teal" || notice.color === "lime" ? "Success"
-    : "Notification";
-  const action = notice.action && `Action: ${stripIcons(notice.action.label)}`;
-  return [`${kind}: ${notice.title}`, notice.message, action].filter(Boolean).join("\n");
+  const { color, title } = notice;
+  const heading = color === "red" ? t("Error: {title}", { title })
+    : notice.loading ? t("Progress: {title}", { title })
+    : color === "yellow" || color === "orange" ? t("Warning: {title}", { title })
+    : color === "green" || color === "teal" || color === "lime" ? t("Success: {title}", { title })
+    : t("Notification: {title}", { title });
+  const action = notice.action && t("Action: {action}", { action: stripIcons(notice.action.label) });
+  return [heading, notice.message, action].filter(Boolean).join("\n");
 }
 
 export type Cue = "progress" | "error";
 interface Activity {
   kind: Cue;
   text: string;
+  /** The host's data behind `text`. A language switch changes the text, not the activity. */
+  data: string;
   milestone?: number;
   progressLabel?: string;
 }
@@ -33,7 +38,8 @@ function progress(label: string, fraction: number): Activity {
   const percent = Math.round(Math.max(0, Math.min(1, fraction)) * 100);
   return {
     kind: "progress",
-    text: `Progress: ${label} — ${percent}%`,
+    text: t("Progress: {title} — {percent}%", { title: label, percent }),
+    data: label,
     progressLabel: label,
     // Preserve the exact text in Accessible View, but don't chime on every frame.
     milestone: Math.floor(percent / 10),
@@ -47,9 +53,15 @@ export function jobActivity(jobs: Readonly<Record<string, JobsSnapshot>>) {
       const key = JSON.stringify([viewId, job.id]);
       const label = job.label || job.id;
       if (job.error) {
-        result.set(key, { kind: "error", text: `Error: ${label} — ${job.error}` });
+        result.set(key, {
+          kind: "error", data: JSON.stringify([label, job.error]),
+          text: t("Error: {title} — {message}", { title: label, message: job.error }),
+        });
       } else if (job.cancelled || job.finished) {
-        result.set(key, { kind: "progress", text: `${job.cancelled ? "Cancelled" : "Completed"}: ${label}` });
+        result.set(key, {
+          kind: "progress", data: JSON.stringify([label, job.cancelled]),
+          text: job.cancelled ? t("Cancelled: {title}", { title: label }) : t("Completed: {title}", { title: label }),
+        });
       } else if (job.running) {
         const phase = job.phase ? `${label} — ${job.phase}` : label;
         result.set(key, progress(phase, Number.isFinite(job.fraction) ? job.fraction : 0));
@@ -64,9 +76,13 @@ export function collectionActivity(collections: Readonly<Record<string, Collecti
   for (const collection of Object.values(collections)) {
     const { id, state, message, label } = collection;
     if (state === "Error" || state === "Loading") {
+      const values = { title: label, message: message ?? "" };
       result.set(JSON.stringify([id]), {
         kind: state === "Error" ? "error" : "progress",
-        text: `${state}: ${label}${message ? ` — ${message}` : ""}`,
+        data: JSON.stringify([label, message]),
+        text: state === "Error"
+          ? message ? t("Error: {title} — {message}", values) : t("Error: {title}", values)
+          : message ? t("Loading: {title} — {message}", values) : t("Loading: {title}", values),
       });
     } else if (state === "Ready") {
       for (const row of collection.rows) {
@@ -75,7 +91,7 @@ export function collectionActivity(collections: Readonly<Record<string, Collecti
         const title = stripIcons(row.title) || label;
         result.set(JSON.stringify([id, row.id]), total
           ? progress(title, completed / total)
-          : { kind: "progress", text: `In progress: ${title}` });
+          : { kind: "progress", text: t("In progress: {title}", { title }), data: title });
       }
     }
   }
@@ -90,6 +106,7 @@ export function noticeActivity(visible: readonly AccessibleNotice[]) {
     result.set(notice.id, {
       kind: error ? "error" : "progress",
       text: noticeText(notice),
+      data: JSON.stringify([notice.title, notice.message, notice.action?.label]),
       milestone: error ? undefined : 0,
     });
   }
@@ -104,7 +121,7 @@ export function activityChanges(previous: Activities | undefined, current: Activ
     if (quiet && item.kind !== "error") continue;
     const last = previous?.get(id);
     if (last?.kind === item.kind && last.progressLabel === item.progressLabel &&
-      (last.milestone ?? last.text) === (item.milestone ?? item.text)) {
+      (last.milestone ?? last.data) === (item.milestone ?? item.data)) {
       continue;
     }
     changes.push(item.text);

@@ -1,8 +1,10 @@
 #include "text_font_engine.hpp"
 
+#include "system_fonts.hpp"
 #include "text_engine_internal.hpp"
 #include <rmlui_visual/detail/text_layout.hpp>
 #include <rmlui_visual/icons.hpp>
+#include <rmlui_visual/locale.hpp>
 
 #include <RmlUi/Core/CallbackTexture.h>
 #include <RmlUi/Core/Core.h>
@@ -24,7 +26,11 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <optional>
+#include <set>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -127,11 +133,30 @@ struct FontInfo {
 };
 
 struct Face {
-    Rml::String family;
+    Rml::String family;  // Empty for an installed font, which no style can name.
     FontStyle style;
     bool can_slant;
     int weight, id;
     std::unique_ptr<FontInfo> color;
+    // Icons and fixed-width text keep their face, whichever letters it lacks.
+    bool plain_text = false;
+    std::string language{};  // The one that lacks_letters is about.
+    bool lacks_letters = false;
+};
+
+// An installed font, opened the first time that text needs it.
+struct SystemFace {
+    std::optional<MappedFile> file;
+    int index = 0;
+    std::unique_ptr<FontInfo> info;  // Null when the font is not installed.
+};
+
+// The installed fonts in use for one shape of Han characters and one weight class.
+struct SystemFaces {
+    std::vector<int> ids;  // In the order they are tried.
+    int text = 0;  // The system's own text face among them.
+    std::set<const SystemFont*> used;
+    std::set<unsigned> missing;  // Characters that no installed font has.
 };
 
 void copy_color(const FT_Bitmap& bitmap, Rml::Vector2i size, Rml::byte* out, int stride) {
@@ -446,6 +471,7 @@ struct CachedRun {
 
 class TextFontEngine final : public Rml::FontEngineInterface {
     std::deque<Rml::String> files_;
+    std::map<std::pair<const SystemFont*, bool>, SystemFace> system_files_;
     std::unique_ptr<rv_text_engine, decltype(&rv_text_destroy)> engine_{rv_text_create(), rv_text_destroy};
     std::vector<Face> faces_;
     std::map<std::pair<int, int>, FontSize> sizes_;
@@ -456,43 +482,195 @@ class TextFontEngine final : public Rml::FontEngineInterface {
     std::size_t atlas_bytes_ = 0;
     std::uint64_t frame_ = 0;
     int revision_ = 0;
+    std::map<std::pair<std::string_view, bool>, SystemFaces> system_faces_;
+    const SystemFaces* active_ = nullptr;
+    // For Han characters in an interface whose own language has none.
+    std::string_view home_region_;
+    std::map<std::string, bool, std::less<>> covered_languages_;
+    Rml::String interface_language_;
+    std::optional<std::uint64_t> language_revision_;
 
     const Face* match(const Rml::String& family, FontStyle style, int weight) const {
         const Face* best = nullptr;
         for (const auto& face : faces_) {
-            if (face.style != style || !Rml::StringUtilities::StringCompareCaseInsensitive(family, face.family)) continue;
+            if (face.style != style || face.family.empty() ||
+                    !Rml::StringUtilities::StringCompareCaseInsensitive(family, face.family)) continue;
             if (face.weight == weight) return &face;
             if (!best || std::abs(face.weight - weight) < std::abs(best->weight - weight)) best = &face;
         }
         return best;
     }
 
-    bool covers(const FontSize& size, unsigned int codepoint) const {
+    bool covers(int face, unsigned int codepoint) const {
         rv_text_glyph glyph;
-        return rv_text_nominal(engine_.get(), size.face, size.weight, 0, codepoint, &glyph) != 0;
+        return rv_text_nominal(engine_.get(), face, 0, 0, codepoint, &glyph) != 0;
+    }
+
+    // Text without a lang attribute is in the interface language, which decides the shape of some of its letters.
+    const Rml::String& language_of(const Rml::String& marked) {
+        if (language_revision_ != language_revision()) {
+            language_revision_ = language_revision();
+            const auto current = current_language();
+            const Rml::String language(current == "en" || current == pseudo_language ? std::string_view() : current);
+            if (language != interface_language_) {
+                interface_language_ = language;
+                for (auto& entry : sizes_) entry.second.version = ++revision_;
+            }
+        }
+        return marked.empty() ? interface_language_ : marked;
+    }
+
+    const SystemFace& open_system_font(const SystemFont& font, bool strong) {
+        const auto [entry, inserted] = system_files_.try_emplace({&font, strong});
+        auto& face = entry->second;
+        if (!inserted) return face;
+        auto path = find_system_font(strong && font.strong ? font.strong : font.regular);
+        if (path.empty() && strong) path = find_system_font(font.regular);
+        if (path.empty()) return face;
+        const auto& file = face.file.emplace(path);
+        if (!file.data() || file.size() > INT_MAX) return face;
+        const Rml::Span<const Rml::byte> bytes(file.data(), file.size());
+        const int wanted = strong ? 600 : 400;
+        int best = INT_MAX;
+        for (int i = 0, count = 1; i < count; ++i) {
+            const FontInfo info(bytes, i);
+            if (!info.face) break;
+            if (font.family) {
+                count = static_cast<int>(info.face->num_faces);
+                if (!info.face->family_name || std::string_view(info.face->family_name) != font.family) continue;
+            }
+            for (const auto& [weight, instance] : info.weights(i, FontWeight::Auto)) {
+                const int distance = std::abs(weight - wanted);
+                if (distance >= best) continue;
+                best = distance;
+                face.index = instance.index;
+            }
+        }
+        if (best == INT_MAX) return face;
+        auto info = std::make_unique<FontInfo>(bytes, face.index);
+        if (info->face) face.info = std::move(info);
+        return face;
+    }
+
+    void use_system_faces(const SystemFaces* faces) {
+        if (active_ == faces) return;
+        for (const auto* set : {active_, faces})
+            if (set)
+                for (const int id : set->ids) text_use_fallback(engine_.get(), id, set == faces);
+        active_ = faces;
+    }
+
+    // Registers the font with the faces in use.
+    int add_system_face(SystemFaces& faces, const SystemFont& font, bool strong) {
+        const auto& source = open_system_font(font, strong);
+        if (!source.info) return 0;
+        const int id = rv_text_face(engine_.get(), source.file->data(), static_cast<int>(source.file->size()), 0,
+            source.index);
+        if (!id) return 0;
+        faces_.push_back({{}, FontStyle::Normal, true, strong ? 600 : 400, id, nullptr});
+        faces.ids.push_back(id);
+        faces.used.insert(&font);
+        return id;
+    }
+
+    SystemFaces& system_faces(std::string_view region, bool strong) {
+        const auto [entry, inserted] = system_faces_.try_emplace({region, strong});
+        auto& faces = entry->second;
+        use_system_faces(&faces);
+        if (!inserted) return faces;
+        const auto fonts = system_fonts(region);
+        const auto add_first = [&](std::string_view language) {
+            for (const auto* font : fonts)
+                if (font->language == language)
+                    if (const int id = add_system_face(faces, *font, strong)) return id;
+            return 0;
+        };
+        faces.text = add_first({});
+        if (!region.empty()) add_first(region);
+        return faces;
+    }
+
+    // Finds an installed font for each character that neither this face nor its fallbacks have. Returns whether there
+    // was one.
+    bool load_missing(int first, bool strong, std::string_view text, std::string_view region) {
+        const auto known = faces_.size();
+        auto& faces = system_faces(region, strong);
+        for (Rml::StringIteratorU8 it(text.data(), text.data(), text.data() + text.size()); it; ++it) {
+            const auto character = static_cast<unsigned>(*it);
+            // ASCII and private characters belong to the face that the style names, such as an icon font.
+            if (character < 0x80 || (character >= 0xe000 && character < 0xf900) || character >= 0xf0000 ||
+                    faces.missing.count(character) || covers(first, character)) continue;
+            const auto fonts = system_fonts(region);
+            const bool found = std::any_of(fonts.begin(), fonts.end(), [&](const auto* font) {
+                if (faces.used.count(font)) return false;
+                const auto& source = open_system_font(*font, strong);
+                return source.info && FT_Get_Char_Index(source.info->face, character) &&
+                    add_system_face(faces, *font, strong) != 0;
+            });
+            if (!found) faces.missing.insert(character);
+        }
+        return faces_.size() != known;
+    }
+
+    bool lacks_letters(Face& face, const Rml::String& language) {
+        if (face.language != language) {
+            face.language = language;
+            use_system_faces(nullptr);
+            const auto letters = language_letters(language);
+            face.lacks_letters = std::any_of(letters.begin(), letters.end(),
+                [&](char32_t letter) { return !covers(face.id, letter); });
+        }
+        return face.lacks_letters;
+    }
+
+    const rv_text_line* layout(const FontSize& size, std::string_view text, const Rml::String& language, int width,
+            int mode, int spacing, bool kerning, int direction) {
+        const bool strong = size.weight >= 600;
+        const auto own_region = han_region(language);
+        const auto region = own_region.empty() ? home_region_ : own_region;
+        int first = size.face;
+        // Two fonts in one word look wrong, so a language that uses more letters than the face has is set in the
+        // system's text face as a whole. Han characters are a separate font beside any Latin one.
+        if (auto& face = faces_[size.face - 1]; own_region.empty() && face.plain_text && lacks_letters(face, language)) {
+            if (const int system = system_faces(region, strong).text) first = system;
+        } else {
+            const auto known = system_faces_.find({region, strong});
+            use_system_faces(known == system_faces_.end() ? nullptr : &known->second);
+        }
+        const auto run = [&] {
+            return text_layout(engine_.get(), first, size.weight, size.metrics.size, text.data(),
+                static_cast<int>(text.size()), width, mode, spacing, kerning, language.c_str(), direction);
+        };
+        const auto* line = run();
+        const auto incomplete = [](const rv_text_line& shaped) {
+            return std::any_of(shaped.glyphs, shaped.glyphs + shaped.count, [](const auto& glyph) { return !glyph.id; });
+        };
+        while (line && incomplete(*line) && load_missing(first, strong, text, region)) line = run();
+        return line;
     }
 
     rv_text_line shape(FontSize& size, Rml::StringView text, const Rml::TextShapingContext& context) {
         if (text.empty() || text.size() > INT_MAX) return {};
+        const auto& language = language_of(context.language);
         const int spacing = static_cast<int>(context.letter_spacing);
         const bool kerning = context.font_kerning != Rml::Style::FontKerning::None;
         const int direction = static_cast<int>(context.text_direction);
         const int length = static_cast<int>(text.size());
         CachedRun* run = nullptr;
-        if (length <= 256 && context.language.size() <= 64) {
+        if (length <= 256 && language.size() <= 64) {
             const auto hash = std::hash<std::string_view>{}({text.begin(), text.size()});
             run = &runs_[(hash + 31u * size.metrics.size + size.face) % runs_.size()];
             if (run->size == &size && run->spacing == spacing && run->kerning == kerning && run->direction == direction &&
-                    text == run->text && run->language == context.language)
+                    text == run->text && run->language == language)
                 return {run->width, static_cast<int>(run->glyphs.size()), length, run->glyphs.data()};
         }
-        const auto* line = text_layout(engine_.get(), size.face, size.weight, size.metrics.size, text.begin(), length,
-            0, RV_TEXT_NATURAL, spacing, kerning, context.language.c_str(), direction);
+        const auto* line = layout(size, {text.begin(), text.size()}, language, 0, RV_TEXT_NATURAL, spacing, kerning,
+            direction);
         if (!line) return {};
         if (run && line->count <= 256) {
             run->size = &size;
             run->text.assign(text.begin(), text.size());
-            run->language = context.language;
+            run->language = language;
             run->spacing = spacing;
             run->kerning = kerning;
             run->direction = direction;
@@ -507,6 +685,28 @@ class TextFontEngine final : public Rml::FontEngineInterface {
 public:
     TextFontEngine() {
         if (!engine_) throw std::runtime_error("Cannot initialize the workbench text engine");
+        for (const auto& language : system_languages())
+            if (home_region_ = han_region(language); !home_region_.empty()) break;
+    }
+
+    bool covers_language(std::string_view language) {
+        const auto known = covered_languages_.find(language);
+        if (known != covered_languages_.end()) return known->second;
+        return covered_languages_.emplace(language, find_language_font(language)).first->second;
+    }
+
+    bool find_language_font(std::string_view language) {
+        const auto letters = language_letters(language);
+        const auto covered = [&](auto has) { return std::all_of(letters.begin(), letters.end(), has); };
+        if (!faces_.empty()) {
+            use_system_faces(nullptr);
+            if (covered([&](char32_t letter) { return covers(faces_.front().id, letter); })) return true;
+        }
+        const auto fonts = system_fonts(han_region(language));
+        return std::any_of(fonts.begin(), fonts.end(), [&](const auto* font) {
+            const auto& source = open_system_font(*font, false);
+            return source.info && covered([&](char32_t letter) { return FT_Get_Char_Index(source.info->face, letter) != 0; });
+        });
     }
 
     bool LoadFontFace(const Rml::String& path, int index, bool fallback, FontWeight weight) override {
@@ -536,6 +736,7 @@ public:
         }
         const bool has_color = FT_HAS_COLOR(info.face);
         const bool can_slant = style == FontStyle::Normal && name != icon_font_family;
+        const bool plain_text = name != icon_font_family && !FT_IS_FIXED_WIDTH(info.face);
         const auto weights = info.weights(index, weight);
         if (weight != FontWeight::Auto && !weights.count(static_cast<int>(weight))) return false;
         for (const auto& [w, instance] : weights) {
@@ -551,12 +752,19 @@ public:
             const int id = rv_text_face(engine_.get(), bytes.data(), static_cast<int>(bytes.size()), fallback ? 0 : w,
                 instance.index);
             if (!id) return false;
-            faces_.push_back({name, style, can_slant, w, id, std::move(color)});
+            faces_.push_back({name, style, can_slant, w, id, std::move(color), plain_text});
+            if (fallback) {
+                covered_languages_.clear();
+                for (auto& face : faces_) {
+                    face.language.clear();
+                    face.lacks_letters = false;
+                }
+            }
             if (fallback && !sizes_.empty()) {
                 for (auto& run : runs_) run.size = nullptr;
                 for (auto& entry : sizes_) {
                     auto& size = entry.second;
-                    size.metrics.has_ellipsis = covers(size, 0x2026);
+                    size.metrics.has_ellipsis = covers(size.face, 0x2026);
                     size.version = ++revision_;
                 }
             }
@@ -582,13 +790,16 @@ public:
             size.version = ++revision_;
             size.metrics = {px, float(m->ascent), float(m->descent), float(m->height), float(m->x_height),
                 float(m->underline), float(m->thickness), false};
-            size.metrics.has_ellipsis = covers(size, 0x2026);
+            size.metrics.has_ellipsis = covers(size.face, 0x2026);
         }
         return reinterpret_cast<Rml::FontFaceHandle>(face->style == style ? &size.native : &size.synthetic);
     }
 
     const Rml::FontMetrics& GetFontMetrics(Rml::FontFaceHandle handle) override { return font_handle(handle).size.metrics; }
-    int GetVersion(Rml::FontFaceHandle handle) override { return font_handle(handle).size.version; }
+    int GetVersion(Rml::FontFaceHandle handle) override {
+        language_of({});
+        return font_handle(handle).size.version;
+    }
 
     Rml::FontEffectsHandle PrepareFontEffects(Rml::FontFaceHandle, const Rml::FontEffectList& effects) override {
         constexpr std::size_t max_effects = 4096;
@@ -650,15 +861,14 @@ public:
         return line.width;
     }
 
-    std::string elide(FontSize& size, const char* language, std::string_view text, int width) {
+    std::string elide(FontSize& size, const Rml::String& language, std::string_view text, int width) {
         if (width <= 0 || text.size() > INT_MAX) return {};
-        const auto* line = text_layout(engine_.get(), size.face, size.weight, size.metrics.size, text.data(),
-            static_cast<int>(text.size()), width, RV_TEXT_ELLIPSIS, 0, true, language, 0);
+        const auto* line = layout(size, text, language_of(language), width, RV_TEXT_ELLIPSIS, 0, true, 0);
         if (!line || !line->count) return {};
         std::string result(text.substr(0, line->consumed));
         if (result.size() < text.size()) {
             if (size.metrics.has_ellipsis) result += "\xE2\x80\xA6";
-            else if (covers(size, '.')) result += "...";
+            else if (covers(size.face, '.')) result += "...";
         }
         return result;
     }
@@ -681,10 +891,15 @@ public:
 
 std::unique_ptr<Rml::FontEngineInterface> make_text_font_engine() { return std::make_unique<TextFontEngine>(); }
 
+bool font_covers_language(std::string_view language) {
+    auto* engine = dynamic_cast<TextFontEngine*>(Rml::GetFontEngineInterface());
+    return !engine || engine->covers_language(language);
+}
+
 std::optional<std::string> text_detail::elide(std::uintptr_t face, const char* language, std::string_view text, int width) {
     auto* engine = dynamic_cast<TextFontEngine*>(Rml::GetFontEngineInterface());
     if (!engine) return std::nullopt;
-    return engine->elide(font_handle(face).size, language, text, width);
+    return engine->elide(font_handle(face).size, language ? language : "", text, width);
 }
 
 }

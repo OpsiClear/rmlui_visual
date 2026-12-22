@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, type JSX, onCleanup, Show } fro
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { hasOpenKeyboardDialog } from "../../utils/keyboardEventUtils.ts";
 import { isHorizontalPanel, panelResizeBounds } from "../layout/shellLayoutState.ts";
+import { t } from "../locale.ts";
 import { ToolButton, toolHint } from "../ui/HoverTooltip.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import { createAreaTabs, SideBarTabs, WorkbenchViewContainer } from "./WorkbenchViewContainer.tsx";
@@ -111,7 +112,7 @@ export function WorkbenchPanelArea(
     const doc = panel.ownerDocument;
     const shell = panel.contains(doc.activeElement) && panel.closest(".app-shell");
     if (props.closeAction) {
-      if (!props.store.invokeAction(props.closeAction)) return;
+      if (!props.store.invokeAction(props.closeAction, {}, "click")) return;
     } else props.store.setAreaCollapsed("Panel", true);
     if (
       !shell || props.store.quickPick() || props.store.dialog()?.open ||
@@ -119,7 +120,7 @@ export function WorkbenchPanelArea(
     ) return;
 
     const toggle = shell.querySelector<HTMLButtonElement>(
-      '.workbench-titlebar button[aria-label="Toggle Panel"]:enabled',
+      '.workbench-titlebar button[data-dock-toggle="Panel"]:enabled',
     );
     toggle?.focus({ preventScroll: true });
     if (doc.activeElement !== toggle) {
@@ -130,11 +131,15 @@ export function WorkbenchPanelArea(
   }
 
   const close = createMemo(() => props.closeAction ? props.store.describeAction(props.closeAction) : undefined);
+  const closeReason = () => {
+    const reason = close()?.status.disabledReason;
+    return reason && t(reason);
+  };
   const actions = () => (
     <div class="workbench-header-actions">
       <ToolButton
         class="workbench-icon-button workbench-panel-maximize"
-        aria-label={maximized() ? "Restore Panel" : "Maximize Panel"}
+        aria-label={maximized() ? t("Restore Panel") : t("Maximize Panel")}
         onClick={() => props.store.setPanelMaximized(!maximized())}
       >
         <WorkbenchIcon name={props.store.insetSidebars()
@@ -144,10 +149,10 @@ export function WorkbenchPanelArea(
       <Show when={!props.closeAction || close()?.status.visible}>
         <ToolButton
           class="workbench-icon-button"
-          aria-label="Close Panel"
-          aria-description={close()?.status.disabledReason}
+          aria-label={t("Close Panel")}
+          aria-description={closeReason()}
           aria-keyshortcuts={close()?.definition.shortcut?.replace("Ctrl+", "Control+")}
-          hint={toolHint("Close Panel", close()?.definition.shortcut, close()?.status.disabledReason)}
+          hint={toolHint(t("Close Panel"), close()?.definition.shortcut, closeReason())}
           disabled={close()?.status.enabled === false}
           onClick={closePanel}
         >
@@ -160,11 +165,11 @@ export function WorkbenchPanelArea(
   return (
     <section
       ref={panel}
-      aria-label="Panel"
+      aria-label={t("Panel")}
       class={`workbench-panel-area workbench-panel-area--${position().toLowerCase()}`}
     >
       <header class="workbench-panel-header">
-        <Show when={tabs.ids().length} fallback={<><span>Panel</span>{actions()}</>}>
+        <Show when={tabs.ids().length} fallback={<><span>{t("Panel")}</span>{actions()}</>}>
           <SideBarTabs tabs={tabs}>{actions()}</SideBarTabs>
         </Show>
       </header>
@@ -177,7 +182,7 @@ export function WorkbenchPanelArea(
             horizontal() ? "horizontal" : "vertical"
           }`}
           role="separator"
-          aria-label="Resize Panel"
+          aria-label={t("Resize Panel")}
           aria-orientation={horizontal() ? "horizontal" : "vertical"}
           aria-valuemin={Math.round(limits().minimum * 100)}
           aria-valuemax={Math.round(limits().maximum * 100)}

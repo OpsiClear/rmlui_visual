@@ -6,6 +6,7 @@ import { createMemo, type JSX, Show } from "solid-js";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { Panel, WorkbenchViewContainer } from "../../workbench/components/index.ts";
 import { createAreaTabs, SideBarTabs } from "../../workbench/components/WorkbenchViewContainer.tsx";
+import { t } from "../../workbench/locale.ts";
 import { useViewer } from "../../session/ViewerContext.tsx";
 import { useUiDebugLabel } from "../../session/uiDebugLabel.ts";
 
@@ -27,12 +28,14 @@ export default function RightPanel(props: RightPanelProps) {
   const store = viewer.workbenchStore;
   const tabs = createAreaTabs(store, "SecondarySideBar");
   const hasContainer = createMemo(() => !!tabs.views.container());
-  const toggleLabel = () => props.expanded === false ? "Expand Secondary Side Bar" : "Close Secondary Side Bar";
+  const toggleLabel = () => props.expanded === false
+    ? t("Expand Secondary Side Bar")
+    : t("Close Secondary Side Bar");
   const edge = () => store.sideBarPosition() === "Left" ? "left" : "right";
 
   return (
     <Panel
-      title={store.containerTitle(tabs.views.container()) || "Controls"}
+      title={store.containerLabel(tabs.views.container()) || t("Controls")}
       headerContent={hasContainer()
         ? <SideBarTabs tabs={tabs} onReset={props.onReset} />
         : undefined}
@@ -42,7 +45,7 @@ export default function RightPanel(props: RightPanelProps) {
       toggleTooltip={debug.appendClientSuffix(toggleLabel())}
       collapseIcon={<WorkbenchIcon name="close" />}
       expandIcon={<WorkbenchIcon name={edge() === "left" ? "dock_to_right" : "dock_to_left"} />}
-      hoverInfo={debug.appendClientSuffix("Secondary Side Bar")}
+      hoverInfo={debug.appendClientSuffix(t("Secondary Side Bar"))}
       resizeEdge={edge()}
       width={props.width}
       minWidth={props.minWidth}

@@ -1,5 +1,7 @@
 #include "workbench_mounts.hpp"
 
+#include <rmlui_visual/locale.hpp>
+
 #include "rml_document.hpp"
 
 #include <RmlUi/Core/ElementDocument.h>
@@ -72,7 +74,7 @@ void HeaderMount::rebuild(std::string_view mount, bool blocked) {
         const auto id = escaped(view_mount_control_id(mount, item.id));
         if (item.is_title()) {
             markup += "<span id=\"" + id + "\" class=\"view-title\" role=\"heading\" aria-level=\"2\">" +
-                escaped(item.title) + "</span>";
+                escaped(uppercase(item.title)) + "</span>";
             continue;
         }
         const bool icon = glyph_is_icon(item.glyph);
@@ -104,10 +106,11 @@ void HeaderMount::rebuild(std::string_view mount, bool blocked) {
             markup += "<span class=\"tab-pin\" aria-hidden=\"true\">" + pin + "</span>";
         }
         if (tab && !icon) markup += "<span class=\"tab-title\">";
-        markup += item.glyph.empty() ? escaped(item.title) : glyph_markup(item.glyph);
+        const auto caption = item.stack_section() ? uppercase(item.title) : item.title;
+        markup += item.glyph.empty() ? escaped(caption) : glyph_markup(item.glyph);
         if (tab && !icon) markup += "</span>";
         if (item.stack_section() && icon)
-            markup += "<span class=\"section-title\">" + escaped(item.title) + "</span>";
+            markup += "<span class=\"section-title\">" + escaped(caption) + "</span>";
         if (editor) markup += "<span class=\"tab-modified\" aria-hidden=\"true\">*</span>";
         if (tab && tab_count > 1) markup += "<span class=\"tab-indicator\" aria-hidden=\"true\" />";
         if (toggle && icon) markup += "<span class=\"title-bar-indicator\" aria-hidden=\"true\" />";
@@ -465,7 +468,7 @@ void OverlayMount::rebuild(bool blocked) {
 
 void OverlayMount::sync(bool blocked) {
     std::size_t idx = 0;
-    if (spec.dismissible) apply_state(buttons[idx++], {}, {"Close", !blocked, false, true}, true);
+    if (spec.dismissible) apply_state(buttons[idx++], {}, {localize("Close"), !blocked, false, true}, true);
     for (const auto& action : spec.actions)
         apply_state(buttons[idx++], {}, {action.label, action.enabled && !blocked, action.primary, true}, true);
 }

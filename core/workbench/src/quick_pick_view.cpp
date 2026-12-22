@@ -1,6 +1,7 @@
 #include "quick_pick_view.hpp"
 #include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/icon_names.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/search_text.hpp>
 #include "contrast_stylesheet.hpp"
 #include "default_stylesheet.hpp"
@@ -175,7 +176,7 @@ std::string markup(std::string_view family, std::string_view stylesheet, std::st
         "<input id=\"quick-pick-search\" type=\"text\" maxlength=\"383\" role=\"combobox\""
         " aria-expanded=\"true\" aria-controls=\"quick-pick-results\" />"
         "<span id=\"quick-pick-hint\" aria-hidden=\"true\" />"
-        "<button id=\"quick-pick-help\" aria-label=\"Quick Open Help\">?</button>"
+        "<button id=\"quick-pick-help\">?</button>"
         "</div>"
         "<div id=\"quick-pick-results\" role=\"listbox\" />"
         "<button id=\"quick-pick-submit\" />"
@@ -229,16 +230,19 @@ Rml::Input::KeyIdentifier quick_pick_key(QuickPickKey key) {
 QuickPickView::Item::Item(const CommandContribution& item)
     : id(item.id), title(item.title), category(item.category), shortcut(item.shortcut),
       keywords(item.keywords), reason(item.disabled_reason), detail(item.detail), enabled(item.enabled),
-      priority(item.priority), checked(item.checked) {}
+      priority(item.priority), checked(item.checked), source_title(item.source_title),
+      source_category(item.source_category) {}
 
 bool QuickPickView::Item::matches(const CommandContribution& item) const {
     return id == item.id && title == item.title && category == item.category && shortcut == item.shortcut &&
         keywords == item.keywords && reason == item.disabled_reason && detail == item.detail &&
-        enabled == item.enabled && priority == item.priority && checked == item.checked;
+        enabled == item.enabled && priority == item.priority && checked == item.checked &&
+        source_title == item.source_title && source_category == item.source_category;
 }
 
 CommandContribution QuickPickView::Item::view() const {
-    return {id, title, category, shortcut, enabled, keywords, reason, detail, priority, checked};
+    return {id, title, category, shortcut, enabled, keywords, reason, detail, priority, checked, source_title,
+        source_category};
 }
 
 QuickPickView::MenuLabel::MenuLabel(std::string_view title) : text(title) {
@@ -323,10 +327,11 @@ void QuickPickView::update_provider() {
     const bool help = prefix == "?";
     help_->SetClass("current", help);
     help_->SetAttribute("aria-pressed", help ? "true" : "false");
-    help_->SetAttribute("title", help ? "Back to Quick Open" : "Quick Open Help");
+    help_->SetAttribute("title",
+        std::string(help ? localize("Back to Quick Open") : localize("Quick Open Help")));
     std::string_view label = placeholder_;
-    if (prefix == ">") label = "Type a command";
-    else if (help) label = "Search Quick Open providers";
+    if (prefix == ">") label = localize("Type a command");
+    else if (help) label = localize("Search Quick Open providers");
     else if (prefix != input_->initial_prefix) {
         for (const auto& provider : input_->providers) {
             if (provider.prefix == prefix) { label = provider.title; break; }
@@ -341,7 +346,8 @@ void QuickPickView::update_provider() {
     }
     // Keep the cue out of copied text and the provider query.
     if (!prefix.empty() && query_ == prefix) {
-        hint_->SetInnerRML(help ? "Search providers · Enter to switch" : escaped(label) + " · Backspace for Quick Open");
+        hint_->SetInnerRML(escaped(help ? std::string(localize("Search providers · Enter to switch")) :
+            localize("{search} · Backspace for Quick Open", {{"search", label}})));
         hint_->SetProperty("display", "block");
     } else hint_->RemoveProperty("display");
 }
@@ -452,6 +458,11 @@ bool QuickPickView::set_items(const std::vector<CommandContribution>& items) {
 }
 
 bool QuickPickView::refresh() {
+    if (const auto language = language_revision(); language_ != language) {
+        language_ = language;
+        dirty_ = true;
+        help_->SetAttribute("aria-label", std::string(localize("Quick Open Help")));
+    }
     const auto query = menu() ? Rml::String{} : search_->GetValue();
     const bool loaded = input_ && input_->update(query);
     if (!dirty_ && !loaded && query == query_) return false;
@@ -1076,10 +1087,11 @@ void QuickPickView::describe_accessibility(AccessibilityFrame& frame) const {
             input.focusable = true;
             if (input_) {
                 const auto prefix = input_->query().prefix;
-                input.help = prefix.empty() ? input_->hint : prefix == "?" ? "Enter to switch providers" :
-                    "Backspace on the prefix to return to Quick Open";
+                input.help = prefix.empty() ? input_->hint : std::string(prefix == "?" ?
+                    localize("Enter to switch providers") :
+                    localize("Backspace on the prefix to return to Quick Open"));
                 auto& help = frame.controls.emplace_back(accessibility_id_ + "/help", accessibility_id_,
-                    "Quick Open Help", AccessibleRole::Button, visible_rect(help_, ratio_));
+                    std::string(localize("Quick Open Help")), AccessibleRole::Button, visible_rect(help_, ratio_));
                 help.focusable = help.invokable = true;
                 help.selected = prefix == "?";
                 if (context_->GetFocusElement() == help_) frame.focused = help.id;

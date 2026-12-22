@@ -13,6 +13,7 @@ import { IconLabel } from "../../icons/WorkbenchIcon.tsx";
 import { EditorViewContext, moveEditorRoot, shareEditorDraft } from "../editorDocuments.ts";
 import { createEditorWindows } from "../editorWindows.ts";
 import { EditorSash, splitTracks } from "../editorWindowsSplit.tsx";
+import { t } from "../locale.ts";
 import type { EditorTabItem } from "../types.ts";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import { EditorToolbarHost, type EditorToolbarModel } from "./EditorToolbar.tsx";
@@ -128,7 +129,7 @@ export function createEditorSurfaces(
           <div
             class="workbench-editor-view"
             role={split() ? "group" : undefined}
-            aria-label={split() ? second ? "Second editor view" : "First editor view" : undefined}
+            aria-label={split() ? second ? t("Second editor view") : t("First editor view") : undefined}
             classList={{ "active-pane": !!split() && selected() }}
             onPointerDown={engage}
             onFocusIn={engage}
@@ -146,7 +147,7 @@ export function createEditorSurfaces(
               }}>
                 {props.renderTab?.(tab) ?? (
                   <div class="workbench-editor-empty">
-                    <IconLabel text={current()?.tab.title ?? tab.title} />
+                    <IconLabel text={store.editorTabLabel(current()?.tab ?? tab)} />
                   </div>
                 )}
               </EditorToolbarHost.Provider>
@@ -173,7 +174,7 @@ export function createEditorSurfaces(
                   orientation={orientation()}
                   ratio={ratio()}
                   resize={setRatio}
-                  label="Resize Editor Views"
+                  label={t("Resize Editor Views")}
                 />
                 {renderPane(true)}
               </>

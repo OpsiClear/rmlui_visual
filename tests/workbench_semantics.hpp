@@ -168,7 +168,7 @@ inline void jobs(CanvasHarness& h, const Json& spec) {
         "", initial.at("fraction").get<double>(), true}}};
     auto& entry = snapshot.entries.front();
     const auto action_text = [&] {
-        return single_line(h.body(), ".rv-job button") + " " + single_line(h.body(), ".rv-job strong");
+        return single_line(h.body(), ".rv-job button .action-label") + " " + single_line(h.body(), ".rv-job strong");
     };
     std::string progress_id, live_id;
     const auto present = [&](const Json& expected, const char* action) {
@@ -275,7 +275,7 @@ inline void dialog(CanvasHarness& h, const Json& spec) {
         responses.clear();
         const auto sent = describe(h, view);
         for (const auto& action : state.actions) {
-            const auto selector = "[data-dialog-action=" + action.id + "]";
+            const auto selector = "[data-dialog-action=" + action.id + "] .action-label";
             expect("dialog action label", action.label, single_line(h.body(), selector.c_str()));
             const auto& control = node(sent, AccessibleRole::Button, action.label);
             expect("dialog " + action.label + " unavailable after response", true, !control.enabled && !control.invokable);

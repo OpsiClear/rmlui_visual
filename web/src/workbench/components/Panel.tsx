@@ -15,6 +15,7 @@ import HoverTooltip from "../ui/HoverTooltip.tsx";
 import { IconLabel } from "../../icons/WorkbenchIcon.tsx";
 import { accessibleIconName } from "../../icons/iconNames.ts";
 import { sidebar_fit_width } from "../../theme/generated/workbenchPolicy.ts";
+import { t } from "../locale.ts";
 import "../layout/AppLayout.css";
 
 export interface PanelProps {
@@ -146,7 +147,7 @@ function ResizeHandle(props: {
         class="workbench-sash workbench-sash--vertical app-panel-sash"
         role="separator"
         aria-orientation="vertical"
-        aria-label="Resize Side Bar"
+        aria-label={t("Resize Side Bar")}
         aria-valuemin={Math.round(props.minWidth)}
         aria-valuemax={Math.round(props.maxWidth)}
         aria-valuenow={props.width !== undefined ? Math.round(props.width) : undefined}
@@ -257,13 +258,13 @@ const Panel: Component<PanelProps> = (props) => {
         <Show when={props.onToggle}>
           <HoverTooltip
             text={props.toggleTooltip ??
-              (props.expanded ? "Collapse" : "Expand")}
+              (props.expanded ? t("Collapse") : t("Expand"))}
             popup
           >
             <button
               type="button"
               class="workbench-icon-button workbench-sidebar-toggle"
-              aria-label={props.toggleLabel ?? (props.expanded ? "Collapse" : "Expand")}
+              aria-label={props.toggleLabel ?? (props.expanded ? t("Collapse") : t("Expand"))}
               aria-expanded={props.expanded}
               onClick={(event) => {
                 const shell = event.currentTarget.closest(".app-shell");
@@ -273,8 +274,8 @@ const Panel: Component<PanelProps> = (props) => {
                 const restore = panel?.contains(doc.activeElement);
                 props.onToggle?.();
                 if (restore && shell && doc.activeElement === doc.body) {
-                  const label = primary ? "Toggle Primary Side Bar" : "Toggle Secondary Side Bar";
-                  const toggle = shell.querySelector<HTMLElement>(`button[aria-label="${label}"]:enabled`);
+                  const area = primary ? "PrimarySideBar" : "SecondarySideBar";
+                  const toggle = shell.querySelector<HTMLElement>(`button[data-dock-toggle="${area}"]:enabled`);
                   toggle?.focus({ preventScroll: true });
                   if (doc.activeElement === doc.body) {
                     shell.querySelector<HTMLElement>(

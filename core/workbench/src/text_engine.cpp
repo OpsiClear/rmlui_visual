@@ -675,6 +675,11 @@ void rmlui_visual::text_release_glyphs(rv_text_engine* engine) {
     }
 }
 
+void rmlui_visual::text_use_fallback(rv_text_engine* engine, int face, bool used) {
+    // Only weight 0 joins the fallback order, and callers name their primary face by its number.
+    engine->faces[face - 1]->weight = used ? 0 : 400;
+}
+
 const rv_text_bitmap* rv_text_raster(rv_text_engine* engine, int face, int id, int px) {
     if (!engine || face <= 0 || face > engine->face_count || id < 0 || px <= 0) return nullptr;
     px = std::min(px, max_px);

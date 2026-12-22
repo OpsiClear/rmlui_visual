@@ -5,6 +5,7 @@ import { WorkbenchTitleBar } from "../../workbench/components/WorkbenchTitleBar.
 import type { ActionPresentation } from "../../workbench/types.ts";
 import WorkbenchDialog from "../../workbench/ui/WorkbenchDialog.tsx";
 import HelpDialog from "../../workbench/ui/HelpDialog.tsx";
+import { message, t } from "../../workbench/locale.ts";
 import { DevSettingsPanel } from "./DevSettingsPanel.tsx";
 import ThemeBrowserDialog from "./ThemeBrowserDialog.tsx";
 import { createToolbarMenu, TitleActions, TitleToolbar, type ToolbarMenu } from "./TitleToolbar.tsx";
@@ -59,12 +60,12 @@ export function TopPanel(props: { compact?: boolean; chrome?: TitleChrome }) {
   const closeModal = () => setActiveModal(null);
 
   onCleanup(store.registerLocalAction(
-    { id: "local.chrome.help", title: "Help", shortcut: "Shift+/",
+    { id: "local.chrome.help", title: message("Help"), shortcut: "Shift+/",
       placements: [{ surface: "menubar.help", group: 0, order: 0 }] },
     () => setActiveModal("help"),
   ));
   onCleanup(store.registerLocalAction(
-    { id: "local.chrome.theme", title: "Theme", category: "Preferences",
+    { id: "local.chrome.theme", title: message("Theme"), category: message("Preferences"),
       placements: [{ surface: "menubar.help", group: 1, order: 0 }] },
     () => setActiveModal("theme"),
   ));
@@ -72,14 +73,14 @@ export function TopPanel(props: { compact?: boolean; chrome?: TitleChrome }) {
     const hasAgent = createMemo(() => viewer.layer1State.agentSnapshot() !== null);
     createEffect(on(hasAgent, store.enableAgent));
     onCleanup(store.registerLocalAction(
-      { id: "local.chrome.developer", title: "Developer Settings", category: "Preferences",
+      { id: "local.chrome.developer", title: message("Developer Settings"), category: message("Preferences"),
         placements: [{ surface: "menubar.help", group: 1, order: 1 }] },
       () => setActiveModal("developer"),
     ));
     useQuickPickHost(viewer);
   }
   onCleanup(store.registerLocalAction(
-    { id: "local.toolbar.customize", title: "Customize Toolbar", category: "View",
+    { id: "local.toolbar.customize", title: message("Customize Toolbar"), category: message("View"),
       placements: [{ surface: "menubar.view", group: 4, order: 1 }] },
     () => {
       if (store.editorToolbar()) toolbarMenu.setPage("local.toolbar.customize");
@@ -88,7 +89,7 @@ export function TopPanel(props: { compact?: boolean; chrome?: TitleChrome }) {
     () => ({ visible: showControls() || hasWorkbenchTitleBar() }),
   ));
   onCleanup(store.registerLocalAction(
-    { id: "local.toolbar.reset", title: "Reset Toolbar", category: "View", placements: [] },
+    { id: "local.toolbar.reset", title: message("Reset Toolbar"), category: message("View"), placements: [] },
     () => store.preferences.setEffective("hiddenTools", []),
     () => ({ enabled: store.preferences.values().hiddenTools.length > 0 }),
   ));
@@ -140,7 +141,7 @@ export function TopPanel(props: { compact?: boolean; chrome?: TitleChrome }) {
           size="sm"
         >
           <WorkbenchDialog.Header>
-            <WorkbenchDialog.Title>Developer Settings</WorkbenchDialog.Title>
+            <WorkbenchDialog.Title>{t("Developer Settings")}</WorkbenchDialog.Title>
             <WorkbenchDialog.CloseButton />
           </WorkbenchDialog.Header>
           <WorkbenchDialog.Body>

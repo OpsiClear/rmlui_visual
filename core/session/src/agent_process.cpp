@@ -1,5 +1,7 @@
 #include "agent_process.hpp"
 
+#include <rmlui_visual/locale.hpp>
+
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -476,7 +478,7 @@ struct AgentProcess::Run {
             outgoing_bytes -= line.size();
             lock.unlock();
             if (!write(line) || !write("\n")) {
-                fail("Cannot write to the assistant runtime");
+                fail(message("Cannot write to the assistant runtime"));
                 break;
             }
         }
@@ -489,7 +491,7 @@ struct AgentProcess::Run {
         if (stopping || error) return false;
         if (incoming.size() >= line_count_limit || incoming_bytes + line.size() > queue_limit) {
             lock.unlock();
-            fail("Assistant output queue is full");
+            fail(message("Assistant output queue is full"));
             return false;
         }
         const bool notify = incoming.empty();
@@ -508,9 +510,9 @@ struct AgentProcess::Run {
             while (!chunk.empty()) {
                 const auto end = chunk.find('\n');
                 const auto part = chunk.substr(0, end);
-                if (line.size() + part.size() > line_limit + 1) return fail("Assistant output exceeds 16 MiB");
+                if (line.size() + part.size() > line_limit + 1) return fail(message("Assistant output exceeds 16 MiB"));
                 line.append(part);
-                if (line.size() > line_limit && line.back() != '\r') return fail("Assistant output exceeds 16 MiB");
+                if (line.size() > line_limit && line.back() != '\r') return fail(message("Assistant output exceeds 16 MiB"));
                 if (end == chunk.npos) break;
                 if (!line.empty() && line.back() == '\r') line.pop_back();
                 if (!publish(line)) return;
@@ -518,8 +520,8 @@ struct AgentProcess::Run {
                 chunk.remove_prefix(end + 1);
             }
         }
-        fail(line.empty() ? "Assistant runtime exited unexpectedly. Check Node.js 22 or newer is installed" :
-            "Assistant runtime closed with an incomplete response");
+        fail(line.empty() ? message("Assistant runtime exited unexpectedly. Check Node.js 22 or newer is installed") :
+            message("Assistant runtime closed with an incomplete response"));
     }
 };
 

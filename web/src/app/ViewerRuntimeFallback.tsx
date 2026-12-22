@@ -1,4 +1,5 @@
 import { type Component, createMemo } from "solid-js";
+import { t } from "../workbench/locale.ts";
 
 export const ViewerRuntimeFallback: Component<{ error: unknown }> = (props) => {
   const errorText = createMemo(() => {
@@ -41,7 +42,7 @@ export const ViewerRuntimeFallback: Component<{ error: unknown }> = (props) => {
             "font-weight": 600,
           }}
         >
-          Viewer runtime failed
+          {t("Viewer runtime failed")}
         </div>
         <div
           style={{
@@ -50,8 +51,7 @@ export const ViewerRuntimeFallback: Component<{ error: unknown }> = (props) => {
             "line-height": "1.4",
           }}
         >
-          The client hit an unrecoverable viewport error. Reload the viewer to
-          restore the session.
+          {t("The client hit an unrecoverable viewport error. Reload the viewer to restore the session.")}
         </div>
         <code
           style={{

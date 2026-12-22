@@ -1,4 +1,5 @@
 #include <rmlui_visual/quick_pick.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/search_text.hpp>
 
 #include <algorithm>
@@ -60,14 +61,21 @@ public:
     std::optional<Rank> match(const CommandContribution& command, std::size_t index, bool match_id = true) const {
         const auto title = fold_search_text(command.title);
         auto label = fold_search_text(command.category) + " " + title;
-        int score = title == text_ ? 0 : title.compare(0, text_.size(), text_) == 0 ? 1 : 2;
+        const auto source = fold_search_text(command.source_title);
+        const auto rank = [&](const std::string& name) {
+            return name == text_ ? 0 : name.compare(0, text_.size(), text_) == 0 ? 1 : 2;
+        };
+        int score = source.empty() ? rank(title) : std::min(rank(title), rank(source));
         if (!terms_.empty()) {
-            const auto searchable = label + " " + fold_search_text(command.shortcut) + " " +
+            auto searchable = label + " " + fold_search_text(command.shortcut) + " " +
                 (match_id ? fold_search_text(command.id) : std::string{}) + " " + fold_search_text(command.keywords) +
                 " " + fold_search_text(command.detail);
+            if (!source.empty()) searchable += " " + fold_search_text(command.source_category) + " " + source;
+            if (const auto keywords = localize(command.keywords); keywords.data() != command.keywords.data())
+                searchable += " " + fold_search_text(keywords);
             for (const auto term : terms_) {
                 if (searchable.find(term) != std::string::npos) continue;
-                if (!fuzzy_ || !fuzzy_match(term, title)) return {};
+                if (!fuzzy_ || !(fuzzy_match(term, title) || fuzzy_match(term, source))) return {};
                 score = 3;
             }
         }
@@ -83,6 +91,17 @@ std::string_view trim(std::string_view value) {
     return value.substr(start, value.find_last_not_of(spaces) - start + 1);
 }
 
+}
+
+CommandContribution localized_command(CommandContribution command) {
+    const auto title = localize(command.title);
+    const auto category = localize(command.category);
+    if (title.data() != command.title.data() || category.data() != command.category.data()) {
+        command.source_title = std::exchange(command.title, title);
+        command.source_category = std::exchange(command.category, category);
+    }
+    command.disabled_reason = localize(command.disabled_reason);
+    return command;
 }
 
 QuickInputQuery quick_input_query(std::string_view value) {
@@ -135,7 +154,9 @@ QuickInput::~QuickInput() = default;
 
 bool QuickInput::update(std::string_view value) {
     const bool refresh = query_ == value;
-    if (!stale_ && refresh) return false;
+    const auto language = language_revision();
+    if (!stale_ && refresh && language == language_) return false;
+    language_ = language;
     if (refresh) matches_.swap(previous_);
     else query_ = value;
     matches_.clear();
@@ -159,8 +180,8 @@ bool QuickInput::update(std::string_view value) {
         matches_.emplace_back(std::move(*key), row);
         if (limit) std::push_heap(matches_.begin(), matches_.end());
     };
-    const auto& message = provider == providers.end() ? no_matches :
-        provider->disabled_reason.empty() ? provider->empty : provider->disabled_reason;
+    const auto message = provider == providers.end() ? localize(no_matches) :
+        std::string_view(provider->disabled_reason.empty() ? provider->empty : provider->disabled_reason);
     if (request.prefix == "?") {
         auto priority = providers.size();
         for (const auto& entry : providers) {

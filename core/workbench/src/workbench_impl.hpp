@@ -57,6 +57,15 @@ struct Workbench::Impl final : Rml::EventListener {
     Rml::Context* pane_context = nullptr;
     std::vector<MountedPane*> mounted_panes;
     MountedPane* pane_keyboard_handed_to = nullptr;
+    // The open pane that covers the window, and the focus it took from the pane below.
+    MountedPane* modal_pane() const;
+    Rml::ObserverPtr<Rml::Element> covered_focus;
+    void cover_panes();
+    void uncover_panes();
+    // Something above the chrome takes the input: ends what the pointer was doing there, its hover and its tooltip.
+    void release_chrome();
+    // A modal pane is drawn above the chrome and its tooltip.
+    Rml::Element* pane_tooltip = nullptr;
     Rml::ElementDocument& pane_document();
     void style_panes(Rml::ElementDocument& body) const;
     void remove_pane(MountedPane* pane);
@@ -253,6 +262,8 @@ struct Workbench::Impl final : Rml::EventListener {
     bool restore_button(std::string_view id, bool keyboard, bool reveal_collection = true);
     void act_on_window(Rml::Element* button);
     void ProcessEvent(Rml::Event& event) override;
+    // The keyboard-focused button, or else the control under the pointer. Collection rows show no tooltip.
+    Rml::Element* tooltip_control() const;
     void update_tooltip(bool dismiss, bool pane_pass = false);
 };
 

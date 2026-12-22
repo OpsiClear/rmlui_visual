@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show } from "solid-js";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { dialog_can_retry, dialog_can_submit, dialog_retry_ms } from "../../theme/generated/workbenchPolicy.ts";
+import { t } from "../locale.ts";
 import type { DialogResponse, DialogState } from "../types.ts";
 import { WorkbenchDialog } from "../ui/WorkbenchDialog.tsx";
 import "./workbenchViews.css";
@@ -64,11 +65,11 @@ export function DialogModal(props: {
     dialog().actions.length ? dialog().actions : [
       ...(dialog().kind === "info" ? [] : [{
         id: "cancel",
-        label: "Cancel",
+        label: t("Cancel"),
         primary: false,
         destructive: false,
       }]),
-      { id: "ok", label: "OK", primary: true, destructive: false },
+      { id: "ok", label: t("OK"), primary: true, destructive: false },
     ]
   );
   function respond(actionId?: string, implicit = false, repeated = false) {
@@ -158,7 +159,7 @@ export function DialogModal(props: {
                   readOnly={disabled()}
                   class="wb-dialog-input"
                   aria-describedby={filters() ? hintId : undefined}
-                  aria-label={key.dialog.kind === "file" ? "Path" : "Response"}
+                  aria-label={key.dialog.kind === "file" ? t("Path") : t("Response")}
                   placeholder={key.dialog.placeholder}
                   value={key.dialog.kind === "file" ? key.dialog.defaultPath : key.dialog.promptValue}
                 />
@@ -175,7 +176,7 @@ export function DialogModal(props: {
           <Show when={result() === "failed"}>
             <div class="wb-dialog-error" role="alert">
               <WorkbenchIcon name="error" />
-              Could not confirm the response. Try again.
+              {t("Could not confirm the response. Try again.")}
             </div>
           </Show>
           <Show when={identity()} keyed>
@@ -186,7 +187,7 @@ export function DialogModal(props: {
                     type="button"
                     class="wb-view-action"
                     disabled={disabled()}
-                    aria-description={action.destructive ? "Destructive action" : undefined}
+                    aria-description={action.destructive ? t("Destructive action") : undefined}
                     classList={{
                       "wb-view-primary": action.primary,
                       "wb-view-destructive": action.destructive,

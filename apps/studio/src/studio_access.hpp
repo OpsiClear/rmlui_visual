@@ -22,6 +22,7 @@ public:
     ~StudioAccess();
     void install(StudioHost& studio, GlfwInputOptions& routing);
     void notify(StudioHost& studio, std::string_view message, bool error);
+    // The message is English, and is translated where it is read.
     void progress(StudioHost& studio, std::string_view message);
     void describe(StudioHost& studio, AccessibilityFrame& frame);
     void render(StudioHost& studio, int width, int height);

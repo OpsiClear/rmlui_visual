@@ -2,6 +2,7 @@ import { createEffect, createMemo, createUniqueId, For, type JSX, on, onCleanup,
 import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { accessibleIconName } from "../../icons/iconNames.ts";
 import { hasOpenKeyboardDialog, isPlainKeyboardShortcut } from "../../utils/keyboardEventUtils.ts";
+import { t } from "../locale.ts";
 import { ToolButton } from "../ui/HoverTooltip.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import { createDockDrag } from "./dockDrag.ts";
@@ -96,7 +97,9 @@ export function ViewStack(props: {
       return weight / (weight + store.stackWeight(second));
     });
     const label = createMemo(() =>
-      `Resize ${accessibleIconName(store.viewTitle(first), first)} and ${accessibleIconName(store.viewTitle(second), second)}`
+      t("Resize {first} and {second}", {
+        first: accessibleIconName(store.viewLabel(first), first), second: accessibleIconName(store.viewLabel(second), second),
+      })
     );
     return (
       <div
@@ -132,7 +135,7 @@ export function ViewStack(props: {
       {(id) => {
         const expanded = createMemo(() => !store.viewCollapsed(id));
         const sectionId = createUniqueId();
-        const name = createMemo(() => accessibleIconName(store.viewTitle(id), id));
+        const name = createMemo(() => accessibleIconName(store.viewLabel(id), id));
         const managed = createMemo(() => store.hostManaged(id));
         const showMenu = (event: MouseEvent | KeyboardEvent) => {
           if (!menuGesture(event)) return;
@@ -167,7 +170,7 @@ export function ViewStack(props: {
                 onClick={() => store.setViewCollapsed(id, expanded())}
               >
                 <WorkbenchIcon name={expanded() ? "expand_more" : "chevron_right"} />
-                <IconLabel text={store.viewTitle(id)} />
+                <IconLabel text={store.viewLabel(id)} />
               </button>
               <Show when={!managed()}>
                 <ToolButton
@@ -176,7 +179,7 @@ export function ViewStack(props: {
                   tabIndex={-1}
                   aria-haspopup="menu"
                   aria-expanded={menu.anchor() === actions}
-                  aria-label={`Actions for ${name()}`}
+                  aria-label={t("Actions for {name}", { name: name() })}
                   onClick={showMenu}
                   onContextMenu={showMenu}
                   onKeyDown={showMenu}

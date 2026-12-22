@@ -1,4 +1,5 @@
 #include <rmlui_visual/collection.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/search_text.hpp>
 
 #include <algorithm>
@@ -53,11 +54,11 @@ void CollectionFacets::refine() {
     }
 
     choices_.clear();
-    if (!misses_.empty()) choices_.push_back({"facet:clear", "Clear filters"});
+    if (!misses_.empty()) choices_.push_back({"facet:clear"});
     for (std::size_t i = 0; i < axes_.size(); ++i) {
         auto& axis = axes_[i];
         axis.group_choice = choices_.size();
-        choices_.push_back({"facet:group:" + axis.id, "Group by " + axis.label, {}, {}, i == grouping_});
+        choices_.push_back({"facet:group:" + axis.id, {}, {}, {}, i == grouping_});
     }
     for (auto& axis : axes_) {
         for (auto& value : axis.values) {
@@ -73,17 +74,38 @@ void CollectionFacets::refine() {
             if (++axis.values[code].matches == 1) ++available;
         }
         if (!axis.selected && available < 2) continue;
-        const auto category = "Filter by " + axis.label;
         for (std::size_t i = 0; i < axis.values.size(); ++i) {
             auto& value = axis.values[i];
             const bool checked = axis.selected == i;
             if (!value.matches && !checked) continue;
             value.choice = choices_.size();
-            choices_.push_back({"facet:filter:" + value.id, value.label, category,
-                std::to_string(value.matches) + (value.matches == 1 ? " match" : " matches"), checked});
+            choices_.push_back({"facet:filter:" + value.id, value.label, {}, {}, checked});
         }
     }
+    name_choices();
     regroup();
+}
+
+void CollectionFacets::name_choices() const {
+    language_ = language_revision();
+    if (!misses_.empty()) choices_.front().title = localize("Clear filters");
+    for (const auto& axis : axes_) {
+        const auto label = localize(axis.label);
+        choices_[axis.group_choice].title = localize("Group by {facet}", {{"facet", label}});
+        const auto category = localize("Filter by {facet}", {{"facet", label}});
+        for (const auto& value : axis.values) {
+            if (!value.choice) continue;
+            auto& choice = choices_[*value.choice];
+            choice.category = category;
+            choice.detail = value.matches == 1 ? std::string(localize("1 match")) :
+                localize("{count} matches", {{"count", std::to_string(value.matches)}});
+        }
+    }
+}
+
+const std::vector<CollectionFacetChoice>& CollectionFacets::choices() const {
+    if (language_ != language_revision()) name_choices();
+    return choices_;
 }
 
 void CollectionFacets::regroup() {
@@ -107,7 +129,7 @@ void CollectionFacets::regroup() {
 }
 
 CollectionRow CollectionFacets::control() const {
-    CollectionRow row{"facet:control", "Filter & group\xe2\x80\xa6"};
+    CollectionRow row{"facet:control", std::string(localize("Filter & group…"))};
     for (const auto& axis : axes_) {
         if (!axis.selected) continue;
         const auto& value = axis.values[*axis.selected];

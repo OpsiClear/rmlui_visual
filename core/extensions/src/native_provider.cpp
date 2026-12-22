@@ -1,5 +1,6 @@
 #include "native_provider.hpp"
 
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/provider_plugin.h>
 #include <algorithm>
 #include <cstddef>
@@ -189,7 +190,7 @@ struct Instance {
         if (api->project(instance, &view, &sink) != 1 || !projection.valid ||
                 projection.values.size() != keys.size())
             return std::make_shared<const CollectionSnapshot>(CollectionSnapshot{
-                {}, {}, CollectionState::Error, "The native provider returned invalid collection data."});
+                {}, {}, CollectionState::Error, message("The native provider returned invalid collection data.")});
 
         auto& snapshot = projection.snapshot;
         snapshot.state = snapshot.rows.empty() ? CollectionState::Empty : CollectionState::Ready;
@@ -202,7 +203,7 @@ struct Instance {
 
     ActionStatus status(std::size_t action, const ActionContext& target) const {
         const Input input(source);
-        if (!input.has_target(target)) return {true, false, false, "This item is unavailable."};
+        if (!input.has_target(target)) return {true, false, false, message("This item is unavailable.")};
         const auto view = input.view();
         const auto reply = api->status(instance, action, &view, wire(target.item));
         if (reply.state == RVIS_PROVIDER_ENABLED_V1) return {};

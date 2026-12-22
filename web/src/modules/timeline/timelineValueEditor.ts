@@ -4,6 +4,7 @@ import type {
   TimelineInterpolation,
   TimelineKeyframeValue,
 } from "../../session/timelineTypes.ts";
+import { t } from "../../workbench/locale.ts";
 
 export type {
   TimelineBindingEditorKind,
@@ -180,12 +181,12 @@ export function interpolationOptionsForSpec(
 export function formatInterpolationLabel(interpolation: TimelineInterpolation) {
   switch (interpolation) {
     case "step":
-      return "Step";
+      return t("Step");
     case "linear":
-      return "Linear";
+      return t("Linear");
     case "slerp":
-      return "Slerp";
+      return t("Slerp");
     case "cubic":
-      return "Cubic";
+      return t("Cubic");
   }
 }

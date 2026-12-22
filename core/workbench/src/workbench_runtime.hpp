@@ -129,7 +129,6 @@ void apply_activity_role(Rml::Element& button, bool selected, std::optional<bool
 void apply_activity_item(Rml::Element* button, const ActivityItem& item, bool blocked);
 bool same_rect(const Rect& a, const Rect& b);
 bool part_tab(const ViewHeaderItem& item);
-std::string uppercase(std::string text);
 std::vector<Rml::Element*> render_activity(Rml::Element* root, const std::vector<ActivityItem>& items,
     const Options& options);
 Rml::Element* child_with_class(Rml::Element* root, const char* name);

@@ -1,4 +1,5 @@
 import type { createSignal } from "solid-js";
+import { language, message, t } from "./locale.ts";
 import {
   filterQuickPickItems,
   initialQuickPickSelection,
@@ -24,6 +25,7 @@ export type QuickPickOperation = "open" | "multi" | "side";
 /** The provider returns the complete result page, including matches outside the initial items. */
 export type QuickPickQuery = (query: string, signal: AbortSignal) => Promise<QuickPickItem[]>;
 
+/** The palette shows a prompt as given. Getters keep an open one in the current language. */
 export interface QuickPickSearch extends QuickPickPrompt {
   /** Group prioritized and ordinary results instead of inserting category separators. */
   priorityGroups?: readonly [string, string];
@@ -40,10 +42,10 @@ export interface QuickPickProvider {
 }
 
 export const quickPickModes = [
-  { prefix: "@", title: "Go to Object", shortcut: "Ctrl+Shift+O" },
-  { prefix: "#", title: "Search Workspace", shortcut: "Ctrl+T" },
-  { prefix: ":", title: "Go to Location", shortcut: "Ctrl+Alt+G" },
-  { prefix: "?", title: "Quick Open Help", shortcut: "Ctrl+Shift+/" },
+  { prefix: "@", title: message("Go to Object"), shortcut: "Ctrl+Shift+O" },
+  { prefix: "#", title: message("Search Workspace"), shortcut: "Ctrl+T" },
+  { prefix: ":", title: message("Go to Location"), shortcut: "Ctrl+Alt+G" },
+  { prefix: "?", title: message("Quick Open Help"), shortcut: "Ctrl+Shift+/" },
 ] as const;
 
 interface QuickInputOptions {
@@ -87,18 +89,26 @@ export function createQuickInput(options: QuickInputOptions) {
     return { ...status, enabled: !options.blocked() && status?.enabled !== false };
   }
 
-  function help(): QuickPickPrompt {
-    const items: QuickPickItem[] = [];
-    for (const [prefix, id] of Object.entries(quickPickActions)) {
-      if (prefix === "?") continue;
-      const item = options.providerItem(id);
-      if (!item) continue;
-      if (prefix) item.title = `${prefix} ${item.title}`;
-      items.push(item);
-    }
+  function help(): QuickPickSearch {
+    let items: QuickPickItem[] = [];
+    let shown: string | undefined;
     return {
-      placeholder: "Search Quick Open providers", empty: "No matching providers",
+      get placeholder() { return t("Search Quick Open providers"); },
+      get empty() { return t("No matching providers"); },
       presentation: "Search", items,
+      resolve() {
+        if (shown === language()) return { items };
+        shown = language();
+        items = [];
+        for (const [prefix, id] of Object.entries(quickPickActions)) {
+          if (prefix === "?") continue;
+          const item = options.providerItem(id);
+          if (!item) continue;
+          if (prefix) item.title = `${prefix} ${item.title}`;
+          items.push(item);
+        }
+        return { items };
+      },
       onAccept: (id) => {
         for (const [prefix, action] of Object.entries(quickPickActions)) {
           if (action === id) switchQuickPick(prefix as QuickPickPrefix);
@@ -118,10 +128,14 @@ export function createQuickInput(options: QuickInputOptions) {
       return title ? { ...prompt, title, placeholder: title } : prompt;
     }
     if (source && status?.visible !== false && status?.enabled !== false) return source.open(options.editors);
-    const label = quickPickModes.find((mode) => mode.prefix === prefix)!.title;
+    const { title: label } = quickPickModes.find((mode) => mode.prefix === prefix)!;
+    const reason = status?.disabledReason;
     return {
-      placeholder: label, presentation: "Search", items: [],
-      empty: status?.disabledReason || `${label} is unavailable. Type ? for available providers.`,
+      get placeholder() { return t(label); },
+      presentation: "Search", items: [],
+      get empty() {
+        return reason ? t(reason) : t("{search} is unavailable. Type ? for available providers.", { search: t(label) });
+      },
       onAccept: () => switchQuickPick("?"),
     };
   }
@@ -199,7 +213,7 @@ export function createQuickInput(options: QuickInputOptions) {
     }
 
     const request = source.request = new AbortController();
-    const pending = { ...prompt, items: [], empty: "Searching…" };
+    const pending = { ...prompt, items: [], empty: t("Searching…") };
     setQuickPick({ prompt: pending, query, results: [], selectedIndex: null });
     let items: QuickPickItem[];
     try {
@@ -290,7 +304,7 @@ export function createQuickInput(options: QuickInputOptions) {
     }
     const status = prefix ? quickPickStatus(prefix) : undefined;
     const error = status?.enabled === false || status?.visible === false
-      ? status.disabledReason || "This search is no longer available."
+      ? t(status.disabledReason || message("This search is no longer available."))
       : prompt.validate?.(ids, operation);
     if (error) {
       setQuickPick({ ...current, error });

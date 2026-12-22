@@ -1,5 +1,7 @@
 #pragma once
 
+#include <rmlui_visual/locale.hpp>
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -22,7 +24,13 @@ struct CommandContribution {
     std::size_t priority = 0;
     // A menu or single-choice picker shows a check beside the current setting.
     bool checked = false;
+    // The English title and category behind translated ones. Search matches them too, and nothing shows them.
+    std::string_view source_title{}, source_category{};
 };
+
+// A registered command's title, category and disabled reason in the selected language, still found by its English ones.
+// The views borrow from the command and from the loaded catalogs.
+CommandContribution localized_command(CommandContribution command);
 
 enum class QuickPickPresentation { Picker, Menu, Search };
 
@@ -54,6 +62,7 @@ class QuickInput {
     std::vector<Match> matches_, previous_;
     std::vector<CommandContribution> rows_;
     std::string query_, message_;
+    std::uint64_t language_ = 0;
     bool stale_ = true;
 
 public:
@@ -64,7 +73,8 @@ public:
 
     std::vector<QuickInputProvider> providers;
     std::string initial_prefix, hint;
-    std::string no_matches = "No matching results";
+    // Shown in the selected language.
+    std::string no_matches = rmlui_visual::message("No matching results");
     void invalidate() { stale_ = true; }
     bool update(std::string_view query);
     std::string_view value() const { return query_; }

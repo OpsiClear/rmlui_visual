@@ -286,11 +286,13 @@ struct Window {
             auto* focused = h.context().GetFocusElement();
             expect("dialog keyboard focus", it->id, focused ? focused->GetAttribute<Rml::String>("data-dialog-action", "") : "none");
             const auto bounds = box("dialog " + it->label, focused);
+            auto* label = focused->QuerySelector(".action-label");
+            const auto caption = box("dialog label", label, false);
+            centered_line(label, bounds);
             if (it->destructive) {
                 expect("warning description", std::string("Destructive action"),
                     focused->GetAttribute<Rml::String>("aria-description", ""));
                 const auto warning = box("discard warning", focused->QuerySelector(".icon"), false);
-                const auto caption = box("discard label", focused->QuerySelector(".action-label"), false);
                 separate("warning and label", warning, caption);
                 expect("discard caption fits", true, caption.x + caption.width <= bounds.x + bounds.width);
             }

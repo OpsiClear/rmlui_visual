@@ -36,6 +36,7 @@ import {
 import { WorkbenchIcon, IconLabel } from "../../icons/WorkbenchIcon.tsx";
 import { PropertyInput, PropertySlider, watchPropertyVector } from "./PropertyPanelView.tsx";
 import { InspectorChoice } from "../scene/CollectionInspector.tsx";
+import { t } from "../../workbench/locale.ts";
 
 export {
   buildGuiButtonClickInvoke,
@@ -172,7 +173,7 @@ const GuiPlotView: Component<{
   } catch {
     theme = null;
   }
-  const [status, setStatus] = createSignal<string>("");
+  const [failed, setFailed] = createSignal(false);
   const [plotData, setPlotData] = createSignal<DecodedPlotSeries | null>(null);
   const [canvasWidth, setCanvasWidth] = createSignal(PLOT_CANVAS_WIDTH);
   const [deviceDpr, setDeviceDpr] = createSignal(Math.max(1, globalThis.devicePixelRatio || 1));
@@ -244,7 +245,7 @@ const GuiPlotView: Component<{
       loadedPlotCache = null;
       requestSeq++;
       setPlotData(null);
-      setStatus("");
+      setFailed(false);
       return;
     }
     if (key === loadedPlotKey && cache === loadedPlotCache) return;
@@ -266,14 +267,14 @@ const GuiPlotView: Component<{
           labelsRaw,
         );
         setPlotData(decoded);
-        setStatus("");
+        setFailed(false);
       })
       .catch(() => {
         if (seq !== requestSeq) return;
         loadedPlotKey = "";
         loadedPlotCache = null;
         setPlotData(null);
-        setStatus("Failed to load plot data");
+        setFailed(true);
       });
   });
 
@@ -449,8 +450,8 @@ const GuiPlotView: Component<{
         aria-label={props.node.label}
         style={{ height: `${height()}px` }}
       />
-      <Show when={status() || legend()}>
-        {(caption) => <div class="gui-caption" role={status() ? "alert" : undefined}>{caption()}</div>}
+      <Show when={failed() ? t("Failed to load plot data") : legend()}>
+        {(caption) => <div class="gui-caption" role={failed() ? "alert" : undefined}>{caption()}</div>}
       </Show>
     </>
   );

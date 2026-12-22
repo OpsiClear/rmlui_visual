@@ -8,6 +8,7 @@
 #include <rmlui_visual/gpu_device.hpp>
 #include <rmlui_visual/inspector.hpp>
 #include <rmlui_visual/jobs.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/module.hpp>
 #include <rmlui_visual/operators.hpp>
 #include <rmlui_visual/parameter_prompt.hpp>
@@ -15,6 +16,7 @@
 #include <rmlui_visual/scene_model.hpp>
 #include <rmlui_visual/scene_types.hpp>
 #include <rmlui_visual/session.hpp>
+#include <rmlui_visual/settings_pane.hpp>
 #include <rmlui_visual/timeline.hpp>
 #include <rmlui_visual/viewport.hpp>
 #include <rmlui_visual/views.hpp>
@@ -116,6 +118,13 @@ inline std::string escape_icons(std::string_view text) {
     return escaped;
 }
 
+// The display text of an owned registry title. English keeps the string it was given.
+inline std::string display_text(std::string source) {
+    const auto shown = localize(source);
+    if (shown.data() == source.data()) return source;
+    return std::string(shown);
+}
+
 // The file job that runs. There is at most one at a time.
 enum class FileOperation { None, Save, Open };
 
@@ -173,10 +182,11 @@ struct StudioTool {
 // or between frames, needs another frame.
 struct StudioShown {
     std::uint64_t revision = 0, undo_state = 0, keys = 0, reports = 0;
-    std::uint64_t preferences = 0, ui_revision = 0, editor_revision = 0;
+    std::uint64_t preferences = 0, ui_revision = 0, editor_revision = 0, language = 0;
     // The open Quick Pick's session, or 0 while none is open. Opening or closing it changes the context keys and the
     // workbench's focus, which the next frame's placements show.
     std::uint64_t quick_pick = 0;
+    bool settings_open = false;
     std::uint64_t selection_revision = 0;
     // The object-type registry's revision. The registry decides what the Outliner lists.
     std::uint64_t types = 0;
@@ -241,6 +251,7 @@ struct StudioHost {
     DawnBackend* backend = nullptr;
     Workbench workbench;
     StudioPreferences preferences;
+    SettingsPane settings_pane{workbench, preferences.store(), {{}, true, {}}};
     std::uint64_t ui_revision = 0;
     Rml::Context* content = nullptr;
     JobSystem& jobs{session.jobs()};
@@ -266,7 +277,7 @@ struct StudioHost {
     std::string theme_sheet;
     ModuleContext context{operators, document, selection, controller, layout, nullptr, &frame, &gpu, backend, &actions,
         &keys, nullptr, &types, &evaluated};
-    ParameterPrompt prompt{operators, context.translate};
+    ParameterPrompt prompt{operators};
     std::optional<std::uint64_t> prompt_session;
     std::string alert;
     std::uint64_t alert_state = 0;
@@ -313,6 +324,8 @@ struct StudioHost {
     virtual void ask_ui(PromptQuestion question, std::function<void(const OperatorParams&)> accept) = 0;
     virtual void open_palette(std::string_view prefix = ">") = 0;
     virtual std::string document_title() const = 0;
+    // The same title in English for browsers, which each choose their own language.
+    virtual std::string shared_title() const = 0;
     virtual bool toolbar_enabled() const { return true; }
     virtual bool toolbar_item_visible(std::string_view id) const { (void)id; return true; }
     virtual bool in_zen_mode() const { return false; }

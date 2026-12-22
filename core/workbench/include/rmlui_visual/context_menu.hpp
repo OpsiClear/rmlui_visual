@@ -11,6 +11,7 @@ namespace Rml { class Element; }
 
 namespace rmlui_visual {
 
+// An empty label shows the action's title in the selected language. A given one is shown as it is.
 struct ContextMenuItem {
     std::string action_id, label;
     bool enabled = true;

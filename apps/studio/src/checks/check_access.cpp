@@ -38,7 +38,7 @@ void keyboard_regions(Studio& studio) {
         collapsed[i] = layout.collapsed(docks[i]);
         layout.set_collapsed(docks[i], true);
     }
-    studio.preferences.set(&StudioPreferenceValues::hidden_tools, {command_center_item});
+    studio.preferences.set_hidden(false, {command_center_item});
     draw_once(studio);
     const auto next = [&] {
         press_key(studio.window, GLFW_KEY_F6);
@@ -66,7 +66,7 @@ void keyboard_regions(Studio& studio) {
         "F6: Zen did not return straight from editor tabs to content");
     check(studio.actions.invoke("studio.ui.zen"), "F6: could not leave Zen");
     layout.set_activity_bar_position(rail);
-    studio.preferences.set(&StudioPreferenceValues::hidden_tools, {});
+    studio.preferences.set_hidden(false, {});
     draw_once(studio);
 }
 
@@ -151,7 +151,7 @@ void read_message(Studio& studio) {
     draw_once(studio);
     auto* invoker = studio.viewport.view()->element();
     check(invoker && studio.content->GetFocusElement() == invoker, "Accessible View: no focused viewport");
-    studio.preferences.set(&StudioPreferenceValues::do_not_disturb, true);
+    studio.preferences.set(do_not_disturb_setting, "on");
     std::string message = "<angle> & $(literal)\n";
     for (int i = 1; i <= 64; ++i) message += "Read line " + std::to_string(i) + "\n";
     notify(studio, message);
@@ -179,7 +179,7 @@ void read_message(Studio& studio) {
     draw_once(studio);
     check(!studio.access.open() && studio.content->GetFocusElement() == invoker,
         "Accessible View: native dismissal lost the invoking content focus");
-    studio.preferences.set(&StudioPreferenceValues::do_not_disturb, false);
+    studio.preferences.set(do_not_disturb_setting, "off");
     studio.run_ui_action(clear_notifications_action);
 }
 
@@ -224,7 +224,7 @@ void check_signals(Studio& studio) {
 }
 
 void check_access(Studio& studio) {
-    auto preferences = std::exchange(studio.preferences, StudioPreferences({}, studio.actions));
+    studio.preferences.load({}, studio.actions);
     auto saved = std::exchange(studio.chrome, StudioChrome(studio.chrome.clock));
     studio.workbench.hide_overlay(notification_overlay);
     auto alert = std::exchange(studio.alert, {});
@@ -235,7 +235,7 @@ void check_access(Studio& studio) {
     locked_hover(studio);
     read_message(studio);
     check_signals(studio);
-    studio.preferences = std::move(preferences);
+    studio.preferences.load({}, studio.actions);
     studio.chrome = std::move(saved);
     studio.alert = std::move(alert);
     studio.alert_state = state;

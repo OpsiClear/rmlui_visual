@@ -9,50 +9,97 @@
 namespace rmlui_visual::studio_check {
 namespace {
 
-using Values = StudioPreferenceValues;
 constexpr auto user = SettingScope::User, workspace = SettingScope::Workspace;
 constexpr auto zoom_in = "studio.ui.zoom-in", zoom_out = "studio.ui.zoom-out";
+
+bool edit(StudioPreferences& prefs, SettingScope scope, std::string_view id, std::string value) {
+    return prefs.store().set(id, std::move(value), scope);
+}
 
 void check_workspace_profiles(Studio& studio, const std::filesystem::path& file) {
     StudioPreferences prefs(file, studio.actions);
     prefs.set_workspace("models");
-    check(prefs.set(&Values::theme, "light") && prefs.set(&Values::zoom, 1.3f) &&
-        prefs.edit(user, true, zoom_in, "Ctrl+Shift+F11").empty() &&
-        prefs.edit(workspace, false, scale_setting, "110%").empty() &&
-        prefs.edit(workspace, true, zoom_out, "Ctrl+Alt+F12").empty(),
+    check(prefs.set(theme_setting, "light") && prefs.set(scale_setting, "130%") &&
+        prefs.edit_shortcut(user, zoom_in, "Ctrl+Shift+F11").empty() &&
+        edit(prefs, workspace, scale_setting, "110%") &&
+        prefs.edit_shortcut(workspace, zoom_out, "Ctrl+Alt+F12").empty(),
         "Profiles: workspace or profile edits were rejected");
-    check(!prefs.set(&Values::zoom, 1.105f) && !prefs.set(&Values::text_size, 1.4f) &&
-        !prefs.edit(workspace, false, scale_setting, 1.25).empty() &&
-        !prefs.edit(user, false, theme_setting, "system").empty() &&
-        !prefs.edit(user, false, signals_setting, "yes").empty() &&
-        prefs.values().zoom == 1.1f && prefs.values().theme == "light" && !prefs.values().signals,
+    check(!prefs.set(scale_setting, "110.5%") && !prefs.set(text_size_setting, "140%") &&
+        !prefs.store().set(scale_setting, 1.25, workspace) && !edit(prefs, user, theme_setting, "system") &&
+        !edit(prefs, user, signals_setting, "yes") &&
+        prefs.zoom() == 1.1f && prefs.value(theme_setting) == "light" && !prefs.on(signals_setting),
         "Profiles: unsupported appearance choices changed a saved setting");
     check(prefs.create_profile("Review \"B\"") && !prefs.create_profile("Review \"B\"") &&
-        prefs.values().zoom == 1.1f && prefs.shortcut(zoom_out) == "Ctrl+Alt+F12" &&
+        prefs.zoom() == 1.1f && prefs.shortcut(zoom_out) == "Ctrl+Alt+F12" &&
         prefs.shortcut(zoom_in) == "Ctrl+=", "Profiles: creating a new profile lost the workspace or copied user keys");
-    check(prefs.edit(user, false, scale_setting, "90%").empty() && prefs.set(&Values::theme, "hc-light") &&
-        prefs.edit(user, true, zoom_in, "Ctrl+Shift+F12").empty(), "Profiles: could not edit the second profile");
+    check(edit(prefs, user, scale_setting, "90%") && prefs.set(theme_setting, "hc-light") &&
+        prefs.edit_shortcut(user, zoom_in, "Ctrl+Shift+F12").empty(), "Profiles: could not edit the second profile");
     StudioPreferences reopened(file, studio.actions);
     reopened.set_workspace("models");
-    check(reopened.profile() == "Review \"B\"" && reopened.values().theme == "hc-light" &&
-        reopened.values().zoom == 1.1f && reopened.shortcut(zoom_in) == "Ctrl+Shift+F12" &&
+    check(reopened.profile() == "Review \"B\"" && reopened.value(theme_setting) == "hc-light" &&
+        reopened.zoom() == 1.1f && reopened.shortcut(zoom_in) == "Ctrl+Shift+F12" &&
         reopened.shortcut(zoom_out) == "Ctrl+Alt+F12", "Profiles: reopening lost the active profile or workspace");
     reopened.set_workspace("shots");
-    check(reopened.values().zoom == .9f && reopened.shortcut(zoom_out) == "Ctrl+-" &&
-        reopened.edit(workspace, true, zoom_out, "Ctrl+Shift+F11").empty() && reopened.switch_profile("Default") &&
-        reopened.values().theme == "light" && reopened.values().zoom == 1.3f && reopened.shortcut(zoom_in).empty() &&
+    check(reopened.zoom() == .9f && reopened.shortcut(zoom_out) == "Ctrl+-" &&
+        reopened.edit_shortcut(workspace, zoom_out, "Ctrl+Shift+F11").empty() && reopened.switch_profile("Default") &&
+        reopened.value(theme_setting) == "light" && reopened.zoom() == 1.3f && reopened.shortcut(zoom_in).empty() &&
         reopened.shortcut(zoom_out) == "Ctrl+Shift+F11", "Profiles: a colliding user key displaced a workspace binding");
     reopened.set_workspace("models");
-    check(reopened.values().zoom == 1.1f && reopened.shortcut(zoom_in) == "Ctrl+Shift+F11" &&
-        reopened.edit(workspace, false, scale_setting, {}).empty() && reopened.values().zoom == 1.3f &&
-        reopened.edit(workspace, true, zoom_out, {}).empty() && reopened.shortcut(zoom_out) == "Ctrl+-",
+    check(reopened.zoom() == 1.1f && reopened.shortcut(zoom_in) == "Ctrl+Shift+F11" &&
+        reopened.store().reset(scale_setting, workspace) && reopened.zoom() == 1.3f &&
+        reopened.edit_shortcut(workspace, zoom_out, {}).empty() && reopened.shortcut(zoom_out) == "Ctrl+-",
         "Profiles: workspace reset did not re-expose the selected user's values");
-    check(!reopened.edit(user, true, zoom_in, "Shift+F6").empty() &&
-        reopened.edit(user, true, "studio.ui.editor-back", "").empty() &&
-        reopened.edit(user, true, zoom_in, "Alt+Left").empty() &&
+    check(!reopened.edit_shortcut(user, zoom_in, "Shift+F6").empty() &&
+        reopened.edit_shortcut(user, "studio.ui.editor-back", "").empty() &&
+        reopened.edit_shortcut(user, zoom_in, "Alt+Left").empty() &&
         reopened.matches(zoom_in, GLFW_KEY_LEFT, GLFW_MOD_ALT) &&
         !reopened.matches("studio.ui.editor-back", GLFW_KEY_LEFT, GLFW_MOD_ALT),
         "Profiles: a reserved focus key was taken or a released navigation shortcut could not be reassigned");
+}
+
+// A value that this version rejects falls back to its default and leaves the folder's other values alone.
+void check_invalid_value(Studio& studio, const std::filesystem::path& file) {
+    {
+        StudioPreferences prefs(file, studio.actions);
+        prefs.set_workspace("models");
+        check(edit(prefs, workspace, scale_setting, "150%") && edit(prefs, workspace, density_setting, "compact"),
+            "Profiles: could not save the workspace values");
+    }
+    std::ifstream input(file, std::ios::binary);
+    std::string text{std::istreambuf_iterator<char>(input), {}};
+    input.close();
+    // The file stores text as hex: "150%" becomes "155%".
+    const auto at = text.find("31353025");
+    check(at != std::string::npos, "Profiles: the saved file does not name the workspace scale");
+    text.replace(at, 8, "31353525");
+    std::ofstream(file, std::ios::binary) << text;
+    StudioPreferences reopened(file, studio.actions);
+    reopened.set_workspace("models");
+    check(reopened.zoom() == 1 && reopened.value(density_setting) == "compact",
+        "Profiles: one invalid value discarded the rest of its layer");
+}
+
+// A user value without a portable field stays in Studio's file, and out of an export.
+void check_local_value(Studio& studio, const std::filesystem::path& directory) {
+    const auto file = directory / "local value", exported = directory / "local value.json";
+    PortablePreferences data;
+    data.current().local_user.emplace().emplace("host.setting", std::string("kept"));
+    std::ofstream(file, std::ios::binary) << "studio-preferences-v2\n" << write_local_preferences(data) << '\n';
+    {
+        StudioPreferences prefs(file, studio.actions);
+        check(prefs.set(density_setting, "compact"), "Profiles: could not save beside a local value");
+        prefs.manage(PreferenceCommand::Export, exported.u8string());
+    }
+    const auto line = [](const std::filesystem::path& path, int number) {
+        std::ifstream input(path, std::ios::binary);
+        std::string text;
+        for (int i = 0; i < number; ++i) std::getline(input, text);
+        return text;
+    };
+    const auto saved = parse_local_preferences(line(file, 2)).current();
+    check(saved.local_user && saved.local_user->count("host.setting") && saved.user.count("density") &&
+        line(exported, 1).find("host.setting") == std::string::npos,
+        "Profiles: a save lost a local value, or an export contained it");
 }
 
 void check_transfer(Studio& studio, const std::filesystem::path& directory) {
@@ -61,27 +108,26 @@ void check_transfer(Studio& studio, const std::filesystem::path& directory) {
     const auto destination = directory / "destination";
     std::ofstream(destination) << "studio-preferences-v1 \"Default\"\nuser \"Default\" \"\" \"\" 1 \"toolbar.local\" 0\n";
     StudioPreferences local(destination, studio.actions), remote({}, studio.actions);
-    check(local.values().hidden_tools == StudioPreferences::Ids{"toolbar.local"} &&
-        local.edit(workspace, false, scale_setting, "90%").empty() && remote.create_profile("Portable") &&
-        remote.set(&Values::centered_layout, true) && remote.set(&Values::status_bar_visible, false) &&
-        remote.set(&Values::enable_preview, false) && remote.set(&Values::zoom, 1.3f) &&
-        remote.set(&Values::theme, "quiet-light") && local.edit(workspace, false, theme_setting, "abyss").empty() &&
-        remote.edit(user, true, zoom_in, "Ctrl+Shift+F11").empty() &&
-        remote.edit(workspace, false, scale_setting, "150%").empty(), "Transfer: could not prepare local and remote profiles");
+    check(local.hidden(false) == StudioPreferences::Ids{"toolbar.local"} &&
+        edit(local, workspace, scale_setting, "90%") && remote.create_profile("Portable") &&
+        remote.set(centered_layout_setting, "on") && remote.set(status_bar_visible_setting, "off") &&
+        remote.set(preview_setting, "off") && remote.set(scale_setting, "130%") &&
+        remote.set(theme_setting, "quiet-light") && edit(local, workspace, theme_setting, "abyss") &&
+        remote.edit_shortcut(user, zoom_in, "Ctrl+Shift+F11").empty() &&
+        edit(remote, workspace, scale_setting, "150%"), "Transfer: could not prepare local and remote profiles");
     remote.manage(Command::Export, source.u8string());
     local.manage(Command::Import, source.u8string());
     StudioPreferences reopened(destination, studio.actions);
-    check(reopened.profile() == "Portable" && reopened.values().zoom == .9f && reopened.values().centered_layout &&
-        reopened.values().theme_override == BuiltinTheme::Abyss &&
-        !reopened.values().status_bar_visible && !reopened.values().enable_preview &&
+    check(reopened.profile() == "Portable" && reopened.zoom() == .9f && reopened.on(centered_layout_setting) &&
+        reopened.value(theme_setting) == "abyss" &&
+        !reopened.on(status_bar_visible_setting) && !reopened.on(preview_setting) &&
         reopened.shortcut(zoom_in) == "Ctrl+Shift+F11", "Transfer: import lost tabs, layout, shortcuts or the active workspace");
     reopened.set_workspace("other");
-    check(reopened.values().zoom == 1.3f && reopened.values().theme_override == BuiltinTheme::QuietLight,
+    check(reopened.zoom() == 1.3f && reopened.value(theme_setting) == "quiet-light",
         "Transfer: the imported theme or zoom was lost under a local workspace override");
     local.manage(Command::Restore);
-    check(local.profile() == "Default" && local.values().hidden_tools == StudioPreferences::Ids{"toolbar.local"} &&
-        local.values().theme_override == BuiltinTheme::Abyss &&
-        local.values().zoom == .9f && local.shortcut(zoom_in) == "Ctrl+=",
+    check(local.profile() == "Default" && local.hidden(false) == StudioPreferences::Ids{"toolbar.local"} &&
+        local.value(theme_setting) == "abyss" && local.zoom() == .9f && local.shortcut(zoom_in) == "Ctrl+=",
         "Transfer: restore failed to recover a migrated legacy profile without changing the workspace");
     PortablePreferences conflict;
     conflict.current().bindings[zoom_in] = "Ctrl+-";
@@ -91,7 +137,7 @@ void check_transfer(Studio& studio, const std::filesystem::path& directory) {
     try { local.manage(Command::Import, bad.u8string()); }
     catch (const std::invalid_argument&) { refused = true; }
     check(refused && local.shortcut(zoom_in) == "Ctrl+=" &&
-        StudioPreferences(destination, studio.actions).values().hidden_tools == StudioPreferences::Ids{"toolbar.local"},
+        StudioPreferences(destination, studio.actions).hidden(false) == StudioPreferences::Ids{"toolbar.local"},
         "Transfer: conflicting imported shortcuts partially replaced the local profile");
 }
 
@@ -130,12 +176,12 @@ void check_recording(Studio& studio) {
     press_key(studio.window, GLFW_KEY_ESCAPE);
     draw_once(studio);
     press_key(studio.window, GLFW_KEY_EQUAL, GLFW_MOD_CONTROL);
-    check(prefs.values().zoom == 1 && prefs.shortcut(zoom_in) == "Ctrl+Shift+F11",
+    check(prefs.zoom() == 1 && prefs.shortcut(zoom_in) == "Ctrl+Shift+F11",
         "Profiles: an overridden default shortcut still invoked its command");
     press_key(studio.window, GLFW_KEY_F11, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT);
     draw_once(studio);
     draw_once(studio);
-    check(prefs.values().zoom == 1.1f && studio.frame.scale == 1.1f,
+    check(prefs.zoom() == 1.1f && studio.frame.scale == 1.1f,
         "Profiles: the recorded key did not zoom once or zoom compounded on redraw");
 
     run_from_palette(studio, U"Keyboard Shortcuts");
@@ -154,9 +200,63 @@ void check_recording(Studio& studio) {
     press_key(studio.window, GLFW_KEY_ESCAPE);
     draw_once(studio);
     constexpr auto help = "studio.ui.search-providers";
-    check(!prefs.edit(user, true, help, "Shift+/").empty() && !prefs.edit(user, true, help, "/").empty() &&
-        prefs.edit(user, true, help, {}).empty() && prefs.matches(help, GLFW_KEY_SLASH, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT),
+    check(!prefs.edit_shortcut(user, help, "Shift+/").empty() && !prefs.edit_shortcut(user, help, "/").empty() &&
+        prefs.edit_shortcut(user, help, {}).empty() && prefs.matches(help, GLFW_KEY_SLASH, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT),
         "Quick Open Help: reset failed or a plain text character was accepted as a global shortcut");
+}
+
+// A control of the workbench or its open Settings panel by the end of its ID, or nothing.
+std::optional<AccessibleControl> settings_control(const Studio& studio, std::string_view id) {
+    AccessibilityFrame frame;
+    studio.workbench.describe_accessibility(frame);
+    const auto found = std::find_if(frame.controls.begin(), frame.controls.end(), [id](const auto& node) {
+        return node.id.size() > id.size() && node.id.compare(node.id.size() - id.size(), id.size(), id) == 0;
+    });
+    if (found == frame.controls.end()) return {};
+    return *found;
+}
+
+void press_setting(Studio& studio, std::string_view id) {
+    const auto control = settings_control(studio, id);
+    check(control && studio.settings_pane.accessibility_request({AccessibleAction::Invoke, control->id, {}}),
+        ("Settings: the panel has no working control " + std::string(id)).c_str());
+    draw_once(studio);
+}
+
+void check_settings_panel(Studio& studio, const std::filesystem::path& file) {
+    auto& prefs = studio.preferences;
+    auto& workbench = studio.workbench;
+    const auto objects = studio.document.size();
+    press_key(studio.window, GLFW_KEY_COMMA, GLFW_MOD_CONTROL);
+    check(studio.frame_needed(), "Settings: opening the panel did not ask for its frame");
+    draw_once(studio);
+    check(studio.settings_pane.is_open() && workbench.modal_open() && !workbench.quick_pick_open(),
+        "Settings: Ctrl+, did not open the panel");
+    press_key(studio.window, GLFW_KEY_P, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT);
+    press_key(studio.window, GLFW_KEY_EQUAL, GLFW_MOD_CONTROL);
+    draw_once(studio);
+    check(!workbench.quick_pick_open() && prefs.zoom() == 1.1f && studio.document.size() == objects,
+        "Settings: a shortcut reached Studio behind the panel");
+
+    const auto preview = "/" + std::string(preview_setting), theme = "/" + std::string(theme_setting);
+    check(settings_control(studio, preview)->checked == true && !settings_control(studio, preview + "/reset"),
+        "Settings: preview tabs do not start on, or an unmodified row offers Reset");
+    press_setting(studio, preview);
+    check(!prefs.on(preview_setting) && settings_control(studio, preview)->checked == false &&
+        settings_control(studio, preview + "/modified") &&
+        !StudioPreferences(file, studio.actions).on(preview_setting) &&
+        !studio.actions.status("studio.ui.preview-tabs").checked,
+        "Settings: a toggle did not save, or the panel and the command disagree");
+    press_setting(studio, preview + "/reset");
+    check(prefs.on(preview_setting) && !settings_control(studio, preview + "/reset"),
+        "Settings: Reset did not return to the default");
+    press_setting(studio, theme);
+    press_setting(studio, theme + "/dark-plus");
+    check(workbench.theme_label() == "Dark+" && prefs.value(theme_setting) == "dark-plus",
+        "Settings: choosing Dark+ in the panel did not apply at once");
+    press_key(studio.window, GLFW_KEY_ESCAPE);
+    draw_once(studio);
+    check(!studio.settings_pane.is_open() && !workbench.modal_open(), "Settings: Escape did not close the panel");
 }
 
 void check_appearance(Studio& studio, const std::filesystem::path& file) {
@@ -200,8 +300,9 @@ void check_appearance(Studio& studio, const std::filesystem::path& file) {
         return element->GetAbsoluteOffset(Rml::BoxArea::Border).y + element->GetBox().GetSize(Rml::BoxArea::Border).y / 2;
     };
     check(std::abs(center(icon) - center(button)) <= 1, "Text size: toolbar icon is no longer centered");
-    for (float size : contract::text_size_levels) {
-        prefs.set(&Values::text_size, size);
+    for (std::size_t i = 0; i < contract::text_size_levels.size(); ++i) {
+        const float size = contract::text_size_levels[i];
+        prefs.set(text_size_setting, text_size_choices.begin()[i]);
         draw_once(studio);
         auto* title = workbench_document().GetElementById(menu_bar_title("view"));
         check(title && title->GetLineHeight() >= title->GetComputedValues().font_size() &&
@@ -218,20 +319,13 @@ void check_appearance(Studio& studio, const std::filesystem::path& file) {
     studio.window_content_scale.reset();
     studio.frame.scale = 1;
     draw_once(studio);
-    studio.run_ui_action("studio.ui.settings");
-    draw_once(studio);
-    answer(studio, U"Color Theme");
-    choose(studio, ":value/4");
-    press_key(studio.window, GLFW_KEY_ESCAPE);
-    draw_once(studio);
-    check(workbench.theme_label() == "Dark+" && prefs.values().theme == "dark-plus",
-        "Settings: selecting Dark+ lost its identity before opening the Color Theme picker");
+    check_settings_panel(studio, file);
     run_from_palette(studio, U"Color Theme");
     answer(studio, U"Tomorrow Night Blue");
     draw_once(studio);
     check(workbench.theme_type() == ColorThemeType::Dark && workbench.theme_label() == "Tomorrow Night Blue" &&
         theme_color(studio, "editor.background") == *parse_theme_color("#002451") &&
-        StudioPreferences(file, studio.actions).values().theme_override == BuiltinTheme::TomorrowNightBlue,
+        StudioPreferences(file, studio.actions).value(theme_setting) == "tomorrow-night-blue",
         "Profiles: selecting another dark palette did not update and persist its own colors");
     studio.run_ui_action("studio.ui.color-theme");
     draw_once(studio);
@@ -243,14 +337,16 @@ void check_appearance(Studio& studio, const std::filesystem::path& file) {
     answer(studio, U"Review");
     draw_once(studio);
     check(prefs.profile() == "Review" && workbench.theme_type() == ColorThemeType::Dark && control() == initial_control &&
-        prefs.values().text_size == 1 && prefs.shortcut(zoom_in) == "Ctrl+=", "Profiles: the new profile leaked user settings");
+        prefs.value(text_size_setting) == "100%" && prefs.shortcut(zoom_in) == "Ctrl+=",
+        "Profiles: the new profile leaked user settings");
     run_from_palette(studio, U"Switch Profile");
     answer(studio, U"Default");
     draw_once(studio);
     StudioPreferences reopened(file, studio.actions);
-    check(prefs.values().density == "compact" && prefs.values().text_size == 1.3f && studio.frame.scale == 1.1f &&
-        workbench.theme_type() == ColorThemeType::HighContrastDark && reopened.values().zoom == 1.1f &&
-        reopened.values().text_size == 1.3f && reopened.shortcut(zoom_in) == "Ctrl+Shift+F11",
+    check(prefs.value(density_setting) == "compact" && prefs.value(text_size_setting) == "130%" &&
+        studio.frame.scale == 1.1f && workbench.theme_type() == ColorThemeType::HighContrastDark &&
+        reopened.zoom() == 1.1f && reopened.value(text_size_setting) == "130%" &&
+        reopened.shortcut(zoom_in) == "Ctrl+Shift+F11",
         "Profiles: switching back or reopening lost customizations");
     press_key(studio.window, GLFW_KEY_MINUS, GLFW_MOD_CONTROL);
     press_key(studio.window, GLFW_KEY_MINUS, GLFW_MOD_CONTROL);
@@ -258,7 +354,7 @@ void check_appearance(Studio& studio, const std::filesystem::path& file) {
     check(studio.frame.scale == .9f, "Zoom: zooming out did not cross 100%");
     press_key(studio.window, GLFW_KEY_0, GLFW_MOD_CONTROL);
     draw_once(studio);
-    check(studio.frame.scale == 1 && view->camera() == camera && prefs.values().text_size == 1.3f,
+    check(studio.frame.scale == 1 && view->camera() == camera && prefs.value(text_size_setting) == "130%",
         "Zoom: reset changed the camera or independent text size");
 }
 
@@ -315,22 +411,53 @@ void check_reduced_motion(Studio& studio) {
     dialog.update({});
 }
 
+// The language switches in place, and a question still acts on the choice behind its translated label.
+void check_language(Studio& studio) {
+    // A host's own rows win, so this does not depend on the shipped translations.
+    add_messages(R"({"languages": ["de"], "messages": {"Don't Save": ["Verwerfen"], "Notifications": ["Mitteilungen"],
+        "Untitled": ["Ohne Titel"]}})");
+    auto& store = studio.preferences.store();
+    const auto bell = [&] {
+        const auto node = settings_control(studio, "/" + std::string(notification_item));
+        return node ? node->name : std::string{};
+    };
+    check(studio.actions.invoke(new_action) && studio.actions.invoke(add_object_operator),
+        "Language: could not start a modified document");
+    check(store.set(language_setting, std::string("de"), SettingScope::Session), "Language: German was refused");
+    draw_once(studio);
+    draw_once(studio);
+    check(studio.document_title().find("Ohne Titel") != std::string::npos &&
+        studio.shared_title().find("Untitled") != std::string::npos && bell().find("Mitteilungen") == 0,
+        "Language: open chrome kept the old language, or browsers got the desktop's");
+    check(studio.actions.invoke(new_action), "Language: New was unavailable");
+    draw_once(studio);
+    choose(studio, "Don't Save");
+    check(studio.document.objects().empty() && !studio.prompt.active(),
+        "Language: the translated Don't Save did not discard the document");
+    check(store.set(language_setting, std::string("en"), SettingScope::Session), "Language: English was refused");
+    draw_once(studio);
+    draw_once(studio);
+    check(studio.document_title() == "Untitled" && bell().find("Notifications") == 0,
+        "Language: switching back left translated text");
+}
+
 } // namespace
 
 void check_preferences(Studio& studio) {
     TemporaryDirectory directory(studio);
     check_workspace_profiles(studio, directory.path / "profiles");
+    check_invalid_value(studio, directory.path / "invalid");
+    check_local_value(studio, directory.path);
     check_transfer(studio, directory.path);
-    auto original = std::move(studio.preferences);
     const auto file = directory.path / "preferences";
-    studio.preferences = StudioPreferences(file, studio.actions);
+    studio.preferences.load(file, studio.actions);
     check_profile_controls(studio, directory.path);
     studio.frame.scale = 1;
     check_appearance(studio, file);
     check_reduced_motion(studio);
-    studio.preferences = std::move(original);
-    studio.workbench.set_color_theme({});
+    studio.preferences.load({}, studio.actions);
     draw_once(studio);
+    check_language(studio);
 }
 
 } // namespace rmlui_visual::studio_check

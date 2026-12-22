@@ -1,4 +1,5 @@
 import { batch } from "solid-js";
+import { stripIcons } from "../../icons/iconNames.ts";
 import type { ColorCustomizations } from "../../theme/colorResolver.ts";
 import { VSCODE_BUILTIN_THEMES } from "../../theme/generated/vscodeBuiltinThemes.generated.ts";
 import { fetchVSCodeThemeWithIncludes } from "../../theme/VSCodeTheme.ts";
@@ -92,7 +93,8 @@ interface ApplyUiConfigOptions {
   setColorCustomizations: (customizations: ColorCustomizations) => void;
   workbenchStore: WorkbenchStore;
   configureLayout?: (layout: ViewLayout) => void;
-  actionBindings?: ReadonlyMap<string, { invoke: ActionHandler; status?: ActionAvailability }>;
+  /** Without `invoke`, the action reaches the store's `onActionInvoke` listeners only. */
+  actionBindings?: ReadonlyMap<string, { invoke?: ActionHandler; status?: ActionAvailability }>;
   onAction?: (id: string, context: ActionContext) => void;
 }
 
@@ -231,6 +233,12 @@ export function applyUiConfigToRuntime({
       ...item,
       alignment: item.alignment ?? "left",
     })));
+    store.preferences.setCatalog({
+      title: stripIcons(config?.title ?? "").trim(),
+      // A connected host applies its own settings. This page has no way to send it a change.
+      settings: documentStore ? [] : contributions?.settings ?? [],
+      framework: workbench?.settings,
+    });
     store.setCollections(Object.fromEntries(collections));
     store.setPropertyPanels(Object.fromEntries(propertyPanels));
     store.setLogs(Object.fromEntries(logs));

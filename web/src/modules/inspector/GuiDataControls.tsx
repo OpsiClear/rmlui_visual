@@ -24,6 +24,14 @@ import {
   projectGuiScatter,
 } from "./documentGuiModel.ts";
 import { PropertyInput } from "./PropertyPanelView.tsx";
+import { message, t } from "../../workbench/locale.ts";
+
+const channelFields = [
+  ["min", message("min")],
+  ["max", message("max")],
+  ["gamma", message("gamma")],
+  ["opacity", message("opacity")],
+] as const;
 
 type ControlProps = {
   node: ProjectedGuiNode;
@@ -124,7 +132,7 @@ export function GuiRangeSlider(
   const edit = (axis: 0 | 1, label: string) => (
     <input
       type="range"
-      aria-label={label}
+      aria-label={t(label)}
       min={model().lower}
       max={model().upper}
       step={model().step}
@@ -188,7 +196,7 @@ export function GuiRangeSlider(
     >
       <legend>{props.node.label}</legend>
       <Show when={histogram().length}>
-        <div class="gui-histogram" role="img" aria-label="Histogram">
+        <div class="gui-histogram" role="img" aria-label={t("Histogram")}>
           <For each={histogram()}>
             {(bin) => <span style={{ height: bin * 100 + "%" }} />}
           </For>
@@ -199,17 +207,17 @@ export function GuiRangeSlider(
         style={{ "--gui-range-min": percent(0), "--gui-range-max": percent(1) }}
       >
         <span class="gui-range-rail" aria-hidden="true" />
-        {edit(0, "Minimum")}
-        {edit(1, "Maximum")}
+        {edit(0, message("Minimum"))}
+        {edit(1, message("Maximum"))}
       </div>
       <div class="gui-range-readouts">
-        <span>Min {Number(Number(value(0)).toPrecision(6))}</span>
-        <span>Max {Number(Number(value(1)).toPrecision(6))}</span>
+        <span>{t("Min {value}", { value: Number(Number(value(0)).toPrecision(6)) })}</span>
+        <span>{t("Max {value}", { value: Number(Number(value(1)).toPrecision(6)) })}</span>
       </div>
       <label class="gui-data-field">
-        Gamma
+        {t("Gamma")}
         <PropertyInput
-          label="Gamma"
+          label={t("Gamma")}
           numeric
           min={1e-6}
           disabled={props.node.disabled}
@@ -536,7 +544,7 @@ export function GuiScatter(
       <Show when={Number.isFinite(plotData().low)}>
         <div class="gui-scatter-scale">
           <span>{plotData().low}</span>
-          <div aria-label="Color scale" />
+          <div aria-label={t("Color scale")} />
           <span>{plotData().high}</span>
         </div>
       </Show>
@@ -594,12 +602,12 @@ export function GuiChannelList(props: ControlProps) {
                 {channel().name}
               </label>
               <div class="gui-channel-fields">
-                <For each={["min", "max", "gamma", "opacity"] as const}>
-                  {(key) => (
+                <For each={channelFields}>
+                  {([key, label]) => (
                     <label>
-                      <span class="workbench-property-axis">{key}</span>
+                      <span class="workbench-property-axis">{t(label)}</span>
                       <PropertyInput
-                        label={`${channel().name} ${key}`}
+                        label={`${channel().name} ${t(label)}`}
                         numeric
                         draft={String(channel()[key])}
                         disabled={props.node.disabled}
@@ -680,14 +688,14 @@ export function GuiFilePicker(
           }}
         />
         <button class="workbench-view-action" type="button" disabled={pending()} onClick={browse}>
-          Browse
+          {t("Browse")}
         </button>
       </div>
       <Show when={model().request.filters}>
         <div class="rvis-setting-hint">{model().request.filters}</div>
       </Show>
       <Show when={failed()}>
-        <div role="alert">The file picker could not open.</div>
+        <div role="alert">{t("The file picker could not open.")}</div>
       </Show>
     </fieldset>
   );

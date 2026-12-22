@@ -8,6 +8,7 @@ import type {
   WorkbenchViewInteractions,
 } from "./types.ts";
 import { createEditorController } from "./editorController.ts";
+import { message, t } from "./locale.ts";
 import {
   type ActionAvailability,
   type ActionHandler,
@@ -25,10 +26,12 @@ import {
 import type {
   ActionContext,
   ActionDefinition,
+  ActionTrigger,
   ActivityBarPosition,
   ActivityDestination,
   CollectionSnapshot,
   ContainerContribution,
+  EditorTabItem,
   PanelAlignment,
   PanelPosition,
   PropertyField,
@@ -44,7 +47,20 @@ import { ViewLayout } from "./viewLayout.ts";
 import { createViewPickers } from "./viewPickers.ts";
 import { isValidIconName, stripIcons } from "../icons/iconNames.ts";
 import { PANEL_ALIGNMENTS } from "../protocol/generated/contracts.ts";
-import { alignmentNames, isHorizontalPanel } from "./layout/shellLayoutState.ts";
+import { isHorizontalPanel } from "./layout/shellLayoutState.ts";
+
+const movePanelTitles: Record<PanelPosition, string> = {
+  Bottom: message("Move Panel Bottom"),
+  Left: message("Move Panel Left"),
+  Right: message("Move Panel Right"),
+  Top: message("Move Panel Top"),
+};
+const alignPanelTitles: Record<PanelAlignment, string> = {
+  FullWidth: message("Align Panel: Full Width"),
+  EditorWidth: message("Align Panel: Editor Width"),
+  Left: message("Align Panel: Left"),
+  Right: message("Align Panel: Right"),
+};
 
 type SideBarArea = "PrimarySideBar" | "SecondarySideBar";
 type DockArea = SideBarArea | "Panel";
@@ -63,6 +79,8 @@ export interface WorkbenchStoreOptions {
   activityBarLabels?: boolean;
   reservedShortcuts?: ReadonlySet<string>;
   splitEditorActions?: Readonly<{ right: string; down: string }>;
+  /** Actions to report when an activity icon is clicked, keyed by container. */
+  activityActions?: Readonly<Record<string, string>>;
   onLayoutChange?: LayoutListener;
   onActionInvoke?: ActionListener;
 }
@@ -285,7 +303,7 @@ export function createWorkbenchStore(
     title: "",
     commandCenter: true,
     layoutControls: true,
-    menus: [{ id: "view", title: "View", surface: "menubar.view" }],
+    menus: [{ id: "view", title: message("View"), surface: "menubar.view" }],
   });
   const preferences = createWorkbenchPreferences({
     createSignal: signal,
@@ -329,6 +347,7 @@ export function createWorkbenchStore(
     const position = layout.activityBarPosition();
     if (!zenMode() && position !== "Hidden") remembered = position;
     bumpLayoutVersion((version) => version + 1);
+    actions.contextChanged();
     if (!layoutListeners.size) return;
     const snapshot = layout.serialize();
     for (const listener of [...layoutListeners]) listener(snapshot);
@@ -418,11 +437,13 @@ export function createWorkbenchStore(
         }
       });
     }
+    actions.contextChanged();
     return next;
   }
 
   function replaceLayout(next: ViewLayout): void {
     layout = next.clone();
+    hostTitles.clear();
     retained = undefined;
     suppliedAgentView = false;
     if (layout.container(agentViewId) === agentViewId) {
@@ -478,6 +499,7 @@ export function createWorkbenchStore(
       throw new Error("Could not preserve the workbench layout");
     }
     layout = next;
+    hostTitles.clear();
     hostLayout = retained = undefined;
     setFocusedView("");
     publishLayout();
@@ -673,9 +695,9 @@ export function createWorkbenchStore(
       }
       // An SDK session may share an assistant without contributing any chrome.
       if (!layout.hasView(agentViewId)) {
-        layout.addContainer(agentViewId, "SecondarySideBar", "Assistant");
+        layout.addContainer(agentViewId, "SecondarySideBar", message("Assistant"));
         layout.addView({
-          id: agentViewId, title: "Assistant", defaultArea: "SecondarySideBar", openByDefault: false,
+          id: agentViewId, title: message("Assistant"), defaultArea: "SecondarySideBar", openByDefault: false,
         }, agentViewId);
         suppliedAgentView = true;
       }
@@ -687,7 +709,7 @@ export function createWorkbenchStore(
   function ensureAgentAction() {
     if (actions.hasAction(agentToggleId)) return;
     addAction({
-      id: agentToggleId, title: "Assistant", category: "View", toolbar: { role: "toggle" },
+      id: agentToggleId, title: message("Assistant"), category: message("View"), toolbar: { role: "toggle" },
       placements: [{ surface: "menubar.view", group: 5, order: 3 }],
     });
     suppliedAgentAction = true;
@@ -757,7 +779,7 @@ export function createWorkbenchStore(
       {
         id: "workbench.action." + id,
         title,
-        category: "View",
+        category: message("View"),
         toolbar,
         placements: [{ surface: "menubar.view", group, order }],
       },
@@ -768,7 +790,7 @@ export function createWorkbenchStore(
 
   workbenchAction(
     "showCommands",
-    "Command Palette",
+    message("Command Palette"),
     (ctx) => quickInput.openQuickAccess(">", ctx),
     0,
     0,
@@ -776,7 +798,7 @@ export function createWorkbenchStore(
   );
   workbenchAction(
     "toggleSidebarVisibility",
-    "Toggle Primary Side Bar",
+    message("Toggle Primary Side Bar"),
     () => toggleArea("PrimarySideBar"),
     1,
     0,
@@ -785,7 +807,7 @@ export function createWorkbenchStore(
   );
   workbenchAction(
     "toggleAuxiliaryBar",
-    "Toggle Secondary Side Bar",
+    message("Toggle Secondary Side Bar"),
     () => toggleArea("SecondarySideBar"),
     1,
     1,
@@ -794,7 +816,7 @@ export function createWorkbenchStore(
   );
   workbenchAction(
     "togglePanel",
-    "Toggle Panel",
+    message("Toggle Panel"),
     () => toggleArea("Panel"),
     1,
     2,
@@ -808,7 +830,7 @@ export function createWorkbenchStore(
 
   workbenchAction(
     "toggleActivityBarVisibility",
-    "Toggle Activity Bar",
+    message("Toggle Activity Bar"),
     () => setActivityBarPosition(layout.activityBarPosition() === "Hidden" ? remembered : "Hidden"),
     1,
     3,
@@ -826,7 +848,7 @@ export function createWorkbenchStore(
   ) {
     workbenchAction(
       "positionPanel" + position,
-      "Move Panel " + position,
+      movePanelTitles[position],
       () => mutateLayout((layout) => layout.setPanelPosition(position)),
       2,
       order,
@@ -837,16 +859,16 @@ export function createWorkbenchStore(
   for (const [order, alignment] of PANEL_ALIGNMENTS.entries()) {
     registerLocalAction({
       id: "local.layout.align." + alignment,
-      title: "Align Panel: " + alignmentNames[alignment],
-      category: "View",
+      title: alignPanelTitles[alignment],
+      category: message("View"),
       placements: options.ownsDockLayout ? [{ surface: "menubar.view", group: 2, order: order + 4 }] : [],
     }, () => mutateLayout((current) => current.setPanelAlignment(alignment)),
     () => panelChoice(readLayout().panelAlignment() === alignment, true));
   }
   const { splitEditorActions } = options;
   if (!splitEditorActions) {
-    workbenchAction("splitEditorRight", "Split Editor Right", () => editors.splitEditorGroup("horizontal"), 3, 0);
-    workbenchAction("splitEditorDown", "Split Editor Down", () => editors.splitEditorGroup("vertical"), 3, 1);
+    workbenchAction("splitEditorRight", message("Split Editor Right"), () => editors.splitEditorGroup("horizontal"), 3, 0);
+    workbenchAction("splitEditorDown", message("Split Editor Down"), () => editors.splitEditorGroup("vertical"), 3, 1);
   }
 
   const viewFocus = new Map<string, () => void>();
@@ -869,13 +891,54 @@ export function createWorkbenchStore(
     });
   }
 
+  // A contributed title is interface text. One set while running names host content, such as a document.
+  const hostTitles = new Set<string>();
   function setViewTitle(id: string, title: string): boolean {
     if (!layout.hasView(id) || layout.viewTitle(id) === title) return false;
     if (layout === retained) detachLayout();
     if (!layout.setViewTitle(id, title)) return false;
     if (hostLayout !== layout) hostLayout?.setViewTitle(id, title);
+    hostTitles.add(id);
     bumpLayoutVersion((version) => version + 1);
     return true;
+  }
+
+  /** The view's title on screen. `viewTitle` stays in English. */
+  function viewLabel(id: string): string {
+    const title = readLayout().viewTitle(id);
+    return hostTitles.has(id) ? title : t(title);
+  }
+
+  // A mount names its destination in pickers, but the pane it will reveal in the rail.
+  function mountedView(id: string) {
+    const current = readLayout();
+    return current.isViewMount(id) ? current.viewToReveal(id) : undefined;
+  }
+
+  function containerTitle(id: string): string {
+    const view = mountedView(id);
+    return view ? readLayout().viewTitle(view) : readLayout().containerTitle(id);
+  }
+
+  function destinationLabel(id: string): string {
+    const current = readLayout();
+    const title = current.containerTitle(id);
+    // A container created for one view borrows its ID and its title.
+    return current.hasView(id) && title === current.viewTitle(id) ? viewLabel(id) : t(title);
+  }
+
+  /** The container's title on screen. `containerTitle` stays in English. */
+  function containerLabel(id: string): string {
+    const view = mountedView(id);
+    return view ? viewLabel(view) : destinationLabel(id);
+  }
+
+  /** The tab's title on screen. Documents keep the name their host gave them. */
+  function editorTabLabel(tab: EditorTabItem): string {
+    const id = tab.viewId ?? tab.id;
+    const current = readLayout();
+    if (current.hasView(id) && current.viewTitle(id) === tab.title) return viewLabel(id);
+    return tab.kind === "viewport3d" && !tab.viewId ? t(tab.title) : tab.title;
   }
 
   function focusView(id: string) {
@@ -1017,7 +1080,7 @@ export function createWorkbenchStore(
     );
   }
 
-  const viewPickers = createViewPickers(readLayout, activityDestinations, collections);
+  const viewPickers = createViewPickers(readLayout, activityDestinations, collections, viewLabel, destinationLabel);
   function pickView(title: string, accept: (id: string) => void, include?: (id: string) => boolean) {
     if (blocked()) return false;
     // Open View can follow an existing view across edits. Placement commands
@@ -1029,8 +1092,10 @@ export function createWorkbenchStore(
     const items = viewPickers.items((area) => areaToggleStatus(area).enabled, eligible);
     if (!items.length && include) return false;
     quickInput.showQuickPick({
-      title, placeholder: "Search views", presentation: "Search", items,
-      empty: items.length ? "No matching views" : "No views available",
+      get title() { return t(title); },
+      get placeholder() { return t("Search views"); },
+      presentation: "Search", items,
+      get empty() { return items.length ? t("No matching views") : t("No views available"); },
       onAccept(id) {
         if (blocked() || source !== (hostLayout ?? layout) || (include && version !== layoutVersion()) ||
           !layout.viewAvailable(id) || !eligible(id)) return;
@@ -1047,7 +1112,7 @@ export function createWorkbenchStore(
   }
 
   function showMoveView(id?: string): boolean {
-    if (id === undefined) return pickView("Move View", showMoveView, viewPickers.canMove);
+    if (id === undefined) return pickView(message("Move View"), showMoveView, viewPickers.canMove);
     if (blocked() || !viewEnabled(id)) return false;
     const version = layoutVersion();
     const assistantEnabled = actions.captureEnabled(agentToggleId);
@@ -1062,7 +1127,7 @@ export function createWorkbenchStore(
     return true;
   }
 
-  workbenchAction("resetLayout", "Reset Layout", resetLayout, 4, 0);
+  workbenchAction("resetLayout", message("Reset Layout"), resetLayout, 4, 0);
 
   const editors = createEditorController({
     signal,
@@ -1073,6 +1138,7 @@ export function createWorkbenchStore(
     preferences,
     showQuickPick: quickInput.showQuickPick,
     showQuickOpen: () => quickInput.openQuickAccess(),
+    editorTabLabel,
     registerLocalAction,
     blocked,
   });
@@ -1099,6 +1165,7 @@ export function createWorkbenchStore(
       title = stripIcons(tab.title);
     }
     if (!title || title === tab.id || title === tab.viewId) return;
+    if (title === stripIcons(tab.title)) title = stripIcons(editorTabLabel(tab));
     return modified ? `• ${title}` : title;
   }
 
@@ -1109,37 +1176,39 @@ export function createWorkbenchStore(
   }
 
   registerLocalAction({
-    id: "local.openView", title: "Open View...", category: "View",
+    id: "local.openView", title: message("Open View..."), category: message("View"),
     placements: [{ surface: "menubar.view", group: 0, order: 2 }],
-  }, () => pickView("Open View", (id) => {
+  }, () => pickView(message("Open View"), (id) => {
     if (revealView(id)) focusView(id);
   }), () => ({ enabled: !blocked() }));
   registerLocalAction({
-    id: "local.moveView", title: "Move View...", category: "View",
+    id: "local.moveView", title: message("Move View..."), category: message("View"),
     placements: [{ surface: "menubar.view", group: 0, order: 3 }],
   }, () => showMoveView(), () => ({ enabled: !blocked() && readLayout().availableViews().some(canShowMoveView) }));
   registerLocalAction({
-    id: "local.moveFocusedView", title: "Move Focused View...", category: "View", placements: [],
+    id: "local.moveFocusedView", title: message("Move Focused View..."), category: message("View"), placements: [],
   }, (ctx) => showMoveView(viewTarget(ctx)), (ctx) => ({ enabled: canShowMoveView(viewTarget(ctx)) }));
   registerLocalAction({
-    id: "local.resetViewLocation", title: "Reset Location", category: "View", keywords: "Reset View Location", placements: [],
+    id: "local.resetViewLocation", title: message("Reset Location"), category: message("View"),
+    keywords: message("Reset View Location"), placements: [],
   }, (ctx) => {
     const id = viewTarget(ctx);
     if (id) resetViewLocation(id);
-    else pickView("Reset Location", resetViewLocation, canResetViewLocation);
+    else pickView(message("Reset Location"), resetViewLocation, canResetViewLocation);
   }, (ctx) => {
     const id = viewTarget(ctx);
     return { enabled: id ? canResetViewLocation(id) : !blocked() && readLayout().availableViews().some(canResetViewLocation) };
   });
   for (const [index, { prefix, title, shortcut }] of quickPickModes.entries()) {
     registerLocalAction({
-      id: quickPickActions[prefix], title, shortcut, category: "View",
+      id: quickPickActions[prefix], title, shortcut, category: message("View"),
       placements: [{ surface: "menubar.view", group: 0, order: index + 2 }],
     }, (ctx) => quickInput.openQuickAccess(prefix, ctx), () => quickInput.quickPickStatus(prefix));
   }
   return {
     ...editors,
     splitEditorActions,
+    activityActions: options.activityActions,
     preferences,
     layoutVersion,
     viewLayout: () => readLayout().clone(),
@@ -1171,12 +1240,8 @@ export function createWorkbenchStore(
     containerAvailable: (id: string) => readLayout().containerAvailable(id),
     registeredContainers: () => readLayout().registeredContainers(),
     hasViews: (area: ViewArea) => readLayout().hasViews(area),
-    containerTitle: (id: string) => {
-      const current = readLayout();
-      // A mount names its destination in pickers, but the pane it will reveal in the rail.
-      const member = current.isViewMount(id) && current.viewToReveal(id);
-      return member ? current.viewTitle(member) : current.containerTitle(id);
-    },
+    containerTitle,
+    containerLabel,
     canCloseContainer,
     closeContainer,
     canDockContainer,
@@ -1202,6 +1267,8 @@ export function createWorkbenchStore(
     viewsInContainer: (id: string, openOnly = false) => readLayout().views(id, openOnly),
     preferredView: (container: string) => readLayout().preferredView(container),
     viewTitle: (id: string) => readLayout().viewTitle(id),
+    viewLabel,
+    editorTabLabel,
     setViewTitle,
     viewCollapsed: (id: string) => readLayout().viewCollapsed(id),
     setViewCollapsed: (id: string, collapsed: boolean) => {
@@ -1306,10 +1373,11 @@ export function createWorkbenchStore(
     // Programmatic split requests share the contributed command's status and handler,
     // without registering a second shortcut or command palette item.
     invokeAction: splitEditorActions
-      ? (id: string, ctx?: ActionContext) => actions.api.invokeAction(
+      ? (id: string, ctx?: ActionContext, trigger?: ActionTrigger) => actions.api.invokeAction(
         id === "workbench.action.splitEditorRight" ? splitEditorActions.right
           : id === "workbench.action.splitEditorDown" ? splitEditorActions.down : id,
         ctx,
+        trigger,
       )
       : actions.api.invokeAction,
     addAction,

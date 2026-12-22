@@ -61,24 +61,29 @@ inline void editors(StudioHost& studio, const QuickInputProvider::Add& add) {
         const auto index = tabs.location(id);
         if (!index) continue;
         const auto group = std::find(groups.begin(), groups.end(), *index);
-        auto detail = "Group " + std::to_string(1 + (group - groups.begin())) + " · " + id;
-        if (tabs.pinned(id)) detail += " · Pinned";
-        if (tabs.preview(id)) detail += " · Preview";
-        add({id, controller.editor_title(id), {}, {}, true, {}, {}, detail, priority--, tabs.active() == id});
+        auto detail = localize("Group {number}", {{"number", std::to_string(1 + (group - groups.begin()))}});
+        detail.append(" · ").append(id);
+        if (tabs.pinned(id)) detail.append(" · ").append(localize("Pinned"));
+        if (tabs.preview(id)) detail.append(" · ").append(localize("Preview"));
+        add(localized_command({id, controller.editor_title(id), {}, {}, true, {}, {}, detail, priority--,
+            tabs.active() == id}));
     }
 }
 
 inline std::shared_ptr<QuickInput> create(StudioHost& studio, std::string_view prefix) {
     auto input = std::make_shared<QuickInput>();
     input->initial_prefix = prefix;
-    input->hint = "Type ? to see search providers";
+    input->hint = localize("Type ? to see search providers");
+    input->no_matches = localize("No matching results");
     const auto shortcut = [&](const char* id, const char* fallback) {
         return std::string(studio.preferences.shortcut(id, fallback));
     };
+    const auto label = [](std::string_view source) { return std::string(localize(source)); };
     input->providers = {
-        {"", "Quick Open", shortcut(quick_open, "Ctrl+P"), "No matching editors",
+        {"", label(message("Quick Open")), shortcut(quick_open, "Ctrl+P"), label(message("No matching editors")),
             [&studio](auto, const auto& add) { editors(studio, add); }},
-        {">", "Show All Commands", "Ctrl+Shift+P", "No matching commands.", [&studio](auto text, const auto& add) {
+        {">", label(message("Show All Commands")), "Ctrl+Shift+P", label(message("No matching commands.")),
+                [&studio](auto text, const auto& add) {
             const auto& history = studio.command_history;
             for (const auto& target : studio.offered) {
                 auto action = studio.actions.present_action(target);
@@ -91,25 +96,30 @@ inline std::shared_ptr<QuickInput> create(StudioHost& studio, std::string_view p
                     def.keywords += ' ';
                     def.keywords += status.disabled_reason;
                 }
-                add({def.id, def.title, def.category, studio.preferences.shortcut(def.id, def.shortcut),
-                    status.enabled, def.keywords, status.disabled_reason, {}, priority, status.checked});
+                add(localized_command({def.id, def.title, def.category,
+                    studio.preferences.shortcut(def.id, def.shortcut), status.enabled, def.keywords,
+                    status.disabled_reason, {}, priority, status.checked}));
             }
-        }, {}, 0, {"Recently Used", "Other Commands"}},
-        {"@", "Go to Object", shortcut(find_object, "Ctrl+Shift+O"), "No matching objects",
+        }, {}, 0, {label(message("Recently Used")), label(message("Other Commands"))}},
+        {"@", label(message("Go to Object")), shortcut(find_object, "Ctrl+Shift+O"), label(message("No matching objects")),
             [&studio](auto, const auto& add) { objects(studio, add); }, {}, 500},
-        {"#", "Search Workspace", shortcut(workspace, "Ctrl+T"), "No matching workspace items",
+        {"#", label(message("Search Workspace")), shortcut(workspace, "Ctrl+T"),
+            label(message("No matching workspace items")),
             [&studio](auto, const QuickInputProvider::Add& add) {
                 editors(studio, add);
                 for (const auto id : studio.layout.available_views()) {
                     if (studio.layout.area(id) == ViewArea::Editor) continue;
-                    add({"view/" + std::string(id), studio.layout.view_title(id), "Views", {}, true, id});
+                    const auto row = "view/" + std::string(id);
+                    add(localized_command({row, studio.layout.view_title(id), message("Views"), {}, true, id}));
                 }
                 objects(studio, add);
             }, {}, 500},
-        {":", "Go to Location", shortcut(location, "Ctrl+Alt+G"), "Enter coordinates as x, y or x y",
+        {":", label(message("Go to Location")), shortcut(location, "Ctrl+Alt+G"),
+            label(message("Enter coordinates as x, y or x y")),
             [](auto text, const QuickInputProvider::Add& add) {
-                if (quick_input_coordinates(text)) add({"location", "Go to Location", {}, {}, true, {}, {}, text});
-            }, studio.viewport.view() ? "" : "The viewport is not available."},
+                if (quick_input_coordinates(text))
+                    add({"location", localize("Go to Location"), {}, {}, true, {}, {}, text});
+            }, studio.viewport.view() ? std::string{} : label(message("The viewport is not available."))},
     };
     return input;
 }

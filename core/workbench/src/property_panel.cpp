@@ -1,5 +1,6 @@
 #include <rmlui_visual/property_panel.hpp>
 #include <rmlui_visual/icon_names.hpp>
+#include <rmlui_visual/locale.hpp>
 #include "icon_markup.hpp"
 #include "rml_document.hpp"
 #include <algorithm>
@@ -30,7 +31,8 @@ std::string key_button_markup(const std::string& id, const std::string& label, P
     if (key == PropertyKeyState::None) return {};
     const char* state = key == PropertyKeyState::Animated ? " property-animated" :
         key == PropertyKeyState::Keyed ? " property-keyed" : "";
-    const auto name = escaped(accessible_icon_name(property_key_icon, "Key " + label));
+    const auto name = escaped(accessible_icon_name(property_key_icon,
+        localize("Key {label}", {{"label", label}})));
     return "<button id=\"" + escaped(id + "-key") + "\" class=\"property-key" + state + " has-icon\" title=\"" +
         name + "\" aria-label=\"" + name + "\" aria-pressed=\"" + (key == PropertyKeyState::Keyed ? "true" : "false") +
         "\"" + (enabled ? "" : " disabled=\"disabled\" aria-disabled=\"true\"") + ">" +

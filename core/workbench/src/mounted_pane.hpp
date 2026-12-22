@@ -12,13 +12,14 @@ struct QuickPickInput;
 // A pane can live in a host document or share the persistent workbench layer. Only the latter routes input here.
 class MountedPane {
     RmlPanes panes_;
-    Rml::Element* editor_ = nullptr;
     bool pressed_ = false;
+    // Another surface owns the input, so this pane keeps its state and takes none.
+    bool covered() const;
 
 protected:
     MountedPane(Rml::Element& parent, PaneOverflow overflow);
     virtual ~MountedPane() = default;
-    void attach(Workbench& host, Rml::Element* editor);
+    void attach(Workbench& host);
     virtual void scroll_wheel(float wheel, int modifiers);
     char suppress_input = 0;
 
@@ -37,7 +38,12 @@ public:
     bool keyboard_active() const;
     bool input(const QuickPickInput& input);
     std::optional<Rect> caret() const;
+    // The focused text field or text area of this pane.
+    Rml::Element* focused_text() const;
     virtual bool dropdown_open() const { return false; }
+    // While visible, a modal pane covers the window and takes all of its input. The focus below it stays in place, and
+    // is active again when the pane closes.
+    virtual bool modal() const { return false; }
     virtual void describe_accessibility(AccessibilityFrame& frame, float ratio) const = 0;
     virtual bool accessibility_request(const AccessibilityRequest& request) = 0;
 };

@@ -1,4 +1,5 @@
 #include <rmlui_visual/viewport.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/parameter_prompt.hpp>
 #include <rmlui_visual/scene.hpp>
 #include <rmlui_visual/scene_renderer.hpp>
@@ -129,7 +130,7 @@ ViewportView& ViewportModule::add_view(std::string id, const ViewportCamera& cam
     };
     ViewPaneDescriptor descriptor;
     descriptor.id = id;
-    descriptor.title = text("Viewport");
+    descriptor.title = text(message("Viewport"));
     descriptor.default_area = ViewArea::Editor;
     // The host may lend another view between frames, so a view that renders reads the current one.
     descriptor.on_layout = [this, raw](const Rect& bounds) {
@@ -170,10 +171,8 @@ std::optional<std::string> ViewportModule::duplicate(ViewportView& source) {
     } catch (...) {
         error = "An exception that is not a std::exception";
     }
-    const auto* translate = context_->translate;
     OperatorResult refused;
-    refused.reason = translate && *translate ? (*translate)("The view could not be copied.") :
-        std::string("The view could not be copied.");
+    refused.reason = translated(context_->translate, message("The view could not be copied."));
     refused.error = std::move(error);
     refusals_.push(std::move(refused));
     return {};
@@ -280,10 +279,6 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
     const auto& document = context_->document;
     const auto& selection = context_->selection;
     const auto& shown = bound_view();
-    const auto text = [this](std::string_view english) {
-        const auto* translate = context_->translate;
-        return translate && *translate ? (*translate)(english) : std::string(english);
-    };
     // A refused or failed commit ends the drag, so its later moves neither commit nor fail again.
     const auto refuse = [&](OperatorResult refused) {
         refusals_.push(std::move(refused));
@@ -374,7 +369,8 @@ void ViewportModule::drag_object(ViewportView& view, const Vec3& offset, std::in
         }
         if (left_out) {
             OperatorResult refused;
-            refused.reason = text("The property is animated. Edit its keys instead.");
+            refused.reason = translated(context_->translate,
+                message("The property is animated. Edit its keys instead."));
             refusals_.push(std::move(refused));
         }
         // The values as they stood when the drag began, which give a move at another time its base, before the

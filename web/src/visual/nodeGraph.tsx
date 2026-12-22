@@ -1,3 +1,4 @@
+import { createRenderEffect, createRoot } from "solid-js";
 import { Portal, render } from "solid-js/web";
 import {
   createNodeGraphViewport as createCanvas,
@@ -5,11 +6,13 @@ import {
   type NodeGraphViewport,
   type NodeGraphViewportOptions as CanvasOptions,
 } from "../modules/node_graph/index.ts";
+import { t } from "../workbench/locale.ts";
 import { hoverBlocked, HoverPopup } from "../workbench/ui/HoverTooltip.tsx";
 import { ContextMenu, type ContextMenuItem } from "../workbench/views/ContextMenu.tsx";
 import "./application.css";
 
 export interface NodeContextAction {
+  /** English text, translated when the menu opens. */
   label: string;
   enabled?(id: string): boolean;
   run(id: string): void;
@@ -21,6 +24,8 @@ export interface NodeGraphViewportOptions extends CanvasOptions {
   nodeHelp?: boolean | ((id: string) => readonly string[]);
   /** Offer Zoom to Node on right-click, Menu or Shift+F10. */
   nodeContextMenu?: boolean;
+  /** Report or wrap the menu's Zoom to Node. Call `zoom` to move the camera. */
+  onZoomToNode?(id: string, zoom: () => void): void;
   /** Host actions receive the contextual node ID, not the current selection. */
   nodeContextAction?: NodeContextAction | readonly NodeContextAction[];
 }
@@ -36,23 +41,27 @@ export function createNodeGraphViewport(options: NodeGraphViewportOptions): Node
   const doc = canvas.ownerDocument;
   const previous = new Map<string, string | null>();
   function attribute(key: string, value: string, append = false) {
-    const old = canvas.getAttribute(key);
-    previous.set(key, old);
+    if (!previous.has(key)) previous.set(key, canvas.getAttribute(key));
+    const old = previous.get(key);
     canvas.setAttribute(key, append && old ? `${old} ${value}` : value);
   }
-  if (!canvas.hasAttribute("aria-label") && !canvas.hasAttribute("aria-labelledby")) {
-    attribute("aria-label", "Node graph");
-  }
+  const named = canvas.hasAttribute("aria-label") || canvas.hasAttribute("aria-labelledby");
   if (!canvas.hasAttribute("role")) attribute("role", "application");
-  const instructions = ["Use the arrow keys to browse nodes."];
-  if (options.onSelect) instructions.push("Space selects.");
-  if (options.onActivate) instructions.push("Enter activates.");
   if (menu) {
-    instructions.push("Right-click or press Shift+F10 for Zoom to Node.");
     attribute("aria-haspopup", "menu");
     attribute("aria-keyshortcuts", "Shift+F10", true);
   }
-  attribute("aria-description", instructions.join(" "), true);
+  const disposeText = createRoot((dispose) => {
+    createRenderEffect(() => {
+      if (!named) attribute("aria-label", t("Node graph"));
+      const instructions = [t("Use the arrow keys to browse nodes.")];
+      if (options.onSelect) instructions.push(t("Space selects."));
+      if (options.onActivate) instructions.push(t("Enter activates."));
+      if (menu) instructions.push(t("Right-click or press Shift+F10 for Zoom to Node."));
+      attribute("aria-description", instructions.join(" "), true);
+    });
+    return dispose;
+  });
 
   let remove: (() => void) | undefined;
   let menuOpen = false;
@@ -70,6 +79,7 @@ export function createNodeGraphViewport(options: NodeGraphViewportOptions): Node
     },
     dismiss,
     dispose() {
+      disposeText();
       for (const [name, value] of previous) {
         if (value === null) canvas.removeAttribute(name);
         else canvas.setAttribute(name, value);
@@ -92,7 +102,7 @@ export function createNodeGraphViewport(options: NodeGraphViewportOptions): Node
       if (node.subtitle) rows.delete(node.subtitle);
       const metadata = [node.tag, node.badge].filter(Boolean).join(" · ");
       const body = Array.from(rows).join("\n");
-      const hint = menu ? "Right-click or Shift+F10 for Zoom to Node" : "";
+      const hint = menu ? t("Right-click or Shift+F10 for Zoom to Node") : "";
       const text = [title, node.subtitle, metadata, body, hint].filter(Boolean).join("\n");
       remove = render(() => (
         <Portal mount={doc.body}>
@@ -115,17 +125,17 @@ export function createNodeGraphViewport(options: NodeGraphViewportOptions): Node
   }
   if (menu) {
     tools.menu = (node, point, zoom) => {
-      const items: ContextMenuItem[] = [{ id: "zoom", label: "Zoom to Node" }];
+      const items: ContextMenuItem[] = [{ id: "zoom", label: t("Zoom to Node") }];
       actions?.forEach((action, index) => {
-        items.push({ id: String(index), label: action.label, enabled: action.enabled?.(node.id) });
+        items.push({ id: String(index), label: t(action.label), enabled: action.enabled?.(node.id) });
       });
       menuOpen = true;
       remove = render(() => (
         <ContextMenu
-          ownerDocument={doc} label={`Actions for ${node.label || node.id}`}
+          ownerDocument={doc} label={t("Actions for {name}", { name: node.label || node.id })}
           x={point.x} y={point.y} items={items} close={dismiss}
           invokeAction={(id) => {
-            if (id === "zoom") return zoom();
+            if (id === "zoom") return options.onZoomToNode ? options.onZoomToNode(node.id, zoom) : zoom();
             const action = actions![Number(id)];
             if (action.enabled?.(node.id) !== false) action.run(node.id);
           }}

@@ -1,4 +1,5 @@
 #include <rmlui_visual/font_advances.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/node_graph_model.hpp>
 #include <rmlui_visual/workbench_policy.hpp>
 
@@ -937,8 +938,9 @@ void set_group_collapsed(GraphScene &scene, std::string_view group_id,
   if (collapsed) {
     const std::size_t count = group_descendant_nodes(scene, grp->id).size();
     const auto header = group_metrics(*grp, count);
-    const auto label = std::to_string(count) +
-                       (count == 1 ? " item collapsed" : " items collapsed");
+    const auto label = localize(count == 1 ? message("{count} item collapsed")
+                                           : message("{count} items collapsed"),
+                                {{"count", std::to_string(count)}});
     grp->expanded_width = grp->width;
     grp->expanded_height = grp->height;
     grp->collapsed = true;

@@ -4,6 +4,7 @@
 
 #include <rmlui_visual/design_scale.hpp>
 #include <rmlui_visual/design_tokens.hpp>
+#include <rmlui_visual/translate.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -384,7 +385,7 @@ float Workbench::place_title_bar(const TitleBarContent& content,
             throw std::invalid_argument("Invalid menu bar menu: " + menu.id);
         if (!menu_ids.insert(menu.id).second) throw std::invalid_argument("Duplicate menu bar menu: " + menu.id);
     }
-    const auto text = [&](const char* source) { return translate ? translate(source) : std::string(source); };
+    const auto text = [&](std::string_view source) { return translated(translate, source); };
     const bool custom = p.title_frame && p.title_frame->active();
     const bool maximized = custom && p.title_frame->maximized();
     if (bar.app_glyph != content.app_icon) {
@@ -394,7 +395,7 @@ float Workbench::place_title_bar(const TitleBarContent& content,
     const auto same_menu = [](const MenuBarMenu& a, const MenuBarMenu& b) {
         return a.id == b.id && a.title == b.title && a.surface == b.surface;
     };
-    auto application_label = text("Application Menu");
+    auto application_label = text(message("Application Menu"));
     if (bar.application_label != application_label || bar.menus.size() != content.menus.size() ||
             !std::equal(bar.menus.begin(), bar.menus.end(), content.menus.begin(), same_menu)) {
         if (p.focused && belongs_to(p.context->GetFocusElement(), bar.menubar)) clear_focus();
@@ -428,7 +429,8 @@ float Workbench::place_title_bar(const TitleBarContent& content,
         bar.window_group->SetClass("hidden", !custom);
     }
     bar.set_maximized(maximized);
-    bar.set_labels({text("Minimize"), text(maximized ? "Restore" : "Maximize"), text("Close")});
+    bar.set_labels({text(message("Minimize")), text(maximized ? message("Restore") : message("Maximize")),
+        text(message("Close"))});
     bar.maximize->SetClass("hover", custom && p.title_frame->maximize_hovered());
     if (!bar.visible) {
         bar.root->RemoveProperty("display");
@@ -874,7 +876,8 @@ Rect Workbench::place_overlay(const OverlayWidgetSpec& spec, const Rect& viewpor
             return a.id == b.id && a.label == b.label && a.primary == b.primary && a.enabled == b.enabled;
         });
     const bool same = ov.spec.title == spec.title && ov.spec.message == spec.message &&
-        ov.spec.severity == spec.severity && ov.spec.dismissible == spec.dismissible && same_actions;
+        ov.spec.severity == spec.severity && ov.spec.dismissible == spec.dismissible && same_actions &&
+        ov.language == language_revision();
     if (same && ov.visible && same_rect(ov.viewport, viewport) && ov.spec.anchor == spec.anchor &&
         same_rect(ov.spec.explicit_rect, spec.explicit_rect) &&
         ov.placed_scale == p.frame.framebuffer_scale && ov.last_blocked == p.frame.blocked)
@@ -886,6 +889,7 @@ Rect Workbench::place_overlay(const OverlayWidgetSpec& spec, const Rect& viewpor
         if (restore) clear_focus();
         if (belongs_to(p.hover, ov.root)) p.hover = nullptr;
         ov.spec = spec;
+        ov.language = language_revision();
         ov.rebuild(p.frame.blocked);
     } else {
         ov.spec.anchor = spec.anchor;

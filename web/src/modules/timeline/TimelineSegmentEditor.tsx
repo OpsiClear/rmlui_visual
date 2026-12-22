@@ -9,6 +9,7 @@ import { type Component } from "solid-js";
 
 import type { TimelineLaneSegment } from "./TimelineBar.tsx";
 import { useTimelineBarContext } from "./TimelineBarContext.ts";
+import { t } from "../../workbench/locale.ts";
 
 export interface TimelineSegmentEditorProps {
   readonly segment: TimelineLaneSegment;
@@ -26,13 +27,14 @@ export const TimelineSegmentEditor: Component<TimelineSegmentEditorProps> = (
         {ctx.formatSegmentTime(props.segment.endTime)}
       </span>
       <span>
-        src {ctx.formatSegmentTime(props.segment.sourceStartTime)}
-        {" - "}
-        {ctx.formatSegmentTime(props.segment.sourceEndTime)}
+        {t("src {start} - {end}", {
+          start: ctx.formatSegmentTime(props.segment.sourceStartTime),
+          end: ctx.formatSegmentTime(props.segment.sourceEndTime),
+        })}
       </span>
-      <span>{props.segment.enabled ? "Enabled" : "Disabled"}</span>
+      <span>{props.segment.enabled ? t("Enabled") : t("Disabled")}</span>
       {ctx.props.updateLaneSegment && (
-        <span>Drag to move, drag edges to trim inward</span>
+        <span>{t("Drag to move, drag edges to trim inward")}</span>
       )}
     </div>
   );

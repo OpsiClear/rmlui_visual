@@ -1,6 +1,9 @@
 import { strict as assert } from "node:assert";
 import type { Window as TestWindow } from "npm:happy-dom@20.8.9";
-import { attachToolHelp, mountWorkbench, VSCODE_BUILTIN_THEMES, type WorkbenchSlots } from "./visual.ts";
+import { vscodeThemePresets } from "../theme/index.ts";
+import { locales, selectPseudoLocale } from "../workbench/locale.ts";
+import { defaultProfile } from "../workbench/workbenchPreferences.ts";
+import { attachToolHelp, language, mountWorkbench, VSCODE_BUILTIN_THEMES, type WorkbenchSlots } from "./visual.ts";
 import { mountCollection } from "./collection.tsx";
 import type { WorkbenchManifest } from "./controller.ts";
 
@@ -126,7 +129,8 @@ function mount(
   options:
     & Pick<
       WorkbenchSlots,
-      "layoutControlPresentation" | "hiddenActivityBarFallback" | "onShowingViews" | "breadcrumbsFor"
+      | "layoutControlPresentation" | "hiddenActivityBarFallback" | "onShowingViews" | "breadcrumbsFor" | "stories"
+      | "workspace" | "messages" | "onSettingsChange"
     >
     & { files?: HTMLElement; extraViews?: WorkbenchSlots["views"]; extraCommands?: WorkbenchSlots["commands"] } = {},
 ) {
@@ -264,6 +268,54 @@ Deno.test("mounted workbench moves live content through a menu, inline activity 
     assert.equal(edit.value, "unsaved content");
     app.setBadge("project");
     assert.equal(root.querySelector(".workbench-activity-badge"), null);
+  } finally {
+    await cleanup();
+  }
+});
+
+Deno.test("each control reports its own trigger, and layout updates keep the host's context keys", async () => {
+  const actions = application.ui.contributions.actions.map(({ id }) => id);
+  const text = { role: "reader", want: "arrange the window", benefit: "I can read more" };
+  const { app, button, cleanup } = mount(1360, {
+    ...application,
+    layout: { ...application.layout, activityActions: { project: "files.home" } },
+  }, {
+    stories: {
+      stories: [
+        {
+          id: "hide", ...text,
+          steps: [{ actions: ["files.home"], triggers: ["click"], result: "Files hide", expect: "!sideBarVisible" }],
+        },
+        { id: "rest", ...text, steps: [{ actions, result: "The host reacts", changes: ["host.revision"] }] },
+      ],
+    },
+  });
+  const { store, stories } = app.controller;
+  assert.ok(stories);
+  const last = () => {
+    const { action, trigger } = stories.records().at(-1)!;
+    return [action, trigger];
+  };
+  try {
+    store.setContextKey("host.revision", 1);
+    button('.workbench-activity-item[data-container-id="project"]').click();
+    assert.deepEqual(last(), ["files.home", "click"]);
+    assert.equal(stories.progress()[0].state, "completed");
+    assert.equal(store.contextKeys()["host.revision"], 1);
+    assert.equal(store.contextKeys()["viewContainer.project.location"], "PrimarySideBar");
+    button('[data-chrome-tool="preview"]').click();
+    assert.deepEqual(last(), ["preview", "click"]);
+    assert.ok(press("b", { ctrlKey: true }));
+    assert.deepEqual(last(), ["toggle.files", "shortcut"]);
+    button(".workbench-menubar-titles button").click();
+    [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')]
+      .find((item) => item.textContent?.includes("Move files to Panel"))!.click();
+    assert.deepEqual(last(), ["files.panel", "menu"]);
+    button(".workbench-command-palette").click();
+    assert.deepEqual(last(), ["workbench.action.showCommands", "click"]);
+    store.setQuickPickQuery("Move files to Primary");
+    assert.ok(store.acceptQuickPick());
+    assert.deepEqual(last(), ["files.home", "palette"]);
   } finally {
     await cleanup();
   }
@@ -491,7 +543,7 @@ Deno.test("compact rail and host icon controls share accessible hints without mo
     assert.equal(target.getAttribute("aria-keyshortcuts"), "Control+P");
     rail.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
     assert.ok(document.querySelector('[role="tooltip"]'));
-    window.dispatchEvent(new Event("resize"));
+    document.defaultView!.dispatchEvent(new Event("resize"));
     assert.equal(document.querySelector('[role="tooltip"]'), null);
     app.controller.store.preferences.set("compactRail", false);
     assert.equal(app.controller.store.describeAction("compact")?.status.checked, false);
@@ -1381,12 +1433,282 @@ Deno.test("without a theme utility the rail opens Settings as a dialog", async (
     settings.focus();
     settings.click();
     await Promise.resolve();
-    assert.ok(
-      document.querySelector('[role="dialog"] [aria-label="Settings scope"]'),
-    );
+    assert.ok(document.querySelector('[role="dialog"] .wb-preferences'));
     press("Escape");
     await Promise.resolve();
     assert.equal(document.querySelector('[role="dialog"]'), null);
+  } finally {
+    await cleanup();
+  }
+});
+
+const settingsApplication = {
+  ...application,
+  ui: {
+    ...application.ui,
+    title: "Sketches",
+    contributions: {
+      ...application.ui.contributions,
+      actions: [...application.ui.contributions.actions, { id: "settings.open", title: "Sketch Settings" }],
+      settings: [
+        {
+          id: "sketch.grid", title: "Canvas grid", section: "Drawing", default: "dots",
+          choices: [{ value: "dots", label: "Dots" }, { value: "lines", label: "Lines" }],
+        },
+        { id: "sketch.depth", title: "Link depth", section: "Drawing", default: 2, minimum: 1, maximum: 5 },
+      ],
+    },
+  },
+  layout: { ...application.layout, settingsAction: "settings.open" },
+} satisfies WorkbenchManifest;
+
+const settle = () => (window as unknown as TestWindow).happyDOM.waitUntilComplete();
+const settingsPanel = () => document.querySelector('[role="dialog"] .wb-preferences');
+const settingRow = (id: string) => document.querySelector(`.wb-setting[data-setting="${id}"]`)!;
+const modified = (id: string) => settingRow(id).classList.contains("wb-setting-modified");
+
+function choose(id: string, value: string) {
+  const select = settingRow(id).querySelector("select")!;
+  select.value = value;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+function savedText(workspace: string) {
+  const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)!);
+  return keys.filter((key) => key.includes(workspace)).map((key) => localStorage.getItem(key)).join("\n");
+}
+
+function forget(workspace: string) {
+  const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)!);
+  for (const key of keys) if (key.includes(workspace)) localStorage.removeItem(key);
+}
+
+Deno.test("a host's settings command owns the rail gear and shortcut, and closing returns focus", async () => {
+  const { root, app, modes, button, cleanup } = mount(1360, settingsApplication);
+  const { controller } = app;
+  try {
+    const utilities = root.querySelectorAll<HTMLButtonElement>(".workbench-activity-utilities button");
+    assert.deepEqual([...utilities].map((item) => item.getAttribute("aria-label")), ["Settings"]);
+    assert.equal(controller.store.describeAction("local.settings"), undefined, "only one command opens Settings");
+    const [gear] = utilities;
+    assert.equal(gear.getAttribute("aria-keyshortcuts"), "Control+,");
+    gear.focus();
+    gear.click();
+    await settle();
+    assert.ok(settingsPanel()?.contains(document.activeElement));
+    press("Escape");
+    await settle();
+    assert.equal(settingsPanel(), null);
+    assert.ok(document.activeElement === gear);
+    assert.ok(press(",", { ctrlKey: true }));
+    assert.ok(settingsPanel());
+    press("Escape");
+    await settle();
+    assert.ok(controller.dispatch("settings.open"));
+    assert.ok(settingsPanel());
+    press("Escape");
+    await settle();
+
+    const initial = modes.at(-1);
+    button('[data-chrome-tool="appearance"]').click();
+    assert.notEqual(modes.at(-1), initial, "the theme command still works outside the rail");
+  } finally {
+    await cleanup();
+  }
+});
+
+Deno.test("openSettings goes to a section or page, and refuses an unknown title or a session dialog", async () => {
+  const { app, cleanup } = mount(1360, settingsApplication);
+  const { store } = app.controller;
+  const current = () => document.querySelector('.wb-settings-entry[aria-current="true"]')?.textContent;
+  try {
+    assert.ok(!app.openSettings("Missing"));
+    assert.equal(settingsPanel(), null);
+    assert.ok(app.openSettings("Drawing"));
+    await settle();
+    assert.equal(current(), "Drawing");
+    assert.ok(app.openSettings("Accessibility"));
+    assert.equal(current(), "Accessibility");
+    assert.ok(app.openSettings("Keyboard Shortcuts"));
+    assert.equal(current(), "Keyboard Shortcuts");
+    store.setDialog({
+      id: "confirm", kind: "confirm", title: "Confirm", message: "Sure?", promptValue: "", placeholder: "",
+      filters: "", defaultPath: "", fileMode: "openFile", actions: [], revision: 1, open: true,
+    });
+    await settle();
+    assert.equal(settingsPanel(), null, "a session dialog takes over");
+    assert.ok(!app.openSettings());
+    assert.ok(!app.controller.dispatch("settings.open"));
+    assert.equal(settingsPanel(), null);
+    store.setDialog(null);
+    assert.ok(app.openSettings());
+  } finally {
+    await cleanup();
+  }
+});
+
+Deno.test("setSetting and the panel share one value, and a session value is neither saved nor modified", async () => {
+  const workspace = "settings-values-check";
+  const { app, cleanup } = mount(1360, settingsApplication, { workspace });
+  try {
+    assert.ok(app.openSettings());
+    assert.ok(app.setSetting("sketch.grid", "lines"));
+    assert.equal(settingRow("sketch.grid").querySelector("select")!.value, "lines");
+    assert.ok(modified("sketch.grid"));
+    choose("sketch.grid", "dots");
+    assert.equal(app.setting("sketch.grid"), "dots");
+    assert.ok(!modified("sketch.grid"));
+
+    for (const [id, value] of [["sketch.grid", "stripes"], ["sketch.depth", 9], ["sketch.depth", "3"], ["missing", 1]] as const) {
+      assert.ok(!app.setSetting(id, value), `${id} = ${value}`);
+    }
+    assert.equal(app.setting("sketch.grid"), "dots");
+    assert.equal(app.setting("sketch.depth"), 2);
+
+    assert.ok(app.setSetting("sketch.grid", "lines"));
+    assert.ok(app.setSetting("sketch.depth", 4, { session: true }));
+    await settle();
+    assert.equal(app.setting("sketch.depth"), 4);
+    assert.equal(settingRow("sketch.depth").querySelector("input")!.value, "4");
+    assert.ok(!modified("sketch.depth"));
+    assert.match(savedText(workspace), /sketch\.grid/);
+    assert.doesNotMatch(savedText(workspace), /sketch\.depth/);
+  } finally {
+    await cleanup();
+    forget(workspace);
+  }
+});
+
+Deno.test("onSettingsChange starts from the saved values and reports each change once, with matching context keys", async () => {
+  const workspace = "settings-change-check";
+  const first = mount(1360, settingsApplication, { workspace });
+  try {
+    assert.ok(first.app.setSetting("sketch.grid", "lines"));
+    await settle();
+  } finally {
+    await first.cleanup();
+  }
+  const reported: unknown[] = [];
+  const { app, cleanup } = mount(1360, settingsApplication, {
+    workspace,
+    onSettingsChange: (values) => reported.push([values["sketch.grid"], values["sketch.depth"]]),
+  });
+  const keys = () => app.controller.store.contextKeys();
+  try {
+    assert.deepEqual(reported, [["lines", 2]]);
+    assert.equal(keys()["config.sketch.grid"], "lines");
+    assert.equal(keys().settingsOpen, false);
+    assert.ok(app.openSettings());
+    assert.equal(keys().settingsOpen, true);
+    choose("sketch.grid", "dots");
+    assert.ok(app.setSetting("sketch.grid", "dots"));
+    assert.ok(app.setSetting("sketch.depth", 3, { session: true }));
+    assert.deepEqual(reported, [["lines", 2], ["dots", 2], ["dots", 3]]);
+    assert.equal(keys()["config.sketch.grid"], "dots");
+    assert.equal(keys()["config.sketch.depth"], 3);
+  } finally {
+    await cleanup();
+    forget(workspace);
+  }
+});
+
+Deno.test("changes made in the Settings panel reach the stories that declare them", async () => {
+  const actions = settingsApplication.ui.contributions.actions.map(({ id }) => id);
+  const text = { role: "artist", want: "set up the canvas", benefit: "it suits my drawing" };
+  const rest = { id: "rest", ...text, steps: [{ actions, result: "The host reacts", changes: ["host.revision"] }] };
+  const declared = {
+    interactions: [
+      { id: "settings.change", title: "Change a setting" }, { id: "settings.reset", title: "Reset a setting" },
+    ],
+    stories: [{
+      id: "grid", ...text,
+      steps: [
+        { actions: ["settings.change"], result: "The grid shows lines", expect: "config.sketch.grid == 'lines'" },
+        { actions: ["settings.reset"], result: "The grid shows dots", expect: "config.sketch.grid == 'dots'" },
+      ],
+    }, rest],
+  };
+  for (const stories of [declared, { stories: [rest] }]) {
+    const { app, cleanup } = mount(1360, settingsApplication, { stories });
+    try {
+      assert.ok(app.openSettings());
+      choose("sketch.grid", "lines");
+      assert.equal(app.setting("sketch.grid"), "lines");
+      settingRow("sketch.grid").querySelector<HTMLButtonElement>(".wb-setting-reset")!.click();
+      assert.equal(app.setting("sketch.grid"), "dots");
+      assert.ok(app.setSetting("sketch.grid", "lines"));
+      const recorder = app.controller.stories!;
+      assert.deepEqual(
+        recorder.records().map(({ action, trigger }) => [action, trigger]),
+        stories === declared ? [["settings.change", "click"], ["settings.reset", "click"]] : [],
+      );
+      if (stories === declared) assert.equal(recorder.progress()[0].state, "completed");
+    } finally {
+      await cleanup();
+    }
+  }
+});
+
+Deno.test("a language switch updates an open workbench with the host's texts, and dispose restores the page", async () => {
+  const page = document.documentElement;
+  const before = page.getAttribute("lang");
+  page.setAttribute("lang", "en-GB");
+  // Host tables outlive a workbench, so this uses a language that no other check selects.
+  const messages = {
+    languages: ["nl"],
+    messages: {
+      Settings: ["Voorkeuren"], "Canvas grid": ["Raster"], Lines: ["Lijnen"], Project: ["Projectmap"],
+      View: ["Weergave"], Preview: ["Voorbeeld"],
+    },
+  };
+  const { root, app, cleanup } = mount(1360, settingsApplication, { messages });
+  const rail = () => root.querySelector('.workbench-activity-item[data-container-id="project"]')!.getAttribute("aria-label");
+  const shown = () => [
+    rail(),
+    root.querySelector(".workbench-menubar-titles button")!.textContent,
+    root.querySelector('[data-chrome-tool="preview"]')!.getAttribute("aria-label"),
+    settingsPanel()!.querySelector(".wb-settings-title")!.textContent,
+    settingRow("sketch.grid").querySelector(".wb-setting-title")!.textContent,
+    settingRow("sketch.grid").querySelectorAll("option")[1].textContent,
+  ];
+  const english = ["Project", "View", "Preview", "Settings", "Canvas grid", "Lines"];
+  try {
+    assert.ok(app.openSettings());
+    assert.deepEqual(shown(), english);
+    choose("appearance.language", "nl");
+    assert.deepEqual(shown(), ["Projectmap", "Weergave", "Voorbeeld", "Voorkeuren", "Raster", "Lijnen"]);
+    assert.deepEqual([page.lang, root.lang], ["nl", "nl"]);
+    choose("appearance.language", "en");
+    assert.deepEqual(shown(), english);
+    assert.deepEqual([page.lang, root.lang], ["en", "en"]);
+    assert.ok(app.setSetting("appearance.language", "nl"));
+    assert.equal(rail(), "Projectmap");
+  } finally {
+    await cleanup();
+  }
+  try {
+    assert.equal(language(), "en");
+    assert.equal(page.getAttribute("lang"), "en-GB");
+    assert.equal(root.getAttribute("lang"), null);
+  } finally {
+    if (before === null) page.removeAttribute("lang");
+    else page.setAttribute("lang", before);
+  }
+});
+
+Deno.test("the light/dark command saves a theme, and going back leaves the setting unmodified", async () => {
+  const { app, modes, cleanup } = mount(1360, settingsApplication);
+  try {
+    assert.equal(app.setting("appearance.theme"), "");
+    assert.equal(modes.at(-1), "dark");
+    assert.ok(app.controller.dispatch("appearance"));
+    assert.equal(app.setting("appearance.theme"), "light-2026");
+    assert.equal(modes.at(-1), "light");
+    assert.ok(app.controller.dispatch("appearance"));
+    assert.equal(app.setting("appearance.theme"), "");
+    assert.equal(modes.at(-1), "dark");
+    assert.ok(app.openSettings());
+    assert.ok(!modified("appearance.theme"));
   } finally {
     await cleanup();
   }
@@ -1401,6 +1723,197 @@ Deno.test("automatic reveals respect the embedding width and cannot cover an act
     assert.ok(app.reveal("info", { focus: true }));
     assert.ok(info.closest(".app-side-drawer"));
   } finally {
+    await cleanup();
+  }
+});
+
+// Text the fixture supplies as data. Everything else on screen belongs to an interface and must pass through t().
+const hostText = [
+  "Selected file", "Draft.txt", "Results.csv",
+  ...Object.values(VSCODE_BUILTIN_THEMES).map(({ label }) => label),
+  ...Object.values(vscodeThemePresets).map(({ name }) => name),
+  ...locales.flatMap(({ name, english }) => [name, english]),
+].sort((a, b) => b.length - a.length);
+// Command and setting IDs, such as appearance.scale.
+const identifier = /(?<![\p{L}.])[a-z]\w*(?:\.\w+)+/gu;
+const spokenAttributes = [
+  "aria-label", "aria-description", "aria-valuetext", "aria-roledescription", "title", "placeholder", "alt",
+  "data-workbench-hover",
+];
+const shortcutText = /\(\S\)|(?:(?:Ctrl|Alt|Shift|Meta) ?\+ ?)*(?:Arrow(?:Left|Right|Up|Down)|F\d+|Escape|Esc|Enter|Delete|Backspace|Space|(?<=\+ ?)\S)(?!\p{L})/gu;
+
+/** The part of a text that did not come from t(), apart from data, shortcuts and punctuation. */
+function untranslated(text: string) {
+  let rest = text;
+  for (let previous = ""; previous !== rest;) {
+    previous = rest;
+    rest = rest.replace(/⟦[^⟦⟧]*⟧/g, " ");
+  }
+  if (rest.trim() === defaultProfile) return "";
+  for (const data of hostText) rest = rest.replaceAll(data, " ");
+  return /\p{L}/u.test(rest.replace(identifier, " ").replace(shortcutText, " ")) ? rest.trim() : "";
+}
+
+function bypassedText() {
+  const found = new Set<string>();
+  for (const element of document.body.querySelectorAll("*")) {
+    if (element.closest("[hidden], [data-closed], script, style, kbd, .workbench-symbol")) continue;
+    for (const name of spokenAttributes) {
+      const value = element.getAttribute(name);
+      if (value && untranslated(value)) found.add(`${name}: ${value}`);
+    }
+    // Highlighted matches split one label between several elements.
+    const label = element.closest(".workbench-quick-pick-label");
+    const nodes = label ? element === label ? [element] : [] : element.childNodes;
+    for (const node of nodes) {
+      if ((label || node.nodeType === Node.TEXT_NODE) && untranslated(node.textContent!)) {
+        found.add(node.textContent!.trim());
+      }
+    }
+    if (element instanceof HTMLTextAreaElement && element.readOnly && untranslated(element.value)) {
+      found.add(element.value);
+    }
+  }
+  return [...found];
+}
+
+Deno.test("every label, tooltip and accessible name of a workbench passes through t()", async () => {
+  const collection = document.createElement("div");
+  const { app, button, cleanup } = mount(1360, {
+    ...application,
+    layout: { ...application.layout, toolHelp: { preview: "Open the selected file beside the list" } },
+  }, { extraViews: { draft: document.createElement("div"), results: collection } });
+  const rows = mountCollection(collection, {
+    snapshot: { id: "results", label: "Results.csv", state: "Loading", rows: [] },
+  });
+  const { store } = app.controller;
+  const failures: Record<string, string[]> = {};
+  async function sweep(surface: string, close?: () => void) {
+    await Promise.resolve();
+    const found = bypassedText();
+    if (found.length) failures[surface] = found;
+    close?.();
+    await Promise.resolve();
+  }
+  function contextMenu(selector: string) {
+    button(selector).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  }
+  const dismissMenu = () => assert.ok(press("Escape"));
+  const dismissPicker = () => store.dismissQuickPick();
+  selectPseudoLocale((source) => `⟦${source.replace(/^[a-z-]+\|/, "")}⟧`);
+  try {
+    await sweep("shell");
+    app.setBadge("project", "3", true);
+    app.setCommandStates({ preview: { enabled: false, disabledReason: "Select a file first" } });
+    await sweep("disabled commands");
+    app.setCommandStates({});
+
+    button(".workbench-menubar-titles button").click();
+    await sweep("View menu", dismissMenu);
+    for (const selector of [
+      ".app-left-panel-area .workbench-sidebar-layout", ".app-right-panel-area .workbench-sidebar-layout",
+      ".rvis-application-toolbar button[aria-haspopup]",
+    ]) {
+      button(selector).click();
+      await sweep(selector, dismissMenu);
+    }
+    contextMenu(".workbench-status-bar button");
+    await sweep("status bar menu", dismissMenu);
+
+    store.openEditorTab({ id: "draft", title: "Draft.txt", kind: "log", dirty: true, pinned: true });
+    store.openEditorTab({ id: "results", title: "Results.csv", kind: "log", preview: true });
+    await sweep("editor tabs");
+    contextMenu('[data-tab-id="results"]');
+    await sweep("editor tab menu", dismissMenu);
+    store.splitEditorGroup("horizontal");
+    store.toggleEditorGroupLock(store.activeEditorGroupId());
+    await sweep("split and locked groups");
+    contextMenu('.workbench-editor-group:not(.active) [data-tab-id="results"]');
+    await sweep("tab menu with groups", dismissMenu);
+    button(".workbench-editor-group.active .workbench-editor-actions button[aria-haspopup]").click();
+    await sweep("editor group menu", dismissMenu);
+    store.openQuickAccess();
+    await sweep("open editors", dismissPicker);
+    store.invokeAction("local.editor.close", {
+      scope: "local.editor", view: store.editorLeaves()[0].id, item: "draft",
+    });
+    await sweep("discard changes", dismissPicker);
+
+    store.openQuickAccess(">");
+    await sweep("Command Palette");
+    store.setQuickPickQuery("toggle");
+    await sweep("Command Palette search", dismissPicker);
+    store.openQuickAccess("?");
+    await sweep("Quick Open help", dismissPicker);
+    store.openQuickAccess("@");
+    await sweep("unavailable search", dismissPicker);
+    for (const id of ["local.openView", "local.editor.pinnedSizing", "colors"]) {
+      assert.ok(store.invokeAction(id), id);
+      await sweep(id, dismissPicker);
+    }
+
+    for (const id of [
+      "local.layout.customize", "local.accessibilityHelp", "local.accessibleView",
+      "local.settings", "local.shortcuts", "local.profiles", "local.settingsSync",
+    ]) {
+      button(".workbench-command-palette").focus();
+      assert.ok(store.invokeAction(id), id);
+      const dialog = () => document.querySelector('[role="dialog"]:not([data-closed])');
+      await sweep(id, () => dialog()!.querySelector<HTMLButtonElement>(".rvis-dialog-close-button")!.click());
+      assert.equal(dialog(), null, `${id} closes`);
+    }
+
+    rows.update({ id: "results", label: "Results.csv", state: "Error", rows: [] });
+    await sweep("collection error");
+    rows.update({ id: "results", label: "Results.csv", state: "Ready", rows: [{
+      id: "a", title: "Results.csv", depth: 0, progress: { completed: 1, total: 2 },
+    }] });
+    await sweep("collection rows");
+    assert.deepEqual(failures, {});
+  } finally {
+    selectPseudoLocale();
+    rows.dispose();
+    await cleanup();
+  }
+});
+
+Deno.test("names that belong to the host are never translated, even when they are interface words", async () => {
+  const { root, app, cleanup } = mount(1360, application, { extraViews: { note: document.createElement("div") } });
+  const { store } = app.controller;
+  const label = (id: string) => root.querySelector(`[data-tab-id="${id}"] [role="tab"]`)?.getAttribute("aria-label");
+  selectPseudoLocale((source) => `⟦${source}⟧`);
+  try {
+    store.openEditorTab({ id: "note", title: "Panel", kind: "log" });
+    assert.equal(label("edit"), "⟦Document⟧");
+    assert.equal(label("note"), "Panel");
+    app.setViewTitle("edit", "Details");
+    assert.equal(label("edit"), "Details");
+    assert.equal(store.viewTitle("edit"), "Details");
+  } finally {
+    selectPseudoLocale();
+    await cleanup();
+  }
+});
+
+Deno.test("an open palette follows the language and finds commands by either title", async () => {
+  const { app, cleanup } = mount();
+  const { store } = app.controller;
+  const german = { "Toggle Status Bar": "Statusleiste umschalten", View: "Ansicht" } as Record<string, string>;
+  const first = () => store.quickPick()!.results[0]?.item.title;
+  try {
+    store.openQuickAccess(">");
+    store.setQuickPickQuery("toggle status bar");
+    assert.equal(first(), "Toggle Status Bar");
+    selectPseudoLocale((source) => german[source] ?? source);
+    await Promise.resolve();
+    assert.equal(first(), "Statusleiste umschalten", "the English title still matches");
+    store.setQuickPickQuery("statusleiste");
+    assert.equal(first(), "Statusleiste umschalten");
+    selectPseudoLocale();
+    await Promise.resolve();
+    assert.equal(store.quickPick()!.results.length, 0);
+  } finally {
+    selectPseudoLocale();
     await cleanup();
   }
 });

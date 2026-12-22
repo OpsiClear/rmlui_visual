@@ -1,4 +1,5 @@
 #include <rmlui_visual/extension_manager.hpp>
+#include <rmlui_visual/translate.hpp>
 
 #include <algorithm>
 #include <map>
@@ -7,8 +8,8 @@
 namespace rmlui_visual {
 namespace {
 
-constexpr auto stale_package = "The selected UI extension changed. Choose it again.";
-constexpr auto change_failed = "The UI extension could not be changed.";
+constexpr auto stale_package = message("The selected UI extension changed. Choose it again.");
+constexpr auto change_failed = message("The UI extension could not be changed.");
 
 std::string package_title(const ExtensionInfo& package) {
     if (!package.title.empty()) return package.title;
@@ -19,12 +20,12 @@ std::string package_title(const ExtensionInfo& package) {
 std::string_view completed(ExtensionManager::Operation operation) {
     using Operation = ExtensionManager::Operation;
     switch (operation) {
-    case Operation::Install: return "Installed";
-    case Operation::Update: return "Updated";
-    case Operation::Enable: return "Enabled";
-    case Operation::Disable: return "Disabled";
-    case Operation::Rollback: return "Rolled back";
-    case Operation::Remove: return "Removed";
+    case Operation::Install: return message("Installed");
+    case Operation::Update: return message("Updated");
+    case Operation::Enable: return message("Enabled");
+    case Operation::Disable: return message("Disabled");
+    case Operation::Rollback: return message("Rolled back");
+    case Operation::Remove: return message("Removed");
     }
     return {};
 }
@@ -48,22 +49,22 @@ bool ExtensionManager::Entry::matches(Section section) const {
 }
 
 std::string ExtensionManager::Entry::summary(const Translate& translate) const {
-    const auto text = [&](std::string_view label) { return translate ? translate(label) : std::string(label); };
-    const auto version = [&](const std::string& value) { return value.empty() ? text("Unversioned") : value; };
+    const auto text = [&](std::string_view label) { return translated(translate, label); };
+    const auto version = [&](const std::string& value) { return value.empty() ? text(message("Unversioned")) : value; };
     const auto& info = preview.info;
     if (!source.empty()) {
         auto result = text(source) + " · ";
-        if (!info.error.empty()) result += text("Unavailable");
-        else if (preview.current) result += text("Up to date");
+        if (!info.error.empty()) result += text(message("Unavailable"));
+        else if (preview.current) result += text(message("Up to date"));
         else if (preview.installed_version)
-            result += text("Installed") + " " + version(*preview.installed_version) + " · " + text("Update");
-        else result += text("Install");
+            result += text(message("Installed")) + " " + version(*preview.installed_version) + " · " + text(message("Update"));
+        else result += text(message("Install"));
         return result + " " + version(info.version);
     }
-    std::string result = info.present ? text("Version") + " " + version(info.version) : text("Removed");
-    if (info.rollback_version) result += " · " + text("Roll Back") + " " + version(*info.rollback_version);
-    if (!info.error.empty()) result += " · " + text("Unavailable");
-    else if (info.present) result += " · " + text(info.enabled ? "Enabled" : "Disabled");
+    std::string result = info.present ? text(message("Version")) + " " + version(info.version) : text(message("Removed"));
+    if (info.rollback_version) result += " · " + text(message("Roll Back")) + " " + version(*info.rollback_version);
+    if (!info.error.empty()) result += " · " + text(message("Unavailable"));
+    else if (info.present) result += " · " + text(info.enabled ? message("Enabled") : message("Disabled"));
     return result;
 }
 
@@ -93,7 +94,7 @@ const std::vector<ExtensionManager::Entry>& ExtensionManager::entries(const Exte
         for (auto& preview : candidates) {
             auto& entry = entries_.emplace_back();
             entry.key = "catalog/" + scope + std::to_string(entries_.size());
-            entry.source = catalog.label.empty() ? "Catalog" : catalog.label;
+            entry.source = catalog.label.empty() ? message("Catalog") : catalog.label;
             entry.preview = std::move(preview);
         }
     }
@@ -119,7 +120,7 @@ void ExtensionManager::open(Workbench& workbench) {
     active_ = true;
     refresh();
     browse();
-    workbench.open_quick_pick({"Search UI extensions", "No UI extensions installed."});
+    workbench.open_quick_pick({localize("Search UI extensions"), localize("No UI extensions installed.")});
     picker_session_ = workbench.quick_pick_session();
 }
 
@@ -146,7 +147,7 @@ float ExtensionManager::present(Workbench& workbench, const Rect& bounds, const 
         close(workbench);
         return 0;
     }
-    const auto text = [&](std::string_view label) { return translate ? translate(label) : std::string(label); };
+    const auto text = [&](std::string_view label) { return translated(translate, label); };
     const auto& inventory = entries(extensions);
     const auto* selected = selected_.empty() ? nullptr : find(selected_);
     if (!selected && !selected_.empty()) {
@@ -160,16 +161,16 @@ float ExtensionManager::present(Workbench& workbench, const Rect& bounds, const 
         const auto updates = std::count_if(inventory.begin(), inventory.end(), [](const auto& entry) {
             return entry.matches(Section::Updates);
         });
-        header_.controls = {{":installed", text("Installed"), 0, section_ == Section::Installed},
-            {":discover", text("Discover"), 0, section_ == Section::Discover},
-            {":updates", text("Updates") + " (" + std::to_string(updates) + ")", 0, section_ == Section::Updates},
-            {":refresh", text("Refresh")}};
+        header_.controls = {{":installed", text(message("Installed")), 0, section_ == Section::Installed},
+            {":discover", text(message("Discover")), 0, section_ == Section::Discover},
+            {":updates", text(message("Updates")) + " (" + std::to_string(updates) + ")", 0, section_ == Section::Updates},
+            {":refresh", text(message("Refresh"))}};
     }
-    if (manageable) header_.controls.push_back({":install", text("Install or update UI extension..."), 1});
-    header_.controls.push_back({":close", text("Close"), 1});
-    prompt_ = text(selected ? "Manage UI extensions" : "Search UI extensions");
+    if (manageable) header_.controls.push_back({":install", text(message("Install or update UI extension...")), 1});
+    header_.controls.push_back({":close", text(message("Close")), 1});
+    prompt_ = text(selected ? message("Manage UI extensions") : message("Search UI extensions"));
     items_.clear();
-    if (!error_.empty()) header_.message = error_ == stale_package || error_ == change_failed ? text(error_) : error_;
+    if (!error_.empty()) header_.message = text(error_);
     else if (!feedback_.empty()) header_.message = text(feedback_);
     if (selected) {
         const auto& preview = selected->preview;
@@ -182,20 +183,20 @@ float ExtensionManager::present(Workbench& workbench, const Rect& bounds, const 
             if (operation) control += "/" + (selected->source.empty() ? std::to_string(info.revision) : selected->key);
             items_.push_back({std::move(control), text(label), std::move(detail), {}, selected->key, enabled, operation});
         };
-        add(":back", "Back");
-        if (!info.error.empty()) add(":compatibility", "Compatibility", false, {}, info.error);
-        if (selected->supports(Operation::Install)) add(":acquire", "Install", manageable, Operation::Install);
-        if (selected->supports(Operation::Update)) add(":acquire", "Update", manageable, Operation::Update);
-        if (selected->supports(Operation::Enable)) add(":toggle", "Enable UI Extension", manageable, Operation::Enable);
-        if (selected->supports(Operation::Disable)) add(":toggle", "Disable UI Extension", manageable, Operation::Disable);
+        add(":back", message("Back"));
+        if (!info.error.empty()) add(":compatibility", message("Compatibility"), false, {}, info.error);
+        if (selected->supports(Operation::Install)) add(":acquire", message("Install"), manageable, Operation::Install);
+        if (selected->supports(Operation::Update)) add(":acquire", message("Update"), manageable, Operation::Update);
+        if (selected->supports(Operation::Enable)) add(":toggle", message("Enable UI Extension"), manageable, Operation::Enable);
+        if (selected->supports(Operation::Disable)) add(":toggle", message("Disable UI Extension"), manageable, Operation::Disable);
         if (info.rollback_version || !info.rollback_error.empty())
-            add(":rollback", "Roll Back", manageable && info.can_rollback, Operation::Rollback,
+            add(":rollback", message("Roll Back"), manageable && info.can_rollback, Operation::Rollback,
                 !info.rollback_error.empty() ? info.rollback_error :
-                info.rollback_version->empty() ? text("Unversioned") : *info.rollback_version);
-        if (selected->supports(Operation::Remove)) add(":remove", "Remove UI Extension", manageable, Operation::Remove);
-        if (!preview.views.empty()) add(":views", "Views", false, {}, preview.views);
-        if (!preview.commands.empty()) add(":commands", "Commands", false, {}, preview.commands);
-        if (!preview.settings.empty()) add(":settings", "Settings", false, {}, preview.settings);
+                info.rollback_version->empty() ? text(message("Unversioned")) : *info.rollback_version);
+        if (selected->supports(Operation::Remove)) add(":remove", message("Remove UI Extension"), manageable, Operation::Remove);
+        if (!preview.views.empty()) add(":views", message("Views"), false, {}, preview.views);
+        if (!preview.commands.empty()) add(":commands", message("Commands"), false, {}, preview.commands);
+        if (!preview.settings.empty()) add(":settings", message("Settings"), false, {}, preview.settings);
     } else {
         std::map<std::string_view, std::size_t> counts;
         if (section_ == Section::Installed)
@@ -217,8 +218,9 @@ float ExtensionManager::present(Workbench& workbench, const Rect& bounds, const 
         item.enabled ? std::string_view{} : std::string_view(item.detail), item.detail,
         selected ? items_.size() - rows_.size() : 0});
     auto query = std::exchange(query_, {});
-    const auto empty = text(!items_.empty() ? "No matches" : section_ == Section::Updates ? "No updates available." :
-        section_ == Section::Discover ? "No UI extensions available." : "No UI extensions installed.");
+    const auto empty = text(!items_.empty() ? message("No matches") : section_ == Section::Updates ?
+        message("No updates available.") : section_ == Section::Discover ? message("No UI extensions available.") :
+        message("No UI extensions installed."));
     workbench.update_quick_pick({prompt_, empty}, header_, query ? std::optional<std::string_view>{*query} : std::nullopt);
     return workbench.place_quick_pick(rows_, bounds);
 }

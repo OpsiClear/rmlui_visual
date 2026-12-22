@@ -22,7 +22,22 @@ import {
   collectLayer1TimelineChannels,
   createLayer1TimelineController,
   FLICKS_PER_SECOND,
+  formatLayer1ChannelLabel,
 } from "./layer1TimelineController.ts";
+import { selectPseudoLocale } from "../../workbench/locale.ts";
+
+Deno.test("Channel labels keep the property only for components without a name, in any language", () => {
+  assertEquals(formatLayer1ChannelLabel("Color", "r"), "Red");
+  assertEquals(formatLayer1ChannelLabel("Path", "x"), "Path · x");
+  selectPseudoLocale((source) => source === "Red" ? "红" : `[${source}]`);
+  try {
+    assertEquals(formatLayer1ChannelLabel("Color", "r"), "红");
+    assertEquals(formatLayer1ChannelLabel("Transform", "translation.x"), "[Location X]");
+    assertEquals(formatLayer1ChannelLabel("Path", "x"), "Path · x");
+  } finally {
+    selectPseudoLocale();
+  }
+});
 
 Deno.test("createLayer1TimelineController reflects Layer 1 timeline state and dispatches transport commands", () => {
   createRoot((dispose: () => void) => {

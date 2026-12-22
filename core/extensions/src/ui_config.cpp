@@ -1,7 +1,10 @@
 #include <rmlui_visual/ui_config.hpp>
 
+#include "setting_rows.hpp"
 #include <rmlui_visual/color_theme_loader.hpp>
 #include <rmlui_visual/detail/ui_config_json.hpp>
+#include <rmlui_visual/icon_names.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/ui_config_contract.hpp>
 
 #include <array>
@@ -198,6 +201,7 @@ UiWorkbenchConfig read_workbench(const Json& json) {
     workbench.inset_sidebars = json.value("insetSidebars", false);
     workbench.quick_open_collection = string_or_empty(json, "quickOpenCollection");
     workbench.editor_toolbar = json.value("editorToolbar", false);
+    if (json.contains("settings")) workbench.settings = detail::read_optional_settings(json.at("settings"));
     validate_bar_heights(workbench);
     return workbench;
 }
@@ -223,6 +227,7 @@ Json write_workbench(const UiWorkbenchConfig& workbench) {
     if (workbench.inset_sidebars) json["insetSidebars"] = true;
     if (!workbench.quick_open_collection.empty()) json["quickOpenCollection"] = workbench.quick_open_collection;
     if (workbench.editor_toolbar) json["editorToolbar"] = true;
+    if (workbench.settings) json["settings"] = *workbench.settings;
     return json;
 }
 
@@ -651,6 +656,11 @@ UiConfigLoadResult load_ui_config_json(std::string_view json_text, const std::fi
         config.views = read_array(contributions, "views", read_view);
         config.actions = read_array(contributions, "actions", read_action);
         config.status_bar = read_array(contributions, "statusBar", read_status_item);
+        if (contributions.contains("settings")) {
+            const auto title = strip_icons(config.title);
+            config.settings = detail::read_application_settings(contributions.at("settings"),
+                title.empty() ? message("Application") : title);
+        }
         for (const auto& [id, binding] : optional_object(json, "views").items())
             config.view_bindings.emplace(id, read_binding(binding, result.diagnostics));
         make_layout(config, &result.diagnostics);
@@ -704,13 +714,14 @@ Json ui_config_detail::write_status_bar(const std::vector<UiStatusBarItemConfig>
 Json ui_config_detail::write_config(const UiConfig& config, PixelEncoding pixels) {
     auto views = Json::object();
     for (const auto& [id, binding] : config.view_bindings) views[id] = write_binding(binding, pixels);
+    Json contributions = {{"containers", write_array(config.containers, write_container)},
+        {"views", write_array(config.views, write_view)}, {"actions", write_array(config.actions, write_action)},
+        {"statusBar", write_status_bar(config.status_bar)}};
+    if (!config.settings.empty()) contributions["settings"] = write_array(config.settings, detail::write_setting);
     return {
         {"schemaVersion", config.schema_version}, {"title", config.title}, {"mode", enum_name(config.mode, modes)},
         {"theme", write_theme(config.theme)}, {"workbench", write_workbench(config.workbench)},
-        {"contributions", {{"containers", write_array(config.containers, write_container)},
-            {"views", write_array(config.views, write_view)}, {"actions", write_array(config.actions, write_action)},
-            {"statusBar", write_status_bar(config.status_bar)}}},
-        {"views", std::move(views)},
+        {"contributions", std::move(contributions)}, {"views", std::move(views)},
     };
 }
 

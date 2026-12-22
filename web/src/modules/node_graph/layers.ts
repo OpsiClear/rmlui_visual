@@ -63,6 +63,7 @@ export function drawGroup(
   g: LayoutGroup,
   hovered = false,
   selected = false,
+  band = 0,
 ) {
   const { ctx: c, palette, zoom, detail } = p;
   const { x, y, width: w, height: h, label, shape } = g;
@@ -121,7 +122,7 @@ export function drawGroup(
       h,
       clamp(required, header.height, header.height + gap),
     );
-    if (height * zoom < design.body + leading) return;
+    if (height < p.bandLine) return;
     const title = height >= required ? "micro" : "compact";
     if (!p.canCaption(g, label, w - 2 * pad, title)) return;
     const tab = Math.min(
@@ -158,7 +159,9 @@ export function drawGroup(
     p.caption(g, label, x + pad, y + height / 2, tab - 2 * pad, title);
     return;
   }
-  const height = header.height, mid = y + height / 2;
+  // A title may also use the empty strip that the caller found above the members.
+  const height = header.height = Math.max(header.height, band),
+    mid = y + height / 2;
   const width = w - 2 * pad;
   const title = p.heading(g, label, width, height, true);
   if (!title) return;
@@ -214,6 +217,47 @@ function drawBar(p: Paint, d: GraphGuide, scale: number) {
   }
 }
 
+// Record the ink, so the overview can stay clear of it.
+function guideCaption(
+  p: Paint,
+  d: GraphGuide,
+  x: number,
+  y: number,
+  width: number,
+  role: "micro" | "tick",
+  align: "left" | "center" | "right",
+) {
+  const { label } = d;
+  if (!label || !p.canCaption(d, label, width, role)) return;
+  const ink = Math.min(width, p.captionWidth(d, label, role));
+  const height = (p.detail.micro + design.leading) / p.zoom;
+  p.guideLabels.push({
+    x: align === "left" ? x : align === "right" ? x - ink : x - ink / 2,
+    y: y - height / 2,
+    width: ink,
+    height,
+  });
+  p.caption(d, label, x, y, width, role, align, p.palette.secondary);
+}
+
+/** The label chip above a message arrow, or undefined without readable text. */
+export function arrowLabel(p: Paint, d: GraphGuide): GraphRect | undefined {
+  const { label } = d, { detail, zoom } = p;
+  if (d.kind !== "arrow" || !label || !detail.summary) return;
+  const width = Math.min(
+    design.card_max_width / 2,
+    p.captionWidth(d, label, "micro") * zoom + design.inset,
+  ) / zoom;
+  if (!p.canCaption(d, label, width - 2 * design.gap / zoom, "micro")) return;
+  const height = (detail.micro + design.leading + design.gap) / zoom;
+  return {
+    x: (d.x + d.x2) / 2 - width / 2,
+    y: (d.y + d.y2) / 2 - design.gap / zoom - height,
+    width,
+    height,
+  };
+}
+
 export function backgroundGuide(
   p: Paint,
   d: GraphGuide,
@@ -248,49 +292,22 @@ export function backgroundGuide(
     if (!label || !detail.compact) return;
     if (d.kind === "baseline") {
       if (!d.height || d.height >= detail.lineHeight) {
-        p.caption(
-          d,
-          label,
-          x - 10,
-          y,
-          (d.width || 148) - 14,
-          "micro",
-          "right",
-          palette.secondary,
-        );
+        guideCaption(p, d, x - 10, y, (d.width || 148) - 14, "micro", "right");
       }
     } else {
-      p.caption(
-        d,
-        label,
-        x2,
-        y2 + detail.lineHeight,
-        148,
-        "tick",
-        "center",
-        palette.secondary,
-      );
+      guideCaption(p, d, x2, y2 + detail.lineHeight, 148, "tick", "center");
     }
   } else if (d.kind === "axis") {
     p.line(x, y, x2, y2, palette.edge, p.stroke(1.5));
     p.marker(d, { x: x2, y: y2 }, "open_arrow", palette.edge, 8 / p.zoom);
     if (detail.compact) {
-      p.caption(
-        d,
-        label,
-        x2 + 2 * design.gap,
-        y2,
-        148,
-        "micro",
-        "left",
-        palette.secondary,
-      );
+      guideCaption(p, d, x2 + 2 * design.gap, y2, 148, "micro", "left");
     }
   }
 }
 
 export function foregroundGuide(p: Paint, d: GraphGuide) {
-  const { palette, detail } = p;
+  const { palette } = p;
   const { x, y, x2, y2, label } = d;
   if (d.kind === "start" || d.kind === "end") {
     const initial = d.kind === "start";
@@ -322,27 +339,27 @@ export function foregroundGuide(p: Paint, d: GraphGuide) {
     const color = palette.ink(palette.colors.accent);
     p.line(x, y, x2, y2, color, p.stroke(1.5));
     p.marker(d, { x: x2, y: y2 }, "filled_arrow", color, 7 / p.zoom);
-    if (label && detail.summary) {
-      const mx = (x + x2) / 2, my = (y + y2) / 2;
-      const width = Math.min(
-        design.card_max_width / 2,
-        p.captionWidth(d, label, "micro") * p.zoom + design.inset,
-      ) / p.zoom;
-      const inner = width - 2 * design.gap / p.zoom;
-      const height = (detail.micro + design.leading + design.gap) / p.zoom;
-      const bottom = my - design.gap / p.zoom;
-      if (!p.canCaption(d, label, inner, "micro")) return;
+    const box = arrowLabel(p, d);
+    if (box) {
       p.box(
-        mx - width / 2,
-        bottom - height,
-        width,
-        height,
+        box.x,
+        box.y,
+        box.width,
+        box.height,
         p.radius(design.radius),
         palette.card,
         palette.border,
         p.stroke(design.stroke),
       );
-      p.caption(d, label, mx, bottom - height / 2, inner, "micro", "center");
+      p.caption(
+        d,
+        label,
+        box.x + box.width / 2,
+        box.y + box.height / 2,
+        box.width - 2 * design.gap / p.zoom,
+        "micro",
+        "center",
+      );
     }
   }
 }

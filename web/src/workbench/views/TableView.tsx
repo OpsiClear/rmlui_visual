@@ -12,14 +12,15 @@ import {
 } from "solid-js";
 import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { accessibleIconName } from "../../icons/iconNames.ts";
-import { ToolButton } from "../ui/HoverTooltip.tsx";
+import { message, t } from "../locale.ts";
+import { ToolButton, toolHint } from "../ui/HoverTooltip.tsx";
 import type {
   ActionPresentation, CollectionEmptyAction, CollectionSnapshot, TableInteraction, TableQuery, TableSnapshot,
 } from "../types.ts";
 import "./workbenchViews.css";
 
-const resizeHelp = "Left/Right to resize, Home to reset";
-const panHelp = "Left/Right to scroll columns, Ctrl+Left/Right for the first or last column";
+const resizeHelp = message("Left/Right to resize, Home to reset");
+const panHelp = message("Left/Right to scroll columns, Ctrl+Left/Right for the first or last column");
 type Column = TableSnapshot["columns"][number];
 
 function sameOrder(a: TableQuery, b: TableQuery) {
@@ -187,18 +188,22 @@ export function TableView(props: TableViewProps) {
     const { totalRows, totalUnfiltered, selectedIds } = snapshot();
     const loaded = page();
     const total = filtered() ? totalUnfiltered : totalRows;
-    let text = filtered() ? `${totalRows} of ` : "";
-    text += `${total} ${total === 1 ? "row" : "rows"}`;
+    let text = filtered()
+      ? total === 1 ? t("{shown} of 1 row", { shown: totalRows }) : t("{shown} of {total} rows", { shown: totalRows, total })
+      : total === 1 ? t("1 row") : t("{total} rows", { total });
     if (loaded.rows.length && loaded.rows.length < totalRows) {
       const offset = loaded.query.offset;
-      text += ` · Loaded ${offset + 1}–${offset + loaded.rows.length}`;
+      text += ` · ${t("Loaded {first}–{last}", { first: offset + 1, last: offset + loaded.rows.length })}`;
     }
-    if (selectedIds.length && detailedCount()) text += ` · ${selectedIds.length} selected overall`;
+    if (selectedIds.length && detailedCount()) {
+      text += ` · ${t("{count} selected overall", { count: selectedIds.length })}`;
+    }
     if (props.label) text += ` · ${props.label}`;
     return text;
   });
-  const widthDescription = (column: Column) =>
-    `${column.label || column.id} column width: ${Math.round(width(column))} pixels`;
+  const widthDescription = (column: Column) => t("{column} column width: {pixels} pixels", {
+    column: column.label || column.id, pixels: Math.round(width(column)),
+  });
   const widthAnnouncement = createMemo(() => {
     const id = focusedColumn();
     if (id === undefined) return;
@@ -207,11 +212,11 @@ export function TableView(props: TableViewProps) {
   });
   const loading = () => !!pendingQuery() || (snapshot().totalRows > 0 && !rows().length);
   const emptyMessage = () => {
-    if (loading()) return props.connected === false ? "Waiting for connection…" : "Loading rows…";
-    if (props.emptyState === "Error") return props.emptyMessage || "Unable to load rows.";
-    if (props.emptyState === "Loading") return props.emptyMessage || "Loading rows…";
-    if (snapshot().query.filterText) return "No rows match this filter. Clear the filter to see all rows.";
-    return props.emptyMessage || "No results yet.";
+    if (loading()) return props.connected === false ? t("Waiting for connection…") : t("Loading rows…");
+    if (props.emptyState === "Error") return props.emptyMessage || t("Unable to load rows.");
+    if (props.emptyState === "Loading") return props.emptyMessage || t("Loading rows…");
+    if (snapshot().query.filterText) return t("No rows match this filter. Clear the filter to see all rows.");
+    return props.emptyMessage || t("No results yet.");
   };
   const activeIndex = createMemo(() => {
     const index = pending()?.index ?? cursor();
@@ -595,24 +600,26 @@ export function TableView(props: TableViewProps) {
       <For each={ids()}>
         {(id, index) => {
           const action = () => list()![index()];
+          const title = () => t(action().definition.title);
+          const reason = () => action().status.disabledReason && t(action().status.disabledReason!);
           return (
             <button
               ref={(button) => actionButton(button, () => action().status.enabled, choices ? id : undefined)}
               type="button"
               class="wb-table-action"
               data-workbench-focus-target
-              aria-label={accessibleIconName(action().definition.title, id)}
+              aria-label={accessibleIconName(title(), id)}
               aria-pressed={choices ? action().status.checked : undefined}
               aria-disabled={choices && staleTarget() ? true : undefined}
-              aria-description={action().status.disabledReason}
-              title={action().status.disabledReason}
+              aria-description={reason()}
+              title={reason()}
               onClick={(event) => {
                 if (!staleTarget() && event.currentTarget.isConnected && !event.currentTarget.disabled) {
                   props.onAction?.(id, item);
                 }
               }}
             >
-              <IconLabel text={action().definition.title} />
+              <IconLabel text={title()} />
             </button>
           );
         }}
@@ -629,9 +636,9 @@ export function TableView(props: TableViewProps) {
           <input
             ref={filterInput}
             class="wb-table-filter"
-            aria-label="Filter rows"
+            aria-label={t("Filter rows")}
             aria-controls={gridId}
-            placeholder={compact() ? "Filter" : "Filter rows"}
+            placeholder={compact() ? t("Filter") : t("Filter rows")}
             readOnly={stalePage()}
             value={composition() ?? query().filterText}
             onCompositionStart={(event) => setComposition(event.currentTarget.value)}
@@ -657,8 +664,8 @@ export function TableView(props: TableViewProps) {
           <Show when={query().filterText}>
             <ToolButton
               class="workbench-icon-button"
-              aria-label="Clear filter"
-              hint="Clear filter (Escape)"
+              aria-label={t("Clear filter")}
+              hint={toolHint(t("Clear filter"), "Escape")}
               disabled={stalePage()}
               onClick={() => {
                 changeQuery({ filterText: "" });
@@ -673,9 +680,9 @@ export function TableView(props: TableViewProps) {
           <div ref={returnFocusOnRemoval} class="wb-table-pan">
             <ToolButton
               class="workbench-icon-button"
-              aria-label="Show previous columns"
+              aria-label={t("Show previous columns")}
               aria-controls={gridId}
-              hint="Show previous columns (Left)"
+              hint={toolHint(t("Show previous columns"), "Left")}
               disabled={!canPanLeft()}
               onClick={() => {
                 viewport.focus({ preventScroll: true });
@@ -684,12 +691,12 @@ export function TableView(props: TableViewProps) {
             >
               <WorkbenchIcon name="chevron_left" />
             </ToolButton>
-            <Show when={!compact()}><span>Columns</span></Show>
+            <Show when={!compact()}><span>{t("Columns")}</span></Show>
             <ToolButton
               class="workbench-icon-button"
-              aria-label="Show next columns"
+              aria-label={t("Show next columns")}
               aria-controls={gridId}
-              hint="Show next columns (Right)"
+              hint={toolHint(t("Show next columns"), "Right")}
               disabled={!canPanRight()}
               onClick={() => {
                 viewport.focus({ preventScroll: true });
@@ -713,7 +720,7 @@ export function TableView(props: TableViewProps) {
         <div class="wb-table-controls">
           <Show when={hasActions() && target()} keyed>
             {(current) => (
-              <div class="wb-table-actions" role="group" aria-label="Table actions">
+              <div class="wb-table-actions" role="group" aria-label={t("Table actions")}>
                 {actionButtons(sources, current.item, true)}
                 {actionButtons(actions, current.item, false)}
               </div>
@@ -735,9 +742,9 @@ export function TableView(props: TableViewProps) {
         role="grid"
         tabIndex={0}
         style={{ "--wb-table-columns": columns() }}
-        aria-label={guidedEmpty() && props.label || "Table"}
+        aria-label={guidedEmpty() && props.label || t("Table")}
         aria-describedby={guidedEmpty() ? `${gridId}-message` : undefined}
-        aria-description={clipped() ? panHelp : undefined}
+        aria-description={clipped() ? t(panHelp) : undefined}
         aria-keyshortcuts={clipped() ? "ArrowLeft ArrowRight Control+ArrowLeft Control+ArrowRight" : undefined}
         aria-activedescendant={activeId()}
         aria-rowcount={guidedEmpty() ? 0 : snapshot().totalRows + 1}
@@ -770,9 +777,9 @@ export function TableView(props: TableViewProps) {
                     ref={returnFocusOnRemoval}
                     class="wb-table-sort"
                     classList={{ "wb-table-numeric": col().numeric }}
-                    title={`${widthDescription(col())}. ${col().sortable ? "Sort" : "Reset width"}. ${resizeHelp}`}
-                    aria-label={col().sortable ? col().label || id : `Reset ${col().label || id} width`}
-                    aria-description={resizeHelp}
+                    title={`${widthDescription(col())}. ${col().sortable ? t("Sort") : t("Reset width")}. ${t(resizeHelp)}`}
+                    aria-label={col().sortable ? col().label || id : t("Reset {column} width", { column: col().label || id })}
+                    aria-description={t(resizeHelp)}
                     aria-keyshortcuts="ArrowLeft ArrowRight Home Control+ArrowLeft Control+ArrowRight"
                     onFocus={(event) => {
                       setFocusedColumn(id);

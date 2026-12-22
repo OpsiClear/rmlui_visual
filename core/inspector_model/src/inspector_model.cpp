@@ -1,4 +1,5 @@
 #include <rmlui_visual/inspector_model.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/scene_model.hpp>
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace rmlui_visual {
@@ -32,9 +34,9 @@ struct Group {
     const char* part;
 };
 
-constexpr Group groups[] = {{"inspector-location", "Location", &Transform::translation, "translation"},
-    {"inspector-rotation", "Rotation", &Transform::rotation_degrees, "rotation_degrees"},
-    {"inspector-scale", "Scale", &Transform::scale, "scale"}};
+constexpr Group groups[] = {{"inspector-location", message("Location"), &Transform::translation, "translation"},
+    {"inspector-rotation", message("Rotation"), &Transform::rotation_degrees, "rotation_degrees"},
+    {"inspector-scale", message("Scale"), &Transform::scale, "scale"}};
 
 std::string format_number(double value) {
     char buffer[40];
@@ -124,12 +126,17 @@ OperatorResult refused(std::string reason) {
     return result;
 }
 
-// The property panel's validation messages are fragments, such as "Enter a finite number" or "Range 0.001 to
-// 1000". A refusal's reason is a full sentence.
-std::string validation_reason(const std::string& error) {
-    constexpr std::string_view range = "Range ";
-    if (error.compare(0, range.size(), range) == 0) return "Enter a number from " + error.substr(range.size()) + ".";
-    return error.empty() || error.back() == '.' ? error : error + ".";
+// A refusal's reason is a full sentence, while the property panel's validation messages have no full stop and name an
+// exceeded range alone.
+std::string validation_reason(PropertyField field, std::string_view draft, std::string_view error) {
+    if (const auto* range = std::get_if<SettingRange>(&field.range)) {
+        const auto minimum = format_number(range->minimum), maximum = format_number(range->maximum);
+        field.range = {};
+        if (validate_property(field, draft))
+            return localize("Enter a number from {minimum} to {maximum}.",
+                {{"minimum", minimum}, {"maximum", maximum}});
+    }
+    return localize("{problem}.", {{"problem", error}});
 }
 
 using Text = std::function<std::string(std::string_view)>;
@@ -150,7 +157,7 @@ OperatorResult edit_runs(const OperatorRegistry& operators, const EvaluatedView&
         Run run{std::string(stored_operator), {{"object", object}, {std::string(parameter), make_value(object)}}};
         if (const auto* driver = view.driver(object, property)) {
             run.id = driver->commit_operator ? driver->commit_operator(property) : std::string();
-            if (run.id.empty()) return refused(text("The property is animated. Edit its keys instead."));
+            if (run.id.empty()) return refused(text(message("The property is animated. Edit its keys instead.")));
             run.params.emplace("time", view.time());
         }
         if (auto polled = operators.poll(run.id, run.params); !polled) return polled;
@@ -207,10 +214,10 @@ std::vector<CollectionRow> outliner_rows(const Document& document, const ObjectT
 }
 
 std::shared_ptr<const CollectionSnapshot> outliner_snapshot(CollectionTree& tree) {
-    auto projected = tree.snapshot({}, "Outliner", "No objects yet.", {}, true);
+    auto projected = tree.snapshot({}, message("Outliner"), message("No objects yet."), {}, true);
     if (projected->state != CollectionState::Empty) return projected;
     auto empty = std::make_shared<CollectionSnapshot>(*projected);
-    empty->empty_action = CollectionEmptyAction{add_object_operator, "Add Cube", true};
+    empty->empty_action = CollectionEmptyAction{add_object_operator, message("Add Cube"), true};
     return empty;
 }
 
@@ -224,27 +231,25 @@ std::vector<PropertyField> property_fields(const EvaluatedView& view, const Sele
         const Translate* translate, const ObjectTypes* types) {
     const auto present_objects = present(view.document(), selection);
     if (present_objects.empty()) return {};
-    const auto text = [translate](std::string_view english) {
-        return translate && *translate ? (*translate)(english) : std::string(english);
-    };
+    const auto text = [translate](std::string_view english) { return translated(translate, english); };
     std::vector<PropertyField> fields;
 
     PropertyField name;
     name.id = name_control;
-    name.label = text("Name");
+    name.label = text(message("Name"));
     name.kind = PropertyKind::Text;
     if (present_objects.size() == 1) {
         name.draft = shown_value(view, present_objects.front(), object_name_property, std::string());
     } else {
         name.enabled = false;
-        name.placeholder = text("Multiple objects");
+        name.placeholder = text(message("Multiple objects"));
     }
     fields.push_back(std::move(name));
 
     // The transform and color fields cover the spatial objects alone, with the primary's values or else the last one's.
     const auto objects = spatial_only(view.document(), present_objects, types);
     if (objects.empty()) return fields;
-    const auto mixed_text = text("Mixed");
+    const auto mixed_text = text(message("Mixed"));
     const auto chosen = std::find(objects.begin(), objects.end(), selection.primary());
     const auto& primary = chosen != objects.end() ? *chosen : objects.back();
     const auto shown = transform_of(view, primary);
@@ -289,7 +294,7 @@ std::vector<PropertyField> property_fields(const EvaluatedView& view, const Sele
 
     PropertyField color;
     color.id = color_control;
-    color.label = text("Color");
+    color.label = text(message("Color"));
     color.kind = PropertyKind::Color;
     // Colors compare as the text the field shows, so stored values that read the same are not Mixed, and the first
     // that differs ends the comparison.
@@ -309,20 +314,19 @@ std::vector<PropertyField> property_fields(const EvaluatedView& view, const Sele
 
 OperatorResult commit_property(OperatorRegistry& operators, const EvaluatedView& view, const Selection& selection,
         std::string_view control, std::string_view draft, const Translate* translate, const ObjectTypes* types) {
-    const Text text = [translate](std::string_view english) {
-        return translate && *translate ? (*translate)(english) : std::string(english);
-    };
+    const Text text = [translate](std::string_view english) { return translated(translate, english); };
     const auto objects = present(view.document(), selection);
-    if (objects.empty()) return refused(text("Select an object."));
+    if (objects.empty()) return refused(text(message("Select an object.")));
     const auto fields = property_fields(view, selection, nullptr, types);
     // The transform and color fields exist only for spatial objects, and commit to them alone.
     const auto placed = spatial_only(view.document(), objects, types);
-    const auto missing_field = [&] { return refused(text("The field does not exist.")); };
+    const auto missing_field = [&] { return refused(text(message("The field does not exist."))); };
     if (control == name_control) {
         // Disabled for several objects, so the validation refuses it.
-        const auto validation = validate_property(*find_field(fields, name_control), draft);
-        if (!validation) return refused(validation_reason(validation.error));
-        if (trimmed(draft).empty()) return refused(text("Type a name."));
+        const auto* field = find_field(fields, name_control);
+        const auto validation = validate_property(*field, draft);
+        if (!validation) return refused(validation_reason(*field, draft, validation.error));
+        if (trimmed(draft).empty()) return refused(text(message("Type a name.")));
         std::vector<Run> runs;
         const auto name = [&](const std::string&) { return std::string(draft); };
         if (auto polled = edit_runs(operators, view, {objects.front()}, object_name_property, "name",
@@ -334,10 +338,10 @@ OperatorResult commit_property(OperatorRegistry& operators, const EvaluatedView&
         const auto* field = find_field(fields, color_control);
         if (!field) return missing_field();
         const auto validation = validate_property(*field, draft);
-        if (!validation) return refused(validation_reason(validation.error));
+        if (!validation) return refused(validation_reason(*field, draft, validation.error));
         // The validation's value is the normalized #RRGGBBAA text, which parse_color accepts.
         const auto color = parse_color(std::get<std::string>(*validation.value));
-        if (!color) return refused(text("Type a color such as #FF8000."));
+        if (!color) return refused(text(message("Type a color such as #FF8000.")));
         return edit_each(operators, view, placed, object_color_property, "color", set_color_operator,
             [&](const std::string&) { return *color; }, text);
     }
@@ -347,7 +351,7 @@ OperatorResult commit_property(OperatorRegistry& operators, const EvaluatedView&
             const auto* field = find_field(fields, group.id);
             if (!field) return missing_field();
             const auto validation = validate_property(*field, draft);
-            if (!validation) return refused(validation_reason(validation.error));
+            if (!validation) return refused(validation_reason(*field, draft, validation.error));
             const auto value = std::get<double>(*validation.value);
             // Each object's shown transform with the typed component: the stored one for a stored transform, so its
             // other components stay as stored, and the evaluated one for a driven transform, whose commit operator
@@ -365,10 +369,8 @@ OperatorResult commit_property(OperatorRegistry& operators, const EvaluatedView&
 
 OperatorResult key_property_field(OperatorRegistry& operators, const EvaluatedView& view, const Selection& selection,
         std::string_view control, const Translate* translate, const ObjectTypes* types) {
-    const Text text = [translate](std::string_view english) {
-        return translate && *translate ? (*translate)(english) : std::string(english);
-    };
-    const auto missing_field = [&] { return refused(text("The field does not exist.")); };
+    const Text text = [translate](std::string_view english) { return translated(translate, english); };
+    const auto missing_field = [&] { return refused(text(message("The field does not exist."))); };
     if (control.size() <= key_suffix.size() || control.substr(control.size() - key_suffix.size()) != key_suffix)
         return missing_field();
     const auto keyed = control.substr(0, control.size() - key_suffix.size());
@@ -383,11 +385,11 @@ OperatorResult key_property_field(OperatorRegistry& operators, const EvaluatedVi
     }
     if (property.empty()) return missing_field();
     const auto objects = present(view.document(), selection);
-    if (objects.empty()) return refused(text("Select an object."));
+    if (objects.empty()) return refused(text(message("Select an object.")));
     const auto placed = spatial_only(view.document(), objects, types);
     if (placed.empty()) return missing_field();
     const auto* keying = view.keying();
-    if (!keying) return refused(text("The property cannot be keyed."));
+    if (!keying) return refused(text(message("The property cannot be keyed.")));
     // A copy, because a run may change the providers that the pointer belongs to.
     const auto key_operator = keying->key_operator;
     std::vector<OperatorParams> runs;

@@ -3,6 +3,7 @@
 #include <rmlui_visual/actions.hpp>
 #include <rmlui_visual/collection.hpp>
 #include <rmlui_visual/color_theme.hpp>
+#include <rmlui_visual/settings.hpp>
 #include <rmlui_visual/views.hpp>
 
 #include <cstdint>
@@ -49,6 +50,8 @@ struct UiWorkbenchConfig {
     bool menu_controls = false, inset_sidebars = false;
     std::string quick_open_collection;
     bool editor_toolbar = false;
+    // The optional framework settings that the host implements. Omitted leaves the choice to the host's shell.
+    std::optional<std::vector<std::string>> settings{};
 };
 
 struct UiContainerConfig {
@@ -127,6 +130,8 @@ struct UiConfig {
     std::vector<ActionDefinition> actions;
     std::vector<UiStatusBarItemConfig> status_bar;
     std::map<std::string, UiViewBinding, std::less<>> view_bindings;
+    // The application's own settings, in panel order. Each category is a section under the application's title.
+    std::vector<SettingDefinition> settings;
 };
 
 struct UiConfigLoadResult {

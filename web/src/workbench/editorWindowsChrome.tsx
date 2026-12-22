@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, createUniqueId, For, type Setter, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, on, type Setter, Show } from "solid-js";
 import { clearDelegatedEvents, delegateEvents, DelegatedEvents, render } from "solid-js/web";
 import { WorkbenchIcon } from "../icons/WorkbenchIcon.tsx";
 import { isEditableKeyboardElement } from "../utils/keyboardEventUtils.ts";
@@ -16,13 +16,14 @@ import {
   resizeEditorSplit,
 } from "./editorGroups.ts";
 import { EditorSash, splitTracks } from "./editorWindowsSplit.tsx";
-import type { EditorGroupLeaf, EditorSplitNode, EditorTabItem } from "./types.ts";
+import { language, t } from "./locale.ts";
+import type { ActionTrigger, EditorGroupLeaf, EditorSplitNode, EditorTabItem } from "./types.ts";
 import { ToolButton } from "./ui/HoverTooltip.tsx";
 import { ContextMenu, type ContextMenuItem } from "./views/ContextMenu.tsx";
 import type { WorkbenchStore } from "./workbenchStore.ts";
 
 export interface WindowCommand extends ContextMenuItem {
-  run: () => void;
+  run: (trigger?: ActionTrigger) => void;
 }
 
 interface WindowControls {
@@ -138,8 +139,10 @@ export function mountWindow(view: Window, controls: WindowControls): WindowFrame
     const multiple = createMemo(() => groups().length > 1 || groups()[0].tabs.length > 1);
     const [menu, setMenu] = createSignal<{ anchor: HTMLElement; items: WindowCommand[] }>();
     const title = createMemo(() => controls.title(activeGroup().activeTabId!));
-    const dockTitle = () => controls.copy ? "Close Editor Copy" : multiple()
-      ? "Return Editor Group to Main Window" : "Return Editor to Main Window";
+    // Menu items keep the text they opened with.
+    createEffect(on(language, () => setMenu(undefined), { defer: true }));
+    const dockTitle = () => controls.copy ? t("Close Editor Copy") : multiple()
+      ? t("Return Editor Group to Main Window") : t("Return Editor to Main Window");
     createEffect(() => {
       doc.title = title();
       root.setAttribute("aria-label", title());
@@ -166,14 +169,14 @@ export function mountWindow(view: Window, controls: WindowControls): WindowFrame
       const items: WindowCommand[] = [];
       if (multiple()) {
         items.push({
-          id: "dock", label: controls.copy ? "Close Active Editor Copy" : "Return Editor to Main Window",
+          id: "dock", label: controls.copy ? t("Close Active Editor Copy") : t("Return Editor to Main Window"),
           run: () => controls.dock(activeTabId!),
         });
       }
       if (tabs.length > 1) {
         for (const edge of ["right", "down"] as const) {
           items.push({
-            id: edge, label: edge === "right" ? "Split Editor Right" : "Split Editor Down",
+            id: edge, label: edge === "right" ? t("Split Editor Right") : t("Split Editor Down"),
             run: () => {
               setLayout(moveEditorTab(layout(), id, activeTabId!, { groupId: id, edge }));
               focus(activeTabId!);
@@ -183,7 +186,7 @@ export function mountWindow(view: Window, controls: WindowControls): WindowFrame
       }
       if (groups().length > 1) {
         items.push({
-          id: "join", label: "Join All Editor Groups",
+          id: "join", label: t("Join All Editor Groups"),
           run: () => {
             setLayout(resetEditorGroups(layout()));
             focus(activeTabId!);
@@ -245,14 +248,14 @@ export function mountWindow(view: Window, controls: WindowControls): WindowFrame
           class="workbench-editor-group"
           data-group-id={props.group.id}
           classList={{ active: props.group.id === layout().activeGroupId }}
-          aria-label="Floating editor group"
+          aria-label={t("Floating editor group")}
         >
           <Show when={multiple()}>
             <div class="workbench-editor-tabs">
               <div
                 class="workbench-editor-tab-list"
                 role="tablist"
-                aria-label="Editor tabs"
+                aria-label={t("Editor tabs")}
                 ref={(row) => watchTabRow(row, () => props.group.tabs, active)}
               >
                 <For each={props.group.tabs}>
@@ -285,7 +288,8 @@ export function mountWindow(view: Window, controls: WindowControls): WindowFrame
                       <ToolButton
                         class="workbench-editor-tab-close"
                         tabIndex={-1}
-                        aria-label={controls.copy ? `Close copy of ${controls.title(tab.id)}` : `Return ${controls.title(tab.id)} to Main Window`}
+                        aria-label={controls.copy ? t("Close copy of {editor}", { editor: controls.title(tab.id) })
+                          : t("Return {editor} to Main Window", { editor: controls.title(tab.id) })}
                         onClick={() => controls.dock(tab.id)}
                       >
                         <WorkbenchIcon name={controls.copy ? "close" : "dock_to_left"} />
@@ -345,7 +349,7 @@ export function mountWindow(view: Window, controls: WindowControls): WindowFrame
           </ToolButton>
           <ToolButton
             class="workbench-icon-button"
-            aria-label="Toggle Compact Mode"
+            aria-label={t("Toggle Compact Mode")}
             aria-pressed={compact()}
             onClick={() => setCompact(!compact())}
           >
@@ -353,7 +357,7 @@ export function mountWindow(view: Window, controls: WindowControls): WindowFrame
           </ToolButton>
           <ToolButton
             class="workbench-icon-button"
-            aria-label="More Window Actions"
+            aria-label={t("More Window Actions")}
             aria-haspopup="menu"
             aria-expanded={!!menu()}
             onClick={(event) => showMenu(event.currentTarget)}
@@ -363,17 +367,17 @@ export function mountWindow(view: Window, controls: WindowControls): WindowFrame
         </header>
         <WindowTree node={layout().root} />
         <Show when={drag.detaching()}>
-          <div class="workbench-window-drop" role="status">Release to return to the main window · Escape to cancel</div>
+          <div class="workbench-window-drop" role="status">{t("Release to return to the main window · Escape to cancel")}</div>
         </Show>
         <Show when={menu()} keyed>
           {(current) => (
             <ContextMenu
               ownerDocument={doc}
               anchor={current.anchor}
-              label="Window Actions"
+              label={t("Window Actions")}
               items={current.items}
               close={() => setMenu(undefined)}
-              invokeAction={(id) => current.items.find((item) => item.id === id)?.run()}
+              invokeAction={(id) => current.items.find((item) => item.id === id)?.run("menu")}
             />
           )}
         </Show>

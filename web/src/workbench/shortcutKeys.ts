@@ -1,3 +1,5 @@
+import { message } from "./locale.ts";
+
 export interface ShortcutKeyEvent {
   key: string;
   code?: string;
@@ -10,15 +12,15 @@ export interface ShortcutKeyEvent {
 
 // These bindings are arbitrated by the Layer 1 listener before camera movement.
 export const sceneShortcuts = [
-  { id: "edit.undo", title: "Undo", shortcut: "Ctrl+Z" },
-  { id: "edit.redo", title: "Redo", shortcut: "Ctrl+Shift+Z" },
-  { id: "object.delete", title: "Delete Object", shortcut: "Delete" },
-  { id: "timeline.key_transform", title: "Key Transform", shortcut: "I", requiresViewport: true },
-  { id: "local.gizmo.select", title: "Select", shortcut: "Escape", requiresViewport: true },
-  { id: "local.viewport.boxSelect", title: "Box Select in Focused Viewport", shortcut: "B", requiresViewport: true },
-  { id: "local.gizmo.translate", title: "Move Gizmo", shortcut: "W", requiresViewport: true },
-  { id: "local.gizmo.rotate", title: "Rotate Gizmo", shortcut: "E", requiresViewport: true },
-  { id: "local.gizmo.scale", title: "Scale Gizmo", shortcut: "R", requiresViewport: true },
+  { id: "edit.undo", title: message("Undo"), shortcut: "Ctrl+Z" },
+  { id: "edit.redo", title: message("Redo"), shortcut: "Ctrl+Shift+Z" },
+  { id: "object.delete", title: message("Delete Object"), shortcut: "Delete" },
+  { id: "timeline.key_transform", title: message("Key Transform"), shortcut: "I", requiresViewport: true },
+  { id: "local.gizmo.select", title: message("Select"), shortcut: "Escape", requiresViewport: true },
+  { id: "local.viewport.boxSelect", title: message("Box Select in Focused Viewport"), shortcut: "B", requiresViewport: true },
+  { id: "local.gizmo.translate", title: message("Move Gizmo"), shortcut: "W", requiresViewport: true },
+  { id: "local.gizmo.rotate", title: message("Rotate Gizmo"), shortcut: "E", requiresViewport: true },
+  { id: "local.gizmo.scale", title: message("Scale Gizmo"), shortcut: "R", requiresViewport: true },
 ] as const;
 
 const defaults = new Map<string, string>([

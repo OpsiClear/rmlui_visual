@@ -21,6 +21,7 @@ import {
 } from "../../theme/generated/visualLayout.ts";
 import { GraphNavigation, overview, project, unproject } from "./camera.ts";
 import { GraphDetail } from "./detail.ts";
+import { drawLabel } from "./edges.ts";
 import { GraphGeometry, LinkPresentation } from "./geometry.ts";
 import { createNodeGraphViewport } from "./index.ts";
 import { backgroundGuide, drawGroup } from "./layers.ts";
@@ -1279,7 +1280,7 @@ Deno.test("diagnostic symbols yield to terminals, cards, headers, route captions
   const win = browser as unknown as Window & typeof globalThis;
   const { canvas, ink, frame } = recordedCanvas(win, 640, 400);
   const { canvas: minimap } = recordedCanvas(win, 180, 90);
-  minimap.getBoundingClientRect = () => new win.DOMRect(440, 20, 180, 90);
+  minimap.getBoundingClientRect = () => new win.DOMRect(448, 20, 172, 86);
   const viewport = createNodeGraphViewport({ canvas, minimap, grid: "none" });
   try {
     viewport.setScene({
@@ -1293,7 +1294,7 @@ Deno.test("diagnostic symbols yield to terminals, cards, headers, route captions
         node("d", 500, 140),
         node("above", 180, 98),
         node("source", 20, 20),
-        node("behind", 450, 60),
+        node("behind", 450, 111),
       ],
       groups: [{
         ...group("header", 340, 110, 100, 120),
@@ -1349,6 +1350,114 @@ Deno.test("diagnostic symbols yield to terminals, cards, headers, route captions
     viewport.dispose();
     await browser.happyDOM.close();
   }
+});
+
+Deno.test("the overview takes a corner clear of unselected cards and captions, or hides", async () => {
+  const browser = new BrowserWindow();
+  const win = browser as unknown as Window & typeof globalThis;
+  const { canvas, frame } = recordedCanvas(win, 800, 560);
+  const { canvas: minimap } = recordedCanvas(win, 144, 90);
+  minimap.getBoundingClientRect = () => new win.DOMRect(644, 422, 144, 90);
+  const viewport = createNodeGraphViewport({ canvas, minimap, grid: "none" });
+  const row = [0, 1, 2, 3].map((i) => node(`n${i}`, 160 + 120 * i, 200));
+  const show = async (corners: GraphNode[], edges: GraphEdge[] = []) => {
+    viewport.setScene({
+      width: 1200,
+      height: 560,
+      nodes: [...row, node("far", 1100, 200), node("last", 1100, 300), ...corners],
+      edges,
+    });
+    viewport.restoreCamera({ x: 400, y: 280, zoom: 1 });
+    await frame();
+    return minimap.hidden ? "hidden" : minimap.style.getPropertyValue("translate");
+  };
+  const caption = {
+    ...edge("n0", "n1"),
+    head: "none" as const,
+    label: "data",
+    labelMode: "always" as const,
+    points: [{ x: 20, y: 460 }, { x: 140, y: 460 }],
+  };
+  try {
+    assert.equal(await show([]), "");
+    const right = node("right", 660, 440), left = node("left", 20, 440);
+    assert.equal(await show([right]), "-632px 0px");
+    assert.equal(await show([right], [caption]), "0px -410px");
+    const top = node("top", 660, 40);
+    assert.equal(await show([right, left, top]), "-632px -410px");
+    assert.equal(
+      await show([right, left, top, node("first", 20, 40)]),
+      "hidden",
+    );
+  } finally {
+    viewport.dispose();
+    assert.equal(minimap.style.getPropertyValue("translate"), "");
+    await browser.happyDOM.close();
+  }
+});
+
+Deno.test("a cramped caption keeps its whole quantity instead of a cut word", () => {
+  const caption = (label: string, space: number, below = false) => {
+    const target = below
+      ? node("b", 0, 40 + space)
+      : node("b", 100 + space, 0);
+    const geometry = new GraphGeometry({
+      width: 600,
+      height: 200,
+      nodes: [node("a", 0, 0), target],
+      edges: [{ ...edge("a", "b"), label, labelMode: "always" }],
+    });
+    const { p, runs } = record(1);
+    drawLabel(p, new LinkPresentation(geometry, {}, null), geometry.routes[0], []);
+    return runs.map((r) => r.text);
+  };
+  // Half-em advances at 14px: room for five characters between the cards.
+  const space = 5 * body / 2 + 2 * gap + 4 * gap + 2;
+  assert.deepEqual(caption("Call ×12", 200), ["Call ×12"]);
+  assert.deepEqual(caption("Call ×12", space), ["×12"]);
+  assert.deepEqual(caption("36 composedOf", space), ["36"]);
+  // A unit stays with its number, and two numbers have no single quantity.
+  assert.deepEqual(caption("Busy 9 ms", space), ["9 ms"]);
+  assert.ok(caption("3 of 50 stages", space).every((text) => text.endsWith("…")));
+  // Too narrow on the wire itself, but clear beside it.
+  assert.deepEqual(caption("Call ×12", 36, true), ["×12"]);
+});
+
+Deno.test("peer titles share one size below natural scale whatever their length", () => {
+  const size = (label: string, zoom: number) =>
+    draw({ ...node(label, 0, 0), width: 160, height: 60 }, zoom).runs[0].size;
+  for (const zoom of [0.5, 0.625, 0.8]) {
+    assert.equal(size("io", zoom), body);
+    assert.equal(size("calibration", zoom), body);
+  }
+  assert.equal(size("io", 1), title);
+});
+
+Deno.test("a group title below its header floor uses only an empty strip above the members", () => {
+  const titles = (y: number) => {
+    const geometry = new GraphGeometry({
+      width: 480,
+      height: 300,
+      nodes: [node("member", 40, y)],
+      edges: [],
+      groups: [{
+        ...group("Baseline", 0, 0, 400, 240),
+        shape: "header",
+        headerHeight: 40,
+      }],
+    });
+    const { p, runs } = record(0.32);
+    drawGroup(
+      p,
+      geometry.groups[0],
+      false,
+      false,
+      geometry.titleBand(0, p.bandLine, p.zoom),
+    );
+    return runs.map((r) => r.text);
+  };
+  assert.deepEqual(titles(64), ["Baseline"]);
+  assert.deepEqual(titles(44), []);
 });
 
 Deno.test("a larger box reveals its summary and fields before metadata at the same zoom", () => {
@@ -1467,6 +1576,11 @@ Deno.test("package tabs keep the supplied count, shared title inset, hit area an
   assert.ok(runs.every((r) => r.x === folder.x + inset));
   assert.equal(runs.find((r) => r.text === folder.tag)!.y, y);
   assert.deepEqual(rules, [folder.y + folder_tab_height]);
+  // The count outlives a tab too shallow for text.
+  for (const [zoom, count] of [[0.86, folder.tag], [0.72, "4"]] as const) {
+    const texts = draw(folder, zoom).runs.map((r) => r.text).sort();
+    assert.deepEqual(texts, [count, folder.label]);
+  }
 });
 
 Deno.test("Reader metrics retain their values, common edge, and vertical rhythm through zoom", () => {
@@ -1792,7 +1906,7 @@ Deno.test("notation-specific tabs and symbols leave room for a compact name, not
       ...node("Read", 0, 0),
       shape,
       width: 300,
-      height: 80 + reserved,
+      height: 78 + reserved,
       tag: "stage",
       subtitle: "Input",
       hint: "Inspect",
@@ -1908,7 +2022,7 @@ Deno.test("a chart heading uses its reserved line at fit and interrupts only the
   );
   assert.deepEqual(spans, [[0, group.y], [group.y + group.headerHeight, 180]]);
   const cramped = record(0.46);
-  drawGroup(cramped.p, { ...group, headerHeight: 38 });
+  drawGroup(cramped.p, { ...group, headerHeight: 34 });
   assert.deepEqual(cramped.runs, []);
   const frame = record(0.62);
   drawGroup(frame.p, { ...group, shape: "frame" });

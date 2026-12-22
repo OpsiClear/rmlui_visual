@@ -6,6 +6,7 @@
 #include <rmlui_visual/editor_groups.hpp>
 #include <rmlui_visual/extensions.hpp>
 #include <rmlui_visual/layout_state.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/pane_region_part.hpp>
 #include <rmlui_visual/view_header.hpp>
 #include <rmlui_visual/view_stack.hpp>
@@ -23,6 +24,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace rmlui_visual {
@@ -56,6 +58,8 @@ struct ViewPaneDescriptor {
     std::function<void()> on_close;
     // Pure availability query for hosts that own an editor's close policy. Fixed editors never close from the UI.
     std::function<bool()> can_close;
+    // Editor-area views: the title is a document's own name, so its tab shows it untranslated.
+    bool document_title = false;
 };
 
 enum class EditorClose { Tab, Selected, Others, ToRight, Saved, All };
@@ -67,10 +71,10 @@ struct EditorCloseAction {
 };
 
 inline constexpr EditorCloseAction editor_close_actions[]{
-    {EditorClose::Others, "close-others", "Close Others"},
-    {EditorClose::ToRight, "close-right", "Close to the Right"},
-    {EditorClose::Saved, "close-saved", "Close Saved"},
-    {EditorClose::All, "close-all", "Close All"},
+    {EditorClose::Others, "close-others", message("Close Others")},
+    {EditorClose::ToRight, "close-right", message("Close to the Right")},
+    {EditorClose::Saved, "close-saved", message("Close Saved")},
+    {EditorClose::All, "close-all", message("Close All")},
 };
 
 // A nonempty primary names a registered editor whose document survives closing any of its tabs.
@@ -105,8 +109,8 @@ class WorkbenchController {
     ViewLayout& layout_;
     ActionRegistry& actions_;
     ContextKeyService& context_;
-    std::size_t last_editor_group_count_ = 1;
-    bool last_editor_has_document_ = false;
+    std::optional<std::size_t> host_editor_group_count_;
+    std::optional<bool> host_editor_has_document_;
     Extensions* extensions_ = nullptr;
 
     ActivityBar activity_;
@@ -119,6 +123,8 @@ class WorkbenchController {
     std::set<std::string, std::less<>> mounted_collections_;
     std::uint64_t next_registration_ = 0;
     std::vector<ContainerDescriptor> containers_;
+    std::vector<std::string> location_keys_;  // In step with containers_.
+    std::map<std::string, std::string, std::less<>> activity_actions_;
     WorkbenchLayout last_layout_{Rect{}};
     std::string pending_focus_view_;
     bool pending_tab_focus_ = false;
@@ -195,6 +201,14 @@ class WorkbenchController {
     void forget_closed_editor(std::string_view view, std::uint64_t restoring_source = 0);
     void finish_editor_close(const std::string& id, std::uint64_t registration = 0);
 
+    // Reports a click on a container's activity icon as its mapped action. The click itself is unchanged.
+    template <class Handler>
+    void report_activity(std::string_view container, Handler&& handler) {
+        const auto action = activity_actions_.find(container);
+        const bool mapped = action != activity_actions_.end();
+        observe_action(mapped ? actions_.observer() : nullptr, mapped ? action->second : std::string_view{},
+            ActionTrigger::Click, std::forward<Handler>(handler));
+    }
     void notify_visibility();
     bool editor_view(std::string_view id) const;
     void place_tab_menu(Workbench& workbench);
@@ -246,8 +260,11 @@ public:
     bool focus_stack_view(Workbench& workbench, std::string_view view) const;
     bool focus_stack_view(Workbench& workbench, std::string_view view, FocusOrigin origin) const;
 
+    // The editor keys describe editors(). A host that draws its own editors passes their group count and document state
+    // instead, which present() then keeps.
     void sync_context_keys(const Workbench* workbench = nullptr, std::string_view focused_view = {},
-        std::size_t editor_group_count = 1, bool editor_has_document = false, bool modal_open = false);
+        std::optional<std::size_t> editor_group_count = {}, std::optional<bool> editor_has_document = {},
+        bool modal_open = false);
 
     // A temporary editor-only presentation does not change the portable layout shared with other hosts.
     void set_editor_only(bool enabled) { layout_state_.set_editor_only(enabled); }
@@ -263,6 +280,10 @@ public:
     // Full managed region presentation, input, and dispatch for pure-RmlUi hosts (e.g. Notes).
     void set_container_badge(std::string_view container_id, std::string badge, bool alert = false);
     void activate_activity(std::string_view id, const std::vector<ActivityDestination>& contributed = {});
+    // Maps container IDs to the action IDs that the registry's observer sees when their activity icons are clicked.
+    void set_activity_actions(std::map<std::string, std::string, std::less<>> actions) {
+        activity_actions_ = std::move(actions);
+    }
     // Dock selects and expands the destination, reopening a withdrawn provider if needed.
     // Close withdraws the provider without losing its placement or closing individual views.
     bool can_dock_container(std::string_view id, ViewArea area) const;

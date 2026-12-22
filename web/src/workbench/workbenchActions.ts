@@ -1,4 +1,5 @@
 import type { createSignal } from "solid-js";
+import { language, message, t } from "./locale.ts";
 import { quickPickActions, type QuickPickSearch } from "./quickPickProviders.ts";
 import type {
   ActionContext,
@@ -6,6 +7,7 @@ import type {
   ActionPlacement,
   ActionPresentation,
   ActionStatus,
+  ActionTrigger,
   QuickPickItem,
 } from "./types.ts";
 import { parseWhenClause } from "./whenClause.ts";
@@ -14,6 +16,8 @@ import type { WorkbenchPreferences } from "./workbenchPreferences.ts";
 export type ActionListener = (id: string, ctx: ActionContext) => void;
 export type ActionHandler = (ctx: ActionContext) => void;
 export type ActionAvailability = (ctx: ActionContext) => Partial<ActionStatus>;
+/** Wraps each accepted dispatch. `run` calls the handler and its listeners. */
+export type ActionObserver = <Result>(id: string, trigger: ActionTrigger, run: () => Result) => Result;
 type EditorActionTarget = (ctx: ActionContext) => ActionContext | undefined;
 type ContextKeys = Readonly<Record<string, unknown>>;
 type RemoteStatuses = Readonly<Record<string, Partial<ActionStatus>>>;
@@ -35,6 +39,12 @@ const commandLabels = new Intl.Collator(undefined, { sensitivity: "accent" });
 const clearHistory = "local.clearCommandHistory";
 const always = () => true;
 
+/** Search text in the current language and in English. It is never shown. */
+function bilingual(source: string | undefined) {
+  const shown = source && t(source);
+  return shown === source ? source : `${shown} ${source}`;
+}
+
 export function createWorkbenchActions(options: {
   signal: typeof createSignal;
   shortcut: WorkbenchPreferences["shortcut"];
@@ -53,6 +63,9 @@ export function createWorkbenchActions(options: {
   let lastLocal: ContextKeys | undefined;
   let lastRemote: ContextKeys | undefined;
   let keys: ContextKeys = {};
+  let observer: ActionObserver | undefined;
+  let onContextChange: (() => void) | undefined;
+  const contextChanged = () => onContextChange?.();
 
   // Reuse the merge, not the signal reads: a status callback may change the
   // context for the next action while this one still needs its original keys.
@@ -65,6 +78,13 @@ export function createWorkbenchActions(options: {
       lastLocal = local;
     }
     return keys;
+  }
+
+  function changeContext<Args extends unknown[]>(set: (...args: Args) => unknown) {
+    return (...args: Args) => {
+      set(...args);
+      contextChanged();
+    };
   }
 
   function setRemoteActionStatuses(states: RemoteStatuses) {
@@ -216,7 +236,12 @@ export function createWorkbenchActions(options: {
     return bindEditorActionTarget(id, (ctx) => ctx.view ? ctx : context);
   }
 
-  function invokeAction(id: string, ctx: ActionContext = {}): boolean {
+  /** Report a control that performs an action without dispatching its command. */
+  function performAction<Result>(id: string, trigger: ActionTrigger, run: () => Result): Result {
+    return observer ? observer(id, trigger, run) : run();
+  }
+
+  function invokeAction(id: string, ctx: ActionContext = {}, trigger: ActionTrigger = "program"): boolean {
     const binding = actions.get(id);
     if (!binding || (binding.editorCloseOnly && !ctx.view && !editorTargets.has(id))) return false;
     if (!actionStatus(binding, ctx).enabled || actions.get(id) !== binding) return false;
@@ -226,10 +251,12 @@ export function createWorkbenchActions(options: {
       if (!resolved) return false;
       ctx = resolved;
     }
-    binding.invoke?.(ctx);
-    if (!binding.local && listeners.size) {
-      for (const listener of [...listeners]) listener(id, ctx);
-    }
+    performAction(id, trigger, () => {
+      binding.invoke?.(ctx);
+      if (!binding.local && listeners.size) {
+        for (const listener of [...listeners]) listener(id, ctx);
+      }
+    });
     return true;
   }
 
@@ -240,12 +267,17 @@ export function createWorkbenchActions(options: {
 
   const [commandHistory, setCommandHistory] = signal<readonly string[]>([]);
   registerAction({
-    id: clearHistory, title: "Clear Command History", category: "View", placements: [],
+    id: clearHistory, title: message("Clear Command History"), category: message("View"), placements: [],
   }, "builtIn", () => setCommandHistory([]), () => ({ visible: commandHistory().length > 0 }));
 
   function commandItem(binding: ActionBinding, status: ActionStatus): QuickPickItem {
     const { id, title, shortcut: label } = binding.definition;
-    return { id, title, shortcut: shortcut(id, label), enabled: status.enabled, disabledReason: status.disabledReason };
+    const { enabled, disabledReason } = status;
+    const item: QuickPickItem = {
+      id, title: t(title), shortcut: shortcut(id, label), enabled, disabledReason: disabledReason && t(disabledReason),
+    };
+    if (item.title !== title) item.alias = title;
+    return item;
   }
 
   function providerItem(id: string) {
@@ -267,16 +299,19 @@ export function createWorkbenchActions(options: {
     let items: QuickPickItem[] = [];
     let filtered: boolean | undefined;
     let revision = -1;
+    let shown = "";
     return {
-      placeholder: "Type a command",
-      empty: "No matching commands",
+      get placeholder() { return t("Type a command"); },
+      get empty() { return t("No matching commands"); },
       presentation: "Search",
-      priorityGroups: ["Recently Used", "Other Commands"],
+      get priorityGroups() { return [t("Recently Used"), t("Other Commands")] as const; },
       items,
       resolve(query, refresh) {
         const searching = !!query.trim();
         const version = actionsVersion();
-        if (!refresh && searching === filtered && revision === version) return { items };
+        const locale = language();
+        if (!refresh && searching === filtered && revision === version && shown === locale) return { items };
+        shown = locale;
         revision = version;
         filtered = searching;
         items = [];
@@ -287,8 +322,10 @@ export function createWorkbenchActions(options: {
           if (!status.visible || (!searching && !status.enabled)) continue;
           const item = commandItem(binding, status);
           const { category, keywords } = binding.definition;
-          item.category = category;
-          item.keywords = status.disabledReason ? `${keywords ?? ""} ${status.disabledReason}` : keywords;
+          item.category = category && t(category);
+          item.keywords = bilingual(keywords);
+          if (item.category !== category) item.keywords = `${item.keywords ?? ""} ${category}`;
+          if (status.disabledReason) item.keywords = `${item.keywords ?? ""} ${bilingual(status.disabledReason)}`;
           item.checked = status.checked;
           // Positive priorities belong exclusively to history. On an empty query show
           // contributed commands before workbench controls, not close-only callbacks.
@@ -308,10 +345,10 @@ export function createWorkbenchActions(options: {
       validate([id]) {
         const binding = current(id);
         const status = binding && actionStatus(binding, ctx);
-        if (!status?.enabled) return status?.disabledReason || "This command is no longer available.";
+        if (!status?.enabled) return t(status?.disabledReason || message("This command is no longer available."));
       },
       onAccept(id) {
-        if (!current(id) || !invokeAction(id, ctx) || id === clearHistory || commandHistory()[0] === id) return;
+        if (!current(id) || !invokeAction(id, ctx, "palette") || id === clearHistory || commandHistory()[0] === id) return;
         setCommandHistory((history) => {
           const next = history.filter((previous) => previous !== id);
           if (next.length === 5) next.pop();
@@ -323,13 +360,16 @@ export function createWorkbenchActions(options: {
   }
 
   return {
-    registerAction, removeAction, captureEnabled, commandPrompt, providerItem, remoteContextKeys,
+    registerAction, removeAction, captureEnabled, commandPrompt, providerItem, remoteContextKeys, contextChanged,
     hasAction: (id: string) => actions.has(id),
     api: {
       contextKeys: () => ({ ...readContext() }),
-      setContextKeys,
-      setContextKey: (key: string, value: unknown) => setContextKeys((keys) => ({ ...keys, [key]: value })),
-      setRemoteContextKeys,
+      setContextKeys: changeContext(setContextKeys),
+      setContextKey: changeContext((key: string, value: unknown) =>
+        setContextKeys((keys) => Object.hasOwn(keys, key) && keys[key] === value ? keys : { ...keys, [key]: value })),
+      setRemoteContextKeys: changeContext(setRemoteContextKeys),
+      /** Called after context keys or the layout change. */
+      onContextChange: (listener?: () => void) => { onContextChange = listener; },
       setRemoteActionStatuses,
       clearRemoteActionStatuses: () => setRemoteActionStatuses({}),
       actionsVersion,
@@ -341,6 +381,8 @@ export function createWorkbenchActions(options: {
       bindEditorActionTarget,
       bindEditorCloseTarget,
       invokeAction,
+      performAction,
+      observeActions: (next?: ActionObserver) => { observer = next; },
       isBuiltInAction: (id: string) => actions.get(id)?.builtIn ?? false,
       onActionInvoke,
     },

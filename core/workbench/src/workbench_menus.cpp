@@ -131,7 +131,7 @@ bool Workbench::open_menu_bar_menu(const MenuBarRequest& request, QuickPickPromp
 
 bool Workbench::focus_menu_bar() {
     auto& p = *impl_;
-    if (quick_pick_open() || !p.title_bar.visible || p.title_bar.menus.empty()) return false;
+    if (modal_open() || !p.title_bar.visible || p.title_bar.menus.empty()) return false;
     const bool entering = !p.focused_menu();
     std::string saved(focused_control());
     if (!p.focus_button(p.title_bar.shown_title(0))) return false;
@@ -267,11 +267,6 @@ bool Workbench::open_view_header_overflow(std::string_view mount) {
 bool Workbench::Impl::picker_open() const { return quick_pick && quick_pick->is_open(); }
 
 void Workbench::Impl::open_picker(QuickPickPrompt prompt, bool keyboard) {
-    cancel_drag();
-    if (sash_controller.active() || !sash_controller.hovered_id().empty()) {
-        sash_controller.clear_active();
-        sync_sash_classes(true);
-    }
     if (!quick_pick || picker_generation != generation) {
         quick_pick.reset();
         const auto family =
@@ -291,14 +286,9 @@ void Workbench::Impl::open_picker(QuickPickPrompt prompt, bool keyboard) {
         system.loading = false;
     }
     quick_pick->open(std::move(prompt), ++picker_session, keyboard);
-    for (auto& [mount, collection] : collections) collection.release_pointer();
-    status.release_pointer();
     menu_session.reset();
     title_bar.set_open({});
-    hover = nullptr;
-    tooltip->SetProperty("display", "none");
-    sync_navigation();
-    sync_list_focus();
+    release_chrome();
 }
 
 Rect Workbench::Impl::place_choices(const std::vector<CommandContribution>& items, const Rect& limits,
@@ -319,6 +309,8 @@ void Workbench::open_quick_pick(QuickPickPrompt prompt) {
 }
 
 bool Workbench::quick_pick_open() const { return impl_->picker_open(); }
+
+bool Workbench::modal_open() const { return impl_->picker_open() || impl_->modal_pane(); }
 
 std::uint64_t Workbench::quick_pick_session() const { return impl_->picker_session; }
 

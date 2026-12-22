@@ -1,5 +1,6 @@
 import { batch, createSignal } from "solid-js";
-import { maxUserDataBytes, writeUserData } from "./workbenchPreferencesData.ts";
+import { message } from "./locale.ts";
+import { maxUserDataBytes, UserDataError, writeUserData } from "./workbenchPreferencesData.ts";
 import { parseUserData, type WorkbenchPreferences } from "./workbenchPreferences.ts";
 
 export interface SyncFile {
@@ -21,8 +22,9 @@ interface Review {
 export interface PreferenceSync {
   file(): SyncFile | undefined;
   busy(): boolean;
+  /** English text, translated where it is shown. */
   status(): string;
-  error(): string;
+  error(): Error | undefined;
   review(): Review | undefined;
   connect(file: SyncFile): Promise<void>;
   disconnect(): void;
@@ -31,7 +33,7 @@ export interface PreferenceSync {
 }
 
 async function readFile(blob: Blob): Promise<string> {
-  if (blob.size > maxUserDataBytes) throw new Error("User data files must not exceed 1 MiB.");
+  if (blob.size > maxUserDataBytes) throw new UserDataError(message("User data files must not exceed 1 MiB."));
   const json = new TextDecoder("utf-8", { fatal: true }).decode(await blob.arrayBuffer());
   return writeUserData(parseUserData(json));
 }
@@ -43,7 +45,7 @@ export function createPreferenceSync(preferences: WorkbenchPreferences): Prefere
   const [review, setReview] = createSignal<Review>();
   const [busy, setBusy] = createSignal(false);
   const [status, setStatus] = createSignal("");
-  const [error, setError] = createSignal("");
+  const [error, setError] = createSignal<Error>();
   let baseline: string | undefined;
   let generation = 0;
 
@@ -53,7 +55,7 @@ export function createPreferenceSync(preferences: WorkbenchPreferences): Prefere
     batch(() => {
       setFile(undefined);
       setReview(undefined);
-      setError("");
+      setError(undefined);
       setStatus("");
       setBusy(false);
     });
@@ -65,13 +67,13 @@ export function createPreferenceSync(preferences: WorkbenchPreferences): Prefere
     const scope = preferences.workspaceScope();
     const current = () => start === generation && scope === preferences.workspaceScope();
     setBusy(true);
-    setError("");
+    setError(undefined);
     setStatus("");
     try {
       await run(current);
     } catch (cause) {
       if (current()) {
-        setError(cause instanceof Error ? cause.message : "Could not access the user data file.");
+        setError(cause instanceof Error ? cause : new UserDataError(message("Could not access the user data file.")));
       }
     } finally {
       if (start === generation) setBusy(false);
@@ -100,25 +102,31 @@ export function createPreferenceSync(preferences: WorkbenchPreferences): Prefere
       if (preferences.saving()) await preferences.flushStorage();
       if (!current()) return;
       const local = preferences.exportUserData();
-      if (preferences.storageConflict()) throw new Error("Resolve the browser storage conflict before syncing.");
-      if (handle && !preferences.saved()) throw new Error("Save browser preferences before syncing.");
+      if (preferences.storageConflict()) {
+        throw new UserDataError(message("Resolve the browser storage conflict before syncing."));
+      }
+      if (handle && !preferences.saved()) {
+        throw new UserDataError(message("Save browser preferences before syncing."));
+      }
       const stale = pending && (pending.local !== local || pending.incoming !== incoming);
       if (local !== incoming && (stale || (!choice && local !== baseline && incoming !== baseline))) {
         setReview({ name: handle?.name ?? pending!.name, incoming, local });
-        if (stale) setError("The data changed during review. Review both versions again.");
+        if (stale) setError(new UserDataError(message("The data changed during review. Review both versions again.")));
         return;
       }
       let agreed = local;
       if (local === incoming) {
-        setStatus(handle ? "Up to date." : "These profiles already match.");
+        setStatus(handle ? message("Up to date.") : message("These profiles already match."));
       } else if (choice === "file" || (!choice && local === baseline)) {
-        if (!incoming) throw new Error("Cannot import an empty file.");
+        if (!incoming) throw new UserDataError(message("Cannot import an empty file."));
         preferences.importUserData(incoming);
         if (preferences.saving()) await preferences.flushStorage();
         if (!current()) return;
-        if (!preferences.saved()) throw new Error("Imported changes are not saved. Resolve browser storage before syncing.");
+        if (!preferences.saved()) {
+          throw new UserDataError(message("Imported changes are not saved. Resolve browser storage before syncing."));
+        }
         agreed = incoming;
-        setStatus(handle ? "Updated from the sync file." : "User data imported.");
+        setStatus(handle ? message("Updated from the sync file.") : message("User data imported."));
       } else if (handle) {
         const stream = await handle.createWritable({ mode: "exclusive" });
         let committed = false;
@@ -130,7 +138,7 @@ export function createPreferenceSync(preferences: WorkbenchPreferences): Prefere
           const latest = await read(handle);
           if (!current()) return;
           if (latest !== incoming || preferences.exportUserData() !== local || !preferences.saved()) {
-            throw new Error("User data changed during save. Sync again to compare the latest versions.");
+            throw new UserDataError(message("User data changed during save. Sync again to compare the latest versions."));
           }
           await stream.close();
           committed = true;
@@ -138,7 +146,7 @@ export function createPreferenceSync(preferences: WorkbenchPreferences): Prefere
           if (!committed) await stream.abort();
         }
         if (!current()) return;
-        setStatus("Updated the sync file.");
+        setStatus(message("Updated the sync file."));
       }
       baseline = handle ? agreed : undefined;
       setReview(undefined);

@@ -4,6 +4,7 @@ import type { TimelineAnimation } from "../../session/animationTimeline.ts";
 import { ViewerContext } from "../../session/ViewerContext.tsx";
 import { hasOpenKeyboardDialog } from "../../utils/keyboardEventUtils.ts";
 import { shortcutFromEvent, shortcutKeys } from "../../workbench/shortcutKeys.ts";
+import { t } from "../../workbench/locale.ts";
 import { AnimationNumber, AnimationStrip, flicksPerFrame } from "./AnimationStrip.tsx";
 import { AnimationTracks } from "./AnimationTracks.tsx";
 import { FLICKS_PER_SECOND } from "./layer1TimelineController.ts";
@@ -23,7 +24,7 @@ function TransportButton(props: {
       class="rvis-toolbar-button"
       type="button"
       title={props.disabled
-        ? props.disabledTitle ?? "Playback requires a whole number of flicks per frame"
+        ? props.disabledTitle ?? t("Playback requires a whole number of flicks per frame")
         : props.label}
       aria-label={props.label}
       aria-pressed={props.pressed}
@@ -72,27 +73,27 @@ export function AnimationEditor(props: { animation: TimelineAnimation }) {
 
   return (
     <div class="rvis-animation-editor" on:keydown={history}>
-      <div class="rvis-animation-toolbar" role="group" aria-label="Playback and sequence">
-        <TransportButton label="First Frame" icon="skip_previous" disabled={inexact()} run={() => animation.first()} />
-        <TransportButton label="Previous Frame" icon="chevron_left" disabled={inexact()} run={ctx.props.stepBackward} />
+      <div class="rvis-animation-toolbar" role="group" aria-label={t("Playback and sequence")}>
+        <TransportButton label={t("First Frame")} icon="skip_previous" disabled={inexact()} run={() => animation.first()} />
+        <TransportButton label={t("Previous Frame")} icon="chevron_left" disabled={inexact()} run={ctx.props.stepBackward} />
         <TransportButton
-          label={ctx.displayPlaying() ? "Pause" : "Play"}
+          label={ctx.displayPlaying() ? t("Pause") : t("Play")}
           icon={ctx.displayPlaying() ? "pause" : "play_arrow"}
           disabled={!ctx.displayPlaying() && !(ctx.props.canPlay?.() ?? !inexact())}
-          disabledTitle={inexact() ? undefined : "Playback is unavailable"}
+          disabledTitle={inexact() ? undefined : t("Playback is unavailable")}
           run={() => ctx.requestPlayback(!ctx.displayPlaying())}
         />
-        <TransportButton label="Next Frame" icon="chevron_right" disabled={inexact()} run={ctx.props.stepForward} />
-        <TransportButton label="Last Frame" icon="skip_next" disabled={inexact()} run={() => animation.last()} />
+        <TransportButton label={t("Next Frame")} icon="chevron_right" disabled={inexact()} run={ctx.props.stepForward} />
+        <TransportButton label={t("Last Frame")} icon="skip_next" disabled={inexact()} run={() => animation.last()} />
         <Show when={ctx.props.toggleLoop}>
           {(toggle) => (
-            <TransportButton label="Loop playback" icon="repeat" pressed={ctx.props.loop()} run={toggle()} />
+            <TransportButton label={t("Loop playback")} icon="repeat" pressed={ctx.props.loop()} run={toggle()} />
           )}
         </Show>
         <Show when={animation.sequenceId()} keyed>
           {(_id) => (
             <AnimationNumber
-              label="Set timeline playhead"
+              label={t("Set timeline playhead")}
               readout
               rate={animation}
               value={playhead()}
@@ -102,8 +103,8 @@ export function AnimationEditor(props: { animation: TimelineAnimation }) {
         </Show>
         <select
           class="rvis-animation-sequence"
-          aria-label="Sequence"
-          title="Sequence"
+          aria-label={t("Sequence")}
+          title={t("Sequence")}
           onChange={(event) => animation.chooseSequence(event.currentTarget.value)}
         >
           <For each={animation.sequences()}>
@@ -112,22 +113,22 @@ export function AnimationEditor(props: { animation: TimelineAnimation }) {
             )}
           </For>
         </select>
-        <TransportButton label="Add Sequence" icon="add" run={() => animation.addSequence()} />
+        <TransportButton label={t("Add Sequence")} icon="add" run={() => animation.addSequence()} />
         <button
           type="button"
           class="workbench-view-action workbench-view-action--secondary rvis-animation-add"
           onClick={() => animation.addTrack()}
         >
-          Add Track
+          {t("Add Track")}
         </button>
         <button
           type="button"
           class="workbench-view-action workbench-view-action--secondary rvis-animation-add"
-          title={animation.tracks().length ? undefined : "Add a track first."}
+          title={animation.tracks().length ? undefined : t("Add a track first.")}
           disabled={!animation.tracks().length}
           onClick={() => animation.addClip()}
         >
-          Add Clip
+          {t("Add Clip")}
         </button>
       </div>
       <AnimationTracks animation={animation} />

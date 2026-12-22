@@ -87,7 +87,8 @@ inline constexpr char timeline_stylesheet[] = R"rcss(
 .timeline-strip { display: flex; flex-direction: row; align-items: center; flex: 0 0 auto; box-sizing: border-box;
     height: var(--size-header); padding: 0 var(--space-3); overflow: hidden;
     border-top: var(--border-width) var(--vscode-panel-border); }
-.timeline-strip-caption { display: block; flex: 0 0 auto; margin: 0 var(--space-4) 0 0; white-space: nowrap;
+.timeline-strip-caption { display: block; flex: 0 0 auto; max-width: 100%; margin: 0 var(--space-4) 0 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     line-height: var(--line-control); color: var(--vscode-foreground); }
 .timeline-strip-fields, .timeline-strip-handles { display: flex; flex-direction: row; align-items: center;
     flex: 1 1 auto; min-width: 0; }

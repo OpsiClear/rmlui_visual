@@ -38,6 +38,7 @@ import { Viewport2DOverview } from "./Viewport2DOverview.tsx";
 import "./viewport2d.css";
 import { isViewport2DDimension } from "../../protocol/layer1Messages.ts";
 import { onEditorWindow, useEditorView } from "../../workbench/editorDocuments.ts";
+import { message, t } from "../../workbench/locale.ts";
 import { planVectorLabels } from "./vectorOverlay.ts";
 
 interface Props {
@@ -54,15 +55,15 @@ interface Props {
 }
 
 const tools = [
-  ["select", "Select", "arrow_selector_tool", "Click or drag a box to select"],
-  ["rect", "Rectangle", "rectangle", "Drag to draw a rectangle"],
-  ["ellipse", "Ellipse", "circle", "Drag to draw an ellipse"],
-  ["polygon", "Polygon", "pentagon", "Click vertices, then Enter to finish"],
-  ["polyline", "Polyline", "polyline", "Click points, then Enter to finish"],
-  ["points", "Points", "scatter_plot", "Click or drag to place points"],
-  ["vertexEdit", "Edit vertices", "format_shapes", "Drag a vertex to move it"],
-  ["brush", "Brush", "brush", "Drag to draw a freehand stroke"],
-  ["measure", "Measure", "straighten", "Drag to measure a distance"],
+  ["select", message("Select"), "arrow_selector_tool", message("Click or drag a box to select")],
+  ["rect", message("Rectangle"), "rectangle", message("Drag to draw a rectangle")],
+  ["ellipse", message("Ellipse"), "circle", message("Drag to draw an ellipse")],
+  ["polygon", message("Polygon"), "pentagon", message("Click vertices, then Enter to finish")],
+  ["polyline", message("Polyline"), "polyline", message("Click points, then Enter to finish")],
+  ["points", message("Points"), "scatter_plot", message("Click or drag to place points")],
+  ["vertexEdit", message("Edit vertices"), "format_shapes", message("Drag a vertex to move it")],
+  ["brush", message("Brush"), "brush", message("Drag to draw a freehand stroke")],
+  ["measure", message("Measure"), "straighten", message("Drag to measure a distance")],
 ] as const;
 
 const drawingChoice = { role: "choice", group: "viewport2d.drawing" } as const;
@@ -170,16 +171,20 @@ export function Viewport2DView(props: Props) {
   const canUse = (mode: Viewport2DTool) => !readOnly() || mode === "select" || mode === "measure";
   const [mounted, setMounted] = createSignal(false);
   const [lost, setLost] = createSignal(false);
-  const [error, setError] = createSignal("");
+  const [failure, setFailure] = createSignal<unknown>();
   const [tileError, setTileError] = createSignal(false);
   const [imageStatus, setImageStatus] = createSignal<"loading" | "preview">();
   const [panningState, setPanningState] = createSignal(false);
   const [spaceState, setSpaceState] = createSignal(false);
   const [vertexHover, setVertexHover] = createSignal(false);
   const loading = () => imageStatus() === "loading";
-  const status = createMemo(() =>
-    lost() ? "Restoring WebGL2 context…" : error() || (loading() ? "Loading image…" : "")
-  );
+  const status = createMemo(() => {
+    if (lost()) return t("Restoring WebGL2 context…");
+    const error = failure();
+    if (error instanceof Error && error.name === "Error") return t("Error: {message}", { message: t(error.message) });
+    if (error !== undefined) return String(error);
+    return loading() ? t("Loading image…") : "";
+  });
   const [camera, setCamera] = createSignal(props.state.camera);
   const magnification = createMemo(() => camera().zoom);
   const [pixelRatio, setPixelRatio] = createSignal(1);
@@ -343,9 +348,9 @@ export function Viewport2DView(props: Props) {
       setLabelFrame(hasLabels() ? state : undefined);
       setImageStatus(renderer.loading ? "loading" : renderer.refining ? "preview" : undefined);
       setTileError(renderer.hasFailedTiles);
-    } catch (failure) {
+    } catch (error) {
       disposeRenderer();
-      setError(String(failure));
+      setFailure(() => error);
     }
   }
 
@@ -427,10 +432,10 @@ export function Viewport2DView(props: Props) {
         new TileHttpSource(server || location.origin),
         wake,
       );
-      setError("");
+      setFailure(undefined);
       wake();
-    } catch (failure) {
-      setError(String(failure));
+    } catch (error) {
+      setFailure(() => error);
     }
     onCleanup(disposeRenderer);
   });
@@ -501,7 +506,7 @@ export function Viewport2DView(props: Props) {
   const scale = createMemo(() => scaleVisible()
     ? physical().ruler(size().width, magnification(), camera().rotationDeg, pixelRatio()) : undefined);
   const calibration = createMemo(() => {
-    const spacing = physical().unit === "px" ? "Calibration unknown" : physical().pixelSize(baseLayer()?.pixelSize ?? 1);
+    const spacing = physical().unit === "px" ? t("Calibration unknown") : physical().pixelSize(baseLayer()?.pixelSize ?? 1);
     const caption = props.state.sourceScaleCaption;
     return caption ? `${caption} · ${spacing}` : spacing;
   });
@@ -1196,7 +1201,9 @@ export function Viewport2DView(props: Props) {
   }
 
   const drawingTools: EditorTool[] = tools.map(([mode, label, icon, hint]) => ({
-    id: mode, label, icon, hint,
+    id: mode, icon,
+    get label() { return t(label); },
+    get hint() { return t(hint); },
     toolbar: drawingChoice,
     group: mode === "select" ? 0 : mode === "vertexEdit" ? 2 : mode === "measure" ? 3 : 1,
     primary: mode === "select" || mode === "rect",
@@ -1209,14 +1216,14 @@ export function Viewport2DView(props: Props) {
     },
   }));
   const zoomTools: EditorTool[] = [
-    { id: "out", label: "Zoom out", toolbar: command, icon: "remove", shortcut: "-", run: () => zoomCenter(0.8) },
-    { id: "actual", label: "Actual size", toolbar: command, glyph: toolGlyph("actual"), shortcut: "1",
+    { id: "out", get label() { return t("Zoom out"); }, toolbar: command, icon: "remove", shortcut: "-", run: () => zoomCenter(0.8) },
+    { id: "actual", get label() { return t("Actual size"); }, toolbar: command, glyph: toolGlyph("actual"), shortcut: "1",
       run: () => zoomCenter("actual") },
-    { id: "in", label: "Zoom in", toolbar: command, icon: "add", shortcut: "+", ariaKeyShortcuts: "= Shift+=",
+    { id: "in", get label() { return t("Zoom in"); }, toolbar: command, icon: "add", shortcut: "+", ariaKeyShortcuts: "= Shift+=",
       run: () => zoomCenter(1.25) },
     {
       id: "scale",
-      label: "Show scale bar",
+      get label() { return t("Show scale bar"); },
       toolbar: { role: "toggle" },
       glyph: toolGlyph("scale"),
       get checked() { return scaleVisible(); },
@@ -1224,7 +1231,7 @@ export function Viewport2DView(props: Props) {
     },
     {
       id: "overview",
-      label: "Show overview when zoomed",
+      get label() { return t("Show overview when zoomed"); },
       toolbar: { role: "toggle" },
       icon: "image",
       get checked() { return showOverview(); },
@@ -1254,8 +1261,8 @@ export function Viewport2DView(props: Props) {
     <div class="rvis-viewport2d">
       <canvas
         ref={canvas}
-        aria-label="2D viewport"
-        aria-description="Press 1 for actual size, plus or minus to zoom, or arrow keys to pan. Hold Space and drag to pan. Enter finishes a path. Escape cancels."
+        aria-label={t("2D viewport")}
+        aria-description={t("Press 1 for actual size, plus or minus to zoom, or arrow keys to pan. Hold Space and drag to pan. Enter finishes a path. Escape cancels.")}
         aria-keyshortcuts="1 - = Shift+= ArrowLeft ArrowRight ArrowUp ArrowDown Space Enter Escape"
         data-tool={armed() ? "hole" : tool()}
         data-zoom={camera().zoom}
@@ -1329,7 +1336,7 @@ export function Viewport2DView(props: Props) {
     <div class="rvis-viewport2d-frame">
       <Show when={!empty()}>
         <EditorToolbar
-          label="Drawing tools"
+          label={t("Drawing tools")}
           class="rvis-viewport2d-tools"
           caption={baseLayer()?.label}
           modified={props.state.modified}
@@ -1343,7 +1350,7 @@ export function Viewport2DView(props: Props) {
             action.primary = false;
             action.glyph = holeGlyph;
             action.checked = armed();
-            action.hint = "Click vertices inside the selected area, then Enter to add a hole. Escape cancels.";
+            action.hint = t("Click vertices inside the selected area, then Enter to add a hole. Escape cancels.");
           }}
         />
       </Show>
@@ -1370,7 +1377,7 @@ export function Viewport2DView(props: Props) {
     });
     return <>
       <Show when={labels().length}>
-        <ul class="rvis-viewport2d-labels" aria-label="Visible vector labels">
+        <ul class="rvis-viewport2d-labels" aria-label={t("Visible vector labels")}>
           <Index each={labels()}>{(caption) => {
             const placement = () => {
               const { x, y, width, height, stroke: [r, g, b, a], opacity } = caption();
@@ -1414,7 +1421,7 @@ export function Viewport2DView(props: Props) {
           <div class="rvis-viewport2d-readout">
             <Show when={scale()}>
               {(bar) => (
-                <div class="rvis-viewport2d-scale" role="group" aria-label="Horizontal scale">
+                <div class="rvis-viewport2d-scale" role="group" aria-label={t("Horizontal scale")}>
                   <div class="rvis-viewport2d-scale-label"><span>{bar().label}</span></div>
                   <div
                     class="rvis-viewport2d-scale-bar"
@@ -1429,13 +1436,13 @@ export function Viewport2DView(props: Props) {
             </Show>
             <div class="rvis-viewport2d-values">
               <div class="rvis-viewport2d-digital">
-                <span>Zoom</span>
+                <span>{t("Zoom")}</span>
                 <span class="rvis-viewport2d-zoom" data-zoom={magnification()} role="status"
-                  aria-label="Digital zoom" aria-live="off">
+                  aria-label={t("Digital zoom")} aria-live="off">
                   {zoomFormat.format(magnification())}
                 </span>
                 <Show when={imageStatus() === "preview" && baseLayer()}>
-                  <span class="rvis-viewport2d-preview">Preview</span>
+                  <span class="rvis-viewport2d-preview">{t("Preview")}</span>
                 </Show>
               </div>
               <div class="rvis-viewport2d-calibration"><span>{calibration()}</span></div>
@@ -1447,7 +1454,7 @@ export function Viewport2DView(props: Props) {
             <div
               class="rvis-viewport2d-measure"
               role="status"
-              aria-label="Measured distance"
+              aria-label={t("Measured distance")}
               aria-live={preview() ? "off" : "polite"}
             >
               {label()}
@@ -1459,7 +1466,7 @@ export function Viewport2DView(props: Props) {
         {status()}
       </span>
       <Show when={tileError() && !status()}>
-        <div class="rvis-viewport2d-tile-error" role="status">Some tiles failed to load</div>
+        <div class="rvis-viewport2d-tile-error" role="status">{t("Some tiles failed to load")}</div>
       </Show>
     </>;
   }

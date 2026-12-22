@@ -104,7 +104,8 @@ body.contrast .workbench-view-header.editor-tabs.dimmed button { opacity: 1; }
 .workbench-view-header .editor-actions { display: flex; align-items: center; align-self: stretch; flex-shrink: 0;
     box-sizing: border-box; padding: 0 var(--space-3) 0 0; }
 .workbench-view-header .editor-actions button.view-command { max-width: none; margin: 0 0 0 var(--space-2); }
-/* Titles and tabs share one line with the part's actions. */
+/* Titles and tabs share one line with the part's actions. A title is mounted in upper case, because RmlUi's
+   text-transform maps ASCII letters only. */
 .workbench-view-header.part-title .view-header-row { flex-wrap: nowrap; overflow: hidden; height: var(--size-view-header);
     padding: 0 var(--space-3); box-sizing: border-box; }
 .workbench-view-header.part-title .overflowed { display: none; }
@@ -114,7 +115,7 @@ body.contrast .workbench-view-header.editor-tabs.dimmed button { opacity: 1; }
 .workbench-view-header.panel { background-color: var(--vscode-panel-background); }
 .workbench-view-header .view-title { display: block; flex-shrink: 1; min-width: 0; box-sizing: border-box;
     height: var(--size-view-header); line-height: var(--size-view-header); padding-left: var(--space-2);
-    font-size: var(--font-caption); font-weight: normal; text-transform: uppercase; white-space: nowrap;
+    font-size: var(--font-caption); font-weight: normal; white-space: nowrap;
     overflow: hidden; text-overflow: ellipsis; color: var(--vscode-sideBarTitle-foreground); focus: none;
     pointer-events: none; }
 /* A pane or editor selects only its label. The adjacent close action has its own hover and keyboard focus. */
@@ -170,7 +171,7 @@ body.contrast .workbench-view-header.editor-tabs.dimmed button { opacity: 1; }
 .workbench-view-header.stack-header.first-section .view-header-row { border-top-width: 0; }
 .workbench-view-header button.stack-section { display: flex; align-items: center; align-self: stretch; height: auto;
     line-height: var(--line-row); padding: 0; border-width: 0; font-size: var(--font-caption); font-weight: bold;
-    text-transform: uppercase; color: var(--vscode-sideBarSectionHeader-foreground); }
+    color: var(--vscode-sideBarSectionHeader-foreground); }
 .workbench-view-header button.stack-section .icon { margin: 0 var(--space-1); }
 .workbench-view-header button.stack-section .section-title { white-space: nowrap; overflow: hidden;
     text-overflow: ellipsis; pointer-events: none; }
@@ -333,21 +334,27 @@ body:not(.contrast) .workbench-collection.tree:not(.focused) .collection-row.sel
     flex: 0 0 var(--size-icon-s); height: var(--size-icon-s); margin-right: var(--space-icon); }
 .workbench-collection .collection-swatch { display: block; width: var(--size-swatch); height: var(--size-swatch);
     border-radius: var(--radius-s); }
-.workbench-collection .collection-label { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; }
+/* The label takes only the width the badge leaves, so a long name cannot squeeze a short count. */
+.workbench-collection .collection-label { display: flex; align-items: center; flex: 1 1 0; min-width: var(--size-icon-s); }
 .workbench-collection .collection-title, .workbench-collection .collection-detail { display: block; min-width: 0;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-.workbench-collection .collection-title { flex: 0 1 auto; }
+/* RmlUi measures a percentage max-width as zero here, so let the title shrink instead. */
+.workbench-collection .collection-title { flex: 0 1 auto; padding-right: 0.05em; margin-right: -0.05em; }
 .workbench-collection.tree .collection-row.selected .collection-title { font-weight: bold; }
 /* The description shrinks first, as VS Code's label description gives way to the name. */
 .workbench-collection .collection-detail { flex: 0 1000 auto; margin-left: var(--space-description);
     font-size: var(--font-description); opacity: var(--opacity-description); }
+/* Flex layout can leave a box a fraction narrower than its text, and RmlUi then drops whole letters for an ellipsis.
+   Let the text run slightly into padding that a negative margin takes back, so the row keeps its spacing. The title's
+   smaller slack covers its share of a shrinking description. */
+.workbench-collection .collection-detail, .workbench-collection .collection-badge span {
+    padding-right: 0.2em; margin-right: -0.2em; }
 .workbench-collection .collection-detail.detail-hidden { display: none; }
 /* A block label gives each line the full width remaining after the fixed slots, even for unbroken text. */
 .workbench-collection .collection-row.multiline { line-height: var(--line-body); }
-.workbench-collection.tree .collection-label, .workbench-collection .multiline .collection-label {
-    flex: 1 1 0; min-width: var(--size-icon-s); }
 .workbench-collection .multiline .collection-label { display: block; }
-.workbench-collection .multiline .collection-detail { margin-left: 0; }
+.workbench-collection .multiline .collection-title, .workbench-collection .multiline .collection-detail {
+    margin: 0; padding: 0; }
 .workbench-collection .collection-row.wrapped { height: auto; min-height: var(--size-row);
     padding-top: var(--space-1); padding-bottom: var(--space-1); }
 .workbench-collection .wrapped .collection-line { height: auto; }

@@ -6,6 +6,7 @@ import type {
   Viewport2DLayerSpec,
   Viewport2DState,
 } from "../../workbench/types.ts";
+import { message } from "../../workbench/locale.ts";
 import type { ThemeRgba } from "../../theme/colorResolver.ts";
 import { needsOverview, type OverviewBox, overviewBox, type OverviewLayout } from "./overviewGeometry.ts";
 import {
@@ -215,7 +216,7 @@ const idHasLayer = (id: string, layerId: string) =>
 const clamp = (n: number) => n > 0 ? Math.min(1, n) : 0;
 
 function required<T>(value: T | null): T {
-  if (value === null) throw new Error("WebGL2 resource allocation failed");
+  if (value === null) throw new Error(message("WebGL2 resource allocation failed"));
   return value;
 }
 
@@ -333,7 +334,7 @@ function program(gl: WebGL2RenderingContext, vertex: string, fragment: string) {
         gl.compileShader(shader);
         if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
           throw new Error(
-            gl.getShaderInfoLog(shader) ?? "Shader compile failed",
+            gl.getShaderInfoLog(shader) ?? message("Shader compile failed"),
           );
         }
         gl.attachShader(out, shader);
@@ -343,7 +344,7 @@ function program(gl: WebGL2RenderingContext, vertex: string, fragment: string) {
     }
     gl.linkProgram(out);
     if (!gl.getProgramParameter(out, gl.LINK_STATUS)) {
-      throw new Error(gl.getProgramInfoLog(out) ?? "Shader link failed");
+      throw new Error(gl.getProgramInfoLog(out) ?? message("Shader link failed"));
     }
     return out;
   } catch (error) {
@@ -462,7 +463,7 @@ export class Viewport2DRenderer {
       premultipliedAlpha: true,
       antialias: false,
     });
-    if (!gl) throw new Error("WebGL2 is unavailable");
+    if (!gl) throw new Error(message("WebGL2 is unavailable"));
     this.gl = gl;
     this.maxTextureSide = gl.getParameter(gl.MAX_TEXTURE_SIZE);
     try {

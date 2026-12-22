@@ -82,12 +82,12 @@ inline constexpr std::array<std::string_view, 3> toolbar_roles = {
     "command", "choice", "toggle",
 };
 
-inline constexpr std::array<std::string_view, 17> context_keys = {
+inline constexpr std::array<std::string_view, 19> context_keys = {
     "sideBarVisible", "auxiliaryBarVisible", "panelVisible", "panelMaximized",
-    "panelPosition", "panelAlignment", "activityBarPosition", "sideBarPosition",
-    "focusedView", "activeViewlet", "activePanel", "activeAuxiliary",
-    "editorGroupCount", "multipleEditorGroups", "editorHasDocument", "inQuickOpen",
-    "modalOpen",
+    "inZenMode", "panelPosition", "panelAlignment", "activityBarPosition",
+    "sideBarPosition", "focusedView", "activeViewlet", "activePanel",
+    "activeAuxiliary", "editorGroupCount", "multipleEditorGroups", "editorHasDocument",
+    "inQuickOpen", "modalOpen", "settingsOpen",
 };
 
 inline constexpr std::array<std::string_view, 12> builtin_workbench_actions = {

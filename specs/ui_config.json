@@ -117,6 +117,7 @@
     "auxiliaryBarVisible",
     "panelVisible",
     "panelMaximized",
+    "inZenMode",
     "panelPosition",
     "panelAlignment",
     "activityBarPosition",
@@ -129,7 +130,8 @@
     "multipleEditorGroups",
     "editorHasDocument",
     "inQuickOpen",
-    "modalOpen"
+    "modalOpen",
+    "settingsOpen"
   ],
   "builtinWorkbenchActions": [
     "workbench.action.toggleSidebarVisibility",

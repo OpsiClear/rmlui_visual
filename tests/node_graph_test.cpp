@@ -163,7 +163,7 @@ void sequence_disclosure_uses_projected_height() {
         "A dimmed stage must regain full title contrast when selected");
 
   const double required =
-      design::title + design::body + 2 * design::leading + 2 * design::gap;
+      2 * design::body + 2 * design::leading + 2 * design::gap;
   project((required - 1) / n.height);
   check(view.stats().strings_generated == 1,
         "Summary does not squeeze two lines into a short header");
@@ -227,26 +227,45 @@ void silhouette_hides_unreadable_labels_and_chrome() {
   view.canvas().set_view({{0, 0}, 0.26, 0.26});
   view.set_scene(scene);
   h.frame();
-  check(view.stats().strings_generated == 0,
-        "Tiny cards must not show fragments, badges or group metadata");
+  const auto only_group = [&] {
+    const auto labels = view.visible_labels();
+    return view.stats().strings_generated == 1 && labels.size() == 1 &&
+           labels[0].id == group.id && labels[0].text == group.title;
+  };
+  check(only_group(), "Tiny cards show no fragments or badges, while their "
+                      "group keeps its name in the empty strip above them");
   check(view.canvas().hit(view.view().to_view({174, 172})).has_value(),
         "A silhouette remains selectable");
   scene.nodes.front().title = "i\xCC\x81i\xCC\x81i\xCC\x81WWWWWWWW";
   view.set_scene(scene);
   h.frame();
-  check(view.stats().strings_generated == 0,
-        "Combining marks do not count toward a readable prefix");
+  check(only_group(), "Combining marks do not count toward a readable prefix");
+  // New glyphs replace the font atlas, and the group's tile is then generated
+  // twice in one frame. Count the runs of a second build with a warm atlas.
+  const auto repaint = [&] {
+    for (int pass = 0; pass < 2; ++pass) {
+      view.set_scene(scene);
+      h.frame();
+    }
+  };
   scene.nodes.front().title = "decode_png_with_alpha";
   scene.nodes.front().width = 300;
-  view.set_scene(scene);
-  h.frame();
-  check(view.stats().strings_generated == 1,
+  repaint();
+  check(view.stats().strings_generated == 2,
         "A wide silhouette keeps an elided name without any metadata");
+  const auto elided = view.visible_labels();
+  check(std::any_of(elided.begin(), elided.end(),
+                    [&](const GraphLabel &label) {
+                      const auto &full = scene.nodes.front().title;
+                      return label.id == n.id && label.text != full &&
+                             label.text.compare(0, 4, full, 0, 4) == 0 &&
+                             label.bounds.width > 0;
+                    }),
+        "The reported label is the shortened run, not the source title");
   scene.nodes.front().width = n.width;
   scene.nodes.front().title = "OK";
-  view.set_scene(scene);
-  h.frame();
-  check(view.stats().strings_generated == 1,
+  repaint();
+  check(view.stats().strings_generated == 2,
         "A short unelided title can remain on a large enough silhouette");
   scene.nodes.front().height = design::line_box(design::title) * 2;
   view.set_scene(scene);
@@ -425,6 +444,17 @@ void folded_card_and_package_ink_follow_their_hit_shape() {
   paint();
   check(first != h.pixels(),
         "Changing the supplied count changes the visible package caption");
+  const auto tag = [&] {
+    for (const auto &label : view.visible_labels()) {
+      if (label.kind == GraphLabelKind::Tag)
+        return label.text;
+    }
+    return std::string{};
+  };
+  paint(0.86);
+  check(tag() == n.header_tag, "A package keeps its tab caption below 100%");
+  paint(0.72);
+  check(tag() == "7", "The count outlives a tab too shallow for text");
 }
 
 void metric_columns_and_collapse_target_fit_the_card() {
@@ -627,34 +657,45 @@ void minimap_yields_to_fit_selection_and_charts() {
     n.height = 76;
     scene.nodes.push_back(n);
   }
+  constexpr std::string_view overlay = "o:minimap";
   const auto has_map = [&] {
     AccessibilityFrame frame;
     view.canvas().describe_accessibility(frame, "host", 1.0f);
-    return std::any_of(frame.controls.begin(), frame.controls.end(),
-                       [](const AccessibleControl &control) {
-                         return control.name == "Diagram Minimap";
-                       });
+    const bool named = std::any_of(
+        frame.controls.begin(), frame.controls.end(),
+        [](const AccessibleControl &control) {
+          return control.name == "Diagram Minimap";
+        });
+    const auto box = view.canvas().item_bounds(overlay);
+    check(named == box.has_value(),
+          "The overview and its accessible control appear together");
+    if (box)
+      check(view.canvas().hit({box->x + box->width / 2,
+                               box->y + box->height / 2}) == overlay,
+            "The overview receives clicks wherever it is placed");
+    return named;
   };
   view.set_scene(scene);
   h.frame();
   const CanvasPoint grab{716.0, 467.0};
-  const auto overlay = view.canvas().hit(grab);
-  check(
-      has_map() && overlay,
-      "A diagnostic under the overview cannot displace its navigation target");
-  view.set_selection({"stage:4"});
+  const auto card = view.canvas().hit(grab);
+  check(card && card != overlay && has_map() &&
+            view.canvas().item_bounds(overlay)->x < 100,
+        "The overview moves to the other side of an unselected card");
+  GraphNode blocker = scene.nodes.front();
+  blocker.id = "blocker";
+  blocker.x = 20;
+  blocker.y = 430;
+  scene.nodes.push_back(std::move(blocker));
+  view.set_scene(scene);
   h.frame();
-  const auto hit = view.canvas().hit(grab);
-  check(!has_map() && hit && hit != overlay,
-        "The selected card replaces the overlapping minimap hit target");
-  view.set_selection({});
+  check(!has_map(), "With a card in every corner the overview hides");
+  scene.nodes.pop_back();
+  view.set_scene(scene);
   h.frame();
-  check(has_map(),
-        "Clearing the selection restores navigation on the clipped graph");
   view.fit_view();
   h.frame();
-  check(!has_map() && !view.canvas().item_bounds(*overlay),
-        "Fit removes both the map and its target");
+  check(!has_map(), "Fit removes both the map and its target");
   const auto fit = view.view();
   h.context().ProcessMouseMove(static_cast<int>(grab.x),
                                static_cast<int>(grab.y), 0);
@@ -679,8 +720,66 @@ void minimap_yields_to_fit_selection_and_charts() {
   view.canvas().set_view({});
   view.set_scene(std::move(scene));
   h.frame();
-  check(!has_map(),
+  check(has_map() && view.canvas().item_bounds(overlay)->x < 100,
         "A clipped chart's data marks take precedence over the overview");
+}
+
+void captions_and_peer_titles_survive_fit() {
+  CanvasHarness h(1.0f, 640, 400);
+  NodeGraphOptions options;
+  options.show_minimap = false;
+  NodeGraphView view(h.body(), "fit_labels", options);
+  prepare_body(h, view);
+  h.frame();
+  GraphScene scene;
+  GraphNode node;
+  node.id = "a";
+  node.title = "io";
+  node.style = NodeCardStyle::SystemBox;
+  node.x = 20;
+  node.y = 40;
+  node.width = 160;
+  node.height = 60;
+  scene.nodes.push_back(node);
+  node.id = "b";
+  node.title = "calibration";
+  node.x = 250;
+  scene.nodes.push_back(node);
+  auto &edge = scene.edges.emplace_back();
+  edge.id = "link";
+  edge.src_node = "a";
+  edge.dst_node = "b";
+  edge.style = GraphEdgeStyle::Straight;
+  edge.show_label = true;
+  const auto label = [&](std::string_view id) {
+    const auto labels = view.visible_labels();
+    const auto found =
+        std::find_if(labels.begin(), labels.end(),
+                     [&](const GraphLabel &l) { return l.id == id; });
+    return found == labels.end() ? GraphLabel{} : *found;
+  };
+  const auto paint = [&](std::string caption, double zoom) {
+    scene.edges.front().label = std::move(caption);
+    view.set_scene(scene);
+    view.canvas().set_view({{0, 0}, zoom, zoom});
+    view.update();
+    h.frame();
+  };
+  paint("Call \xC3\x97"
+        "12",
+        1);
+  check(label("link").text == "\xC3\x97"
+                              "12",
+        "A cramped caption keeps its multiplier, not a cut relation");
+  paint("36 composedOf", 1);
+  check(label("link").text == "36", "A count outlives the relation it counts");
+  paint("Busy 9 ms", 1);
+  check(label("link").text == "9 ms", "A measured quantity keeps its unit");
+  paint("", 0.8);
+  const auto brief = label("a"), longer = label("b");
+  check(brief.text == "io" && longer.text == "calibration" &&
+            brief.size_dp == longer.size_dp && brief.bold == longer.bold,
+        "Peers share one title style whatever the length of their names");
 }
 
 static_assert(std::is_aggregate_v<GraphNode> &&
@@ -2450,6 +2549,8 @@ int main() {
            flow_symbols_keep_their_selected_silhouettes},
           {"minimap_yields_to_fit_selection_and_charts",
            minimap_yields_to_fit_selection_and_charts},
+          {"captions_and_peer_titles_survive_fit",
+           captions_and_peer_titles_survive_fit},
           {"graph_details_keep_full_text_and_yield_to_drags",
            graph_details_keep_full_text_and_yield_to_drags},
           {"graph_context_commands_capture_the_clicked_node",

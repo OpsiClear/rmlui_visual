@@ -9,6 +9,7 @@ import {
 } from "../theme/generated/designScale.ts";
 import { watchControlFrames } from "./controlFrames.ts";
 import { COMPACT_ACTIVITY_BAR_WIDTH_PX } from "./layout/responsiveLayout.ts";
+import { message } from "./locale.ts";
 import type { WorkbenchStore } from "./workbenchStore.ts";
 import { watchChromeFocus } from "./chromeFocus.ts";
 
@@ -24,9 +25,9 @@ const naturalSizes: Record<string, string> = {
 };
 
 const zoomCommands = [
-  ["local.zoomIn", "Zoom In", "Ctrl+=", 1],
-  ["local.zoomOut", "Zoom Out", "Ctrl+-", -1],
-  ["local.resetZoom", "Reset Zoom", "Ctrl+0", 0],
+  ["local.zoomIn", message("Zoom In"), "Ctrl+=", 1],
+  ["local.zoomOut", message("Zoom Out"), "Ctrl+-", -1],
+  ["local.resetZoom", message("Reset Zoom"), "Ctrl+0", 0],
 ] as const;
 
 /** Scale the same lengths for the shell and body portals. A transform or CSS
@@ -39,7 +40,7 @@ export function useWorkbenchAppearance(store: WorkbenchStore) {
       id,
       title,
       shortcut,
-      category: "View",
+      category: message("View"),
       placements: [{ surface: "menubar.view", group: 8, order }],
     }, () => preferences.stepZoom(step)));
   }

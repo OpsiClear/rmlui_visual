@@ -231,7 +231,7 @@ struct Probe {
         const auto x = button.GetAbsoluteOffset(Rml::BoxArea::Border).x + button.GetBox().GetSize(Rml::BoxArea::Border).x - 1;
         const auto appearance = [&](const std::string& state) {
             const auto fill = pixel(x - 4, point.y), edge = pixel(x, point.y);
-            text("job action " + state, button, data.at("action"), fill);
+            text("job action " + state, visible(button, ".action-label"), data.at("action"), fill);
             contrast("job action " + state, "boundary", edge, pixel(x + 2, point.y));
             return std::pair{fill, edge};
         };

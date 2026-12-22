@@ -205,18 +205,21 @@ export async function withChromium(
   });
   try {
     const cdp = await CdpClient.connect(profile);
-    try {
-      await run(cdp);
-    } finally {
-      cdp.close(true);
-      await withTimeout(status, "Chromium exit");
-    }
-    const { code, success } = await status;
-    if (!success) throw new Error(`Chromium exited with code ${code}`);
+    // After a failure the process is killed below, so a slow exit cannot replace the error.
+    await run(cdp);
+    cdp.close(true);
+    // The check is over, and on a busy machine Chromium can take over a minute to exit. Only a crash counts.
+    const exit = await withTimeout(status, "Chromium exit").catch(() => undefined);
+    if (exit && !exit.success) throw new Error(`Chromium exited with code ${exit.code}`);
   } finally {
     if (!exited) {
-      child.kill("SIGKILL");
-      await status;
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // Windows refuses this for a process that is already exiting.
+      }
+      // Let it release its profile, but do not hold the check's own error back for long.
+      await withTimeout(status, "Chromium to end").catch(() => {});
     }
   }
 }

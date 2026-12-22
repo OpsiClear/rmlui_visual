@@ -1,12 +1,12 @@
-import { body, gap, leading, radius, stroke } from "../../theme/generated/designScale.ts";
+import { body, gap, inset, leading, radius, stroke } from "../../theme/generated/designScale.ts";
 import { project_dash } from "../../theme/generated/visualLayout.ts";
 import { clamp } from "./camera.ts";
 import type { LinkPresentation } from "./geometry.ts";
 import type { Paint } from "./paint.ts";
 import { type GraphRoute, routePoint } from "./routing.ts";
-import type { GraphRect } from "./types.ts";
+import type { GraphPoint, GraphRect } from "./types.ts";
 
-const positions = [0.5, 0.36, 0.64, 0.26, 0.74];
+const positions = [0.5, 0.36, 0.64, 0.26, 0.74, 0.18, 0.82];
 
 interface Lane {
   vertical: boolean;
@@ -124,6 +124,26 @@ function drawMarker(p: Paint, route: GraphRoute, tail: boolean, color: string, s
   c.stroke();
 }
 
+/** The quantity in a caption or tag, with its marker or unit. Undefined without
+ * exactly one number or when the format is unclear. A whole number before a word
+ * is a count of it, while anything shorter may be a unit. */
+export function captionQuantity(text: string) {
+  let quantity = "", bare = false;
+  for (const word of text.split(" ")) {
+    if (/^[×+-]?\d/.test(word)) {
+      if (quantity || !/^[×+-]?[\d.,]+%?$/.test(word)) return;
+      quantity = word;
+      bare = !/^×|%$/.test(word);
+    } else if (word && bare) {
+      bare = false;
+      const separator = /^[!-$&-/:-@[-`{-~·]/.test(word);
+      const counted = /^[+-]?\d+$/.test(quantity) && /^[A-Za-z]{4,}$/.test(word);
+      if (!separator && !counted) quantity += ` ${word}`;
+    }
+  }
+  return quantity || undefined;
+}
+
 export function drawLabel(p: Paint, links: LinkPresentation, route: GraphRoute, occupied: number[]) {
   const { edge, points, longest } = route;
   const { label, id, labelMode } = edge;
@@ -131,37 +151,62 @@ export function drawLabel(p: Paint, links: LinkPresentation, route: GraphRoute, 
   const { palette, zoom, detail } = p;
   const pad = gap / zoom;
   const box: GraphRect = { x: 0, y: 0, width: 0, height: (detail.micro + leading + gap) / zoom };
-  function fit(width: number) {
+  // A nonzero side sets the box beside the run, clear of its arrowheads.
+  function slot(a: GraphPoint, b: GraphPoint, dx: number, dy: number, side: number) {
+    if (side) {
+      const length = Math.hypot(dx, dy);
+      if (!length) return false;
+      const nx = -dy / length, ny = dx / length;
+      const reach = side * ((Math.abs(nx) * box.width + Math.abs(ny) * box.height) / 2 + inset / zoom);
+      a = { x: a.x + nx * reach, y: a.y + ny * reach };
+      b = { x: b.x + nx * reach, y: b.y + ny * reach };
+    }
+    return links.geometry.labelFits(box, a, b, zoom, p.groupHeaders, occupied, side ? pad : 2 * pad);
+  }
+  function fit(width: number, side = 0) {
     box.width = width + 2 * pad;
     if (route.bezier) {
+      const [a, b, c, d] = points;
       for (const t of positions) {
-        const point = routePoint(route, t);
-        if (links.geometry.labelFits(box, point, point, zoom, p.groupHeaders, occupied)) return true;
+        const point = routePoint(route, t), s = 1 - t;
+        const dx = s * s * (b.x - a.x) + 2 * s * t * (c.x - b.x) + t * t * (d.x - c.x);
+        const dy = s * s * (b.y - a.y) + 2 * s * t * (c.y - b.y) + t * t * (d.y - c.y);
+        if (slot(point, point, dx, dy, side)) return true;
       }
       return false;
     }
     const a = points[longest], b = points[longest + 1];
     if (a.x === b.x && a.y === b.y) return false;
-    if (links.geometry.labelFits(box, a, b, zoom, p.groupHeaders, occupied)) return true;
+    if (slot(a, b, b.x - a.x, b.y - a.y, side)) return true;
     for (let i = 0; i + 1 < points.length; ++i) {
       const a = points[i], b = points[i + 1];
-      if (i !== longest && (a.x !== b.x || a.y !== b.y) &&
-        links.geometry.labelFits(box, a, b, zoom, p.groupHeaders, occupied)) return true;
+      if (i !== longest && (a.x !== b.x || a.y !== b.y) && slot(a, b, b.x - a.x, b.y - a.y, side)) return true;
     }
     return false;
   }
 
-  // The caption has no fixed pixel cap. Try the whole projected run, then
-  // the body floor before fitting an explicit or focused label to free space.
+  // The caption has no fixed pixel cap. Try the whole projected run, then the
+  // body floor, then a whole quantity. Only an explicit or focused label without
+  // one is shortened to free space, since a cut could lose or alter a number.
+  let text = label, key: object = route;
   let role: "micro" | "compact" = "micro";
-  let inner = p.captionWidth(route, label, role);
-  if (!fit(inner)) {
-    if (detail.micro > body) {
-      role = "compact";
-      box.height = (body + leading + gap) / zoom;
-      inner = p.captionWidth(route, label, role);
-    }
-    if (role === "micro" || !fit(inner)) {
+  let inner = p.captionWidth(key, text, role);
+  let placed = fit(inner);
+  if (!placed && detail.micro > body) {
+    role = "compact";
+    box.height = (body + leading + gap) / zoom;
+    inner = p.captionWidth(key, text, role);
+    placed = fit(inner);
+  }
+  if (!placed) {
+    const quantity = captionQuantity(label);
+    if (quantity) {
+      // The edge keys the short run, so neither measurement evicts the other.
+      text = quantity;
+      key = edge;
+      inner = p.captionWidth(key, text, role);
+      if (!fit(inner) && !fit(inner, 1) && !fit(inner, -1)) return;
+    } else {
       const focused = id === links.selected || id === links.hover || (links.active.has(id) && links.active.size <= 10);
       if (!focused && (links.dense || (labelMode !== "always" && labelMode !== "auto"))) return;
       let low = 0, high = Math.ceil(inner * zoom);
@@ -171,14 +216,14 @@ export function drawLabel(p: Paint, links: LinkPresentation, route: GraphRoute, 
         else high = mid;
       }
       inner = low / zoom;
-      if (!p.canCaption(route, label, inner, role)) return;
+      if (!p.canCaption(key, text, inner, role)) return;
       box.width = inner + 2 * pad;
     }
   }
   const { x, y, width, height } = box;
   occupied.push(x, y, x + width, y + height);
   p.box(x, y, width, height, p.radius(radius), palette.card, palette.border, p.stroke(stroke));
-  p.caption(route, label, x + width / 2, y + height / 2, inner, role, "center");
+  p.caption(key, text, x + width / 2, y + height / 2, inner, role, "center");
 }
 
 export function drawEdge(p: Paint, links: LinkPresentation, route: GraphRoute, phase: number, occupied?: number[]) {

@@ -225,19 +225,21 @@ def _definition(key: str) -> re.Pattern:
 
 
 class _Settings:
-    def __init__(self, ids: set[str]):
-        self.ids = ids
-        # The public C++ names follow the final component of each contract key.
-        names = [re.sub(r"([A-Z])", r"_\1", key.rsplit(".", 1)[-1]).lower() + "_setting" for key in ids]
-        literal = r'''["'`](?:''' + "|".join(map(re.escape, ids)) + r''')["'`]'''
-        symbol = r"(?:\b\w+\s*::\s*)*(?:" + "|".join(map(re.escape, names)) + r")\b|appearanceSettings\.\w+\.id\b"
+    def __init__(self, rows: dict[str, dict]):
+        self.ids = rows.keys()
+        # The public C++ names follow the final component of each contract key, unless its row names a constant.
+        names = [(row.get("constant") or re.sub(r"([A-Z])", r"_\1", key.rsplit(".", 1)[-1]).lower()) + "_setting"
+                 for key, row in rows.items()]
+        literal = r'''["'`](?:''' + "|".join(map(re.escape, rows)) + r''')["'`]'''
+        symbol = (r"(?:\b\w+\s*::\s*)*(?:" + "|".join(map(re.escape, names)) +
+                  r")\b|(?:appearance|framework)Settings\.\w+\.id\b")
         key = rf"(?:std::string(?:_view)?\s*[({{]\s*)?(?:{literal}|{symbol})\s*[}})]?"
         self.definition = _definition(key)
         self.alias = re.compile(rf"\b(\w+)\s*=(?!=)\s*{key}\s*;")
         self.declaration = re.compile(rf"\b\w+_setting\s*=(?!=)\s*{literal}|{literal}\s*:\s*\{{")
 
     def conflict(self, code: str) -> re.Match | None:
-        if "_setting" not in code and "appearanceSettings" not in code and not any(key in code for key in self.ids):
+        if not any(word in code for word in ("_setting", "appearanceSettings", "frameworkSettings", *self.ids)):
             return None
         if found := self.declaration.search(code) or self.definition.search(code):
             return found
@@ -308,6 +310,8 @@ _NON_PRODUCTION = re.compile(
     r"[:\\\x00-\x1f]|(?:^|/)(?:\.|(?:tests?|fixtures?|specs?|__tests__)[./_-])|[._-](?:tests?|spec|fixture)\.[^/]+$", re.I,
 )
 _IDENTIFIER = re.compile(r"[\w$]+")
+# A host uses a word such as `message` or `t` for many things, so its definition is no sign of a copied implementation.
+_COMMON_WORD = re.compile(r"[a-z]+")
 _WEB_DECL = re.compile(
     r"(?<![\w$])(export\s+(?!default\b))?(?:(?:default|async|abstract)\s+)*"
     r"(?:(?:const|let|var|function|class|interface|enum)\s+|type\s+(?=[\w$]+\s*[=<]))([\w$]+)"
@@ -569,7 +573,7 @@ class _Features:
             name = symbol.removesuffix("()")
             if owner:
                 self.pending[path].discard(symbol)
-            elif role == "definition" and name in self.names:
+            elif role == "definition" and name in self.names and not _COMMON_WORD.fullmatch(name):
                 label = ("host/" if host else "") + path
                 errors.append(f"{label}: framework-owned {self.names[name]} symbol {name}")
             elif role in {"use", "member"}:
@@ -618,6 +622,9 @@ class _Features:
                 errors.append(f"{key}: missing required SDK symbol {symbol} in {', '.join(sorted(paths))}")
 
 
+# Generated from specs/messages.json. They hold no code, and also the text of the SDK's own applications.
+MESSAGE_TABLES = {"core/model/src/messages.inc", "web/src/workbench/generated/locales.ts",
+                  "web/src/app/generated/messages.ts"}
 HOST_EXCLUDED = {".git", ".venv", ".pytest_cache", ".mypy_cache", "build", "dist", "docs", "generated",
                  "third_party", "third-party", "thirdparty"}
 
@@ -648,7 +655,7 @@ def _files(root: Path, area: str, errors: list[str]):
             if kind not in SOURCES:
                 continue
             name = path.relative_to(root).as_posix()
-            if TEST.search(name):
+            if TEST.search(name) or (area and name in MESSAGE_TABLES):
                 continue
             if path.is_symlink():
                 errors.append(f"{path}: linked UI source")
@@ -701,12 +708,13 @@ def _verify_bundle(root: Path, host: Path, adapter: str, directory: str, inputs:
 
 
 class _Contract:
-    def __init__(self, ids: set[str], sources: list[tuple[str, str]], host_source: str | None, web_adapter: str | None):
+    def __init__(self, settings: dict[str, dict], sources: list[tuple[str, str]], host_source: str | None,
+                 web_adapter: str | None):
         self.host_source = host_source
         self.web_adapter = web_adapter
         self.web_builder = posixpath.join(posixpath.dirname(web_adapter), "build.mjs") if web_adapter else None
         self.web_inputs: set[str] = set()
-        self.settings = _Settings(ids)
+        self.settings = _Settings(settings)
         self.features: _Features | None = None
         self.errors: list[str] = []
         self.public: set[str] = set()
@@ -960,13 +968,16 @@ def check(root: Path, host: Path | None = None, host_features: Path | None = Non
             web_bundle = _host_path(web_bundle, "--web-bundle")
     except ValueError as error:
         return [str(error)]
-    spec = root / "specs/appearance.json"
-    if spec.is_symlink() or not spec.is_file():
-        return [f"{spec}: missing or linked appearance contract"]
-    data = json.loads(spec.read_text(encoding="utf-8"))
-    settings = data.get("settings") if isinstance(data, dict) else None
-    if not isinstance(settings, dict) or not settings or not all(settings):
-        return [f"{spec}: expected nonempty settings keyed by canonical ID"]
+    settings: dict[str, dict] = {}
+    for name in ("appearance", "settings"):
+        spec = root / f"specs/{name}.json"
+        if spec.is_symlink() or not spec.is_file():
+            return [f"{spec}: missing or linked settings contract"]
+        data = json.loads(spec.read_text(encoding="utf-8"))
+        rows = data.get("settings") if isinstance(data, dict) else None
+        if not isinstance(rows, dict) or not rows or not all(key and isinstance(row, dict) for key, row in rows.items()):
+            return [f"{spec}: expected nonempty settings keyed by canonical ID"]
+        settings.update(rows)
     errors: list[str] = []
     sources = []
     for area in ("core", "modules", "web/src", "apps", "examples"):
@@ -974,7 +985,7 @@ def check(root: Path, host: Path | None = None, host_features: Path | None = Non
         if area != "web/src" and not any(kind in UNITS for _, kind in files):
             errors.append(f"{area}: missing production sources")
         sources.extend(files)
-    contract = _Contract(set(settings), sources, host_source, web_adapter)
+    contract = _Contract(settings, sources, host_source, web_adapter)
     spec = root / "specs/feature_ownership.json"
     try:
         contract.features = _Features(_feature_file(spec))

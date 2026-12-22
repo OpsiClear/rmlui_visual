@@ -1,6 +1,7 @@
-import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { useViewer } from "../../session/ViewerContext.tsx";
 import HoverTooltip from "../../workbench/ui/HoverTooltip.tsx";
+import { language, t } from "../../workbench/locale.ts";
 import { useUiDebugLabel } from "../../session/uiDebugLabel.ts";
 import { useNotifications } from "../../session/stores/NotificationProvider.tsx";
 import {
@@ -34,6 +35,23 @@ export function ConnectionStatus() {
     })
   );
 
+  const disconnected = () => {
+    const url = sanitizeDisplayServerUrl(serverUrl());
+    return {
+      id: DISCONNECT_NOTIFICATION_ID,
+      title: t("Disconnected"),
+      message: url
+        ? t("Server {server} is not reachable; reconnecting...", { server: url })
+        : t("Server is not reachable; reconnecting..."),
+      color: "red" as const,
+      withCloseButton: true,
+      loading: true,
+      autoClose: false as const,
+    };
+  };
+  // A dismissed or absent notice stays that way: update only changes an existing entry.
+  createEffect(on(language, () => notifications.update(disconnected()), { defer: true }));
+
   // Track the connect/disconnect lifecycle so we can:
   //   - set `hasEverConnected` after the first successful connect
   //   - raise a persistent toast when an established session drops
@@ -55,18 +73,7 @@ export function ConnectionStatus() {
       }
     } else if (prev?.connected === true) {
       // Established session dropped — show a persistent notification.
-      const url = sanitizeDisplayServerUrl(server);
-      notifications.show({
-        id: DISCONNECT_NOTIFICATION_ID,
-        title: "Disconnected",
-        message: url
-          ? `Server ${url} is not reachable; reconnecting...`
-          : "Server is not reachable; reconnecting...",
-        color: "red",
-        withCloseButton: true,
-        loading: true,
-        autoClose: false,
-      });
+      notifications.show(disconnected());
     }
     return { connected: isConnected, server };
   }, undefined);

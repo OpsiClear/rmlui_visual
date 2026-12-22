@@ -67,8 +67,13 @@ inline void check_navigation(const nlohmann::json& fixture) {
     h.add_content_sheet(workbench_views_stylesheet);
     h.body().SetProperty("width", "100%");
     h.body().SetProperty("height", "100%");
-    h.body().SetInnerRML("<button id=\"rename\" class=\"rv-view-button\" style=\"position:absolute;left:80dp;top:80dp\">Rename</button>");
-    auto* button = h.body().GetElementById("rename");
+    std::string markup;
+    append_view_button(markup, "rename", "Rename");
+    h.body().SetInnerRML(markup);
+    auto* button = h.body().QuerySelector("[data-action=rename]");
+    button->SetProperty("position", "absolute");
+    button->SetProperty("left", "80dp");
+    button->SetProperty("top", "80dp");
     button->AddEventListener("click", &rename);
     wb.set_activity({{"explorer", "Explorer", "$(view_sidebar)", true}});
     wb.place_rail(0, 0, static_cast<float>(frame.height));

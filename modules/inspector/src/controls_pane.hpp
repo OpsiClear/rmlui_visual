@@ -50,9 +50,9 @@ class InspectorModule::ControlsPane final : private Rml::EventListener {
 
     bool built_ = false, dirty_ = true, updating_ = false, placed_ = false, placed_commit_ = false;
     const EvaluatedView* shown_view_ = nullptr;
-    std::uint64_t shown_revision_ = 0, shown_types_ = 0, shown_stream_revision_ = 0;
+    std::uint64_t shown_revision_ = 0, shown_types_ = 0, shown_stream_revision_ = 0, shown_language_ = 0;
     const EvaluatedView* asked_view_ = nullptr;
-    std::uint64_t asked_revision_ = 0, asked_types_ = 0, asked_stream_revision_ = 0;
+    std::uint64_t asked_revision_ = 0, asked_types_ = 0, asked_stream_revision_ = 0, asked_language_ = 0;
     RefusalQueue refusals_;
 
     const EvaluatedView& view() const;

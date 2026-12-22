@@ -2,9 +2,15 @@
 
 #include "check.hpp"
 
+#include <algorithm>
+#include <string>
+#include <utility>
+#include <vector>
+
 #ifdef PORTABLE_PREFERENCES_FIXTURE
 #include <rmlui_visual/color_theme.hpp>
 #include <rmlui_visual/portable_preferences.hpp>
+#include <rmlui_visual/settings_store.hpp>
 
 #include <chrono>
 #include <filesystem>
@@ -16,7 +22,18 @@ using namespace rmlui_visual;
 
 namespace {
 
-constexpr auto user = SettingScope::User, workspace = SettingScope::Workspace;
+constexpr auto user = SettingScope::User, workspace = SettingScope::Workspace, session = SettingScope::Session;
+
+std::vector<SettingDefinition> garden_settings() {
+    SettingDefinition grid{"garden.grid", "Map grid", "Maps", "dots", {"dots", "lines"}};
+    grid.choice_labels = {"Dotted", "Ruled"};
+    grid.description = "Pattern behind every map.";
+    grid.owner = "Botanic Atlas";
+    SettingDefinition labels{"garden.labels", "Plant labels", "Maps", "on", {"off", "on"}};
+    labels.toggle = true;
+    SettingDefinition depth{"garden.depth", "Bed depth", "Beds", 3., {}, SettingRange{1, 12}};
+    return {grid, labels, depth};
+}
 
 void basic_appearance() {
     Settings settings(appearance_settings());
@@ -86,6 +103,92 @@ void reserved_definitions() {
     Settings shortcuts({{"appearance.theme.next", "Next Theme", "View", "Ctrl+T"}});
     check(shortcuts.set(user, "appearance.theme.next", "") && shortcuts.set(workspace, "appearance.theme.next", "F8"),
         "Unrelated shortcut bindings were treated as appearance settings");
+}
+
+std::vector<std::string> ids(const std::vector<SettingDefinition>& definitions) {
+    std::vector<std::string> result;
+    for (const auto& item : definitions) result.push_back(item.id);
+    return result;
+}
+
+void framework_rows() {
+    const std::vector<std::string> core{language_setting, theme_setting, scale_setting, text_size_setting,
+        density_setting, reduced_motion_setting};
+    check(ids(framework_settings()) == core, "The core settings changed their set or order");
+    auto expected = core;
+    expected.insert(expected.end(), {compact_rail_setting, pinned_row_setting});
+    auto rows = framework_settings({pinned_row_setting, compact_rail_setting});
+    check(ids(rows) == expected, "The order of a host's list moved its optional settings");
+    for (const auto* id : {theme_setting, "workbench.unknown", hidden_tools_setting}) {
+        bool refused = false;
+        try { refused = ids(framework_settings({id})) == core; }
+        catch (const std::invalid_argument&) { refused = true; }
+        check(refused, "A core, unknown or list setting was offered as an optional row");
+    }
+    for (const auto& item : garden_settings()) rows.push_back(item);
+    Settings settings(std::move(rows));
+    check(settings.set(user, language_setting, "zh-CN") && !settings.set(user, language_setting, "zh") &&
+        settings.set(user, theme_setting, "hc-dark") && settings.reset(user, theme_setting) &&
+        settings.value(theme_setting) == SettingValue{""}, "A framework row accepts the wrong values");
+}
+
+void layered_values() {
+    Settings settings(garden_settings());
+    check(settings.set(user, "garden.depth", 5.) && settings.set(workspace, "garden.depth", 6.) &&
+        settings.set(session, "garden.depth", 7.) && settings.value("garden.depth") == SettingValue{7.} &&
+        settings.inherited(session, "garden.depth") == SettingValue{6.}, "A session value lost to a saved one");
+    settings.set(session, "garden.grid", "lines");
+    check(!settings.modified("garden.grid") && settings.modified("garden.depth") &&
+        settings.search("@modified").size() == 1, "A session value counted as a user's change");
+    check(settings.search("ruled").size() == 1 && settings.search("behind every").size() == 1 &&
+        settings.search("atlas dotted").size() == 1, "Search ignored a choice label, a description or the owner");
+
+    ContextKeyService keys;
+    publish_settings(keys, settings);
+    const auto revision = keys.revision();
+    check(keys.get("config.garden.grid") == ContextValue{std::string("lines")} && keys.get("config.garden.labels") ==
+        ContextValue{true} && keys.get("config.garden.depth") == ContextValue{7.}, "A context key lost its value's type");
+    settings.set(session, "garden.labels", "off");
+    publish_settings(keys, settings);
+    check(keys.get("config.garden.labels") == ContextValue{false} && keys.revision() == revision + 1,
+        "An unchanged setting changed its context key");
+}
+
+void shared_forms() {
+    const Settings settings(framework_settings());
+    const auto& theme = *settings.find(theme_setting);
+    const auto& scale = *settings.find(scale_setting);
+    check(shared_value(theme, "hc-light") == ContextValue{std::string("high-contrast-light")} &&
+        setting_value(theme, std::string("high-contrast-light")) == SettingValue{"hc-light"} &&
+        shared_value(theme, "") == ContextValue{std::string()}, "A theme did not keep its preset ID");
+    check(shared_value(scale, "110%") == ContextValue{1.1} && setting_value(scale, 1.1) == SettingValue{"110%"} &&
+        !setting_value(scale, true) && !setting_value(scale, 1.105), "A percentage changed on the way to a file and back");
+}
+
+void tolerant_restore() {
+    Settings current(garden_settings());
+    current.set(user, "garden.grid", "lines");
+    current.set(user, "garden.depth", 9.);
+    auto changed = garden_settings();
+    changed[0].choices = {"dots", "waves"};
+    changed.erase(changed.begin() + 1);
+    Settings next(changed);
+    next.set(user, "garden.grid", "waves");
+    const auto before = next.serialize(user);
+    check(!next.restore(user, current.serialize(user)) && next.serialize(user) == before,
+        "A strict restore accepted a removed choice or changed the layer");
+    const auto rejected = next.restore_valid(user, current.serialize(user));
+    check(rejected == std::vector<std::string>{"garden.grid"} && next.value("garden.grid") == SettingValue{"dots"} &&
+        next.value("garden.depth") == SettingValue{9.}, "One invalid value took the others with it");
+    check(!next.restore_valid(user, "settings-v1 0") && next.value("garden.depth") == SettingValue{9.},
+        "An unreadable payload emptied the layer");
+
+    current.set(user, "garden.labels", "off");
+    check(next.restore_valid(user, current.serialize(user)) && next.set(user, "garden.grid", "waves"),
+        "A setting that this version does not know blocked the restore");
+    Settings reopened(garden_settings());
+    check(reopened.restore_valid(user, next.serialize(user)) == std::vector<std::string>{"garden.grid"} &&
+        reopened.value("garden.labels") == SettingValue{"off"}, "Saving dropped a value that this version does not know");
 }
 
 #ifdef PORTABLE_PREFERENCES_FIXTURE
@@ -175,13 +278,15 @@ void portable_builtin_themes() {
     }
 }
 
+struct Temporary {
+    const fs::path path = fs::temp_directory_path() /
+        ("rmlui_visual_profile_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    Temporary() { check(fs::create_directory(path), "Cannot create an isolated settings directory"); }
+    ~Temporary() { std::error_code error; fs::remove_all(path, error); }
+};
+
 void portable_conflict() {
-    struct Temporary {
-        const fs::path path = fs::temp_directory_path() /
-            ("rmlui_visual_profile_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-        Temporary() { check(fs::create_directory(path), "Cannot create an isolated settings directory"); }
-        ~Temporary() { std::error_code error; fs::remove_all(path, error); }
-    } directory;
+    const Temporary directory;
     using Command = PreferenceCommand;
     const auto path = directory.path / "sync copy.json";
     PortablePreferences local, other;
@@ -225,6 +330,142 @@ void portable_conflict() {
         "A broken sync source replaced valid local settings");
 }
 
+void local_profile_values() {
+    const auto define = [] {
+        auto definitions = framework_settings();
+        for (auto& item : garden_settings()) definitions.push_back(std::move(item));
+        return Settings(std::move(definitions));
+    };
+    auto settings = define();
+    Settings keys({});
+    settings.set(user, language_setting, "de");
+    settings.set(user, "garden.depth", 7.);
+    settings.set(user, "garden.labels", "off");
+    PortablePreferences local;
+    local.current().local_user.emplace();
+    local.current().capture(settings, keys);
+
+    auto reopened = parse_local_preferences(write_local_preferences(local));
+    auto restarted = define();
+    check(reopened.current().apply(restarted, keys) == 0 && restarted.value("garden.depth") == SettingValue{7.} &&
+        restarted.value("garden.labels") == SettingValue{"off"} && restarted.value(language_setting) == SettingValue{"de"},
+        "A restart lost an application's setting");
+    PreferenceFiles files;
+    const auto adopt = [&](PortablePreferences next) { reopened = std::move(next); };
+    files.perform(PreferenceCommand::Create, "Second", reopened, adopt);
+    reopened.current().apply(restarted, keys);
+    check(restarted.value("garden.depth") == SettingValue{3.}, "A new profile inherited another one's setting");
+    files.perform(PreferenceCommand::Switch, "Default", reopened, adopt);
+    reopened.current().apply(restarted, keys);
+    check(restarted.value("garden.depth") == SettingValue{7.}, "Returning to a profile lost its setting");
+
+    const Temporary directory;
+    const auto exported = directory.path / "profiles.json";
+    files.perform(PreferenceCommand::Export, exported.u8string(), reopened, adopt);
+    check(read_file(exported).find("garden") == std::string::npos, "An export contains an application's setting");
+    std::ofstream(exported) << R"({"format":"rmlui_visual.user-data","version":1,"active":"Default","profiles":[)"
+        R"({"name":"Default","user":{"density":"compact"},"bindings":{}}]})";
+    files.perform(PreferenceCommand::Import, exported.u8string(), reopened, adopt);
+    reopened.current().apply(restarted, keys);
+    check(restarted.value("garden.depth") == SettingValue{7.} && restarted.value(density_setting) == SettingValue{"compact"} &&
+        restarted.value(language_setting) == SettingValue{"auto"}, "An import replaced more than the portable settings");
+}
+
+void store_keeps_what_it_does_not_own() {
+    const Temporary directory;
+    const auto file = directory.path / "app" / "settings.json";
+    fs::create_directory(file.parent_path());
+    std::ofstream(file) << R"({"version": 1, "future": [1, 2], "settings": {"garden.grid": "waves", "garden.depth": 8,)"
+        R"( "garden.next": {"a": 1}, "other.app": true}})";
+    SettingsStore store(file);
+    store.define(garden_settings());
+    check(store.settings().value("garden.grid") == SettingValue{"dots"} &&
+        store.settings().value("garden.depth") == SettingValue{8.}, "One invalid value took the others with it");
+    check(store.problem().find("garden.grid") != std::string::npos, "The invalid value was not reported");
+    check(store.set("garden.labels", "off") && store.problem().empty(), "A change was not saved");
+    const auto saved = read_file(file);
+    for (const auto* kept : {"\"future\"", "\"waves\"", "\"garden.depth\": 8", "\"garden.next\"", "\"other.app\": true",
+            "\"garden.labels\": false"})
+        check(saved.find(kept) != std::string::npos, "A save lost an entry of the file");
+    check(store.reset("garden.grid") && read_file(file).find("waves") == std::string::npos,
+        "Resetting did not remove the invalid value");
+
+    std::ofstream(file) << "{";
+    SettingsStore broken(file);
+    broken.define(garden_settings());
+    check(!broken.problem().empty() && broken.set("garden.depth", 5.) &&
+        broken.settings().value("garden.depth") == SettingValue{5.} && !broken.problem().empty() && read_file(file) == "{",
+        "A damaged file was replaced, or blocked a change for this session");
+}
+
+void store_merges_windows() {
+    const Temporary directory;
+    const auto file = directory.path / "settings.json";
+    SettingsStore first(file), second(file);
+    first.define(garden_settings());
+    second.define(garden_settings());
+    check(first.set("garden.depth", 5.) && second.set("garden.grid", "lines") && first.set("garden.labels", "off") &&
+        second.set("garden.depth", 6.), "A valid value was refused");
+    SettingsStore third(file);
+    third.define(garden_settings());
+    check(third.settings().value("garden.depth") == SettingValue{6.} && third.settings().value("garden.grid") ==
+        SettingValue{"lines"} && third.settings().value("garden.labels") == SettingValue{"off"} &&
+        first.settings().value("garden.depth") == SettingValue{5.}, "Two windows overwrote each other's changes");
+    check(third.set("garden.depth", 3.) && !third.settings().modified("garden.depth") &&
+        read_file(file).find("garden.depth") == std::string::npos, "Choosing the default kept an override");
+    third.set_workspace("north");
+    check(third.set("garden.depth", 4., workspace) && !third.set("garden.depth", 13., workspace),
+        "A workspace accepted the wrong value");
+    third.set_workspace("south");
+    check(third.settings().value("garden.depth") == SettingValue{3.}, "A value leaked into another workspace");
+    SettingsStore reopened(file);
+    reopened.define(garden_settings());
+    reopened.set_workspace("north");
+    check(reopened.settings().value("garden.depth") == SettingValue{4.}, "A workspace value was not saved");
+}
+
+void store_reports_changes() {
+    std::vector<std::pair<SettingScope, std::string>> saves;
+    bool fails = false;
+    SettingsStore store(SettingsStore::Save([&](SettingScope scope, std::string_view id) {
+        if (fails) throw std::runtime_error("Disk full");
+        saves.emplace_back(scope, id);
+    }));
+    store.define(garden_settings());
+    std::vector<std::pair<std::string, SettingValue>> seen;
+    store.watch([&](std::string_view id, const SettingValue& value) { seen.emplace_back(id, value); });
+    check(seen.size() == 3 && seen[2] == std::pair<std::string, SettingValue>{"garden.depth", 3.},
+        "A watcher did not start with every value");
+    seen.clear();
+    check(store.set("garden.depth", 9., session) && saves.empty() && seen.size() == 1 &&
+        !store.settings().modified("garden.depth"), "A session value was saved or not reported");
+    check(store.set("garden.depth", 9.) && saves.size() == 1 && seen.size() == 1 &&
+        !store.settings().override_value(session, "garden.depth"), "A change kept the session value or reported no change");
+    check(store.set("garden.depth", 9.) && saves.size() == 1 && !store.set("garden.depth", 99.) &&
+        !store.set("garden.unknown", 1.) && saves.size() == 1, "An unchanged or invalid value was saved");
+
+    // A setting that answers another one, as a layout does.
+    store.watch([&](std::string_view id, const SettingValue& value) {
+        if (id == "garden.grid" && value == SettingValue{"lines"}) store.set("garden.labels", "off");
+    });
+    seen.clear();
+    store.set("garden.grid", "lines");
+    check(seen.size() == 2 && store.settings().value("garden.labels") == SettingValue{"off"} && saves.size() == 3,
+        "A change made by a watcher was lost");
+    fails = true;
+    check(store.set("garden.depth", 2.) && store.settings().value("garden.depth") == SettingValue{2.} &&
+        store.problem().find("Disk full") != std::string::npos, "A failed save hid its reason or undid the change");
+
+    auto without = garden_settings();
+    without.pop_back();
+    seen.clear();
+    store.define(without);
+    check(!store.settings().find("garden.depth") && seen.empty(), "Removing a setting reported a change");
+    store.define(garden_settings());
+    check(store.settings().value("garden.depth") == SettingValue{2.} && seen.size() == 1,
+        "A setting that came back lost its value");
+}
+
 #endif
 
 }
@@ -234,10 +475,18 @@ int main() {
         {"basic appearance", basic_appearance},
         {"workbench profiles", workbench_profiles},
         {"reserved definitions", reserved_definitions},
+        {"framework rows", framework_rows},
+        {"layered values", layered_values},
+        {"shared forms", shared_forms},
+        {"tolerant restore", tolerant_restore},
 #ifdef PORTABLE_PREFERENCES_FIXTURE
         {"portable profile contract", portable_schema},
         {"portable built-in themes", portable_builtin_themes},
         {"non-destructive sync", portable_conflict},
+        {"local profile values", local_profile_values},
+        {"store keeps what it does not own", store_keeps_what_it_does_not_own},
+        {"store merges windows", store_merges_windows},
+        {"store reports changes", store_reports_changes},
 #endif
     });
 }

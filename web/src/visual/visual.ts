@@ -22,6 +22,9 @@ export type {
 export { createWorkbenchController } from "./controller.ts";
 export type * from "./controller.ts";
 export type { ActionContext } from "../workbench/types.ts";
+export { capitalize, language, message, type MessageTable, t } from "../workbench/locale.ts";
+export type { SettingDefinition, SettingValue } from "../workbench/workbenchPreferencesData.ts";
+export { actionStorySentence } from "../workbench/actionStories.ts";
 export { attachToolHelp, type ToolHelp } from "../workbench/ui/HoverTooltip.tsx";
 export { createNodeGraphViewport, type NodeContextAction, type NodeGraphViewportOptions } from "./nodeGraph.tsx";
 export type * from "../modules/node_graph/types.ts";

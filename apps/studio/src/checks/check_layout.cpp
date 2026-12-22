@@ -223,7 +223,7 @@ void check_layout_shortcuts(Studio& studio) {
     const auto& geometry = studio.controller.last_layout();
     check(!geometry.primary_sidebar.width && !geometry.secondary_sidebar.width && !geometry.panel.height,
         "Layout shortcuts: the hidden docks still take space");
-    check(prefs.edit(SettingScope::Workspace, true, panel_toggle_action, std::string("Ctrl+Alt+F11")).empty(),
+    check(prefs.edit_shortcut(SettingScope::Workspace, panel_toggle_action, std::string("Ctrl+Alt+F11")).empty(),
         "Layout shortcuts: could not remap Toggle Panel");
     press_key(window, GLFW_KEY_J, ctrl);
     studio.shortcut(GLFW_KEY_F11, GLFW_REPEAT, ctrl_alt);
@@ -234,7 +234,7 @@ void check_layout_shortcuts(Studio& studio) {
     press_key(window, GLFW_KEY_B, ctrl_alt);
     draw_once(studio);
     check(layout.serialize() == before, "Layout shortcuts: reopening the docks lost their selection or size");
-    check(prefs.edit(SettingScope::Workspace, true, panel_toggle_action, {}).empty(),
+    check(prefs.edit_shortcut(SettingScope::Workspace, panel_toggle_action, {}).empty(),
         "Layout shortcuts: could not reset Toggle Panel");
     press_key(window, GLFW_KEY_Z, ctrl_alt);
     draw_once(studio);
@@ -352,7 +352,7 @@ void check_panel_and_zen(Studio& studio) {
         studio.workbench.bounds(add_object_operator).width == 0 && studio.view_bounds.width == check_width,
         "Zen: the editor did not reclaim the hidden regions");
     controller.reset_editor_sizes();
-    check(studio.actions.invoke("studio.ui.centered") && studio.preferences.set(&StudioPreferenceValues::zoom, 1.2f),
+    check(studio.actions.invoke("studio.ui.centered") && studio.preferences.set(scale_setting, "120%"),
         "Zen: centered and zoom commands failed");
     draw_once(studio, 1365, 700);
     check(studio.view_bounds.x > 0 && std::abs(studio.view_bounds.width - 900 * studio.frame.scale) < 1 &&
@@ -363,22 +363,21 @@ void check_panel_and_zen(Studio& studio) {
         "Centered Layout: margins consumed space in a narrow window");
     press_key(studio.window, GLFW_KEY_ESCAPE);
     draw_once(studio);
-    check(!studio.layout_ui.zen && studio.preferences.values().centered_layout, "Zen: Escape did not leave only Zen mode");
+    check(!studio.layout_ui.zen && studio.preferences.on(centered_layout_setting), "Zen: Escape did not leave only Zen mode");
     check(controller.editor_sizes().serialize() == sizes.serialize(), "Zen: Escape lost split proportions");
     check(studio.layout.serialize() == saved_layout && geometry.primary_sidebar.width > 0 &&
         geometry.secondary_sidebar.width == 0, "Zen: Escape lost the earlier regions");
     check(studio.timeline.canvas() && studio.timeline.canvas()->element()->IsVisible(true) &&
         studio.content->GetFocusElement() == studio.timeline.canvas()->element(),
         "Zen: Escape did not restore Timeline focus");
-    studio.preferences.set(&StudioPreferenceValues::zoom, 1.f);
+    studio.preferences.set(scale_setting, "100%");
 }
 
 }
 
 void check_layout(Studio& studio) {
     auto& controller = studio.controller;
-    auto preferences = std::move(studio.preferences);
-    studio.preferences = StudioPreferences({}, studio.actions);
+    studio.preferences.load({}, studio.actions);
     check(studio.actions.invoke(add_object_operator) && studio.document.size(), "Layout: could not add a cube");
     check_zen_gestures(studio);
     check_layout_shortcuts(studio);
@@ -405,7 +404,8 @@ void check_layout(Studio& studio) {
     check_title_dock(primary_side_bar_action, "dock_to_right");
     check_title_dock(secondary_side_bar_action, "dock_to_left");
     check_title_dock(panel_toggle_action, "dock_to_bottom");
-    check(studio.workbench.quick_pick_open() && !studio.preferences.values().centered_layout && !studio.preferences.values().compact_rail &&
+    check(studio.workbench.quick_pick_open() && !studio.preferences.on(centered_layout_setting) &&
+        !studio.preferences.on(compact_rail_setting) &&
         studio.layout.activity_bar_position() == ActivityBarPosition::Hidden &&
         studio.layout.sidebar_position() == SideBarPosition::Left &&
         studio.layout.panel_position() == PanelPosition::Bottom && studio.layout.panel_alignment() == PanelAlignment::FullWidth &&
@@ -418,7 +418,7 @@ void check_layout(Studio& studio) {
     draw_once(studio);
     check(controller.close_editor(objects_view) && studio.actions.invoke(undo_action) &&
         studio.actions.invoke(undo_action), "Layout: could not undo Add Sequence and Add Cube");
-    studio.preferences = std::move(preferences);
+    studio.preferences.load({}, studio.actions);
     controller.request_focus(viewport_view);
     draw_once(studio);
 }

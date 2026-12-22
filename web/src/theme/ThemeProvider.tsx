@@ -218,7 +218,7 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
 
   const resolvedAppearance = createMemo(() =>
     resolveAppearance({
-      preferences: retainedAppearance(),
+      preferences: profileStore()?.session() ?? retainedAppearance(),
       serverDefaultVSCodeThemeJson: serverDefaultVSCodeThemeJson(),
       fallbackMode: props.defaultMode,
     }, liveHost())
@@ -453,6 +453,14 @@ export const ThemeProvider: ParentComponent<ThemeProviderProps> = (props) => {
     writeProfileAppearance,
     appearanceSaved,
     themeName: () => resolvedVSCodeTheme().theme.name,
+    defaultTheme: () => {
+      const { theme, mode } = resolveAppearance({
+        preferences: createInitialAppearancePreferences(),
+        serverDefaultVSCodeThemeJson: serverDefaultVSCodeThemeJson(),
+        fallbackMode: props.defaultMode,
+      });
+      return { name: (theme ?? getDefaultVSCodeTheme(mode)).name, mode };
+    },
     themePreset: () => {
       const { theme } = resolvedVSCodeTheme();
       // Inline host colors modify its declared builtin, not the user's saved preset.

@@ -5,7 +5,7 @@ import {
   assertNotEquals,
   assertThrows,
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { createWorkbenchController } from "./controller.ts";
+import { createWorkbenchController, type WorkbenchController } from "./controller.ts";
 
 const policy = [
   { id: "dock.tools", operation: "dock", container: "tools", area: "Panel" },
@@ -345,4 +345,172 @@ Deno.test("session checkpoints preserve focus, availability, hidden bar memory a
   assert(dispatch("workbench.action.resetLayout"));
   assertEquals(key(), initial.key);
   assertThrows(() => restore(createWorkbenchController(manifest()).snapshot()), Error, "another workbench");
+});
+
+type Story = Record<string, unknown> & { steps: Record<string, unknown>[] };
+
+/** Cover the commands a test does not care about with one more story. */
+function storyDocument(commands: string[], steps: Story["steps"], interactions?: { id: string; title: string }[]) {
+  const text = { role: "tester", want: "check a command", benefit: "I can trust it" };
+  return {
+    interactions,
+    stories: [
+      { id: "tested", ...text, steps },
+      { id: "other", ...text, steps: [{ actions: commands, result: "Nothing", changes: ["unused"] }] },
+    ],
+  };
+}
+
+const commandIds = policy.map(({ id }) => id);
+
+Deno.test("stories record the command that ran, for split redirects and local actions", () => {
+  const config = manifest();
+  config.ui.contributions.actions.push(
+    { id: "sheet.right", title: "Split Editor Right", placements: [{ surface: "menubar.view" }] },
+    { id: "sheet.down", title: "Split Editor Down", placements: [{ surface: "menubar.view" }] },
+  );
+  const align = "local.layout.align.EditorWidth";
+  const controller: WorkbenchController = createWorkbenchController({
+    ...config, layout: { ...config.layout, splitEditorActions: { right: "sheet.right", down: "sheet.down" } },
+  }, {
+    commands: { "sheet.down": () => controller.store.setContextKey("split", "down") },
+    stories: storyDocument([...commandIds, "sheet.right"], [
+      { actions: ["sheet.down"], triggers: ["click"], result: "The sheet splits", expect: "split == 'down'" },
+      { actions: [align], result: "The panel follows the editor", expect: "panelAlignment == 'editor'" },
+    ], [{ id: align, title: "Align Panel" }]),
+  });
+  const { dispatch, stories } = controller;
+  assert(stories);
+  assert(dispatch("workbench.action.splitEditorDown", "click"));
+  assert(dispatch("dock.tools"));
+  assert(dispatch(align, {}, "menu"));
+  assertEquals(stories.records().map(({ action, trigger, matches }) => [action, trigger, matches]), [
+    ["sheet.down", "click", [{ story: "tested", step: 0, state: "met" }]],
+    ["dock.tools", "program", []],
+    [align, "menu", [{ story: "tested", step: 1, state: "met" }]],
+  ]);
+  assertEquals(stories.progress()[0], { story: "tested", state: "completed", steps: ["met", "met"] });
+});
+
+Deno.test("story results include post-dispatch listeners and later context or layout changes", () => {
+  const { store, dispatch, stories } = createWorkbenchController(manifest(), {
+    stories: storyDocument(commandIds, [
+      { actions: ["bar.top"], result: "The listener applies it", expect: "applied" },
+      { actions: ["bar.side"], result: "The reply arrives", expect: "reply == 1" },
+      { actions: ["bar.bottom"], result: "Zen starts", expect: "inZenMode" },
+      { actions: ["zen.exit"], result: "The panel opens", expect: "activePanel == 'tools' && viewContainer.tools.location == 'Panel'" },
+    ]),
+  });
+  assert(stories);
+  const states = () => stories.progress()[0].steps;
+  store.onActionInvoke((id) => {
+    if (id === "bar.top") store.setContextKey("applied", true);
+  });
+  assert(dispatch("bar.top", "click"));
+  assertEquals(states(), ["met", "idle", "idle", "idle"]);
+  assert(dispatch("bar.side", "click"));
+  assertEquals(states(), ["met", "pending", "idle", "idle"]);
+  let notified = 0;
+  const stop = stories.subscribe(() => notified++);
+  store.setRemoteContextKeys({ reply: 0 });
+  assertEquals(notified, 0);
+  store.setRemoteContextKeys({ reply: 1 });
+  assertEquals(notified, 1);
+  stop();
+  assertEquals(states(), ["met", "met", "idle", "idle"]);
+  assert(dispatch("bar.bottom", "click"));
+  store.setZenMode(true);
+  assertEquals(states(), ["met", "met", "met", "idle"]);
+  assert(dispatch("zen.exit", "click"));
+  assertEquals(states(), ["met", "met", "met", "pending"]);
+  assert(store.dockContainer("tools", "Panel"));
+  assertEquals(stories.progress()[0].state, "completed");
+});
+
+Deno.test("a performed interaction returns its value and reports the actions it runs as nested", () => {
+  const { dispatch, stories } = createWorkbenchController(manifest(), {
+    stories: storyDocument(commandIds, [{ actions: ["row.pick"], result: "The bar moves", expect: "activityBarPosition == 'top'" }],
+      [{ id: "row.pick", title: "Pick a row" }]),
+  });
+  assert(stories);
+  assertEquals(stories.perform("row.pick", "gesture", () => dispatch("bar.top", "click") && "picked"), "picked");
+  assertEquals(stories.records(), [
+    { sequence: 1, parent: 0, action: "row.pick", trigger: "gesture", matches: [{ story: "tested", step: 0, state: "met" }] },
+    { sequence: 2, parent: 1, action: "bar.top", trigger: "program", matches: [] },
+  ]);
+});
+
+Deno.test("registration rejects malformed or incomplete stories with every problem, and needs none", () => {
+  assertEquals(createWorkbenchController(manifest()).stories, undefined);
+  const steps = [{ actions: ["missing"], result: "Nothing", expect: "x" }];
+  const incomplete = assertThrows(() => createWorkbenchController(manifest(), {
+    stories: storyDocument(commandIds.slice(2), steps),
+  }), Error);
+  assertEquals(incomplete.message.split("\n").sort(), [
+    "command dock.tools: no story on web",
+    "command return.tools: no story on web",
+    'story tested step 1: unknown action "missing" on web',
+  ]);
+  assertThrows(() => createWorkbenchController(manifest(), { stories: null }), Error, "document: must be an object");
+});
+
+function settingsManifest(settingsAction: string, shortcuts: Record<string, string> = {}) {
+  const config = manifest();
+  const actions = [
+    ...config.ui.contributions.actions, { id: "settings.open", title: "Settings", placements: [{ surface: "palette" }] },
+  ].map((action) => ({ ...action, shortcut: shortcuts[action.id] }));
+  return {
+    ...config, layout: { ...config.layout, settingsAction },
+    ui: { ...config.ui, contributions: { ...config.ui.contributions, actions } },
+  };
+}
+
+Deno.test("the settings command works without a mounted panel, and is off behind a session dialog", () => {
+  const { store, dispatch } = createWorkbenchController(settingsManifest("settings.open"));
+  const invoked: string[] = [];
+  store.onActionInvoke((id) => invoked.push(id));
+  assert(dispatch("settings.open"));
+  store.setDialog({
+    id: "confirm", kind: "confirm", title: "Confirm", message: "Sure?", promptValue: "", placeholder: "",
+    filters: "", defaultPath: "", fileMode: "openFile", actions: [], revision: 1, open: true,
+  });
+  assertFalse(dispatch("settings.open"));
+  store.setDialog(null);
+  assert(dispatch("settings.open"));
+  assertEquals(invoked, ["settings.open", "settings.open"]);
+});
+
+Deno.test("the settings command takes Ctrl+, only when neither it nor another command chose a shortcut", () => {
+  const shortcut = (shortcuts?: Record<string, string>) =>
+    createWorkbenchController(settingsManifest("settings.open", shortcuts)).store
+      .describeAction("settings.open")!.definition.shortcut;
+  assertEquals(shortcut(), "Ctrl+,");
+  assertEquals(shortcut({ "settings.open": "Ctrl+Alt+S" }), "Ctrl+Alt+S");
+  assertEquals(shortcut({ "bar.top": "ctrl+," }), undefined);
+});
+
+Deno.test("registration rejects a settings command that is unknown or already has a behavior", () => {
+  for (const id of ["missing", "bar.top"]) {
+    assertThrows(() => createWorkbenchController(settingsManifest(id)), Error, "Unknown or repeated settings action " + id);
+  }
+  assertThrows(
+    () => createWorkbenchController(settingsManifest("settings.open"), { commands: { "settings.open": () => {} } }),
+    Error, "settings.open",
+  );
+  const config = settingsManifest("settings.open");
+  Object.assign(config.layout, { workspaceSettings: "false" });
+  assertThrows(() => createWorkbenchController(config), Error, "Invalid workspaceSettings");
+});
+
+Deno.test("activityActions needs a known container and contributed command", () => {
+  for (const [activityActions, message] of [
+    [[], "activityActions must be an object"],
+    [{ tools: "" }, "Invalid activityActions entry: tools"],
+    [{ missing: "bar.top" }, "Unknown activityActions container: missing"],
+    [{ tools: "missing" }, "Unknown activityActions action: missing"],
+  ] as const) {
+    const config = manifest();
+    Object.assign(config.layout, { activityActions });
+    assertThrows(() => createWorkbenchController(config), Error, message);
+  }
 });

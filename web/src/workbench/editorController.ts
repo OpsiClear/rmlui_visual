@@ -42,7 +42,9 @@ import {
   type VisitDirection,
 } from "./editorNavigation.ts";
 import type { EditorSelectionMode } from "./editorTabSelection.ts";
-import { settings, type WorkbenchPreferences } from "./workbenchPreferences.ts";
+import { frameworkSettings } from "./generated/settingsContract.ts";
+import { message, t } from "./locale.ts";
+import type { WorkbenchPreferences } from "./workbenchPreferences.ts";
 import type {
   ActionContext,
   ActionDefinition,
@@ -54,6 +56,18 @@ import type {
   SplitOrientation,
 } from "./types.ts";
 
+const groupTitles = [
+  message("Focus Editor Group 1"), message("Focus Editor Group 2"), message("Focus Editor Group 3"),
+  message("Focus Editor Group 4"), message("Focus Editor Group 5"), message("Focus Editor Group 6"),
+  message("Focus Editor Group 7"), message("Focus Editor Group 8"), message("Focus Editor Group 9"),
+];
+const directions = [
+  { edge: "left", key: "Left", focus: message("Focus Editor Group Left"), split: message("Split Left") },
+  { edge: "right", key: "Right", focus: message("Focus Editor Group Right"), split: message("Split Right") },
+  { edge: "up", key: "Up", focus: message("Focus Editor Group Up"), split: message("Split Up") },
+  { edge: "down", key: "Down", focus: message("Focus Editor Group Down"), split: message("Split Down") },
+] as const;
+
 interface EditorControllerOptions {
   signal: typeof createSignal;
   initialPrimaryViewport?: boolean;
@@ -63,6 +77,7 @@ interface EditorControllerOptions {
   viewKinds: () => Readonly<Record<string, string>>;
   showQuickPick: (prompt: QuickPickPrompt) => void;
   showQuickOpen: () => void;
+  editorTabLabel: (tab: EditorTabItem) => string;
   registerLocalAction: (
     definition: ActionDefinition,
     invoke: (ctx: ActionContext) => void,
@@ -203,8 +218,8 @@ export function createEditorController(options: EditorControllerOptions) {
       removeViewportAction = options.registerLocalAction({
         id: "local.editor.showViewport",
         title: accessibleIconName(view.title, view.viewId),
-        category: "View",
-        keywords: "Show 3D Viewport",
+        category: message("View"),
+        keywords: message("Show 3D Viewport"),
         placements: [{ surface: "menubar.view", group: 5, order: 0 }],
       }, () => {
         const entry = closed.primaryViewport();
@@ -237,9 +252,9 @@ export function createEditorController(options: EditorControllerOptions) {
       ? new Map(history.recent().map((id, index) => [id, -index]))
       : undefined;
     return {
-      title: groupId === undefined ? "Quick Open" : "Editors in Group",
-      placeholder: groupId === undefined ? "Search open editors" : "Search editors in group",
-      empty: "No matching editors",
+      get title() { return groupId === undefined ? t("Quick Open") : t("Editors in Group"); },
+      get placeholder() { return groupId === undefined ? t("Search open editors") : t("Search editors in group"); },
+      get empty() { return t("No matching editors"); },
       presentation: "Search",
       items: groups.flatMap((group, index) => {
         if (groupId !== undefined && group.id !== groupId) return [];
@@ -247,11 +262,15 @@ export function createEditorController(options: EditorControllerOptions) {
           const modified = editorTabModified(tab);
           return {
             id: tab.id,
-            title: accessibleIconName(tab.title, tab.id),
-            category: groupId === undefined && groups.length > 1 ? `Group ${index + 1}` : undefined,
+            title: accessibleIconName(options.editorTabLabel(tab), tab.id),
+            get category() {
+              return groupId === undefined && groups.length > 1 ? t("Group {number}", { number: index + 1 }) : undefined;
+            },
             priority: ranks ? ranks.get(tab.id) ?? -ranks.size : undefined,
-            detail: tab.pinned && modified ? "Pinned, modified" : tab.pinned ? "Pinned"
-              : modified ? "Modified" : tab.preview ? "Preview" : undefined,
+            get detail() {
+              return tab.pinned && modified ? t("Pinned, modified") : tab.pinned ? t("Pinned")
+                : modified ? t("Modified") : tab.preview ? t("Preview") : undefined;
+            },
             checked: (groupId !== undefined || active.id === group.id) && tab.id === group.activeTabId,
           };
         });
@@ -302,7 +321,7 @@ export function createEditorController(options: EditorControllerOptions) {
     options.registerLocalAction({
       id: "local.editor." + name,
       title,
-      category: "Editor",
+      category: message("Editor"),
       placements: [],
       shortcut,
     }, invoke, () => ({
@@ -314,22 +333,22 @@ export function createEditorController(options: EditorControllerOptions) {
 
   options.registerLocalAction({
     id: "local.quickOpen",
-    title: "Quick Open",
-    category: "View",
-    keywords: "Search Open Editors",
+    title: message("Quick Open"),
+    category: message("View"),
+    keywords: message("Search Open Editors"),
     shortcut: "Ctrl+P",
     placements: [{ surface: "menubar.view", group: 0, order: 1 }],
   }, () => quickOpen(), () => ({ enabled: !options.blocked() }));
 
-  action("showGroup", "Show Editors in Group", () => quickOpen(read().active.id),
+  action("showGroup", message("Show Editors in Group"), () => quickOpen(read().active.id),
     () => !!read().active.tabs.length);
-  action("reopenClosed", "Reopen Closed Editor", () => reopen(), () => {
+  action("reopenClosed", message("Reopen Closed Editor"), () => reopen(), () => {
     read();
     return !parked && !!closed.latest();
   }, "Ctrl+Shift+T");
   for (const reverse of [false, true]) {
     action(reverse ? "switchRecentReverse" : "switchRecent",
-      reverse ? "Switch to Recently Used Editor (Reverse)" : "Switch to Recently Used Editor",
+      reverse ? message("Switch to Recently Used Editor (Reverse)") : message("Switch to Recently Used Editor"),
       (ctx) => {
         const cycling = ctx.scope === "local.editor.cycle";
         if (!cycling) history.finishCycle();
@@ -338,53 +357,52 @@ export function createEditorController(options: EditorControllerOptions) {
   }
   for (const direction of ["back", "forward"] as const) {
     const back = direction === "back";
-    action(direction, back ? "Go Back" : "Go Forward",
+    action(direction, back ? message("Go Back") : message("Go Forward"),
       () => visit(history.target(direction), direction),
       () => {
         read();
         return !!history.target(direction);
       }, back ? "Alt+ArrowLeft" : "Alt+ArrowRight");
   }
-  for (let number = 1; number <= 9; number++) {
-    action("focusGroup" + number, "Focus Editor Group " + number,
+  for (const [index, title] of groupTitles.entries()) {
+    const number = index + 1;
+    action("focusGroup" + number, title,
       () => focusGroup(read().groups[number - 1]?.id),
       () => read().groups.length >= number, "Ctrl+" + number);
   }
-  for (const direction of ["left", "right", "up", "down"] as const) {
-    const label = direction[0].toUpperCase() + direction.slice(1);
-    const neighbor = () => editorGroupInDirection(read().model, direction);
-    action("focus" + label, "Focus Editor Group " + label, () => focusGroup(neighbor()),
-      () => !!neighbor(), "Ctrl+Alt+Arrow" + label);
+  for (const { edge, key, focus } of directions) {
+    const neighbor = () => editorGroupInDirection(read().model, edge);
+    action("focus" + key, focus, () => focusGroup(neighbor()), () => !!neighbor(), "Ctrl+Alt+Arrow" + key);
   }
-  action("toggleLock", "Toggle Editor Group Lock",
+  action("toggleLock", message("Toggle Editor Group Lock"),
     () => change((state) => toggleEditorGroupLock(state, state.activeGroupId)),
     () => true, undefined, () => !!read().active.locked);
-  action("toggleMaximized", "Toggle Maximize Editor Group",
+  action("toggleMaximized", message("Toggle Maximize Editor Group"),
     () => toggleMaximized(read().active.id), () => read().groups.length > 1,
     undefined, () => !!read().model.maximizedGroupId);
 
   const { preferences } = options;
-  action("toggleDimInactive", "Toggle Dimming of Inactive Editor Groups", () => {
+  action("toggleDimInactive", message("Toggle Dimming of Inactive Editor Groups"), () => {
     preferences.setEffective("dimInactive", !preferences.values().dimInactive);
   }, () => true, undefined, () => preferences.values().dimInactive);
-  action("togglePinnedRow", "Toggle Separate Row for Pinned Tabs", () => {
+  action("togglePinnedRow", message("Toggle Separate Row for Pinned Tabs"), () => {
     preferences.setEffective("pinnedRow", !preferences.values().pinnedRow);
     focusEditor();
   }, () => true, undefined, () => preferences.values().pinnedRow);
-  action("pinnedSizing", "Change Pinned Tab Sizing", () => {
-    const sizes = settings.pinnedSizing.choices;
+  action("pinnedSizing", message("Change Pinned Tab Sizing"), () => {
+    const sizes = frameworkSettings.pinnedSizing.choices;
     options.showQuickPick({
-      placeholder: "Pinned Tab Sizing",
+      get placeholder() { return t("Pinned Tab Sizing"); },
       presentation: "Menu",
-      empty: "No tab sizes",
-      items: sizes.map((id) => ({
-        id,
-        title: id[0].toUpperCase() + id.slice(1),
-        checked: preferences.values().pinnedSizing === id,
+      get empty() { return t("No tab sizes"); },
+      items: sizes.map(({ value, label }) => ({
+        id: value,
+        title: t(label),
+        checked: preferences.values().pinnedSizing === value,
       })),
       onAccept: (id) => {
-        const size = sizes.find((item) => item === id);
-        if (size) preferences.setEffective("pinnedSizing", size);
+        const size = sizes.find(({ value }) => value === id);
+        if (size) preferences.setEffective("pinnedSizing", size.value);
       },
     });
   }, () => true);
@@ -408,7 +426,7 @@ export function createEditorController(options: EditorControllerOptions) {
     options.registerLocalAction({
       id: "local.editor." + name,
       title,
-      category: "Editor",
+      category: message("Editor"),
       placements: [],
       shortcut,
     }, (ctx) => {
@@ -417,26 +435,26 @@ export function createEditorController(options: EditorControllerOptions) {
     }, (ctx) => ({ visible: !!target(ctx), enabled: !options.blocked() }));
   }
 
-  tabAction("keep", "Keep Open", (group, tab) => {
+  tabAction("keep", message("Keep Open"), (group, tab) => {
     change((state) => keepEditorTab(state, group.id, tab.id));
     focusEditor();
   }, (_, tab) => !!tab.preview, tabShortcuts.keep);
-  tabAction("close", "Close Tab", (group, tab) => {
+  tabAction("close", message("Close Tab"), (group, tab) => {
     if (group.selectedTabIds?.includes(tab.id)) {
       change((state) => closeEditorSelection(state, group.id, tab.id), "close", group.id);
       focusEditor();
       return;
     }
     if (!tab.retained && editorTabDirty(tab)) {
-      const name = accessibleIconName(tab.title, tab.id);
+      const name = accessibleIconName(options.editorTabLabel(tab), tab.id);
       options.showQuickPick({
-        title: "Close Tab",
-        placeholder: `Discard unsaved changes to ${name}?`,
-        empty: "No choices",
+        get title() { return t("Close Tab"); },
+        get placeholder() { return t("Discard unsaved changes to {name}?", { name }); },
+        get empty() { return t("No choices"); },
         presentation: "Menu",
         items: [
-          { id: "cancel", title: "Cancel" },
-          { id: "discard", title: "Discard Changes", detail: `Close ${name} without saving` },
+          { id: "cancel", title: t("Cancel") },
+          { id: "discard", title: t("Discard Changes"), detail: t("Close {name} without saving", { name }) },
         ],
         onAccept: (choice) => {
           // A prompt opened for an old document cannot discard a replacement with the same ID.
@@ -453,10 +471,10 @@ export function createEditorController(options: EditorControllerOptions) {
     focusEditor();
   }, canCloseEditorSelection, tabShortcuts.close);
   for (const [command, title] of [
-    ["closeOthers", "Close Others"],
-    ["closeRight", "Close to the Right"],
-    ["closeSaved", "Close Saved"],
-    ["closeAll", "Close All"],
+    ["closeOthers", message("Close Others")],
+    ["closeRight", message("Close to the Right")],
+    ["closeSaved", message("Close Saved")],
+    ["closeAll", message("Close All")],
   ] as const) {
     tabAction(command, title, (group, tab) => {
       change((state) => closeEditorTabs(state, group, tab, command), "close", group.id);
@@ -468,16 +486,16 @@ export function createEditorController(options: EditorControllerOptions) {
     focusEditor();
   }
   for (const pin of [true, false]) {
-    tabAction(pin ? "pin" : "unpin", pin ? "Pin Tab" : "Unpin Tab",
+    tabAction(pin ? "pin" : "unpin", pin ? message("Pin Tab") : message("Unpin Tab"),
       (group, tab) => pinTabs(group, tab, pin),
       (group, tab) => editorTabTargets(group, tab).some((item) => !!item.pinned !== pin));
   }
-  tabAction("togglePin", "Toggle Tab Pin", (group, tab) =>
+  tabAction("togglePin", message("Toggle Tab Pin"), (group, tab) =>
     pinTabs(group, tab, editorTabTargets(group, tab).some((item) => !item.pinned)),
     () => true, tabShortcuts.togglePin);
   for (const right of [false, true]) {
     const name = right ? "moveRight" : "moveLeft";
-    tabAction(name, right ? "Move Tab Right" : "Move Tab Left", (group, tab) => {
+    tabAction(name, right ? message("Move Tab Right") : message("Move Tab Left"), (group, tab) => {
       change((state) => shiftEditorTabs(state, group.id, tab.id, right));
       focusEditor();
     }, (group, tab) => canShiftEditorTabs(group, tab, right), tabShortcuts[name]);
@@ -486,7 +504,7 @@ export function createEditorController(options: EditorControllerOptions) {
     canDropEditorTab(group, tab, group, { groupId: group.id, edge: "right" });
   for (const next of [false, true]) {
     const name = next ? "moveNextGroup" : "movePreviousGroup";
-    tabAction(name, next ? "Move Tab to Next Group" : "Move Tab to Previous Group", (group, tab) => {
+    tabAction(name, next ? message("Move Tab to Next Group") : message("Move Tab to Previous Group"), (group, tab) => {
       const { groups } = read();
       if (groups.length === 1) {
         move(group.id, tab.id, { groupId: group.id, edge: next ? "right" : "left" });
@@ -496,10 +514,9 @@ export function createEditorController(options: EditorControllerOptions) {
       move(group.id, tab.id, { groupId: groups[index].id });
     }, (group, tab) => read().groups.length > 1 || canSplit(group, tab), tabShortcuts[name]);
   }
-  for (const edge of ["left", "right", "up", "down"] as const) {
+  for (const { edge, key, split } of directions) {
     if (options.onSplitEditor && (edge === "right" || edge === "down")) continue;
-    const label = edge[0].toUpperCase() + edge.slice(1);
-    tabAction("split" + label, "Split " + label,
+    tabAction("split" + key, split,
       (group, tab) => move(group.id, tab.id, { groupId: group.id, edge }),
       canSplit);
   }

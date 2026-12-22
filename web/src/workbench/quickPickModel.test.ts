@@ -46,6 +46,18 @@ Deno.test("Quick Pick filters combined terms and highlights title and category",
   assertEquals(filterQuickPickItems("scene nosuchword", items, "Picker"), []);
 });
 
+Deno.test("Quick Pick ranks a translated item by its English title as well", () => {
+  const translated: QuickPickItem[] = [
+    { id: "list", title: "场景树", alias: "Scene Tree" },
+    { id: "scene", title: "场景", alias: "Scene" },
+  ];
+  const order = (query: string) => filterQuickPickItems(query, translated, "Search").map(({ item }) => item.id);
+  assertEquals(order("scene"), ["scene", "list"]);
+  assertEquals(order("场景"), ["scene", "list"]);
+  assertEquals(order("sctr"), ["list"]);
+  assertEquals(filterQuickPickItems("scene", translated, "Search")[0].titleMatches, []);
+});
+
 Deno.test("Quick Pick Search recognizes fuzzy matches and preserves original grapheme boundaries", () => {
   assertEquals(filterQuickPickItems("zms", items, "Picker"), []);
   const [result] = filterQuickPickItems("zms", items, "Search");

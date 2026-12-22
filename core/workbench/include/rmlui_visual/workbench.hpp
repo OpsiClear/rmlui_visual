@@ -476,6 +476,9 @@ public:
   void update_quick_pick(QuickPickPrompt, const QuickPickHeader &,
                          std::optional<std::string_view> query = {});
   bool quick_pick_open() const;
+  // A Quick Pick, or a pane that covers the window such as Settings, owns all
+  // input. A host that routes input itself sends none to its content.
+  bool modal_open() const;
   // Each picker or menu that opens in the Quick Pick starts a new session. An
   // owner keeps the session it opened and compares it to tell whether the open
   // Quick Pick is still its own.

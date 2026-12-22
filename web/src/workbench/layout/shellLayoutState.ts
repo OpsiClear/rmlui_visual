@@ -36,13 +36,6 @@ export interface WorkspaceGridInput {
   zoom?: number;
 }
 
-export const alignmentNames: Record<PanelAlignment, string> = {
-  FullWidth: "Full Width",
-  EditorWidth: "Editor Width",
-  Left: "Left",
-  Right: "Right",
-};
-
 export function isHorizontalPanel(position: PanelPosition) {
   return position === "Bottom" || position === "Top";
 }

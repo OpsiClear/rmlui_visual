@@ -581,6 +581,24 @@ int main() {
                 groups.group(0).selected == "A" && groups.active() == "D" && groups.grid().leaf_count() == 2,
                 "splitting a shared stack showed an unrelated neighbor instead of the anchor");
         }},
+        {"context_keys_follow_the_open_groups_unless_the_host_draws_its_own", [] {
+            Fixture f;
+            auto& controller = f.views;
+            const auto reports = [&](double groups, bool document) {
+                controller.sync_context_keys();
+                return f.keys.get(ctx_editor_group_count) == ContextValue{groups} &&
+                    f.keys.truthy(ctx_multiple_editor_groups) == (groups > 1) &&
+                    f.keys.truthy(ctx_editor_has_document) == document;
+            };
+            check(reports(1, false), "an empty workspace reported an editor");
+            for (const auto* id : {"A", "B"}) controller.register_view(editor_view(id, id));
+            check(reports(1, true), "two tabs in one group were reported as a split");
+            check(controller.open_editor_beside("B", "A", SplitDirection::Right) && reports(2, true),
+                "a split did not reach the context keys");
+            check(controller.close_editor("B") && reports(1, true), "a closed split stayed in the context keys");
+            controller.sync_context_keys(nullptr, {}, 3, false);
+            check(reports(3, false), "the host's own editor groups were replaced");
+        }},
         {"docking_does_not_replace_a_recycled_group_or_reopen_an_empty_split", [] {
             Fixture f;
             auto& controller = f.views;

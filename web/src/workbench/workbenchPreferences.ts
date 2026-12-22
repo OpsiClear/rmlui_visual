@@ -4,7 +4,8 @@ import {
   createInitialAppearancePreferences,
   sanitizeAppearancePreferences,
 } from "../theme/appearancePreferences.ts";
-import { appearanceSettings } from "../theme/generated/appearanceContract.ts";
+import { frameworkSettings } from "./generated/settingsContract.ts";
+import { message } from "./locale.ts";
 import {
   canRecordShortcut,
   defaultShortcut,
@@ -14,92 +15,51 @@ import {
   shortcutKeys,
 } from "./shortcutKeys.ts";
 import {
+  fitsSetting,
   type ProfileTheme,
   readUserData,
-  type UserData,
+  type SettingsCatalog,
+  type SettingValue,
+  UserDataError,
   type UserProfile,
   validProfileName,
   validProfileTheme,
   writeUserData,
 } from "./workbenchPreferencesData.ts";
 
-const toggle = [false, true] as const;
+const { quickInputPosition: quickInput, theme, ...shared } = frameworkSettings;
 
-export const settings = Object.freeze({
-  density: appearanceSettings.density,
-  zoom: appearanceSettings.zoom,
-  textSize: appearanceSettings.textSize,
-  reducedMotion: appearanceSettings.reducedMotion,
-  signals: appearanceSettings.signals,
-  enablePreview: {
-    id: "workbench.editor.enablePreview", category: "Editor", title: "Enable preview tabs",
-    keywords: "temporary reuse single click", choices: toggle,
-  },
-  pinnedSizing: {
-    id: "workbench.editor.pinnedTabSizing", category: "Editor", title: "Pinned tab sizing",
-    keywords: "width size", choices: ["normal", "shrink", "compact"],
-  },
-  pinnedRow: {
-    id: "workbench.editor.pinnedTabsOnSeparateRow", category: "Editor", title: "Separate row for pinned tabs",
-    choices: toggle,
-  },
-  dimInactive: {
-    id: "workbench.editor.dimInactiveGroups", category: "Editor", title: "Dim inactive editor groups", choices: toggle,
-  },
-  quickInput: {
-    id: "workbench.quickInputPosition", category: "Layout", title: "Quick Input position",
-    keywords: "quick open command palette picker", choices: ["top", "center"],
-  },
-  compactRail: {
-    id: "workbench.compactActivityBar", category: "Layout", title: "Compact Activity Bar", choices: toggle,
-  },
-  centeredLayout: {
-    id: "workbench.centeredLayout", category: "Layout", title: "Centered layout", choices: toggle,
-  },
-  statusBarVisible: {
-    id: "workbench.statusBar.visible", category: "Layout", title: "Show Status Bar", choices: toggle,
-  },
-  doNotDisturb: {
-    id: "notifications.doNotDisturb", category: "Notifications", title: "Notifications: Do Not Disturb",
-    keywords: "silence mute toast", choices: toggle,
-  },
-} as const);
+/** Framework settings by the short key that saved profiles use. The profile's theme is stored apart. */
+export const settings = Object.freeze({ ...shared, quickInput });
+export const themeSetting = theme.id;
+export const themeTitle = theme.title;
 
+type Field<S> = S extends { default: boolean } ? boolean
+  : S extends { choices: readonly { value: infer Value }[] } ? (Value extends number ? number : Value)
+  : string[];
 export type SettingKey = keyof typeof settings;
-export type PreferenceValues = {
-  [K in SettingKey]: (typeof settings)[K]["choices"][number] extends number
-    ? number
-    : (typeof settings)[K]["choices"][number];
-} & { hiddenTools: string[]; hiddenStatus: string[] };
+export type PreferenceValues = { [K in SettingKey]: Field<(typeof settings)[K]> };
 
-type Key = keyof PreferenceValues;
+type Key = SettingKey;
 export type PreferenceScope = "user" | "workspace";
 type Overrides = Partial<PreferenceValues>;
 type Bindings = Record<string, string | null>;
+/** Values as stored, including those this version does not know or accept. */
+type Saved = Readonly<Record<string, unknown>>;
 
-const defaults: PreferenceValues = {
-  density: settings.density.default,
-  zoom: settings.zoom.default,
-  textSize: settings.textSize.default,
-  dimInactive: false,
-  reducedMotion: settings.reducedMotion.default,
-  signals: settings.signals.default,
-  enablePreview: true,
-  quickInput: "top",
-  pinnedSizing: "normal",
-  pinnedRow: false,
-  compactRail: false,
-  centeredLayout: false,
-  statusBarVisible: true,
-  doNotDisturb: false,
-  hiddenTools: [],
-  hiddenStatus: [],
-};
+const settingKeys = Object.keys(settings) as Key[];
+const keysById = new Map<string, Key>(settingKeys.map((key) => [settings[key].id, key]));
+const defaults = Object.fromEntries(
+  settingKeys.map((key) => [key, settings[key].default]),
+) as unknown as PreferenceValues;
 
 export const defaultProfile = "Default";
 
-interface Profile extends UserProfile {
-  // Local-only overrides share the profile's atomic write, never its portable projection.
+interface Profile extends Omit<UserProfile, "user" | "theme"> {
+  user: Saved;
+  /** Application settings by ID. Like the appearance, they share the profile's atomic write but are never exported. */
+  settings: Saved;
+  theme?: string;
   appearance?: AppearancePreferences;
 }
 
@@ -109,49 +69,83 @@ interface ProfileThemes {
   resolve(preset: ProfileTheme): AppearancePreferences;
 }
 
-interface Workspace extends UserData {
+interface Workspace {
   profiles: Profile[];
-  workspace: Overrides;
+  active: string;
+  workspace: Saved;
+  workspaceSettings: Saved;
 }
+
+export type SaveProblem = "conflict" | "full" | "blocked";
 
 interface PendingSave {
   before: Workspace;
   state: Workspace;
   stored: string | null;
-  conflict?: boolean;
+  problem?: SaveProblem;
   writing?: Promise<void>;
+}
+
+/** How one setting looks from the User or the Workspace scope. */
+export interface SettingState {
+  /** The scope's own value or the one it inherits. A session value hides both. */
+  value: unknown;
+  /** The scope saves a value that differs from the one it inherits. */
+  modified: boolean;
+  /** Decides the value in effect. */
+  source: "session" | "workspace" | "user" | "default";
+  /** The scope has a saved value that cannot be used. */
+  rejected: boolean;
+}
+
+/** Where a setting is kept, and what it accepts. */
+interface Slot {
+  id: string;
+  name: string;
+  framework: boolean;
+  initial: unknown;
+  accepts(value: unknown): boolean;
 }
 
 type PreferenceStorage = Pick<Storage, "getItem" | "setItem">;
 const localObservers = new Set<(area: PreferenceStorage, key: string) => void>();
 
 function newProfile(name: string): Profile {
-  return { name, user: {}, bindings: {} };
+  return { name, user: {}, settings: {}, bindings: {} };
 }
 
 function validSetting<K extends Key>(key: K, value: unknown): value is PreferenceValues[K] {
-  if (key === "hiddenTools" || key === "hiddenStatus") {
-    return Array.isArray(value) && value.every((id) => typeof id === "string");
-  }
-  return Object.hasOwn(settings, key) &&
-    (settings[key as SettingKey].choices as readonly unknown[]).includes(value);
+  if (!Object.hasOwn(settings, key)) return false;
+  return Array.isArray(defaults[key])
+    ? Array.isArray(value) && value.every((id) => typeof id === "string")
+    : fitsSetting(settings[key], value);
 }
 
-function overrides(raw: unknown): Overrides {
-  if (!raw || typeof raw !== "object") return {};
-  return Object.fromEntries(Object.entries(raw).filter(([key, value]) => validSetting(key as Key, value)));
+function accepted(saved: Saved): Overrides {
+  return Object.fromEntries(Object.entries(saved).filter(([key, value]) => validSetting(key as Key, value)));
+}
+
+function savedValues(raw: unknown): Saved {
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Saved : {};
+}
+
+const sameValue = (a: unknown, b: unknown) => a === b || (Array.isArray(a) && JSON.stringify(a) === JSON.stringify(b));
+
+function problemOf(cause: unknown): SaveProblem {
+  return cause instanceof Error && cause.name === "QuotaExceededError" ? "full" : "blocked";
 }
 
 function loadWorkspace(raw?: string | null): Workspace {
   const profiles = [newProfile(defaultProfile)];
-  if (!raw) return { profiles, active: defaultProfile, workspace: {} };
+  if (!raw) return { profiles, active: defaultProfile, workspace: {}, workspaceSettings: {} };
   const data = JSON.parse(raw);
   if (Array.isArray(data?.profiles)) {
     for (const item of data.profiles) {
       if (typeof item?.name !== "string" || !item.name.trim() || !item.name.isWellFormed()) continue;
       const profile = newProfile(item.name.trim());
-      profile.user = overrides(item.user);
-      if (validProfileTheme(item.theme)) profile.theme = item.theme;
+      profile.user = savedValues(item.user);
+      profile.settings = savedValues(item.settings);
+      if (typeof item.theme === "string") profile.theme = item.theme;
       else if (item.appearance) profile.appearance = sanitizeAppearancePreferences(item.appearance);
       if (item.bindings && typeof item.bindings === "object") {
         for (const [id, label] of Object.entries(item.bindings)) {
@@ -168,7 +162,8 @@ function loadWorkspace(raw?: string | null): Workspace {
   return {
     profiles,
     active: profiles.find(({ name }) => name === data?.active)?.name ?? defaultProfile,
-    workspace: overrides(data?.workspace),
+    workspace: savedValues(data?.workspace),
+    workspaceSettings: savedValues(data?.workspaceSettings),
   };
 }
 
@@ -191,15 +186,16 @@ function mergeFields<T extends object>(before: T, local: T, remote: T): T | unde
 }
 
 function rebase(before: Workspace, local: Workspace, remote: Workspace): Workspace | undefined {
-  if (local.workspace !== before.workspace) {
-    const workspace = mergeFields(before.workspace, local.workspace, remote.workspace);
-    if (!workspace) return;
-    remote.workspace = workspace;
+  for (const key of ["workspace", "workspaceSettings"] as const) {
+    if (local[key] === before[key]) continue;
+    const merged = mergeFields(before[key], local[key], remote[key]);
+    if (!merged) return;
+    remote[key] = merged;
   }
   if (local.active === before.active && local.profiles === before.profiles) return remote;
   if (remote.active !== before.active) return;
   if (JSON.stringify(before.profiles) === JSON.stringify(remote.profiles)) {
-    return { ...local, workspace: remote.workspace };
+    return { ...remote, active: local.active, profiles: local.profiles };
   }
   if (local.profiles === before.profiles) {
     if (remote.profiles.some((item) => item.name === local.active)) return { ...remote, active: local.active };
@@ -212,8 +208,9 @@ function rebase(before: Workspace, local: Workspace, remote: Workspace): Workspa
   const previous = before.profiles[index];
   const changes = local.profiles[index];
   const user = mergeFields(previous.user, changes.user, target.user);
+  const application = mergeFields(previous.settings, changes.settings, target.settings);
   const bindings = mergeFields(previous.bindings, changes.bindings, target.bindings);
-  if (!user || !bindings) return;
+  if (!user || !application || !bindings) return;
   if (changes.theme !== previous.theme || changes.appearance !== previous.appearance) {
     const current = JSON.stringify(target.theme ?? target.appearance);
     if (current !== JSON.stringify(previous.theme ?? previous.appearance) &&
@@ -222,6 +219,7 @@ function rebase(before: Workspace, local: Workspace, remote: Workspace): Workspa
     target.appearance = changes.appearance;
   }
   target.user = user;
+  target.settings = application;
   target.bindings = bindings;
   return remote;
 }
@@ -232,6 +230,8 @@ export interface WorkbenchPreferences {
   saving(): boolean;
   flushStorage(): Promise<void>;
   storageConflict(): boolean;
+  /** Why the latest changes are not saved. */
+  saveProblem(): SaveProblem | undefined;
   resolveStorageConflict(useSaved: boolean): void;
   watchStorage(view: Window): () => void;
   workspaceScope(): string | undefined;
@@ -241,6 +241,22 @@ export interface WorkbenchPreferences {
   bindProfileThemes(themes: ProfileThemes): () => void;
   profileAppearance(name: string): AppearancePreferences | undefined;
   setProfileAppearance(name: string, value: AppearancePreferences): void;
+  /** A theme held for this session only. */
+  sessionAppearance(): AppearancePreferences | undefined;
+  /** The application's settings, and which optional framework settings it offers. */
+  catalog(): SettingsCatalog;
+  setCatalog(next: SettingsCatalog): void;
+  /** The value in effect, in the form shared with the desktop: a theme is "" while it follows the host, a list is joined. */
+  setting(id: string): SettingValue | undefined;
+  /** Every value in effect, by setting ID. */
+  settingValues(): Readonly<Record<string, SettingValue>>;
+  settingState(id: string, scope: PreferenceScope): SettingState | undefined;
+  /** Save a value where the current one is kept, or hold it for this session. False when it does not fit. */
+  setSetting(id: string, value: unknown, scope?: PreferenceScope | "session"): boolean;
+  resetSetting(id: string, scope?: PreferenceScope): void;
+  /** IDs of settings whose saved value cannot be used. */
+  rejectedSettings(): string[];
+  hasWorkspaceValues(): boolean;
   set<K extends Key>(key: K, value: PreferenceValues[K], scope?: PreferenceScope): void;
   reset(key: Key, scope?: PreferenceScope): void;
   setEffective<K extends Key>(key: K, value: PreferenceValues[K]): void;
@@ -275,26 +291,61 @@ export function createWorkbenchPreferences(options: {
   const [workspace, setState] = signal(loadWorkspace());
   const [current, setCurrent] = signal(workspace().profiles[0]);
   const [values, setValues] = signal<PreferenceValues>(defaults);
+  const [session, setSession] = signal<Saved>({});
+  const [catalog, setCatalog] = signal<SettingsCatalog>({ title: "", settings: [] });
   const [saved, setSaved] = signal(true);
   const [saving, setSaving] = signal(false);
-  const [storageConflict, setStorageConflict] = signal(false);
+  const [saveProblem, setSaveProblem] = signal<SaveProblem>();
   const [workspaceScope, setScope] = signal<string>();
   let storageKey: string | undefined;
   let stored: string | null = null;
   const pending = new Map<string, PendingSave>();
   let themes: ProfileThemes | undefined;
   const storage = () => options.storage ?? globalThis.localStorage;
+  const storageConflict = () => saveProblem() === "conflict";
   const bindings = () => current().bindings;
-  const scoped = (scope: PreferenceScope) => scope === "user" ? current().user : workspace().workspace;
-  const inherited = <K extends Key>(key: K, scope: PreferenceScope): PreferenceValues[K] =>
-    (scope === "workspace" ? current().user[key] : undefined) ?? defaults[key];
-  const has = (key: Key, scope: PreferenceScope) => Object.hasOwn(scoped(scope), key);
 
-  function present(next: Workspace) {
-    const profile = next.profiles.find(({ name }) => name === next.active)!;
-    if (profile.user !== current().user || next.workspace !== workspace().workspace) {
-      setValues({ ...defaults, ...profile.user, ...next.workspace });
+  function layer(framework: boolean, scope: PreferenceScope): Saved {
+    if (scope === "user") return framework ? current().user : current().settings;
+    return framework ? workspace().workspace : workspace().workspaceSettings;
+  }
+  const scoped = (scope: PreferenceScope) => accepted(layer(true, scope));
+
+  function slot(id: string): Slot | undefined {
+    const key = keysById.get(id);
+    if (key) {
+      return { id, name: key, framework: true, initial: defaults[key], accepts: (value) => validSetting(key, value) };
     }
+    const definition = catalog().settings.find((item) => item.id === id);
+    return definition && {
+      id, name: id, framework: false, initial: definition.default, accepts: (value) => fitsSetting(definition, value),
+    };
+  }
+  const slotFor = (key: Key) => slot(settings[key].id)!;
+
+  function savedIn({ name, framework, accepts }: Slot, scope: PreferenceScope): unknown {
+    const saved = layer(framework, scope);
+    return Object.hasOwn(saved, name) && accepts(saved[name]) ? saved[name] : undefined;
+  }
+  const inheritedBy = (item: Slot, scope: PreferenceScope): unknown =>
+    (scope === "workspace" ? savedIn(item, "user") : undefined) ?? item.initial;
+
+  function inherited<K extends Key>(key: K, scope: PreferenceScope): PreferenceValues[K];
+  function inherited(key: Key, scope: PreferenceScope) {
+    return inheritedBy(slotFor(key), scope);
+  }
+  const has = (key: Key, scope: PreferenceScope) => savedIn(slotFor(key), scope) !== undefined;
+
+  function present(next: Workspace, held = session()) {
+    const profile = next.profiles.find(({ name }) => name === next.active)!;
+    if (profile.user !== current().user || next.workspace !== workspace().workspace || held !== session()) {
+      const heldValues = Object.entries(held).flatMap(([id, value]) => {
+        const key = keysById.get(id);
+        return key ? [[key, value]] : [];
+      });
+      setValues({ ...defaults, ...accepted(profile.user), ...accepted(next.workspace), ...Object.fromEntries(heldValues) });
+    }
+    setSession(held);
     setState(next);
     setCurrent(profile);
   }
@@ -308,16 +359,16 @@ export function createWorkbenchPreferences(options: {
       // Consecutive UI edits join the same draft while the origin-wide lock is queued.
       const draft: PendingSave = pending.get(key) ?? { before, state: local, stored };
       draft.state = local;
-      if (draft.writing || draft.conflict) return;
+      if (draft.writing || draft.problem === "conflict") return;
       pending.set(key, draft);
 
-      function failed(conflict = false) {
+      function failed(problem: SaveProblem) {
         draft.writing = undefined;
-        draft.conflict = conflict;
+        draft.problem = problem;
         if (key === storageKey) batch(() => {
           setSaving(false);
           setSaved(false);
-          setStorageConflict(conflict);
+          setSaveProblem(problem);
         });
       }
 
@@ -325,7 +376,7 @@ export function createWorkbenchPreferences(options: {
         const area = storage();
         const raw = area.getItem(key);
         const next = raw === draft.stored ? draft.state : rebase(draft.before, draft.state, loadWorkspace(raw));
-        if (!next) return failed(true);
+        if (!next) return failed("conflict");
         const json = JSON.stringify(next);
         area.setItem(key, json);
         pending.delete(key);
@@ -334,7 +385,7 @@ export function createWorkbenchPreferences(options: {
           if (next !== draft.state) present(next);
           setSaving(false);
           setSaved(true);
-          setStorageConflict(false);
+          setSaveProblem(undefined);
         });
         // The browser only dispatches storage events to other documents.
         for (const observer of localObservers) observer(area, key);
@@ -346,10 +397,10 @@ export function createWorkbenchPreferences(options: {
           setSaving(true);
           setSaved(false);
           const result = options.withLock ? options.withLock(key, write) : locks!.request(key, write);
-          draft.writing = result.catch(() => failed());
+          draft.writing = result.catch((cause) => failed(problemOf(cause)));
         } else write();
-      } catch {
-        failed();
+      } catch (cause) {
+        failed(problemOf(cause));
       }
     });
   }
@@ -364,12 +415,19 @@ export function createWorkbenchPreferences(options: {
       pending.delete(storageKey);
       batch(() => {
         setSaved(true);
-        setStorageConflict(false);
+        setSaveProblem(undefined);
         present(next);
       });
     } catch {
-      setSaved(false);
+      unreadable();
     }
+  }
+
+  function unreadable() {
+    batch(() => {
+      setSaved(false);
+      setSaveProblem("blocked");
+    });
   }
 
   function watchStorage(view: Window) {
@@ -378,11 +436,12 @@ export function createWorkbenchPreferences(options: {
       try {
         if (!area || area === storage()) refreshStorage();
       } catch {
-        setSaved(false);
+        unreadable();
       }
     }
     const changed = (event: StorageEvent) => notified(event.storageArea, event.key);
     function beforeUnload(event: BeforeUnloadEvent) {
+      // Writing here would bypass the lock, and another tab that holds it could overwrite the change.
       if (pending.size) event.preventDefault();
     }
     localObservers.add(notified);
@@ -403,11 +462,10 @@ export function createWorkbenchPreferences(options: {
       draft.stored = storage().getItem(storageKey);
       draft.before = loadWorkspace(draft.stored);
     } catch {
-      setSaved(false);
-      return;
+      return unreadable();
     }
-    draft.conflict = false;
-    setStorageConflict(false);
+    draft.problem = undefined;
+    setSaveProblem(undefined);
     publish(workspace());
   }
 
@@ -419,7 +477,7 @@ export function createWorkbenchPreferences(options: {
     stored = entry?.stored ?? null;
     batch(() => {
       setScope(scope || undefined);
-      setStorageConflict(entry?.conflict ?? false);
+      setSaveProblem(entry?.problem);
       setSaving(!!entry?.writing);
       setSaved(!entry);
       present(entry?.state ?? loadWorkspace());
@@ -434,7 +492,13 @@ export function createWorkbenchPreferences(options: {
 
   function profileAppearance(name: string) {
     const item = current().name === name ? current() : workspace().profiles.find((item) => item.name === name);
-    return item?.theme ? themes?.resolve(item.theme) : item?.appearance;
+    return validProfileTheme(item?.theme) ? themes?.resolve(item.theme) : item?.appearance;
+  }
+
+  function sessionAppearance() {
+    const preset = session()[themeSetting];
+    if (preset === "") return createInitialAppearancePreferences();
+    return validProfileTheme(preset) ? themes?.resolve(preset) : undefined;
   }
 
   function setProfileAppearance(name: string, value: AppearancePreferences) {
@@ -449,15 +513,18 @@ export function createWorkbenchPreferences(options: {
       updated.appearance = value;
       delete updated.theme;
     }
-    publish({ ...workspace(), profiles: workspace().profiles.map((profile) => profile === item ? updated : profile) });
+    batch(() => {
+      if (item === current()) endSession(themeSetting);
+      publish({ ...workspace(), profiles: workspace().profiles.map((profile) => profile === item ? updated : profile) });
+    });
   }
 
   function exportUserData() {
     refreshStorage();
     const { active, profiles } = workspace();
     const portable = profiles.map(({ name, user, bindings, theme, appearance }) => {
-      const preset = theme ?? themes?.preset(appearance ?? themes.read(name));
-      return { name, user, bindings, theme: preset === "custom" ? undefined : preset };
+      const preset = validProfileTheme(theme) ? theme : themes?.preset(appearance ?? themes.read(name));
+      return { name, user: accepted(user), bindings, theme: preset === "custom" ? undefined : preset };
     });
     return writeUserData({ active, profiles: portable }, validSetting);
   }
@@ -466,21 +533,38 @@ export function createWorkbenchPreferences(options: {
     const data = parseUserData(json);
     const previous = workspace();
     refreshStorage();
-    if (storageConflict()) throw new Error("Resolve the browser storage conflict before importing.");
-    if (previous !== workspace()) throw new Error("Another window changed these preferences. Review the file again.");
-    const profiles = data.profiles.map((item): Profile => {
+    if (storageConflict()) {
+      throw new UserDataError(message("Resolve the browser storage conflict before importing."));
+    }
+    if (previous !== workspace()) {
+      throw new UserDataError(message("Another window changed these preferences. Review the file again."));
+    }
+    const { profiles: existing, workspace: shared, workspaceSettings } = workspace();
+    const profiles = data.profiles.map((incoming): Profile => {
+      // The file cannot carry application settings or keys from a newer version. Keep them.
+      const local = existing.find(({ name }) => name === incoming.name);
+      const unknown = Object.entries(local?.user ?? {}).filter(([key]) => !Object.hasOwn(settings, key));
+      const item: Profile = {
+        ...incoming,
+        user: { ...Object.fromEntries(unknown), ...incoming.user },
+        settings: local?.settings ?? {},
+      };
       if (!themes) return item;
       const retained = themes.read(item.name);
       if (themes.preset(retained) === "custom") {
-        if (item.theme) throw new Error(`Reset the custom theme in “${item.name}” before importing a replacement.`);
+        if (item.theme) {
+          throw new UserDataError(
+            message("Reset the custom theme in “{name}” before importing a replacement."), { name: item.name },
+          );
+        }
         return { ...item, appearance: retained };
       }
       return item.theme ? item : { ...item, appearance: createInitialAppearancePreferences() };
     });
-    publish({ ...data, profiles, workspace: workspace().workspace });
+    publish({ active: data.active, profiles, workspace: shared, workspaceSettings });
   }
 
-  function editProfile(changes: Partial<Pick<Profile, "bindings" | "user">>) {
+  function editProfile(changes: Partial<Pick<Profile, "bindings" | "user" | "settings">>) {
     const active = current();
     publish({
       ...workspace(),
@@ -531,29 +615,147 @@ export function createWorkbenchPreferences(options: {
     return true;
   }
 
-  function change(scope: PreferenceScope, next: Overrides) {
-    if (scope === "workspace") publish({ ...workspace(), workspace: next });
-    else editProfile({ user: next });
+  function endSession(id: string) {
+    if (!Object.hasOwn(session(), id)) return;
+    const { [id]: _, ...rest } = session();
+    present(workspace(), rest);
+  }
+
+  /** Undefined removes the scope's own value. */
+  function store(item: Slot, scope: PreferenceScope, value: unknown) {
+    batch(() => {
+      endSession(item.id);
+      const { [item.name]: previous, ...rest } = layer(item.framework, scope);
+      if (previous === value) return;
+      const next = value === undefined ? rest : { ...rest, [item.name]: value };
+      if (scope === "user") editProfile(item.framework ? { user: next } : { settings: next });
+      else publish({ ...workspace(), [item.framework ? "workspace" : "workspaceSettings"]: next });
+    });
   }
 
   function set<K extends Key>(key: K, value: PreferenceValues[K], scope: PreferenceScope = "user") {
-    if (!validSetting(key, value) || scoped(scope)[key] === value) return;
-    change(scope, { ...scoped(scope), [key]: value });
+    if (validSetting(key, value)) store(slotFor(key), scope, value);
   }
 
   function reset(key: Key, scope: PreferenceScope = "user") {
-    if (!has(key, scope)) return;
-    const next = { ...scoped(scope) };
-    delete next[key];
-    change(scope, next);
+    store(slotFor(key), scope, undefined);
+  }
+
+  /** Change the value in effect. A return to the inherited value leaves nothing saved, so the setting is unmodified. */
+  function choose(item: Slot, value: unknown, scope?: PreferenceScope) {
+    const target = scope ?? (savedIn(item, "workspace") === undefined ? "user" : "workspace");
+    store(item, target, sameValue(value, inheritedBy(item, target)) ? undefined : value);
   }
 
   function setEffective<K extends Key>(key: K, value: PreferenceValues[K]) {
-    set(key, value, has(key, "workspace") ? "workspace" : "user");
+    if (validSetting(key, value)) choose(slotFor(key), value);
   }
 
+  function setTheme(value: unknown, scope?: PreferenceScope | "session") {
+    if ((value !== "" && !validProfileTheme(value)) || scope === "workspace") return false;
+    if (scope === "session") {
+      present(workspace(), { ...session(), [themeSetting]: value });
+      return true;
+    }
+    const { theme: _theme, appearance: _appearance, ...profile } = current();
+    const updated: Profile = value === ""
+      ? { ...profile, appearance: createInitialAppearancePreferences() }
+      : { ...profile, theme: value };
+    batch(() => {
+      endSession(themeSetting);
+      publish({ ...workspace(), profiles: workspace().profiles.map((item) => item.name === profile.name ? updated : item) });
+    });
+    return true;
+  }
+
+  function setSetting(id: string, value: unknown, scope?: PreferenceScope | "session") {
+    if (id === themeSetting) return setTheme(value, scope);
+    const item = slot(id);
+    if (!item?.accepts(value)) return false;
+    if (scope === "session") present(workspace(), { ...session(), [id]: value });
+    else choose(item, value, scope);
+    return true;
+  }
+
+  function resetSetting(id: string, scope: PreferenceScope = "user") {
+    if (id === themeSetting) setTheme("");
+    else {
+      const item = slot(id);
+      if (item) store(item, scope, undefined);
+    }
+  }
+
+  function themeState(): SettingState {
+    const held = session()[themeSetting];
+    const { name, theme } = current();
+    const known = validProfileTheme(theme);
+    const own = (themes ? themes.preset(themes.read(name)) : known ? theme : undefined) ?? "";
+    return {
+      value: held ?? own,
+      modified: own !== "",
+      source: held !== undefined ? "session" : own ? "user" : "default",
+      rejected: theme !== undefined && !known,
+    };
+  }
+
+  function settingState(id: string, scope: PreferenceScope): SettingState | undefined {
+    if (id === themeSetting) return scope === "user" ? themeState() : undefined;
+    const item = slot(id);
+    if (!item) return;
+    const { value, source } = resolve(item);
+    const own = savedIn(item, scope);
+    const inherited = inheritedBy(item, scope);
+    return {
+      value: source === "session" ? value : own ?? inherited,
+      modified: own !== undefined && !sameValue(own, inherited),
+      source,
+      rejected: rejectedIn(item, scope),
+    };
+  }
+
+  /** The value in effect and the layer that decides it. */
+  function resolve(item: Slot): Pick<SettingState, "value" | "source"> {
+    const held = session();
+    if (Object.hasOwn(held, item.id) && item.accepts(held[item.id])) return { value: held[item.id], source: "session" };
+    for (const source of ["workspace", "user"] as const) {
+      const value = savedIn(item, source);
+      if (value !== undefined) return { value, source };
+    }
+    return { value: item.initial, source: "default" };
+  }
+
+  function rejectedIn(item: Slot, scope: PreferenceScope) {
+    const saved = layer(item.framework, scope);
+    return Object.hasOwn(saved, item.name) && !item.accepts(saved[item.name]);
+  }
+
+  function setting(id: string) {
+    const item = slot(id);
+    const value = id === themeSetting ? themeState().value : item && resolve(item).value;
+    return Array.isArray(value) ? value.join(",") : value as SettingValue | undefined;
+  }
+
+  const slots = () => [...settingKeys.map(slotFor), ...catalog().settings.map(({ id }) => slot(id)!)];
+
+  function settingValues() {
+    const result: Record<string, SettingValue> = {};
+    for (const id of [themeSetting, ...slots().map((item) => item.id)]) {
+      const value = setting(id);
+      if (value !== undefined) result[id] = value;
+    }
+    return result;
+  }
+
+  function rejectedSettings() {
+    const rejected = slots().filter((item) => rejectedIn(item, "user") || rejectedIn(item, "workspace"))
+      .map(({ id }) => id);
+    return themeState().rejected ? [themeSetting, ...rejected] : rejected;
+  }
+
+  const hasWorkspaceValues = () => slots().some((item) => savedIn(item, "workspace") !== undefined);
+
   function stepZoom(direction: -1 | 0 | 1) {
-    const levels: readonly number[] = settings.zoom.choices;
+    const levels: readonly number[] = settings.zoom.choices.map(({ value }) => value);
     const index = levels.indexOf(values().zoom) + direction;
     const zoom = direction === 0 ? defaults.zoom : levels[index];
     if (zoom !== undefined && zoom !== values().zoom) setEffective("zoom", zoom);
@@ -590,9 +792,12 @@ export function createWorkbenchPreferences(options: {
   }
 
   return {
-    values, saved, saving, storageConflict, resolveStorageConflict, watchStorage, workspaceScope, setWorkspace,
+    values, saved, saving, storageConflict, saveProblem, resolveStorageConflict, watchStorage, workspaceScope,
+    setWorkspace,
     flushStorage: () => (storageKey && pending.get(storageKey)?.writing) || Promise.resolve(),
-    profileAppearance, setProfileAppearance,
+    profileAppearance, setProfileAppearance, sessionAppearance,
+    catalog, setCatalog: (next) => { setCatalog(next); },
+    setting, settingValues, settingState, setSetting, resetSetting, rejectedSettings, hasWorkspaceValues,
     exportUserData, importUserData, bindProfileThemes, set, reset, setEffective, stepZoom, scoped, inherited, has,
     profile: () => workspace().active,
     profiles: () => workspace().profiles.map(({ name }) => name),

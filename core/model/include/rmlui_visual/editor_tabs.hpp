@@ -1,6 +1,7 @@
 #pragma once
 
 #include <rmlui_visual/editor_groups.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/quick_pick.hpp>
 #include <rmlui_visual/view_header.hpp>
 #include <optional>
@@ -20,7 +21,7 @@ struct EditorTab {
 
 // The strip lists the tabs, their overflow and then the actions, which must be Command items. The workbench draws the
 // actions as icon buttons at the strip's end and keeps them while tabs move into the overflow. A strip without tabs
-// has no items.
+// has no items. Close names each tab's close button: a sentence with a {name} field, or a word put before the title.
 std::vector<ViewHeaderItem> editor_tab_header(const std::vector<EditorTab>& tabs,
     std::string_view more, std::string_view close, bool blocked, std::vector<ViewHeaderItem> actions = {});
 
@@ -46,6 +47,7 @@ struct EditorWindowRequest {
 void append_editor_window_actions(std::vector<CommandContribution>& rows, bool allow_copy, bool allow_group);
 std::optional<EditorWindowRequest> editor_window_action(std::string_view id);
 
+// The rows' titles are in the selected language.
 template<class Id, class CloseActions>
 std::vector<CommandContribution> editor_tab_menu(const EditorGroups<Id>& groups, const Id& tab, CloseActions close_actions) {
     const auto source = groups.location(tab);
@@ -62,21 +64,21 @@ std::vector<CommandContribution> editor_tab_menu(const EditorGroups<Id>& groups,
     }
     using Definition = std::tuple<std::string_view, std::string_view, bool>;
     const Definition choices[]{
-        {"pin", multi ? "Pin Selected Tabs" : "Pin Tab", mixed || !groups.pinned(tab)},
-        {"unpin", multi ? "Unpin Selected Tabs" : "Unpin Tab", mixed || groups.pinned(tab)},
-        {"keep", "Keep Open", groups.preview(tab)},
-        {"earlier", multi ? "Move Selected Tabs Left" : "Move Tab Left", groups.target_neighbor(tab, -1) != Id{}},
-        {"later", multi ? "Move Selected Tabs Right" : "Move Tab Right", groups.target_neighbor(tab, 1) != Id{}},
-        {"move", multi ? "Move Selected Tabs to Other Group" : "Move Tab to Other Group", groups.can_move_to_other(tab)},
-        {"split-right", "Split Right", can_split},
-        {"split-down", "Split Down", can_split},
-        {"focus", "Focus Other Editor Group", other_group.has_value()},
-        {"select-all", "Select All Tabs", src_group.tabs.size() > groups.target_count(tab)},
+        {"pin", multi ? message("Pin Selected Tabs") : message("Pin Tab"), mixed || !groups.pinned(tab)},
+        {"unpin", multi ? message("Unpin Selected Tabs") : message("Unpin Tab"), mixed || groups.pinned(tab)},
+        {"keep", message("Keep Open"), groups.preview(tab)},
+        {"earlier", multi ? message("Move Selected Tabs Left") : message("Move Tab Left"), groups.target_neighbor(tab, -1) != Id{}},
+        {"later", multi ? message("Move Selected Tabs Right") : message("Move Tab Right"), groups.target_neighbor(tab, 1) != Id{}},
+        {"move", multi ? message("Move Selected Tabs to Other Group") : message("Move Tab to Other Group"), groups.can_move_to_other(tab)},
+        {"split-right", message("Split Right"), can_split},
+        {"split-down", message("Split Down"), can_split},
+        {"focus", message("Focus Other Editor Group"), other_group.has_value()},
+        {"select-all", message("Select All Tabs"), src_group.tabs.size() > groups.target_count(tab)},
     };
     std::vector<CommandContribution> rows;
     close_actions(rows, src_group, multi);
     for (const auto& [id, title, enabled] : choices)
-        if (enabled) rows.push_back({id, title, {}, {}, true, {}, {}, {}});
+        if (enabled) rows.push_back({id, localize(title), {}, {}, true});
     return rows;
 }
 
@@ -84,10 +86,10 @@ std::vector<CommandContribution> editor_tab_menu(const EditorGroups<Id>& groups,
 template<class Id>
 std::vector<CommandContribution> editor_tab_menu(const EditorGroups<Id>& groups, const Id& tab) {
     return editor_tab_menu(groups, tab, [&](auto& rows, const auto& group, bool multi) {
-        rows.push_back({"close", multi ? "Close Selected Tabs" : "Close Tab", {}, {}, true});
+        rows.push_back({"close", localize(multi ? message("Close Selected Tabs") : message("Close Tab")), {}, {}, true});
         if (std::any_of(group.tabs.begin(), group.tabs.end(), [&](const Id& id) {
                 return !groups.targeted(tab, id) && !groups.pinned(id) && !groups.dirty(id);
-            })) rows.push_back({"close-others", "Close Others", {}, {}, true});
+            })) rows.push_back({"close-others", localize("Close Others"), {}, {}, true});
     });
 }
 

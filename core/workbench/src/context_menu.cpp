@@ -1,6 +1,7 @@
 #include <rmlui_visual/context_menu.hpp>
 #include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/icon_names.hpp>
+#include <rmlui_visual/locale.hpp>
 
 #include "icon_markup.hpp"
 #include "view_elements.hpp"
@@ -29,8 +30,7 @@ struct ContextMenu::Impl final : Rml::EventListener {
         root->SetProperty("display", "none");
         menu = view_elements::append(*root, "div", "rv-context-menu");
         menu->SetAttribute("role", "menu");
-        menu->SetAttribute("aria-label", "Actions");
-        menu->SetAttribute("tabindex", "0");
+            menu->SetAttribute("tabindex", "0");
         menu->AddEventListener("mousemove", this);
         root->AddEventListener("mousedown", this);
         root->AddEventListener("click", this);
@@ -45,6 +45,7 @@ struct ContextMenu::Impl final : Rml::EventListener {
         close();
         if (!(bounds.width > 0.f && bounds.height > 0.f)) return;
         view_elements::clear(*menu);
+        menu->SetAttribute("aria-label", std::string(localize("Actions")));
         targets.clear();
         prefix.clear();
         owner = "host/menu/" + std::to_string(view_elements::next_overlay_session());
@@ -56,7 +57,7 @@ struct ContextMenu::Impl final : Rml::EventListener {
             if (!target) continue;
             const auto& definition = presentation->definition;
             const auto& status = presentation->status;
-            const auto& label = item.label.empty() ? definition.title : item.label;
+            const auto label = item.label.empty() ? localize(definition.title) : std::string_view(item.label);
             const auto role = definition.toolbar.role;
             const bool checkable = role == ToolbarRole::Choice || role == ToolbarRole::Toggle ||
                 (role == ToolbarRole::Legacy && status.checked);
@@ -76,7 +77,8 @@ struct ContextMenu::Impl final : Rml::EventListener {
             if (!item.enabled || !status.enabled) {
                 button->SetAttribute("disabled", "");
                 button->SetPseudoClass("disabled", true);
-                if (!status.disabled_reason.empty()) button->SetAttribute("title", status.disabled_reason);
+                if (!status.disabled_reason.empty()) 
+                    button->SetAttribute("title", std::string(localize(status.disabled_reason)));
             } else {
                 if (!first) first = button;
                 if (!definition.shortcut.empty()) button->SetAttribute("title", definition.shortcut);
@@ -187,7 +189,7 @@ struct ContextMenu::Impl final : Rml::EventListener {
         if (index >= targets.size()) return false;
         auto target = std::move(targets[index]);
         close();
-        return actions.invoke(target);
+        return actions.invoke(target, ActionTrigger::Menu);
     }
 };
 
@@ -208,7 +210,7 @@ void ContextMenu::describe_accessibility(AccessibilityFrame& frame, float ratio)
     frame.modal = true;
     const auto clip = element_rect(p.menu, ratio);
     const auto* focus = p.root->GetContext()->GetFocusElement();
-    frame.controls.emplace_back(p.owner, "", "Actions", AccessibleRole::Menu, clip).focusable = true;
+    frame.controls.emplace_back(p.owner, "", std::string(localize("Actions")), AccessibleRole::Menu, clip).focusable = true;
     if (focus == p.menu) frame.focused = p.owner;
     for (int i = 0; i < p.menu->GetNumChildren(); ++i) {
         auto* item = p.menu->GetChild(i);

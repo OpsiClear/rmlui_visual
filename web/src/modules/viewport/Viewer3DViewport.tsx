@@ -40,6 +40,7 @@ import { disposeTextureValue } from "./environmentRuntime.ts";
 import HoverTooltip from "../../workbench/ui/HoverTooltip.tsx";
 import { useUiDebugLabel } from "../../session/uiDebugLabel.ts";
 import type { ViewLayout } from "../../workbench/viewLayout.ts";
+import { t } from "../../workbench/locale.ts";
 
 const ViewerCanvas: Component<{
   children?: JSX.Element;
@@ -85,16 +86,17 @@ const ViewerCanvas: Component<{
   });
 
   return (
-    <HoverTooltip text={debug.appendClientSuffix("3D Viewport")} disabled={!viewer.devSettingsStore.state.showUiDebugLabels}>
+    <HoverTooltip text={debug.appendClientSuffix(t("3D Viewport"))} disabled={!viewer.devSettingsStore.state.showUiDebugLabels}>
       <div
         ref={canvasContainerRef}
         class="rvis-viewport3d"
         role="group"
-        aria-label="3D viewport"
-        aria-description={"Use the arrow keys to orbit, plus or minus to zoom, and Shift-drag to pan. When the timeline is visible, Left and Right step frames instead." +
-          (viewer.layer1SessionActive()
-            ? " W, E and R select Translate, Rotate and Scale. B arms box selection. Escape cancels or returns to Select."
-            : "")}
+        aria-label={t("3D viewport")}
+        aria-description={[
+          t("Use the arrow keys to orbit, plus or minus to zoom, and Shift-drag to pan. When the timeline is visible, Left and Right step frames instead."),
+          viewer.layer1SessionActive() &&
+          t("W, E and R select Translate, Rotate and Scale. B arms box selection. Escape cancels or returns to Select."),
+        ].filter(Boolean).join(" ")}
         tabindex={0}
       >
         <Canvas

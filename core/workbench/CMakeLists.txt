@@ -28,6 +28,7 @@ add_library(rmlui_visual_workbench STATIC
   src/editor_controller.cpp
   src/editor_presentation.cpp
   src/extension_manager.cpp
+  src/framework_settings.cpp
   src/glfw_input.cpp
   src/icon_markup.cpp
   src/icons.cpp
@@ -41,7 +42,9 @@ add_library(rmlui_visual_workbench STATIC
   src/quick_pick_view.cpp
   src/rml_panes.cpp
   src/rounded_box.cpp
+  src/settings_pane.cpp
   src/status_bar_view.cpp
+  src/system_fonts.cpp
   src/table_view.cpp
   src/text_engine.cpp
   src/text_font_engine.cpp

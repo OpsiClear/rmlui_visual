@@ -4,6 +4,7 @@
 
 #include <rmlui_visual/node_graph.hpp>
 
+#include <array>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -92,7 +93,21 @@ struct GraphBox {
   }
 };
 
+enum class LabelLayer { Groups, Edges, Nodes, ActiveNodes };
+
+// A label by position in its retained layer.
+struct LabelRun {
+  std::string id;
+  LabelLayer layer;
+  std::size_t item;
+  GraphLabelKind kind;
+};
+
 struct RenderOutput {
+  std::vector<LabelRun> label_runs;
+  std::array<CanvasLayer, 4> label_layers; // Indexed by LabelLayer.
+  // World bounds of text outside the cards and group header bands.
+  std::vector<GraphBox> labels;
   std::unordered_map<std::string, HitTarget> item_to_target;
   std::unordered_map<std::string, std::string> node_primary_item;
   CanvasLayer edges;
@@ -130,6 +145,9 @@ void render_decorations_layer(
     const std::vector<AlignmentGuideLine> &guides,
     const std::unordered_set<std::string> &selected_ids, RenderOutput &out,
     std::size_t &seq);
+
+std::vector<GraphLabel> drawn_labels(const Canvas &canvas,
+                                     const RenderOutput &out);
 
 std::vector<GraphPoint> resolve_edge_polyline(const GraphScene &scene,
                                               const GraphEdge &edge,

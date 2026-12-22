@@ -11,6 +11,7 @@ import { DiagnosticLayer } from "./diagnostics.ts";
 import { drawEdge, drawLabel } from "./edges.ts";
 import type { LinkPresentation } from "./geometry.ts";
 import {
+  arrowLabel,
   backgroundGuide,
   drawGroup,
   foregroundGuide,
@@ -75,6 +76,8 @@ function minimapRect(
 export class GraphRenderer {
   private paint: Paint;
   private readonly mini?: CanvasRenderingContext2D;
+  // The host's corner first, then the alternatives, as fractions of the canvas.
+  private miniFrames?: GraphRect[];
   private miniFrame?: GraphRect;
   private readonly camera: GraphCamera = { x: 0, y: 0, zoom: 1 };
   private readonly barRaster: GraphCamera = { x: 0, y: 0, zoom: 1 };
@@ -116,11 +119,44 @@ export class GraphRenderer {
     );
   }
 
+  /** Give the overview back to its host position. */
+  resetMinimap() {
+    this.mini?.canvas.style.removeProperty("translate");
+    this.miniFrames = this.miniFrame = undefined;
+  }
+
+  // The host positions the overview. Measure its footprint once per layout,
+  // including when it is hidden, and mirror it into the other three corners.
+  private minimapFrames(map: HTMLCanvasElement, canvas: DOMRectReadOnly) {
+    this.resetMinimap();
+    if (map.hidden) map.hidden = false;
+    const box = map.getBoundingClientRect();
+    const left = Math.max(canvas.left, box.left),
+      top = Math.max(canvas.top, box.top);
+    const x = (left - canvas.left) / canvas.width,
+      y = (top - canvas.top) / canvas.height,
+      width = (Math.min(canvas.right, box.right) - left) / canvas.width,
+      height = (Math.min(canvas.bottom, box.bottom) - top) / canvas.height;
+    const frames = [{ x, y, width, height }];
+    if (width > 0 && height > 0) {
+      const across = 1 - x - width;
+      // The far edge has no host controls to clear, so it takes the side margin.
+      const margin = Math.min(x, across) * canvas.width / canvas.height;
+      const opposite = y + height / 2 > 0.5 ? margin : 1 - height - margin;
+      frames.push(
+        { x: across, y, width, height },
+        { x, y: opposite, width, height },
+        { x: across, y: opposite, width, height },
+      );
+    }
+    return frames;
+  }
+
   private minimap(
     links: LinkPresentation,
     view: GraphRect,
     canvas: DOMRectReadOnly,
-    markSymbols: boolean,
+    firstCaption: number,
   ) {
     const c = this.mini;
     if (!c) return;
@@ -134,32 +170,40 @@ export class GraphRenderer {
       this.height < 260 ||
       bounds.width <= 1 || bounds.height <= 1 || width <= 2 * minimapPadding ||
       height <= 2 * minimapPadding;
-    if (
-      !hidden &&
-      (links.selected !== null || scene.guides?.length || markSymbols)
-    ) {
-      // The host positions the overview. Measure its footprint once per layout,
-      // including when it is hidden to reveal the selected card or a chart mark.
-      if (!this.miniFrame) {
-        if (c.canvas.hidden) c.canvas.hidden = false;
-        const map = c.canvas.getBoundingClientRect();
-        const left = Math.max(canvas.left, map.left),
-          top = Math.max(canvas.top, map.top);
-        this.miniFrame = {
-          x: (left - canvas.left) / canvas.width,
-          y: (top - canvas.top) / canvas.height,
-          width: (Math.min(canvas.right, map.right) - left) / canvas.width,
-          height: (Math.min(canvas.bottom, map.bottom) - top) / canvas.height,
-        };
+    if (!hidden) {
+      const frames = this.miniFrames ??= this.minimapFrames(c.canvas, canvas);
+      const { zoom, groupHeaders, guideLabels } = this.paint;
+      const painted = [groupHeaders, guideLabels];
+      const frame = frames.find((f) =>
+        f.width <= 0 || f.height <= 0 ||
+        !links.geometry.minimapOccludes(
+          {
+            x: view.x + view.width * f.x,
+            y: view.y + view.height * f.y,
+            width: view.width * f.width,
+            height: view.height * f.height,
+          },
+          zoom,
+          painted,
+          this.labels,
+          firstCaption,
+        )
+      );
+      hidden = !frame;
+      if (frame && frame !== this.miniFrame) {
+        // Move the element itself, so its clicks and focus outline follow.
+        const [home] = frames, { style } = c.canvas;
+        if (frame === home) style.removeProperty("translate");
+        else {
+          style.setProperty(
+            "translate",
+            `${Math.round((frame.x - home.x) * this.width)}px ${
+              Math.round((frame.y - home.y) * this.height)
+            }px`,
+          );
+        }
+        this.miniFrame = frame;
       }
-      const frame = this.miniFrame;
-      hidden = frame.width > 0 && frame.height > 0 &&
-        links.geometry.minimapOccludes({
-          x: view.x + view.width * frame.x,
-          y: view.y + view.height * frame.y,
-          width: view.width * frame.width,
-          height: view.height * frame.height,
-        }, links.selected);
     }
     if (c.canvas.hidden !== hidden) c.canvas.hidden = hidden;
     if (hidden) return;
@@ -285,13 +329,15 @@ export class GraphRenderer {
     p.hoverId = links.hover;
     p.identityVisible = false;
     gridLayer(p, visible, grid, step);
-    for (const g of groups) {
+    for (let i = 0; i < groups.length; ++i) {
+      const g = groups[i];
       if (onScreen(g, visible)) {
         drawGroup(
           p,
           g,
           g.id === links.hover,
           g.id === grabbedGroup || g.id === links.selected,
+          geometry.titleBand(i, p.bandLine, zoom),
         );
       }
     }
@@ -350,8 +396,15 @@ export class GraphRenderer {
     for (const route of activeEdges) {
       if (drawEdge(p, links, route, phase, occupied)) pulsing = true;
     }
+    const firstCaption = labels.length;
     for (const queue of captions) {
       for (const route of queue) drawLabel(p, links, route, labels);
+    }
+    if (this.mini && scene.guides) {
+      for (const guide of scene.guides) {
+        const label = arrowLabel(p, guide);
+        if (label) p.guideLabels.push(label);
+      }
     }
     for (const n of nodes) {
       if (!onScreen(n, visible)) continue;
@@ -364,10 +417,10 @@ export class GraphRenderer {
     if (
       width !== this.width || height !== this.height ||
       geometry !== this.links?.geometry
-    ) this.miniFrame = undefined;
+    ) this.miniFrames = undefined;
     this.width = width;
     this.height = height;
-    this.minimap(links, visible, frame, !!diagnostics);
+    this.minimap(links, visible, frame, firstCaption);
     if (diagnostics) {
       const mini = this.mini && !this.mini.canvas.hidden
         ? this.miniFrame

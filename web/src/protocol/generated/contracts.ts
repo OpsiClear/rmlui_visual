@@ -256,6 +256,7 @@ export const WORKBENCH_CONTEXT_KEYS = [
   "auxiliaryBarVisible",
   "panelVisible",
   "panelMaximized",
+  "inZenMode",
   "panelPosition",
   "panelAlignment",
   "activityBarPosition",
@@ -269,6 +270,7 @@ export const WORKBENCH_CONTEXT_KEYS = [
   "editorHasDocument",
   "inQuickOpen",
   "modalOpen",
+  "settingsOpen",
 ] as const;
 
 export const BUILTIN_WORKBENCH_ACTIONS = [

@@ -9,6 +9,7 @@ import { type Component, Index, Show } from "solid-js";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 
 import HoverTooltip from "../../workbench/ui/HoverTooltip.tsx";
+import { t } from "../../workbench/locale.ts";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 
 import { BindingTreeDropdown } from "./BindingTreeDropdown.tsx";
@@ -27,39 +28,45 @@ import {
 export const TimelinePlaybackBar: Component = () => {
   const ctx = useTimelineBarContext();
   const props = ctx.props;
-  const keyName = () => ctx.cameraEditorMode() ? "camera key" : "key";
+  const addKeyLabel = () => ctx.cameraEditorMode() ? t("Add camera key at playhead") : t("Add key at playhead");
+  const overwriteKeyLabel = () => ctx.cameraEditorMode()
+    ? t("Overwrite camera key at playhead")
+    : t("Overwrite key at playhead");
+  const deleteKeyLabel = () => ctx.cameraEditorMode()
+    ? t("Delete camera key at playhead")
+    : t("Delete key at playhead");
 
   return (
     <div class="rvis-timeline-main-row">
-      <div class="rvis-timeline-actions" role="group" aria-label="Playback">
+      <div class="rvis-timeline-actions" role="group" aria-label={t("Playback")}>
         <Show
           when={props.jumpToPreviousMarker !== undefined &&
             ctx.markerPositions().length > 0}
         >
-          <HoverTooltip text="Previous key" popup>
+          <HoverTooltip text={t("Previous key")} popup>
             <button
               type="button"
               class="rvis-toolbar-button"
               onClick={() => props.jumpToPreviousMarker?.()}
-              aria-label="Previous key"
+              aria-label={t("Previous key")}
             >
               <WorkbenchIcon name="skip_previous" size="sm" />
             </button>
           </HoverTooltip>
         </Show>
 
-        <HoverTooltip text="Step backward [Left Arrow]" popup>
+        <HoverTooltip text={t("Step backward [Left Arrow]")} popup>
           <button
             type="button"
             class="rvis-toolbar-button"
             onClick={() => ctx.stepByFrames(-1, 1)}
-            aria-label="Step backward"
+            aria-label={t("Step backward")}
           >
             <WorkbenchIcon name="chevron_left" size="sm" />
           </button>
         </HoverTooltip>
 
-        <HoverTooltip text={ctx.displayPlaying() ? "Pause" : "Play"} popup>
+        <HoverTooltip text={ctx.displayPlaying() ? t("Pause") : t("Play")} popup>
           <button
             type="button"
             class="rvis-toolbar-button"
@@ -67,18 +74,18 @@ export const TimelinePlaybackBar: Component = () => {
             disabled={!ctx.displayPlaying() && props.canPlay?.() === false}
             data-active={ctx.displayPlaying() || undefined}
             aria-pressed={ctx.displayPlaying()}
-            aria-label={ctx.displayPlaying() ? "Pause" : "Play"}
+            aria-label={ctx.displayPlaying() ? t("Pause") : t("Play")}
           >
             <WorkbenchIcon name={ctx.displayPlaying() ? "pause" : "play_arrow"} />
           </button>
         </HoverTooltip>
 
-        <HoverTooltip text="Step forward [Right Arrow]" popup>
+        <HoverTooltip text={t("Step forward [Right Arrow]")} popup>
           <button
             type="button"
             class="rvis-toolbar-button"
             onClick={() => ctx.stepByFrames(1, 1)}
-            aria-label="Step forward"
+            aria-label={t("Step forward")}
           >
             <WorkbenchIcon name="chevron_right" size="sm" />
           </button>
@@ -88,12 +95,12 @@ export const TimelinePlaybackBar: Component = () => {
           when={props.jumpToNextMarker !== undefined &&
             ctx.markerPositions().length > 0}
         >
-          <HoverTooltip text="Next key" popup>
+          <HoverTooltip text={t("Next key")} popup>
             <button
               type="button"
               class="rvis-toolbar-button"
               onClick={() => props.jumpToNextMarker?.()}
-              aria-label="Next key"
+              aria-label={t("Next key")}
             >
               <WorkbenchIcon name="skip_next" size="sm" />
             </button>
@@ -101,14 +108,14 @@ export const TimelinePlaybackBar: Component = () => {
         </Show>
 
         <Show when={props.toggleLoop}>
-          <HoverTooltip text="Loop playback" popup>
+          <HoverTooltip text={t("Loop playback")} popup>
             <button
               type="button"
               class="rvis-toolbar-button"
               onClick={() => props.toggleLoop?.()}
               data-active={props.loop() || undefined}
               aria-pressed={props.loop()}
-              aria-label="Loop playback"
+              aria-label={t("Loop playback")}
             >
               <WorkbenchIcon name="repeat" />
             </button>
@@ -125,18 +132,18 @@ export const TimelinePlaybackBar: Component = () => {
               props.selectBindingOption || props.toggleRecordArmed ||
               props.setKeyframeValue || props.setKeyframeInterpolation))}
       >
-        <div class="rvis-timeline-editing" role="group" aria-label="Keyframes">
+        <div class="rvis-timeline-editing" role="group" aria-label={t("Keyframes")}>
           <Show when={!ctx.cameraEditorMode()}>
             <Show
               when={props.bindingOptions === undefined &&
                 props.selectSceneTimeTarget !== undefined}
             >
-              <HoverTooltip text="Select scene time target" popup>
+              <HoverTooltip text={t("Select scene time target")} popup>
                 <button
                   type="button"
                   class="rvis-toolbar-button"
                   onClick={() => props.selectSceneTimeTarget?.()}
-                  aria-label="Select scene time target"
+                  aria-label={t("Select scene time target")}
                 >
                   <WorkbenchIcon name="history" />
                 </button>
@@ -164,8 +171,8 @@ export const TimelinePlaybackBar: Component = () => {
             <Show when={!ctx.cameraEditorMode() && props.toggleRecordArmed}>
               <HoverTooltip
                 text={ctx.recordHint() ?? (ctx.recordArmed()
-                  ? "Disarm record mode"
-                  : "Arm record mode to key value edits at the playhead")}
+                  ? t("Disarm record mode")
+                  : t("Arm record mode to key value edits at the playhead"))}
                 popup
               >
                 <button
@@ -175,21 +182,21 @@ export const TimelinePlaybackBar: Component = () => {
                   onClick={() => props.toggleRecordArmed?.()}
                   aria-pressed={ctx.recordArmed()}
                   aria-label={ctx.recordArmed()
-                    ? "Disarm record mode"
-                    : "Arm record mode"}
+                    ? t("Disarm record mode")
+                    : t("Arm record mode")}
                 >
-                  REC
+                  {t("REC")}
                 </button>
               </HoverTooltip>
             </Show>
             <Show when={props.addKey}>
-              <HoverTooltip text={`Add ${keyName()} at playhead`} popup>
+              <HoverTooltip text={addKeyLabel()} popup>
                 <button
                   type="button"
                   class="rvis-toolbar-button"
                   onClick={() => props.addKey?.()}
                   disabled={props.canAddKey?.() === false}
-                  aria-label={`Add ${keyName()} at playhead`}
+                  aria-label={addKeyLabel()}
                 >
                   <WorkbenchIcon name="add" />
                 </button>
@@ -197,13 +204,13 @@ export const TimelinePlaybackBar: Component = () => {
             </Show>
 
             <Show when={props.overwriteKey}>
-              <HoverTooltip text={`Overwrite ${keyName()} at playhead`} popup>
+              <HoverTooltip text={overwriteKeyLabel()} popup>
                 <button
                   type="button"
                   class="rvis-toolbar-button"
                   onClick={() => props.overwriteKey?.()}
                   disabled={props.canOverwriteKey?.() === false}
-                  aria-label={`Overwrite ${keyName()} at playhead`}
+                  aria-label={overwriteKeyLabel()}
                 >
                   <WorkbenchIcon name="edit" />
                 </button>
@@ -214,13 +221,13 @@ export const TimelinePlaybackBar: Component = () => {
               when={props.deleteKey &&
                 (!ctx.cameraEditorMode() || props.canDeleteKey?.() !== false)}
             >
-              <HoverTooltip text={`Delete ${keyName()} at playhead`} popup>
+              <HoverTooltip text={deleteKeyLabel()} popup>
                 <button
                   type="button"
                   class="rvis-toolbar-button"
                   onClick={() => props.deleteKey?.()}
                   disabled={props.canDeleteKey?.() === false}
-                  aria-label={`Delete ${keyName()} at playhead`}
+                  aria-label={deleteKeyLabel()}
                 >
                   <WorkbenchIcon name="delete" />
                 </button>
@@ -238,7 +245,7 @@ export const TimelinePlaybackBar: Component = () => {
                   ctx.activeBindingValue() !== null ||
                   ctx.activeBindingEnumValue() !== null}
                 fallback={
-                  <span class="rvis-timeline-hint">No key at playhead</span>
+                  <span class="rvis-timeline-hint">{t("No key at playhead")}</span>
                 }
               >
                 <Show
@@ -281,7 +288,7 @@ const ValueEditorInline: Component = () => {
         <input
           type="color"
           disabled={!ctx.canSetKeyframeValue()}
-          aria-label="Set keyframe color"
+          aria-label={t("Set keyframe color")}
           value={ctx.colorEditorHexValue()}
           onInput={(event) => {
             const rgb = parseColorHexValue(event.currentTarget.value);
@@ -295,16 +302,14 @@ const ValueEditorInline: Component = () => {
       <Index each={ctx.valueEditorDraft()}>
         {(value, index) => (
           <label class="rvis-timeline-field">
-            {ctx.valueEditorFieldSet()[index] ?? "Value"}
+            {ctx.valueEditorFieldSet()[index] ?? t("Value")}
             <input
               class="wb-timeline-input"
               type={ctx.valueEditorUsesTextInput() ? "text" : "number"}
               inputMode={ctx.valueEditorUsesTextInput() ? "text" : "decimal"}
-              aria-label={`Keyframe value${
-                ctx.valueEditorFieldSet()[index]
-                  ? ` ${ctx.valueEditorFieldSet()[index]}`
-                  : ""
-              }`}
+              aria-label={ctx.valueEditorFieldSet()[index]
+                ? t("Keyframe value {component}", { component: ctx.valueEditorFieldSet()[index] })
+                : t("Keyframe value")}
               step={ctx.valueEditorUsesColorChannels() ? 1 : "any"}
               min={ctx.valueEditorUsesColorChannels() ? 0 : undefined}
               max={ctx.valueEditorUsesColorChannels() ? 255 : undefined}
@@ -326,13 +331,13 @@ const ValueEditorInline: Component = () => {
           </label>
         )}
       </Index>
-      <HoverTooltip text="Set keyframe value" popup>
+      <HoverTooltip text={t("Set keyframe value")} popup>
         <button
           type="button"
           class="rvis-toolbar-button"
           onClick={ctx.commitValueDraft}
           disabled={!ctx.canSetKeyframeValue()}
-          aria-label="Set keyframe value"
+          aria-label={t("Set keyframe value")}
         >
           <WorkbenchIcon name="check" size="sm" />
         </button>
@@ -351,7 +356,7 @@ const BoolValueDropdown: Component = () => {
         class="rvis-toolbar-button rvis-timeline-picker"
         data-active={ctx.boolMenuOpen() || undefined}
         disabled={!ctx.canSetKeyframeValue()}
-        aria-label="Set keyframe boolean value"
+        aria-label={t("Set keyframe boolean value")}
         title={ctx.boolValueTriggerLabel()}
       >
         <span>{ctx.boolValueTriggerLabel()}</span>
@@ -385,7 +390,7 @@ const BoolValueDropdown: Component = () => {
                   </Show>
                 </span>
                 <span class="vscode-menu-item-label">
-                  {value() ? "True" : "False"}
+                  {value() ? t("True") : t("False")}
                 </span>
               </DropdownMenu.Item>
             )}
@@ -406,7 +411,7 @@ const EnumValueDropdown: Component = () => {
         class="rvis-toolbar-button rvis-timeline-picker"
         data-active={ctx.enumMenuOpen() || undefined}
         disabled={!ctx.canSetKeyframeValue()}
-        aria-label="Set keyframe value"
+        aria-label={t("Set keyframe value")}
         title={ctx.enumValueTriggerLabel() ?? undefined}
       >
         <span>{ctx.enumValueTriggerLabel()}</span>
@@ -461,8 +466,8 @@ const InterpolationDropdown: Component = () => {
         as="button"
         class="rvis-toolbar-button rvis-timeline-picker"
         data-active={ctx.interpolationMenuOpen() || undefined}
-        aria-label="Set keyframe interpolation"
-        title="Set keyframe interpolation"
+        aria-label={t("Set keyframe interpolation")}
+        title={t("Set keyframe interpolation")}
       >
         <span>{ctx.interpolationTriggerLabel()}</span>
         <WorkbenchIcon name="expand_more" size="sm" />
@@ -513,11 +518,11 @@ const PlaybackFields: Component = () => {
   return (
     <>
       <label class="rvis-timeline-field">
-        {ctx.timeDisplayMode() === "frames" ? "Frame" : "Time"}
+        {ctx.timeDisplayMode() === "frames" ? t("Frame") : t("Time")}
         <input
           class="wb-timeline-input"
           type="text"
-          aria-label="Set timeline playhead"
+          aria-label={t("Set timeline playhead")}
           aria-invalid={ctx.playheadInputInvalid()}
           inputMode={ctx.playheadInputMode()}
           value={ctx.playheadInputDraft() ?? ctx.currentDisplayLabel()}
@@ -542,13 +547,13 @@ const PlaybackFields: Component = () => {
       <div class="rvis-timeline-fields">
         <Show
           when={ctx.props.setFps}
-          fallback={<span>{formatFpsValue(ctx.displayFps())} fps</span>}
+          fallback={<span>{t("{rate} fps", { rate: formatFpsValue(ctx.displayFps()) })}</span>}
         >
           <label class="rvis-timeline-field">
             <input
               class="wb-timeline-input"
               type="number"
-              aria-label="Set timeline frames per second"
+              aria-label={t("Set timeline frames per second")}
               aria-invalid={ctx.fpsInputInvalid()}
               value={ctx.fpsInputDraft() ?? formatFpsValue(ctx.displayFps())}
               step={0.001}
@@ -567,7 +572,7 @@ const PlaybackFields: Component = () => {
                 )}
               onBlur={ctx.commitFpsInput}
             />
-            fps
+            {t("fps")}
           </label>
         </Show>
         <Show
@@ -578,11 +583,11 @@ const PlaybackFields: Component = () => {
             </Show>
           }
         >
-          <label class="rvis-timeline-field" title="Playback speed">
+          <label class="rvis-timeline-field" title={t("Playback speed")}>
             <input
               class="wb-timeline-input"
               type="number"
-              aria-label="Set timeline playback speed"
+              aria-label={t("Set timeline playback speed")}
               aria-invalid={ctx.speedInputInvalid()}
               value={ctx.speedInputDraft() ?? formatSpeedValue(ctx.displaySpeed())}
               step={0.05}

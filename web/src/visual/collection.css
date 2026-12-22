@@ -110,8 +110,8 @@
   padding-inline-end: calc(var(--space-status) + var(--border-width));
 }
 
-.rvis-collection .workbench-collection-detail {
-  margin-inline-start: var(--space-2);
+/* Align the smaller text beside its title. On its own line it must not add to the row's height. */
+.rvis-collection .workbench-collection-row:not([data-row-layout]) .workbench-collection-detail {
   padding-block-end: var(--border-width);
 }
 

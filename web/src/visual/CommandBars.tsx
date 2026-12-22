@@ -7,6 +7,7 @@ import {
   customizeToolbar,
   toggleVisibility,
 } from "../workbench/components/chromeVisibility.ts";
+import { t } from "../workbench/locale.ts";
 import type { ActionPresentation, StatusBarItem } from "../workbench/types.ts";
 import HoverTooltip, { ToolButton, toolHint } from "../workbench/ui/HoverTooltip.tsx";
 import { actionMenuItem, ContextMenu, type ContextMenuItem } from "../workbench/views/ContextMenu.tsx";
@@ -29,7 +30,7 @@ export function ApplicationToolbar(props: BarProps & {
     const { checked } = action.status;
     const icon = toolbar?.role === "toggle" && !checked && toolbar.uncheckedIcon ||
       parseIconLabel(title).find((part) => part.icon)?.icon;
-    return { ...actionMenuItem(action), icon, label: accessibleIconName(title, id) };
+    return { ...actionMenuItem(action), icon, label: accessibleIconName(t(title), id) };
   }));
   const visible = createMemo(() => {
     const hidden = store.preferences.values().hiddenTools;
@@ -45,7 +46,7 @@ export function ApplicationToolbar(props: BarProps & {
       class="rvis-application-toolbar"
       classList={{ "workbench-editor-command-bar": props.editor }}
       role="toolbar"
-      aria-label="Application actions"
+      aria-label={t("Application actions")}
       tabIndex={-1}
       ref={menu.region}
       onContextMenu={(event) => tools().length > 0 && menu.contextMenu(event)}
@@ -53,7 +54,10 @@ export function ApplicationToolbar(props: BarProps & {
     >
       <Index each={visible()}>
         {(tool) => {
-          const description = () => tool().disabledReason || props.toolHelp?.[tool().id];
+          const description = () => {
+            const help = props.toolHelp?.[tool().id];
+            return tool().disabledReason || help && t(help);
+          };
           return (
             <HoverTooltip text={toolHint(tool().label, tool().shortcut, description())} popup="only">
               <button
@@ -66,7 +70,7 @@ export function ApplicationToolbar(props: BarProps & {
                 aria-pressed={tool().checked}
                 aria-keyshortcuts={tool().shortcut?.replace("Ctrl+", "Control+")}
                 disabled={tool().enabled === false}
-                onClick={() => store.invokeAction(tool().id)}
+                onClick={() => store.invokeAction(tool().id, {}, "click")}
               >
                 <Show when={tool().icon} fallback={tool().label}>
                   {(icon) => <WorkbenchIcon name={icon()} />}
@@ -81,7 +85,7 @@ export function ApplicationToolbar(props: BarProps & {
         <ToolButton
           ref={menu.trigger}
           class="workbench-icon-button"
-          aria-label="Customize Toolbar"
+          aria-label={t("Customize Toolbar")}
           aria-haspopup="menu"
           aria-expanded={!!menu.anchor()}
           onClick={() => menu.open()}
@@ -91,7 +95,7 @@ export function ApplicationToolbar(props: BarProps & {
       </Show>
       <Show when={menu.anchor()} keyed>
         {(anchor) => (
-          <ContextMenu anchor={anchor} label="Customize Toolbar" items={items()} close={menu.close}
+          <ContextMenu anchor={anchor} label={t("Customize Toolbar")} items={items()} close={menu.close}
             invokeAction={(id) => customizeToolbar(store.preferences, id, menu)} />
         )}
       </Show>
@@ -107,12 +111,14 @@ export function ApplicationStatus(props: BarProps) {
     .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0)));
   function item(value: StatusBarItem) {
     const status = createMemo(() => value.command ? store.describeAction(value.command)?.status : undefined);
-    const label = accessibleIconName(value.text, value.tooltip) || value.id;
+    const text = () => t(value.text);
+    const tooltip = () => value.tooltip && t(value.tooltip);
+    const reason = () => status()?.disabledReason && t(status()!.disabledReason!);
     return (
       <Show when={status()?.visible !== false}>
         <Show when={value.command} fallback={
-          <span class="workbench-status-item" classList={{ warning: value.warning }} role="status" title={value.tooltip}>
-            <IconLabel text={value.text} />
+          <span class="workbench-status-item" classList={{ warning: value.warning }} role="status" title={tooltip()}>
+            <IconLabel text={text()} />
           </span>
         }>
           {(command) => (
@@ -120,12 +126,12 @@ export function ApplicationStatus(props: BarProps) {
               type="button"
               class="workbench-status-item"
               classList={{ warning: value.warning }}
-              aria-label={label}
-              title={status()?.disabledReason || value.tooltip}
+              aria-label={accessibleIconName(text(), tooltip()) || value.id}
+              title={reason() || tooltip()}
               disabled={!status()?.enabled}
-              onClick={() => store.invokeAction(command())}
+              onClick={() => store.invokeAction(command(), {}, "click")}
             >
-              <IconLabel text={value.text} />
+              <IconLabel text={text()} />
             </button>
           )}
         </Show>
@@ -137,7 +143,7 @@ export function ApplicationStatus(props: BarProps) {
       class="workbench-status-bar"
       ref={menu.region}
       tabIndex={-1}
-      aria-label="Status Bar"
+      aria-label={t("Status Bar")}
       onContextMenu={(event) => store.statusBarItems().length > 0 && menu.contextMenu(event)}
       onKeyDown={(event) => store.statusBarItems().length > 0 && menu.keyDown(event)}
     >
@@ -147,9 +153,9 @@ export function ApplicationStatus(props: BarProps) {
       <Show when={menu.anchor()} keyed>
         {(anchor) => (
           <ContextMenu
-            anchor={anchor} label="Customize Status Bar" close={menu.close}
+            anchor={anchor} label={t("Customize Status Bar")} close={menu.close}
             items={store.statusBarItems().map(({ id, text, tooltip }) => ({
-              id, label: accessibleIconName(text, tooltip) || id, checked: !hidden().includes(id), keepOpen: true,
+              id, label: accessibleIconName(t(text), tooltip && t(tooltip)) || id, checked: !hidden().includes(id), keepOpen: true,
             }))}
             invokeAction={(id) => toggleVisibility(store.preferences, "hiddenStatus", id)}
           />

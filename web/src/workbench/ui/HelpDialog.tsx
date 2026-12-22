@@ -3,6 +3,7 @@ import { type Component, createMemo, createUniqueId, Index, Show } from "solid-j
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 
 import WorkbenchDialog from "./WorkbenchDialog.tsx";
+import { t } from "../locale.ts";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import { helpSections, type TimelineHelp } from "./helpDialog.ts";
 
@@ -31,9 +32,9 @@ const HelpDialog: Component<HelpDialogContentProps> = (props) => {
       size="md"
     >
       <WorkbenchDialog.Header>
-        <WorkbenchDialog.Title>Keyboard shortcuts</WorkbenchDialog.Title>
+        <WorkbenchDialog.Title>{t("Keyboard shortcuts")}</WorkbenchDialog.Title>
         <WorkbenchDialog.CloseButton>
-          <WorkbenchIcon name="close" aria-label="Close" />
+          <WorkbenchIcon name="close" aria-label={t("Close")} />
         </WorkbenchDialog.CloseButton>
       </WorkbenchDialog.Header>
       <WorkbenchDialog.Body>
@@ -41,7 +42,7 @@ const HelpDialog: Component<HelpDialogContentProps> = (props) => {
           ref={reference}
           class="rvis-help-sections"
           role="region"
-          aria-label="Shortcut reference"
+          aria-label={t("Shortcut reference")}
           tabIndex={0}
         >
           <Index each={sections()}>

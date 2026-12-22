@@ -1,8 +1,10 @@
+import { language, t } from "../workbench/locale.ts";
 import type { CollectionRow, QuickPickItem } from "../workbench/types.ts";
 
 export interface CollectionFacet {
   /** Unique within the collection, nonempty and without a colon. */
   id: string;
+  /** English name, translated when shown. */
   label: string;
   key(index: number): string;
   /** Called only for the first occurrence of each key, including the empty key. */
@@ -78,10 +80,8 @@ export function createCollectionFacets(): CollectionFacets {
   let filters: Axis[] = [];
   let groups: CollectionFacetGroup[] = [];
   let items: QuickPickItem[] | undefined;
-  const control: CollectionRow = {
-    id: "facet:control", title: "Filter & group…", depth: 0, layout: "Inline",
-  };
-  let row = control;
+  let itemsLocale = "";
+  let summary: Pick<CollectionRow, "detail" | "badge"> | undefined;
 
   function reset(size: number, facets: readonly CollectionFacet[]) {
     if (!Number.isSafeInteger(size) || size < 0 || size > 0xffffffff) {
@@ -112,7 +112,7 @@ export function createCollectionFacets(): CollectionFacets {
         axis.available = 0;
         for (const value of axis.values) value.count = 0;
       }
-      row = control;
+      summary = undefined;
     }
     if (!grouping) return;
     const members: number[][] = [];
@@ -142,8 +142,7 @@ export function createCollectionFacets(): CollectionFacets {
       matched++;
     }
     if (recount && filters.length) {
-      row = {
-        ...control,
+      summary = {
         detail: filters.map((axis) => axis.values[axis.selected!].label).join(" · "),
         badge: `${matched}/${total}`,
       };
@@ -151,24 +150,26 @@ export function createCollectionFacets(): CollectionFacets {
   }
 
   function choices(): QuickPickItem[] {
-    if (items) return items;
+    if (items && itemsLocale === language()) return items;
+    itemsLocale = language();
     items = [];
     if (filters.length) {
-      items.push({ id: "facet:clear", title: "Clear filters", category: "", detail: "", checked: false });
+      items.push({ id: "facet:clear", title: t("Clear filters"), category: "", detail: "", checked: false });
     }
     for (const axis of axes) {
       items.push({
-        id: axis.groupId, title: `Group by ${axis.label}`, category: "", detail: "", checked: axis === grouping,
+        id: axis.groupId, title: t("Group by {facet}", { facet: t(axis.label) }), category: "", detail: "",
+        checked: axis === grouping,
       });
     }
     for (const axis of axes) {
-      const category = `Filter by ${axis.label}`;
+      const category = t("Filter by {facet}", { facet: t(axis.label) });
       for (let i = 0; i < axis.values.length; i++) {
         if (!selectable(axis, i)) continue;
         const { id, label, count } = axis.values[i];
         items.push({
           id: filterPrefix + id, title: label, category, checked: i === axis.selected,
-          detail: count === 1 ? "1 match" : `${count} matches`,
+          detail: count === 1 ? t("1 match") : t("{count} matches", { count }),
         });
       }
     }
@@ -207,5 +208,9 @@ export function createCollectionFacets(): CollectionFacets {
     return true;
   }
 
-  return { reset, groups: () => groups, control: () => row, choices, apply, clear };
+  function control(): CollectionRow {
+    return { id: "facet:control", title: t("Filter & group…"), depth: 0, layout: "Inline", ...summary };
+  }
+
+  return { reset, groups: () => groups, control, choices, apply, clear };
 }

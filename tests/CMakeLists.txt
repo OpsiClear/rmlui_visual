@@ -51,6 +51,10 @@ if(TARGET rmlui_visual::extensions)
 endif()
 add_test(NAME settings COMMAND settings_test)
 
+add_executable(locale_test locale_test.cpp)
+target_link_libraries(locale_test PRIVATE rmlui_visual::model)
+add_test(NAME locale COMMAND locale_test)
+
 add_executable(title_bar_test title_bar_test.cpp)
 target_link_libraries(title_bar_test PRIVATE rmlui_visual::model)
 add_test(NAME title_bar COMMAND title_bar_test)
@@ -232,7 +236,21 @@ if(RMLUI_VISUAL_BUILD_MODULES)
   endif()
 endif()
 
+if(RMLUI_VISUAL_BUILD_MODULES AND TARGET rmlui_visual::node_graph)
+  add_executable(locale_views_test locale_views_test.cpp)
+  target_link_libraries(locale_views_test PRIVATE rmlui_visual::timeline rmlui_visual::inspector rmlui_visual::scene
+    rmlui_visual::node_graph rmlui_visual::workbench glfw OpenGL::GL RmlUi::Core nlohmann_json::nlohmann_json)
+  target_compile_definitions(locale_views_test PRIVATE
+    "RMLUI_VISUAL_TEST_FONT=\"${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf\"")
+  add_test(NAME locale_views
+    COMMAND locale_views_test "${CMAKE_CURRENT_SOURCE_DIR}/parity/workbench_registration.json")
+endif()
+
 if(TARGET rmlui_visual::extensions)
+  add_executable(action_stories_test action_stories_test.cpp)
+  target_link_libraries(action_stories_test PRIVATE rmlui_visual::extensions nlohmann_json::nlohmann_json)
+  add_test(NAME action_stories COMMAND action_stories_test "${CMAKE_CURRENT_SOURCE_DIR}/parity/action_stories.json")
+
   add_executable(theme_loader_test theme_loader_test.cpp)
   target_link_libraries(theme_loader_test PRIVATE rmlui_visual::extensions)
   add_test(NAME theme_loader COMMAND theme_loader_test "${CMAKE_CURRENT_SOURCE_DIR}/theme_fixtures")
@@ -248,7 +266,9 @@ if(TARGET rmlui_visual::workbench)
   add_test(NAME extensions_manifest COMMAND extensions_manifest_test)
 
   add_executable(workbench_registration_test workbench_registration_test.cpp)
-  target_link_libraries(workbench_registration_test PRIVATE rmlui_visual::workbench nlohmann_json::nlohmann_json)
+  target_link_libraries(workbench_registration_test PRIVATE rmlui_visual::workbench glfw nlohmann_json::nlohmann_json)
+  target_compile_definitions(workbench_registration_test PRIVATE
+    "RMLUI_VISUAL_TEST_FONT=\"${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf\"")
   add_test(NAME workbench_registration
     COMMAND workbench_registration_test "${CMAKE_CURRENT_SOURCE_DIR}/parity/workbench_registration.json")
 

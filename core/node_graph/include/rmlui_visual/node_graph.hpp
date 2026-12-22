@@ -52,6 +52,20 @@ struct NodeGraphEvent {
   std::optional<std::size_t> guide_index{};
 };
 
+enum class GraphLabelKind { Title, Tag, Caption };
+
+// A card or group title, a card's tag or a route caption as last drawn, after
+// shortening. The ID names its scene owner, whose title precedes its tag. The
+// bounds are view dp around the text.
+struct GraphLabel {
+  std::string id;
+  std::string text;
+  Rect bounds;
+  float size_dp = 0;
+  bool bold = false;
+  GraphLabelKind kind = GraphLabelKind::Title;
+};
+
 struct NodeGraphOptions {
   GraphGridStyle grid_style = GraphGridStyle::Dots;
   bool allow_node_drag = true;
@@ -105,7 +119,10 @@ public:
   const NodeGraphOptions &options() const;
   void set_grid_style(GraphGridStyle style);
 
-  void set_selection(const std::vector<std::string> &ids);
+  // guide_index restores the picked interval of a selected row, as reported by
+  // SelectionChanged.
+  void set_selection(const std::vector<std::string> &ids,
+                     std::optional<std::size_t> guide_index = {});
   const std::vector<std::string> &selection() const;
   std::string_view hovered_id() const;
   std::string_view hovered_port_node() const;
@@ -153,6 +170,9 @@ public:
   void update();
   std::vector<NodeGraphEvent> take_events();
   CanvasStats stats() const;
+  // The labels that meet the viewport. Measured on demand. A host font engine
+  // with its own fitting policy omits the runs it shortened.
+  std::vector<GraphLabel> visible_labels() const;
 
   Canvas &canvas();
   const Canvas &canvas() const;

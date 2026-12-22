@@ -178,6 +178,9 @@ float PreferencesEditor::present(Workbench& workbench, const Rect& bounds, const
         session_ = 0;
         return 0;
     }
+    // A host that shows its settings elsewhere passes none, and gets only shortcuts and profiles.
+    const bool settings_page = !values.definitions().empty();
+    if (!settings_page) shortcuts_ = true;
     const auto text = [&](std::string_view title) { return translate ? translate(title) : std::string(title); };
     const auto caption = [&](const SettingDefinition& item, const SettingValue& value) {
         if (format) if (auto custom = format(item.id, value)) return std::move(*custom);
@@ -199,6 +202,7 @@ float PreferencesEditor::present(Workbench& workbench, const Rect& bounds, const
     const bool user = scope_ == SettingScope::User;
     header_ = {{{":settings", text("Settings"), 0, !shortcuts_}, {":shortcuts", text("Keyboard Shortcuts"), 0, shortcuts_},
         {":user", text("User"), 1, user}, {":workspace", text("Workspace"), 1, !user}}, {}, !focused};
+    if (!settings_page) header_.controls.erase(header_.controls.begin());
     if (close_button) header_.controls.push_back({":close", text("Close"), 1});
     items_.clear();
     const auto add = [&](std::string id, std::string title, std::string detail = {}, bool enabled = true,

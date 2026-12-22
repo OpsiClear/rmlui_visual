@@ -1,11 +1,23 @@
 #include <nlohmann/json.hpp>
+#include <rmlui_visual/action_stories.hpp>
+#include <rmlui_visual/locale.hpp>
+#include <rmlui_visual/settings_store.hpp>
 #include <rmlui_visual/workbench_manifest.hpp>
+
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
 
 #include "check.hpp"
 
+#include <algorithm>
 #include <fstream>
+#include <iterator>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 using namespace rmlui_visual;
 using Json = nlohmann::json;
@@ -220,6 +232,87 @@ void reject_invalid_tool_help(const Json &fixture) {
         "Tool descriptions must be text");
 }
 
+void reject_invalid_activity_actions(const Json &fixture) {
+  const auto error = [&](const Json &mapping) {
+    auto manifest = fixture.at("manifest");
+    manifest.at("layout")["activityActions"] = mapping;
+    return load_workbench_manifest_json(manifest.dump()).error;
+  };
+  const auto reports = [&](const Json &mapping, std::string_view text) {
+    return error(mapping).find(text) != std::string::npos;
+  };
+  check(error({{"z.pins", "rack.inspect"}}).empty(),
+        "A container can report a declared action");
+  check(reports(Json::array(), "activityActions must be an object") &&
+            reports({{"z.pins", 4}}, "Invalid activityActions entry: z.pins") &&
+            reports({{"retired", "rack.inspect"}},
+                    "Unknown activityActions container: retired") &&
+            reports({{"z.pins", "retired"}},
+                    "Unknown activityActions action: retired"),
+        "Both sides of an activity mapping must exist");
+}
+
+void activity_clicks_report_their_action(const Json &fixture) {
+  auto manifest = fixture.at("manifest");
+  manifest.at("layout")["activityActions"] = {{"z.pins", "rack.inspect"}};
+  const auto loaded = load_workbench_manifest_json(manifest.dump());
+  check(loaded.manifest.has_value(), loaded.error.c_str());
+  WorkbenchRegistration registration{*loaded.manifest};
+  ViewLayout layout{{}};
+  ContextKeyService context;
+  ActionRegistry actions;
+  WorkbenchController controller(layout, actions, context);
+  registration.register_workbench(controller, actions);
+  registration.register_views(controller);
+  ActionRecorder recorder{{}, "desktop", context};
+  actions.observe(&recorder);
+
+  controller.activate_activity("a.rack");
+  check(recorder.records().empty(), "An unmapped icon reports no action");
+  controller.activate_activity("z.pins");
+  check(recorder.records().size() == 1 &&
+            recorder.records().back().action == "rack.inspect" &&
+            recorder.records().back().trigger == ActionTrigger::Click,
+        "A mapped icon reports its action as a click");
+  check(layout.selected_container(ViewArea::PrimarySideBar) == "z.pins",
+        "Reporting an action must not replace what the icon does");
+
+  check(registration.dispatch(controller, actions, "paper.only", {},
+                              ActionTrigger::Menu) &&
+            recorder.records().back().trigger == ActionTrigger::Menu,
+        "A host dispatch carries its trigger");
+}
+
+void layout_results_reach_context_keys(const Json &fixture) {
+  const auto loaded =
+      load_workbench_manifest_json(fixture.at("manifest").dump());
+  check(loaded.manifest.has_value(), loaded.error.c_str());
+  WorkbenchRegistration registration{*loaded.manifest};
+  ViewLayout layout{{}};
+  ContextKeyService context;
+  ActionRegistry actions;
+  WorkbenchController controller(layout, actions, context);
+  registration.register_workbench(controller, actions);
+  registration.register_views(controller);
+  const auto holds = [&](std::string_view clause) {
+    controller.sync_context_keys();
+    return WhenClause::parse(clause)->evaluate(context);
+  };
+  check(holds("viewContainer.a.rack.location == 'PrimarySideBar' && "
+              "viewContainer.m.meter.location == 'SecondarySideBar' && "
+              "!inZenMode"),
+        "Containers start in their declared areas");
+  check(actions.invoke("rack.below") &&
+            holds("viewContainer.a.rack.location == 'Panel'"),
+        "Docking a container changes its location");
+  check(actions.invoke("rack.withdraw") &&
+            holds("viewContainer.a.rack.location == ''"),
+        "A closed container has no location");
+  check(actions.invoke("paper.only") && holds("inZenMode && !sideBarVisible") &&
+            actions.invoke("paper.all") && holds("!inZenMode"),
+        "Zen Mode is visible to stories");
+}
+
 void reject_unknown_target(const Json &fixture) {
   auto manifest = fixture.at("manifest");
   const auto &invalid = fixture.at("invalidTarget");
@@ -232,6 +325,402 @@ void reject_unknown_target(const Json &fixture) {
   check(!result.manifest && result.error.find(target) != std::string::npos,
         "Unknown command target must prevent registration and identify the "
         "missing container");
+}
+
+Json settings_manifest() {
+  return Json::parse(R"json({
+    "ui": {
+      "schemaVersion": 1, "title": "Garden",
+      "workbench": {
+        "titleBar": {"visible": false}, "statusBarHeightDp": 30,
+        "settings": ["workbench.statusBarVisible"]
+      },
+      "contributions": {
+        "actions": [
+          {"id": "prefs", "title": "Settings"},
+          {"id": "mode", "title": "Toggle Light / Dark Theme"},
+          {"id": "colors", "title": "Color Theme"},
+          {"id": "narrow", "title": "Toggle Compact Activity Bar"}
+        ],
+        "settings": [
+          {"id": "garden.grid", "title": "Grid", "section": "Beds", "default": "dots",
+           "choices": [{"value": "dots", "label": "Dots"}, {"value": "lines", "label": "Lines"}]}
+        ]
+      }
+    },
+    "layout": {
+      "layoutControls": [], "settingsAction": "prefs", "themeAction": "mode",
+      "colorThemeAction": "colors", "compactRailAction": "narrow"
+    }
+  })json");
+}
+
+WorkbenchManifest load(const Json &json) {
+  auto loaded = load_workbench_manifest_json(json.dump());
+  check(loaded.manifest.has_value(), loaded.error.c_str());
+  return std::move(*loaded.manifest);
+}
+
+// A registration with a store in memory, and what on_change reported.
+struct SettingsFixture {
+  const WorkbenchManifest manifest;
+  SettingsStore store;
+  std::vector<std::pair<std::string, SettingValue>> changes;
+  WorkbenchRegistration registration{manifest};
+  ViewLayout layout{{}};
+  ContextKeyService keys;
+  ActionRegistry actions;
+  WorkbenchController controller{layout, actions, keys};
+
+  explicit SettingsFixture(const Json &json = settings_manifest())
+      : manifest(load(json)) {
+    registration.use_settings(
+        store, [this](std::string_view id, const SettingValue &value) {
+          changes.emplace_back(id, value);
+        });
+    registration.register_workbench(controller, actions);
+    registration.register_views(controller);
+  }
+  ~SettingsFixture() { select_language("en"); }
+
+  std::string value(std::string_view id) const {
+    return std::get<std::string>(store.settings().value(id));
+  }
+  bool dispatch(std::string_view id) {
+    return registration.dispatch(controller, actions, id);
+  }
+  // Whether exactly this change was reported since the last call.
+  bool reported(std::string_view id, const std::string &value) {
+    const auto seen = std::exchange(changes, {});
+    return seen.size() == 1 && seen[0].first == id &&
+           seen[0].second == SettingValue{value};
+  }
+};
+
+void settings_start_from_the_manifest() {
+  SettingsFixture f;
+  const auto &definitions = f.store.settings().definitions();
+  check(f.changes.size() == definitions.size(),
+        "on_change reports every setting once at the start");
+  for (std::size_t i = 0; i < definitions.size(); ++i)
+    check(f.changes[i].first == definitions[i].id &&
+              f.changes[i].second == definitions[i].initial,
+          "on_change starts with the defaults in the panel's order");
+  check(definitions.front().id == language_setting &&
+            definitions.back().id == "garden.grid" &&
+            f.store.settings().find(status_bar_visible_setting) &&
+            f.store.settings().find(compact_rail_setting) &&
+            !f.store.settings().find(centered_layout_setting),
+        "the store holds the core settings, the listed ones, the one behind "
+        "compactRailAction and the application's own, in that order");
+  check(f.keys.get("config.garden.grid") ==
+                ContextValue{std::string("dots")} &&
+            f.keys.get("config.workbench.compactRail") == ContextValue{false} &&
+            f.keys.get(ctx_settings_open) == ContextValue{false},
+        "the settings are context keys before the first frame");
+  bool refused = false;
+  try {
+    f.registration.use_settings(f.store);
+  } catch (const std::logic_error &) {
+    refused = true;
+  }
+  check(refused, "a registration takes one store");
+}
+
+void the_rail_shows_one_utility() {
+  SettingsFixture f;
+  Options options;
+  f.registration.configure(options);
+  check(options.controls.size() == 1 && options.controls[0].id == "prefs" &&
+            options.controls[0].section == Section::Utility &&
+            options.controls[0].glyph == "$(settings)" &&
+            options.controls[0].toolbar.role != ToolbarRole::Toggle,
+        "with settingsAction the rail ends in the gear alone, which is no "
+        "toggle");
+  const auto &states = f.registration.sync(f.controller, f.actions);
+  check(states.size() == 1 && states[0].visible && states[0].enabled &&
+            !states[0].selected && states[0].label == "Settings" &&
+            states[0].help == "Settings (Ctrl+,)",
+        "the gear's state is in the order of the controls and names the "
+        "default shortcut");
+  check(options.tool_help.at("prefs").shortcut == "Ctrl+," &&
+            f.actions.describe("prefs")->definition.shortcut == "Ctrl+,",
+        "menus and help show the default shortcut");
+
+  auto json = settings_manifest();
+  json.at("layout").erase("settingsAction");
+  SettingsFixture theme(json);
+  Options plain;
+  theme.registration.configure(plain);
+  check(plain.controls.size() == 1 && plain.controls[0].id == "mode" &&
+            plain.controls[0].glyph == "$(palette)" &&
+            !theme.actions.describe("prefs") &&
+            !theme.registration.dispatch_shortcut(
+                theme.actions, GLFW_KEY_COMMA, GLFW_MOD_CONTROL),
+        "without settingsAction the light/dark button and no shortcut remain");
+
+  json = settings_manifest();
+  auto &declared = json.at("ui").at("contributions").at("actions");
+  declared.at(1)["shortcut"] = "Ctrl+,";
+  SettingsFixture taken(json);
+  check(taken.actions.describe("prefs")->definition.shortcut.empty() &&
+            taken.registration.dispatch_shortcut(taken.actions, GLFW_KEY_COMMA,
+                                                 GLFW_MOD_CONTROL) &&
+            taken.value(theme_setting) == "light" &&
+            !taken.keys.truthy(ctx_settings_open),
+        "the default never takes a chord that the manifest uses");
+}
+
+void settings_commands_write_the_store() {
+  SettingsFixture f;
+  f.changes.clear();
+  check(f.registration.dispatch_shortcut(f.actions, GLFW_KEY_COMMA,
+                                         GLFW_MOD_CONTROL) &&
+            f.keys.truthy(ctx_settings_open) && f.changes.empty(),
+        "Ctrl+, opens Settings and changes none");
+
+  check(!f.actions.status("mode").checked && f.dispatch("mode") &&
+            f.actions.status("mode").checked &&
+            f.reported(theme_setting, "light") &&
+            f.keys.get("config.appearance.theme") ==
+                ContextValue{std::string("light-2026")},
+        "the light/dark command saves the theme and updates its context key");
+  check(f.dispatch("mode") && !f.actions.status("mode").checked &&
+            f.reported(theme_setting, "") &&
+            !f.store.settings().modified(theme_setting),
+        "going back to the manifest's own theme leaves it unmodified");
+  f.store.set(theme_setting, std::string("quiet-light"));
+  check(f.actions.status("mode").checked && f.dispatch("mode") &&
+            f.value(theme_setting).empty(),
+        "any light theme counts as light");
+  f.store.set(theme_setting, std::string("dark"), SettingScope::Workspace);
+  check(f.dispatch("mode") && f.value(theme_setting) == "light" &&
+            !f.store.settings().override_value(SettingScope::User,
+                                               theme_setting),
+        "a command changes the workspace's value where one is in effect");
+
+  f.changes.clear();
+  f.layout.set_activity_bar_position(ActivityBarPosition::Top);
+  check(!f.actions.status("narrow").checked && f.dispatch("narrow") &&
+            f.layout.activity_bar_position() == ActivityBarPosition::Side &&
+            f.actions.status("narrow").checked &&
+            f.reported(compact_rail_setting, "on") &&
+            f.keys.truthy("config.workbench.compactRail"),
+        "a compact rail is at the side");
+  check(f.dispatch("narrow") && f.reported(compact_rail_setting, "off") &&
+            !f.actions.status("narrow").checked,
+        "the command turns it off again");
+  f.keys.set(ctx_modal_open, true);
+  check(!f.dispatch("narrow") && !f.dispatch("prefs") &&
+            f.actions.status("prefs").disabled_reason ==
+                "Finish the current dialog first.",
+        "a host's dialog blocks the panel and the layout");
+}
+
+void a_host_without_a_store_keeps_its_commands() {
+  const auto manifest = load(settings_manifest());
+  WorkbenchRegistration registration{manifest};
+  ViewLayout layout{{}};
+  ContextKeyService keys;
+  ActionRegistry actions;
+  WorkbenchController controller(layout, actions, keys);
+  registration.register_workbench(controller, actions);
+  registration.register_views(controller);
+  int calls = 0;
+  for (const auto *id : {"prefs", "mode", "colors", "narrow"})
+    actions.add(manifest.action(id), [&] { ++calls; });
+  for (const auto *id : {"prefs", "mode", "colors", "narrow"})
+    check(registration.dispatch(controller, actions, id),
+          "the host's own handler runs");
+  check(calls == 4 && !keys.get(ctx_settings_open) &&
+            !keys.get("config.appearance.theme") && !registration.input({}) &&
+            !registration.picking_color_theme(),
+        "without a store the registration binds and publishes no settings");
+}
+
+// The fixture in a hidden window, drawn as a host draws it.
+struct SettingsWindow : SettingsFixture {
+  static constexpr int width = 900, height = 700;
+  std::vector<unsigned char> font;
+  std::shared_ptr<GLFWwindow> window;
+  std::optional<Workbench> workbench;
+  Frame frame;
+  WorkbenchInsets insets;
+
+  SettingsWindow() {
+    std::ifstream input(RMLUI_VISUAL_TEST_FONT, std::ios::binary);
+    font.assign(std::istreambuf_iterator<char>(input), {});
+    check(!font.empty(), "the test font did not load");
+    check(glfwInit() == GLFW_TRUE, "GLFW did not start");
+    glfwDefaultWindowHints();
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    window = {glfwCreateWindow(width, height, "Settings", nullptr, nullptr),
+              [](GLFWwindow *handle) {
+                if (handle)
+                  glfwDestroyWindow(handle);
+                glfwTerminate();
+              }};
+    check(window != nullptr, "the hidden window did not open");
+    glfwMakeContextCurrent(window.get());
+    Options options;
+    registration.configure(options);
+    options.title_bar = TitleBar::Native;
+    options.fonts = {{font.data(), font.size(), "Settings Test Sans"}};
+    workbench.emplace(window.get(), std::move(options));
+    store.set(language_setting, std::string("en"));
+    draw();
+  }
+
+  void draw() {
+    // Each frame starts from the window's own scale.
+    frame = {};
+    frame.width = width;
+    frame.height = height;
+    registration.apply_settings(*workbench, frame, controller);
+    registration.update(*workbench, frame, controller, actions);
+    insets = registration.insets(*workbench, frame);
+    controller.present(*workbench, frame, insets);
+    registration.present_popups(*workbench, actions, frame, 0);
+    workbench->render(width, height);
+  }
+  void type(std::u32string_view text) {
+    QuickPickInput event;
+    event.pointer = {-1, -1};
+    event.text = text;
+    check(registration.input(event), "the open panel takes the text");
+    draw();
+  }
+  void press(QuickPickKey key) {
+    QuickPickInput event;
+    event.pointer = {-1, -1};
+    event.keys = {key};
+    check(registration.input(event), "the open panel takes the key");
+    draw();
+  }
+  // Clicks the panel's first control of the role whose name holds the text.
+  void click(AccessibleRole role, std::string_view name) {
+    AccessibilityFrame tree;
+    workbench->describe_accessibility(tree);
+    for (const auto &control : tree.controls) {
+      if (control.role != role || control.name.find(name) == std::string::npos)
+        continue;
+      QuickPickInput event;
+      event.pointer = {control.bounds.x + control.bounds.width / 2,
+                       control.bounds.y + control.bounds.height / 2, 0, true};
+      registration.input(event);
+      event.pointer.down = false;
+      event.pointer.up = true;
+      registration.input(event);
+      draw();
+      return;
+    }
+    throw std::runtime_error("the panel has no control named " +
+                             std::string(name));
+  }
+};
+
+void settings_take_effect_in_the_window() {
+  SettingsWindow w;
+  check(w.workbench->theme_type() == ColorThemeType::Dark &&
+            w.insets.status_height == 30 && w.frame.scale == 1,
+        "the manifest's defaults are in effect");
+  w.store.set(scale_setting, std::string("150%"));
+  w.draw();
+  w.draw();
+  check(w.frame.scale == 1.5f, "the interface scale does not compound");
+  w.store.set(scale_setting, std::string("100%"));
+  w.store.set(status_bar_visible_setting, std::string("off"));
+  w.dispatch("mode");
+  w.draw();
+  check(w.insets.status_height == 0 &&
+            w.workbench->theme_type() == ColorThemeType::Light,
+        "a hidden Status Bar takes no room, and the theme is live");
+
+  ActionStoryCatalog catalog;
+  catalog.interactions = {{"theme.choose", "Choose a color theme", {}}};
+  ActionRecorder recorder{std::move(catalog), "desktop", w.keys};
+  w.actions.observe(&recorder);
+  const auto choices = [&] {
+    const auto &records = recorder.records();
+    return std::count_if(
+        records.begin(), records.end(),
+        [](const auto &record) {
+          return record.action == "theme.choose" &&
+                 record.trigger == ActionTrigger::Palette;
+        });
+  };
+  check(w.dispatch("colors") && w.registration.picking_color_theme(),
+        "the color theme command opens its picker");
+  w.draw();
+  QuickPickInput event;
+  event.pointer = {-1, -1};
+  event.text = U"Abyss";
+  w.workbench->input_quick_pick(event);
+  w.draw();
+  event.text = {};
+  event.keys = {QuickPickKey::Accept};
+  w.workbench->input_quick_pick(event);
+  w.draw();
+  check(!w.registration.picking_color_theme() &&
+            !w.workbench->quick_pick_open() &&
+            w.value(theme_setting) == "abyss" && choices() == 1,
+        "the picked theme is saved and reported to a story that declares it");
+  w.dispatch("colors");
+  w.draw();
+  event.keys = {QuickPickKey::Dismiss};
+  w.workbench->input_quick_pick(event);
+  w.draw();
+  check(!w.registration.picking_color_theme() &&
+            w.value(theme_setting) == "abyss" && choices() == 1,
+        "leaving the picker changes and reports nothing");
+  w.actions.observe(nullptr);
+}
+
+void the_panel_reports_declared_interactions() {
+  for (const bool declared : {true, false}) {
+    SettingsWindow w;
+    ActionStoryCatalog catalog;
+    if (declared)
+      catalog.interactions = {{"settings.change", "Change a setting", {}},
+                              {"settings.reset", "Reset a setting", {}}};
+    ActionRecorder recorder{std::move(catalog), "desktop", w.keys};
+    w.actions.observe(&recorder);
+    const auto last = [&](std::string_view id) {
+      const auto &record = recorder.records().back();
+      return record.action == id && record.trigger == ActionTrigger::Click;
+    };
+
+    check(w.dispatch("prefs") && w.workbench->modal_open() &&
+              w.keys.truthy(ctx_settings_open),
+          "the command opens the panel over the workbench");
+    w.draw();
+    const auto before = recorder.records().size();
+    w.type(U"Reduce motion");
+    w.click(AccessibleRole::CheckBox, "Reduce motion");
+    check(w.value(reduced_motion_setting) == "on" &&
+              w.keys.truthy("config.accessibility.reducedMotion"),
+          "a change in the panel is saved and published");
+    check(declared ? recorder.records().size() == before + 1 &&
+                         last("settings.change")
+                   : recorder.records().size() == before,
+          "a change is reported only to stories that declare it");
+    w.click(AccessibleRole::Button, "Reset");
+    check(!w.store.settings().modified(reduced_motion_setting),
+          "Reset restores the default");
+    check(declared ? recorder.records().size() == before + 2 &&
+                         last("settings.reset")
+                   : recorder.records().size() == before,
+          "a reset is reported only to stories that declare it");
+
+    w.press(QuickPickKey::Dismiss);
+    if (w.keys.truthy(ctx_settings_open))
+      w.press(QuickPickKey::Dismiss);
+    check(!w.workbench->modal_open() && !w.keys.truthy(ctx_settings_open),
+          "Escape clears the search and then closes the panel");
+    w.actions.observe(nullptr);
+  }
 }
 
 } // namespace
@@ -252,6 +741,19 @@ int main(int argc, char **argv) {
           {"activity label option type",
            [&] { reject_invalid_activity_labels(fixture); }},
           {"invalid tool help", [&] { reject_invalid_tool_help(fixture); }},
+          {"invalid activity actions",
+           [&] { reject_invalid_activity_actions(fixture); }},
+          {"activity clicks",
+           [&] { activity_clicks_report_their_action(fixture); }},
+          {"layout context keys",
+           [&] { layout_results_reach_context_keys(fixture); }},
           {"unknown command target", [&] { reject_unknown_target(fixture); }},
+          {"settings definitions", settings_start_from_the_manifest},
+          {"settings rail button", the_rail_shows_one_utility},
+          {"settings commands", settings_commands_write_the_store},
+          {"settings without a store",
+           a_host_without_a_store_keeps_its_commands},
+          {"settings in effect", settings_take_effect_in_the_window},
+          {"settings stories", the_panel_reports_declared_interactions},
       });
 }

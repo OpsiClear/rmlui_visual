@@ -266,8 +266,46 @@ int main() {
             check(!catalog.manager.queue(key, Operation::Install) && !catalog.activations,
                 "A queued operation reused a catalog entry after refresh");
         }},
-        {"version 8", [] {
-            check(load(manifest(8, "")).error == "Unsupported UI extension API version", "Version 8 was accepted");
+        {"version 8 typed settings", [] {
+            const auto package = [](int version, const std::string& settings, const std::string& condition) {
+                return "{\"apiVersion\": " + std::to_string(version) + ", \"id\": \"test.tools\", \"title\": \"Tools\","
+                    " \"views\": [{\"id\": \"list\", \"title\": \"List\", \"rows\": []}],"
+                    " \"settings\": [" + settings + "], \"commands\": [{\"id\": \"inspect\", \"title\": \"Inspect\","
+                    " \"handler\": \"test.inspect\", \"view\": \"list\", \"when\": {" + condition + "}}]}";
+            };
+            const std::string wrap = R"({"id": "wrap", "title": "Wrap lines", "default": true})";
+            const std::string width = R"({"id": "width", "title": "Width", "section": "Page", "default": 80, "minimum": 20})";
+            const Catalog catalog;
+            const auto file = catalog.directory / "tools.rvis.json";
+            ViewLayout layout({{"files", ViewArea::PrimarySideBar}});
+            ActionRegistry actions;
+            Extensions extensions(layout, actions);
+            extensions.register_action("test.inspect", [](const auto&) {}, [](const auto&) { return ActionStatus{}; });
+            Settings settings({{"host.width", "Width", "Host", 10.}});
+            settings.set(SettingScope::Session, "host.width", 12.);
+            extensions.discover(catalog.store);
+            extensions.use_settings(settings);
+            const auto install = [&](const std::string& text) {
+                std::ofstream(file, std::ios::binary) << text;
+                return extensions.install(file);
+            };
+            check(!install(package(7, wrap, R"("target.isEditor": false)")), "Version 7 accepted a checkbox");
+            check(!install(package(8, R"({"id": "wrap", "title": "Wrap lines", "default": 1, "maximum": 0})", R"("target.isEditor": false)")),
+                "A default outside its range was accepted");
+            const auto change = install(package(8, wrap + "," + width, R"("config.wrap": true)"));
+            check(bool(change), change.error.c_str());
+            const auto* wrapped = settings.find("extension.test.tools.wrap");
+            const auto* sized = settings.find("extension.test.tools.width");
+            check(wrapped && wrapped->toggle && wrapped->owner == "Tools" && wrapped->category == "Tools" &&
+                sized && sized->category == "Page" && settings.set(SettingScope::User, sized->id, 120.),
+                "Typed settings lost their type, section or package");
+            check(settings.value("host.width") == SettingValue{12.}, "Installing a package ended a session value");
+            const auto offered = [&] { return !extensions.contributions("test.tools", "test.tools.list").commands.empty(); };
+            check(offered() && settings.set(SettingScope::User, wrapped->id, "off") && !offered(),
+                "A command ignored the checkbox in its condition");
+        }},
+        {"version 9", [] {
+            check(load(manifest(9, "")).error == "Unsupported UI extension API version", "Version 9 was accepted");
         }},
     });
 }

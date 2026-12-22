@@ -2,6 +2,7 @@
 
 #include <rmlui_visual/detail/text_layout.hpp>
 #include <rmlui_visual/font_advances.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/visual_layout.hpp>
 
 #include <RmlUi/Core/ComputedValues.h>
@@ -12,6 +13,7 @@
 #include <utf8proc.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <functional>
 #include <iterator>
@@ -21,6 +23,7 @@ namespace rmlui_visual {
 namespace {
 
 constexpr double kTwoPi = 6.28318530717958647692;
+constexpr std::size_t kNoItem = std::numeric_limits<std::size_t>::max();
 
 struct GraphFont {
   double line;
@@ -59,8 +62,10 @@ struct GraphDetail {
   // projected font slots.
   std::vector<GraphRowInk> rows;
   bool identity_visible = false;
+  std::size_t title_item = kNoItem;
+  std::size_t tag_item = kNoItem;
 
-  GraphDetail(Canvas &canvas, GraphZoomLod level, double zoom)
+  GraphDetail(const Canvas &canvas, GraphZoomLod level, double zoom)
       : lod(level), scale(zoom), dp(1.0 / zoom),
         layout(design::projection(zoom)), element(canvas.element()),
         ratio(element && element->GetContext()
@@ -77,6 +82,8 @@ struct GraphDetail {
   bool compact() const { return lod >= GraphZoomLod::Overview; }
   bool summary() const { return lod >= GraphZoomLod::Standard; }
   bool full() const { return lod == GraphZoomLod::Detail; }
+  // A reserved band needs room for the ink and its two strokes, not leading.
+  double band_line() const { return (small.size + 2 * design::stroke) * dp; }
 
   // Only shape when a decision depends on the exact ink width. Canvas handles
   // normal elision.
@@ -167,18 +174,20 @@ struct GraphDetail {
   GraphHeading fit_title(std::string_view text, double w, double h, bool group,
                          std::string_view alternative = {},
                          double compact_width = 0) const {
-    // Group headers have their own reserved band. Leading already clears its
-    // two strokes.
     const double available = group ? h : h - design::gap * dp;
     compact_width = std::max(w, compact_width);
-    if (text.empty() || compact_width <= 0 || available < small.line)
+    if (text.empty() || compact_width <= 0 ||
+        available < (group ? band_line() : small.line))
       return {};
-    const GraphFont *slots[] = {available >= title.line ? &title : nullptr,
-                                title.size > detail_floor.size &&
-                                        available >= detail_floor.line
-                                    ? &detail_floor
-                                    : nullptr,
-                                &small};
+    // Below natural scale every title shares the body slot. Otherwise the
+    // names that happen to be short would look more important than their peers.
+    const GraphFont *slots[] = {
+        full() && available >= title.line ? &title : nullptr,
+        full() && title.size > detail_floor.size &&
+                available >= detail_floor.line
+            ? &detail_floor
+            : nullptr,
+        &small};
     double advances[3]{};
     const int minimum = full() ? 3 : 4;
     // Prefer a complete identity at every readable size before using a host
@@ -199,10 +208,8 @@ struct GraphDetail {
           advances[i] = advance;
       }
     }
-    // Preserve the longest readable prefix at fit; retain heading emphasis in
-    // detail.
-    for (std::size_t i = full() ? 0 : std::size(slots) - 1;
-         i < std::size(slots); ++i) {
+    // Retain heading emphasis when a name must be shortened in detail.
+    for (std::size_t i = 0; i < std::size(slots); ++i) {
       const auto *font = slots[i];
       if (font && readable(text, font == &small ? compact_width : w, *font,
                            minimum, advances[i]))
@@ -432,11 +439,11 @@ public:
     return id;
   }
 
-  void add_text(double x, double cy, double w, std::string_view text,
-                Color color, const GraphFont &font,
-                CanvasTextAlign align = CanvasTextAlign::Left) {
+  std::size_t add_text(double x, double cy, double w, std::string_view text,
+                       Color color, const GraphFont &font,
+                       CanvasTextAlign align = CanvasTextAlign::Left) {
     if (text.empty() || w <= 0.0)
-      return;
+      return kNoItem;
     CanvasItem item;
     item.id = next_id();
     item.shape = CanvasShape::Text;
@@ -451,6 +458,7 @@ public:
     item.hit_testable = false;
     item.style.fill_rgba = color;
     out_.push_back(std::move(item));
+    return out_.size() - 1;
   }
 
   std::string add_ellipse_poly(double cx, double cy, double rx, double ry,
@@ -598,7 +606,59 @@ struct RoutingScene {
   }
 };
 
+// The quantity in a caption or tag, with its marker or unit. Empty without
+// exactly one number or when the format is unclear. A whole number before a
+// word is a count of it, while anything shorter may be a unit.
+std::string_view caption_quantity(std::string_view text) {
+  constexpr std::string_view digits = "0123456789", times = "\xC3\x97";
+  const auto ascii = [](std::string_view word, auto test) {
+    return std::all_of(word.begin(), word.end(), [&](char ch) {
+      const auto code = static_cast<unsigned char>(ch);
+      return code < 0x80 && test(code);
+    });
+  };
+  std::size_t start = std::string_view::npos, end = 0;
+  bool bare = false, whole = false;
+  for (std::size_t at = 0; at < text.size();) {
+    const auto first = text.find_first_not_of(' ', at);
+    if (first == std::string_view::npos)
+      break;
+    at = std::min(text.find(' ', first), text.size());
+    const auto word = text.substr(first, at - first);
+    const std::size_t marker = word.substr(0, times.size()) == times ? 2
+                               : word[0] == '+' || word[0] == '-'    ? 1
+                                                                     : 0;
+    const auto number = word.substr(marker);
+    if (!number.empty() && digits.find(number[0]) != std::string_view::npos) {
+      const auto tail = number.find_first_not_of("0123456789.,");
+      if (start != std::string_view::npos ||
+          (tail != std::string_view::npos && number.substr(tail) != "%"))
+        return {};
+      start = first;
+      end = at;
+      bare = marker != times.size() && tail == std::string_view::npos;
+      whole = number.find_first_not_of(digits) == std::string_view::npos;
+    } else if (bare) {
+      bare = false;
+      const bool separator =
+          word == "\xC2\xB7" ||
+          (word[0] != '%' && ascii(word.substr(0, 1), [](unsigned char ch) {
+             return std::ispunct(ch) != 0;
+           }));
+      const bool counted =
+          whole && word.size() >= 4 &&
+          ascii(word, [](unsigned char ch) { return std::isalpha(ch) != 0; });
+      if (!separator && !counted)
+        end = at;
+    }
+  }
+  if (start == std::string_view::npos)
+    return {};
+  return text.substr(start, end - start);
+}
+
 struct EdgeCaption {
+  std::string_view id;
   std::string_view text;
   std::vector<GraphPoint> automatic;
   const std::vector<GraphPoint> *authored;
@@ -615,7 +675,8 @@ struct EdgeCaptionLayout {
   // An obstacle expanded by the half-label excludes an open interval of
   // segment parameters. Walk out of overlapping intervals in both directions
   // from the midpoint; even a narrow off-centre opening is a valid slot.
-  bool place(GraphPoint a, GraphPoint b, GraphBox &box) const {
+  bool place(GraphPoint a, GraphPoint b, GraphBox &box,
+             double clearance) const {
     const double dx = b.x - a.x, dy = b.y - a.y;
     double before = 0.5, after = 0.5;
     auto block = [&](double x, double y, double w, double h, double pad) {
@@ -642,7 +703,7 @@ struct EdgeCaptionLayout {
     for (;;) {
       const double prev = before, next = after;
       for (const GraphNode &n : nodes)
-        block(n.x, n.y, n.width, n.height, 2 * design::gap * d.dp);
+        block(n.x, n.y, n.width, n.height, clearance);
       for (const auto &h : headers)
         block(h[0], h[1], h[2], h[3], design::inset * d.dp / 2);
       for (const auto &r : occupied)
@@ -660,56 +721,86 @@ struct EdgeCaptionLayout {
     return true;
   }
 
-  void paint(const EdgeCaption &label, LayerEmit &layer,
-             const NodeGraphPalette &pal) {
+  // Returns the text item, or kNoItem without room for the caption.
+  std::size_t paint(const EdgeCaption &label, LayerEmit &layer,
+                    const NodeGraphPalette &pal) {
     const auto &pts = label.authored ? *label.authored : label.automatic;
     std::size_t longest = 0;
     if (!label.bezier) {
       const auto segment = longest_edge_segment(pts);
       if (!segment)
-        return;
+        return kNoItem;
       longest = *segment;
     }
     const double pad = design::gap * d.dp;
     const GraphFont *font = &d.body;
     GraphBox box{};
-    auto fit = [&](double width) {
+    // A nonzero side sets the box beside the run, clear of its arrowheads.
+    auto fit = [&](double width, int side = 0) {
       box.w = width + 2 * pad;
       box.h = font->line + pad;
+      auto slot = [&](GraphPoint a, GraphPoint b, GraphPoint along) {
+        if (side) {
+          const double length = std::hypot(along.x, along.y);
+          if (length <= 0)
+            return false;
+          const double nx = -along.y / length, ny = along.x / length;
+          const double reach =
+              side * ((std::abs(nx) * box.w + std::abs(ny) * box.h) / 2 +
+                      design::inset * d.dp);
+          a = {a.x + nx * reach, a.y + ny * reach};
+          b = {b.x + nx * reach, b.y + ny * reach};
+        }
+        return place(a, b, box, side ? pad : 2 * pad);
+      };
       if (label.bezier) {
-        for (double t : {0.50, 0.36, 0.64, 0.26, 0.74}) {
-          const auto p =
-              cubic_bezier_point({pts[0], pts[1], pts[2], pts[3]}, t);
-          if (place(p, p, box))
+        const std::array<GraphPoint, 4> curve{pts[0], pts[1], pts[2], pts[3]};
+        for (double t : {0.50, 0.36, 0.64, 0.26, 0.74, 0.18, 0.82}) {
+          const auto p = cubic_bezier_point(curve, t);
+          if (slot(p, p, cubic_bezier_tangent(curve, t)))
             return true;
         }
         return false;
       }
-      if (place(pts[longest], pts[longest + 1], box))
+      auto run = [&](std::size_t i) {
+        const auto a = pts[i], b = pts[i + 1];
+        return slot(a, b, {b.x - a.x, b.y - a.y});
+      };
+      if (run(longest))
         return true;
       for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
-        const auto a = pts[i], b = pts[i + 1];
-        if (i != longest && (a.x != b.x || a.y != b.y) && place(a, b, box))
+        if (i != longest &&
+            (pts[i].x != pts[i + 1].x || pts[i].y != pts[i + 1].y) && run(i))
           return true;
       }
       return false;
     };
 
-    // Prefer the whole projected run, then the whole body-floor run. Only
-    // shorten an explicitly requested caption, to the actual free span.
-    double inner = d.width(label.text, *font);
+    // Prefer the whole projected run, then the whole body-floor run, then a
+    // whole quantity. Only an explicitly requested caption without one is
+    // shortened to the free span, since a cut could lose or alter a number.
+    std::string_view text = label.text;
+    double inner = d.width(text, *font);
     if (!std::isfinite(inner))
-      return;
-    if (!fit(inner)) {
-      if (font->size > d.small.size) {
-        font = &d.small;
-        inner = d.width(label.text, *font);
-        if (!std::isfinite(inner))
-          return;
-      }
-      if (font == &d.body || !fit(inner)) {
+      return kNoItem;
+    bool placed = fit(inner);
+    if (!placed && font->size > d.small.size) {
+      font = &d.small;
+      inner = d.width(text, *font);
+      if (!std::isfinite(inner))
+        return kNoItem;
+      placed = fit(inner);
+    }
+    if (!placed) {
+      const auto quantity = caption_quantity(text);
+      if (!quantity.empty()) {
+        text = quantity;
+        inner = d.width(text, *font);
+        if (!fit(inner) && !fit(inner, 1) && !fit(inner, -1))
+          return kNoItem;
+      } else {
         if (!label.abbreviate)
-          return;
+          return kNoItem;
         double low = 0, high = std::ceil(inner * d.scale);
         while (high - low > 1) {
           const double mid = std::floor((low + high) / 2);
@@ -718,8 +809,8 @@ struct EdgeCaptionLayout {
           else
             high = mid;
         }
-        if (!d.readable(label.text, low * d.dp, *font, 3, inner))
-          return;
+        if (!d.readable(text, low * d.dp, *font, 3, inner))
+          return kNoItem;
         inner = low * d.dp;
         box.w = inner + 2 * pad;
       }
@@ -728,9 +819,9 @@ struct EdgeCaptionLayout {
                    alpha_color(pal.edge_badge_bg, 255), pal.edge_badge_border,
                    scale_stroke(design::stroke, d.scale),
                    scale_radius(design::radius, d.scale));
-    layer.add_text(box.x + pad, box.y + box.h / 2, inner, label.text,
-                   pal.text_primary, *font, CanvasTextAlign::Center);
     occupied.push_back(box);
+    return layer.add_text(box.x + pad, box.y + box.h / 2, inner, text,
+                          pal.text_primary, *font, CanvasTextAlign::Center);
   }
 };
 
@@ -1295,7 +1386,10 @@ std::string draw_toggle(LayerEmit &lb, const GraphDetail &d,
   const std::string id = lb.add_rect(
       right - target, cy - target / 2, target, target, pal.card_alt_bg,
       pal.card_border, design::stroke, design::radius, true,
-      (collapsed ? "Expand " : "Collapse ") + title, pal.card_selected_bg,
+      localize(collapsed ? message("Expand {label}")
+                         : message("Collapse {label}"),
+               {{"label", title}}),
+      pal.card_selected_bg,
       pal.card_selected_border);
   if (collapsed) {
     lb.add_line(
@@ -1389,7 +1483,9 @@ void draw_node_ports(LayerEmit &lb, const GraphNode &n, const GraphScene &scene,
       lb.add_line({{p.x + radius + u, p.y}, {x, p.y}}, stub, 1.2f);
       const std::string add_id = lb.add_rect(
           button.x, button.y, button.w, button.h, pal.card_bg, stub, 1.1f,
-          design::radius, true, n.title + " · add connection from " + name,
+          design::radius, true,
+          localize("{node} · add connection from {port}",
+                   {{"node", n.title}, {"port", name}}),
           pal.card_selected_bg, pal.card_selected_border);
       out.item_to_target.emplace(
           add_id, HitTarget{HitTarget::Kind::Port, n.id, port.id});
@@ -1563,8 +1659,9 @@ bool draw_card_content(LayerEmit &lb, GraphDetail &d, const GraphNode &n,
   // A readable prefix can own a summary, but not a competing tag or badge.
   const bool complete = title_width <= width;
   const bool support = layout != CardLayout::Title && (complete || d.summary());
-  const bool metadata =
-      support && complete && title == &d.title && heading.text == n.title;
+  const bool metadata = support && complete && d.summary() &&
+                        title == (d.full() ? &d.title : &d.small) &&
+                        heading.text == n.title;
   std::string_view subtitle;
   if (support && !n.subtitle.empty()) {
     for (const auto *candidate : {&n.subtitle, &n.compact_subtitle}) {
@@ -1704,6 +1801,8 @@ bool draw_card_content(LayerEmit &lb, GraphDetail &d, const GraphNode &n,
     if (!centered)
       right -= used;
   } else if (metadata && n.stacked && n.badge.empty() && d.summary() &&
+             (n.style != NodeCardStyle::PackageFolder ||
+              design::folder_tab_height * d.scale >= design::body) &&
              trailing >= (design::inset + design::gap) * u) {
     // Explicit stacks use only spare header ink, never a second card outside
     // the hit box.
@@ -1718,10 +1817,23 @@ bool draw_card_content(LayerEmit &lb, GraphDetail &d, const GraphNode &n,
     lb.add_line({{x - r, y + r / 2}, {x, y + r}, {x + r, y + r / 2}}, secondary,
                 weight);
   }
+  if (n.style == NodeCardStyle::PackageFolder && d.compact() && complete &&
+      heading.text == n.title &&
+      design::folder_tab_height * d.scale < design::body) {
+    // The tab is too shallow for its caption. Keep the count beside the name.
+    const auto quantity = caption_quantity(n.header_tag);
+    const double advance = d.width(quantity, d.body);
+    if (!quantity.empty() && advance + 2 * design::gap * u <= spare_width) {
+      d.tag_item = lb.add_text(right - advance, title_cy, advance, quantity,
+                               secondary, d.body);
+      right -= advance + 2 * design::gap * u;
+    }
+  }
   if (plan.show_tag)
-    lb.add_text(tx, top + line / 2, tag_right - tx, tag, secondary, d.body,
-                align);
-  lb.add_text(tx, title_cy, right - tx, heading.text, primary, *title, align);
+    d.tag_item = lb.add_text(tx, top + line / 2, tag_right - tx, tag, secondary,
+                             d.body, align);
+  d.title_item = lb.add_text(tx, title_cy, right - tx, heading.text, primary,
+                             *title, align);
   d.identity_visible =
       d.full() && heading.text == n.title && heading.advance <= right - tx &&
       (n.subtitle.empty() || (plan.show_subtitle && subtitle == n.subtitle));
@@ -1998,7 +2110,13 @@ std::string draw_node_card(LayerEmit &lb, const GraphNode &n,
     if (diamond) {
       id = poly({{cx, n.y}, {right, cy}, {cx, bottom}, {n.x, cy}});
     } else {
-      id = lb.add_ellipse_poly(cx, cy, n.width * 0.5, n.height * 0.5, 24u,
+      // Keep the chords within a tenth of a device pixel of the curve that the
+      // web strokes.
+      const double r =
+          std::max(1.0, std::max(n.width, n.height) * 0.5 * d.scale * d.ratio);
+      const auto segments = static_cast<std::size_t>(std::clamp(
+          std::ceil(kTwoPi / 8 / std::acos(1 - 0.1 / r)) * 4, 24.0, 256.0));
+      id = lb.add_ellipse_poly(cx, cy, n.width * 0.5, n.height * 0.5, segments,
                                body_fill, border, sw, true, name,
                                pal.card_selected_bg, pal.card_selected_border);
     }
@@ -2146,19 +2264,81 @@ std::string draw_node_card(LayerEmit &lb, const GraphNode &n,
   }
   const bool metadata = draw_card_content(
       lb, d, n, pal, opts, box, layout, align, rim, accent, dimmed, toggle_id);
-  if (folder_tab > 0 && metadata && d.full() &&
-      design::folder_tab_height >= d.body.line) {
-    const std::string_view label =
+  if (folder_tab > 0 && metadata &&
+      design::folder_tab_height * d.scale >= d.body.size) {
+    // The tab narrows with the zoom, but its text stops at the body slot. Give
+    // up the inset first, then the words around the count.
+    std::string_view label =
         n.header_tag.empty() ? std::string_view{"PACKAGE"} : n.header_tag;
-    const double width = folder_tab - d.layout.padding - design::gap;
-    if (d.width(label, d.body) <= width)
-      lb.add_text(n.x + d.layout.padding, n.y + design::folder_tab_height / 2,
-                  width, label, secondary, d.body);
+    double pad = d.layout.padding;
+    double width = folder_tab - pad - design::gap;
+    double advance = d.width(label, d.body);
+    if (advance > width) {
+      const double tight = design::gap * d.dp;
+      if (advance <= folder_tab - 2 * tight) {
+        pad = tight;
+        width = folder_tab - 2 * tight;
+      } else {
+        label = caption_quantity(label);
+        advance = d.width(label, d.body);
+      }
+    }
+    if (advance <= width)
+      d.tag_item =
+          lb.add_text(n.x + pad, n.y + design::folder_tab_height / 2, width,
+                      label, secondary, d.body);
   }
   return id;
 }
 
 } // namespace
+
+std::vector<GraphLabel> drawn_labels(const Canvas &canvas,
+                                     const RenderOutput &out) {
+  std::vector<GraphLabel> labels;
+  const auto size = canvas.view_size();
+  const GraphDetail d(canvas, GraphZoomLod::Detail, canvas.view().scale_x);
+  for (const auto &run : out.label_runs) {
+    const auto &item =
+        (*out.label_layers[static_cast<std::size_t>(run.layer)])[run.item];
+    // The canvas snaps text to device pixels, so take the placed rectangle.
+    const auto box = canvas.item_bounds(item.id);
+    if (!box || box->x + box->width <= 0 || box->y + box->height <= 0 ||
+        box->x >= size.x || box->y >= size.y)
+      continue;
+    const auto font = d.font(item.size_dp, item.text_bold);
+    auto text = item.text;
+    double advance = d.width(text, font);
+    if (!std::isfinite(advance))
+      continue;
+    // Canvas compares in single precision, so an exact fit stays whole.
+    const auto available = static_cast<float>(
+        (item.points[1].x - item.points[0].x) * font.pixels_per_unit);
+    if (static_cast<float>(advance * font.pixels_per_unit) > available) {
+      auto fitted = text_detail::elide(
+          font.face, d.element->GetComputedValues().language().c_str(), text,
+          static_cast<int>(available));
+      if (!fitted || fitted->empty())
+        continue;
+      text = std::move(*fitted);
+      advance = d.width(text, font);
+    }
+    const double run_px = advance * font.pixels_per_unit;
+    const double slack = std::max(0.0, available - run_px);
+    const double offset =
+        item.text_align == CanvasTextAlign::Center  ? std::round(slack / 2)
+        : item.text_align == CanvasTextAlign::Right ? std::round(slack)
+                                                    : 0.0;
+    const double x = box->x + offset / d.ratio, w = run_px / d.ratio;
+    if (x >= size.x || x + w <= 0)
+      continue;
+    labels.push_back({run.id, std::move(text),
+                      Rect{static_cast<float>(x), box->y,
+                           static_cast<float>(w), box->height},
+                      item.size_dp, item.text_bold, run.kind});
+  }
+  return labels;
+}
 
 GraphZoomLod lod_for_scale(double scale, std::optional<GraphZoomLod> forced) {
   if (forced)
@@ -2333,6 +2513,32 @@ RenderOutput render_scene_layers(
   group_hdr_boxes.reserve(scene.groups.size());
   std::vector<CanvasItem> group_items;
   LayerEmit g_lb(group_items, seq, 'g');
+  auto own_label = [&](std::string_view id, LabelLayer layer, std::size_t item,
+                       GraphLabelKind kind = GraphLabelKind::Title) {
+    if (item != kNoItem)
+      out.label_runs.push_back({std::string(id), layer, item, kind});
+  };
+  // Below the header's own floor, a title may use the empty strip above the
+  // members. It never covers a card or a nested group.
+  auto title_band = [&](const GraphGroup &g, double header) {
+    const double line = d.band_line(), room = line + design::stroke * u;
+    if (header >= line || g.height < room)
+      return header;
+    const GraphBox band{g.x, g.y, g.width, room};
+    if (!g.collapsed) {
+      for (const auto &n : scene.nodes) {
+        if (band.overlaps(n.x, n.y, n.width, n.height))
+          return header;
+      }
+    }
+    for (const auto &other : scene.groups) {
+      if (other.y > g.y &&
+          band.overlaps(other.x, other.y, other.width, other.height) &&
+          !is_group_hidden_by_ancestor(scene, other.id))
+        return header;
+    }
+    return line;
+  };
   for (const GraphGroup &g : scene.groups) {
     if (is_group_hidden_by_ancestor(scene, g.id))
       continue;
@@ -2377,7 +2583,7 @@ RenderOutput render_scene_layers(
           std::min(g.height, std::clamp(required, double(header.height),
                                         header.height + design::gap));
       const double pad = d.layout.padding;
-      if (tab_h < d.small.line || g.width <= 2 * pad || g.title.empty())
+      if (tab_h < d.band_line() || g.width <= 2 * pad || g.title.empty())
         continue;
       const GraphFont &font = tab_h >= required ? d.body : d.small;
       std::string tagged;
@@ -2393,7 +2599,8 @@ RenderOutput render_scene_layers(
                       tagged.empty() ? label_w : -1))
         continue;
       if (w > header.width || tab_h > header.height)
-        placed_edge_labels.push_back({g.x, g.y, w, tab_h});
+        out.labels.push_back(
+            placed_edge_labels.emplace_back(GraphBox{g.x, g.y, w, tab_h}));
       if (d.compact()) {
         // The frame owns the perimeter, including any sides reached by a
         // full-width or shallow tab.
@@ -2419,8 +2626,9 @@ RenderOutput render_scene_layers(
         g_lb.add_line(std::move(seam), border, rule);
       }
       const auto &caption = label_w <= tw ? label : g.title;
-      g_lb.add_text(g.x + pad, g.y + tab_h * 0.5, tw, caption, pal.text_primary,
-                    font);
+      own_label(g.id, LabelLayer::Groups,
+                g_lb.add_text(g.x + pad, g.y + tab_h * 0.5, tw, caption,
+                              pal.text_primary, font));
     } else if (g.kind == GraphGroupKind::TimingLane) {
       g_lb.add_rect(g.x, g.y, g.width, g.height, bg, border, gsw,
                     scale_radius(design::inset / 2, scale));
@@ -2431,14 +2639,17 @@ RenderOutput render_scene_layers(
       const double pad = d.layout.padding;
       if (const auto *font =
               d.fit_title(g.title, column - 2 * pad, g.height, true).font) {
-        placed_edge_labels.push_back({g.x, g.y, column, g.height});
+        out.labels.push_back(placed_edge_labels.emplace_back(
+            GraphBox{g.x, g.y, column, g.height}));
         if (d.compact()) {
           g_lb.add_line(
               {{g.x + column, g.y + rim}, {g.x + column, g.y + g.height - rim}},
               pal.card_rule, scale_stroke(1.1f, scale));
         }
-        g_lb.add_text(g.x + pad, g.y + g.height * 0.5, column - 2.0 * pad,
-                      g.title, pal.text_primary, *font);
+        own_label(g.id, LabelLayer::Groups,
+                  g_lb.add_text(g.x + pad, g.y + g.height * 0.5,
+                                column - 2.0 * pad, g.title, pal.text_primary,
+                                *font));
       }
     } else {
       const float rad_dp = scale_radius(group_radius, scale);
@@ -2481,15 +2692,16 @@ RenderOutput render_scene_layers(
                       scale_dash(4.0f, scale));
       }
 
-      const double hdr_h = header.height;
-      if (g.draggable && hdr_h > 0.0) {
+      if (g.draggable && header.height > 0.0f) {
         g_lb.next_hit('G', g.id);
-        const std::string hit =
-            g_lb.add_rect(g.x, g.y, g.width, hdr_h, std::nullopt, std::nullopt,
-                          0.0f, 0.0f, true, g.title + " group header");
+        const std::string hit = g_lb.add_rect(
+            g.x, g.y, g.width, header.height, std::nullopt, std::nullopt, 0.0f,
+            0.0f, true,
+            localize("{group} group header", {{"group", g.title}}));
         out.item_to_target.emplace(hit,
                                    HitTarget{HitTarget::Kind::Group, g.id, {}});
       }
+      const double hdr_h = title_band(g, header.height);
       double left = g.x + d.layout.padding;
       double right = g.x + g.width - d.layout.padding;
       const auto heading = d.fit_title(g.title, right - left, hdr_h, true);
@@ -2503,7 +2715,19 @@ RenderOutput render_scene_layers(
                                d.full() ? 3 : 4, title_w));
       if (!font && !toggle)
         continue;
+      if (font && hdr_h > header.height)
+        out.labels.push_back(placed_edge_labels.emplace_back(
+            GraphBox{g.x, g.y, g.width, hdr_h}));
       const double mid = g.y + hdr_h / 2;
+      // A boundary that offers no interaction is plain notation, as on the web.
+      if (font && g.kind == GraphGroupKind::Boundary && !g.draggable &&
+          !g.collapsible && !g.collapsed) {
+        own_label(g.id, LabelLayer::Groups,
+                  g_lb.add_text(left, mid, right - left, g.title,
+                                pal.text_primary, *font,
+                                CanvasTextAlign::Center));
+        continue;
+      }
       const double sub_h = g.height - hdr_h;
       const bool sub = font && g.collapsed && d.summary() &&
                        sub_h >= d.body.line + design::gap * u;
@@ -2563,7 +2787,9 @@ RenderOutput render_scene_layers(
           if (count && members > 0)
             right -= draw_badge(g_lb, d, pal, text, right, mid, spare);
           if (sub) {
-            text += members == 1 ? " item collapsed" : " items collapsed";
+            text = localize(members == 1 ? message("{count} item collapsed")
+                                         : message("{count} items collapsed"),
+                            {{"count", text}});
             const double width = g.width - 2 * d.layout.padding;
             if (d.readable(text, width, d.body))
               g_lb.add_text(g.x + d.layout.padding, g.y + hdr_h + sub_h / 2,
@@ -2574,17 +2800,24 @@ RenderOutput render_scene_layers(
       if (d.full() && !g.tag.empty()) {
         const auto tagged = format_eyebrow_label(g.tag) + " · " + g.title;
         if (d.width(tagged, *font) <= right - left) {
-          g_lb.add_text(left, mid, right - left, tagged, pal.text_primary,
-                        *font);
+          own_label(g.id, LabelLayer::Groups,
+                    g_lb.add_text(left, mid, right - left, tagged,
+                                  pal.text_primary, *font));
           continue;
         }
       }
-      g_lb.add_text(left, mid, right - left, g.title, pal.text_primary, *font);
+      own_label(g.id, LabelLayer::Groups,
+                g_lb.add_text(left, mid, right - left, g.title,
+                              pal.text_primary, *font));
     }
   }
-  canvas.set_layer(
-      "groups", 0,
-      std::make_shared<const std::vector<CanvasItem>>(std::move(group_items)));
+  const auto retain = [&](LabelLayer layer, std::vector<CanvasItem> &&items) {
+    return out.label_layers[static_cast<std::size_t>(layer)] =
+               std::make_shared<const std::vector<CanvasItem>>(
+                   std::move(items));
+  };
+  canvas.set_layer("groups", 0,
+                   retain(LabelLayer::Groups, std::move(group_items)));
 
   // 2. Guides layer (order 10)
   RoutingScene vis_scene(scene);
@@ -2613,6 +2846,9 @@ RenderOutput render_scene_layers(
           d.readable(gd.label, width, d.body)) {
         u_lb.add_text(gd.x - width - 10.0, gd.y, width, gd.label,
                       pal.text_secondary, d.body, CanvasTextAlign::Right);
+        const double ink = std::min(width, d.width(gd.label, d.body));
+        out.labels.push_back({gd.x - 10.0 - ink, gd.y - d.body.line / 2, ink,
+                              d.body.line});
       }
     } else if (gd.kind == GraphGuideKind::TimeTick) {
       // Grid lines continue between panels, never through their headings.
@@ -2651,15 +2887,20 @@ RenderOutput render_scene_layers(
       u_lb.add_text(tick.x, tick.y + tick.h * 0.5, tick.w, gd.label,
                     pal.text_secondary, d.body, CanvasTextAlign::Center);
       tick_labels.push_back(tick);
+      out.labels.push_back(tick);
     } else if (gd.kind == GraphGuideKind::TimeAxis) {
       u_lb.add_line({{gd.x, gd.y}, {gd.x2, gd.y2}}, pal.edge_default,
                     scale_stroke(1.5f, scale));
       emit_end_marker(u_lb, {gd.x, gd.y}, {gd.x2, gd.y2},
                       GraphMarker::OpenArrow, pal.edge_default, pal.canvas_bg,
                       static_cast<float>(8.0 * u));
-      if (d.compact() && d.readable(gd.label, 148.0, d.body))
+      if (d.compact() && d.readable(gd.label, 148.0, d.body)) {
         u_lb.add_text(gd.x2 + 8.0, gd.y2, 148.0, gd.label, pal.text_secondary,
                       d.body);
+        out.labels.push_back({gd.x2 + 8.0, gd.y2 - d.body.line / 2,
+                              std::min(148.0, d.width(gd.label, d.body)),
+                              d.body.line});
+      }
     } else if (gd.kind == GraphGuideKind::ActivationBar) {
       const bool chart = gd.color_role != GraphColorRole::Neutral;
       const Color fill =
@@ -2775,7 +3016,8 @@ RenderOutput render_scene_layers(
       if (diagnostic_level(e.diagnostic_severity) >
           diagnostic_level(ge.diagnostic_severity))
         ge.diagnostic_severity = e.diagnostic_severity;
-      ge.label = std::to_string(ge.weight) + " deps";
+      ge.label = localize("{count} deps",
+                          {{"count", std::to_string(ge.weight)}});
     }
   }
 
@@ -3057,7 +3299,7 @@ RenderOutput render_scene_layers(
     if (authored || focused ||
         (!dense_graph && ((e.show_label && d.summary()) || d.full()))) {
       const auto priority = is_sel || is_hov ? 0 : active_edge ? 1 : 2;
-      captions[priority].push_back({e.label, std::move(automatic),
+      captions[priority].push_back({e.id, e.label, std::move(automatic),
                                     authored_path, is_bezier,
                                     focused || (e.show_label && !dense_graph)});
     }
@@ -3067,16 +3309,20 @@ RenderOutput render_scene_layers(
   EdgeCaptionLayout layout{d, vis_scene.nodes, group_hdr_boxes,
                            placed_edge_labels};
   for (const auto &queue : captions) {
-    for (const auto &label : queue)
-      layout.paint(label, active_edges, pal);
+    for (const auto &label : queue) {
+      const auto item = layout.paint(label, active_edges, pal);
+      if (item == kNoItem)
+        continue;
+      own_label(label.id, LabelLayer::Edges, item, GraphLabelKind::Caption);
+      out.labels.push_back(placed_edge_labels.back());
+    }
   }
   emit_edge_lanes(canvas, lanes, seq, d);
   out.edges =
       std::make_shared<const std::vector<CanvasItem>>(std::move(edge_items));
   canvas.set_layer("edges", 20, out.edges);
   canvas.set_layer("edges_active", 25,
-                   std::make_shared<const std::vector<CanvasItem>>(
-                       std::move(active_edge_items)));
+                   retain(LabelLayer::Edges, std::move(active_edge_items)));
 
   // 4. Nodes + Ports layer (order 30 background, order 35 selected/active cards
   // so text never bleeds through)
@@ -3109,9 +3355,14 @@ RenderOutput render_scene_layers(
     if (!out.node_primary_item.count(n.id))
       target_lb.next_hit('N', n.id);
     d.identity_visible = false;
+    d.title_item = d.tag_item = kNoItem;
     const std::string nid =
         draw_node_card(target_lb, n, pal, opts, d, is_sel, is_hov, dimmed,
                        diagnostic, toggle_id);
+    const auto layer =
+        is_sel || is_hov ? LabelLayer::ActiveNodes : LabelLayer::Nodes;
+    own_label(n.id, layer, d.title_item);
+    own_label(n.id, layer, d.tag_item, GraphLabelKind::Tag);
     if (is_hov && d.identity_visible && n.header_tag.empty() &&
         n.badge.empty() && n.callout_badge.empty() && n.rows.empty() &&
         n.full_description.empty())
@@ -3140,12 +3391,11 @@ RenderOutput render_scene_layers(
   // Retire the old raised layer before its stable IDs can return to the base
   // layer.
   canvas.remove_layer("nodes_active");
+  canvas.set_layer("nodes", 30,
+                   retain(LabelLayer::Nodes, std::move(node_items)));
   canvas.set_layer(
-      "nodes", 30,
-      std::make_shared<const std::vector<CanvasItem>>(std::move(node_items)));
-  canvas.set_layer("nodes_active", 35,
-                   std::make_shared<const std::vector<CanvasItem>>(
-                       std::move(active_node_items)));
+      "nodes_active", 35,
+      retain(LabelLayer::ActiveNodes, std::move(active_node_items)));
 
   return out;
 }
@@ -3339,41 +3589,57 @@ void render_decorations_layer(
                       start.y + wb.height * scale <= view_size.y + 0.5;
     constexpr double mm_w = 144.0;
     constexpr double mm_h = 90.0;
-    const double sx = view_size.x - mm_w - 12.0;
-    const double sy = view_size.y - mm_h - 48.0;
-    const GraphBox overlay{sx, sy, mm_w, mm_h};
-    const auto obscures_content = [&] {
+    constexpr double margin = 12.0;
+    const double right = view_size.x - mm_w - margin;
+    const double bottom = view_size.y - mm_h - 48.0;
+    const GraphBox corners[] = {{right, bottom, mm_w, mm_h},
+                                {margin, bottom, mm_w, mm_h},
+                                {right, margin, mm_w, mm_h},
+                                {margin, margin, mm_w, mm_h}};
+    const auto clear = [&](const GraphBox &overlay) {
+      const auto covers = [&](double x, double y, double w, double h) {
+        const auto p = view.to_view({x, y});
+        return overlay.overlaps(p.x, p.y, w * scale, h * scale, design::gap);
+      };
       for (const auto &id : out.selected_canvas_items) {
         const auto b = canvas.item_bounds(id);
-        if (b && overlay.overlaps(b->x, b->y, b->width, b->height, 4.0))
-          return true;
+        if (b && overlay.overlaps(b->x, b->y, b->width, b->height, design::gap))
+          return false;
+      }
+      for (const auto &n : scene.nodes) {
+        if (covers(n.x, n.y, n.width, n.height) &&
+            !is_node_hidden_by_collapsed_group(scene, n))
+          return false;
       }
       for (const auto &g : scene.groups) {
-        if (selected_ids.count(g.id) == 0u ||
-            is_group_hidden_by_ancestor(scene, g.id))
+        // A timing lane reserves its label column, not a band.
+        if (g.kind == GraphGroupKind::TimingLane)
           continue;
-        const auto p = view.to_view({g.x, g.y});
-        if (overlay.overlaps(p.x, p.y, g.width * scale, g.header_height * scale,
-                             4.0))
-          return true;
+        const auto header = group_header_bounds(g);
+        if (covers(g.x, g.y, header.width,
+                   g.collapsed ? g.height : header.height) &&
+            !is_group_hidden_by_ancestor(scene, g.id))
+          return false;
       }
       for (const auto &guide : scene.guides) {
-        if (guide.kind != GraphGuideKind::ActivationBar)
-          continue;
-        const auto p = view.to_view({guide.x, guide.y});
-        if (overlay.overlaps(p.x, p.y, guide.width * scale,
-                             guide.height * scale, 4.0) &&
+        if (guide.kind == GraphGuideKind::ActivationBar &&
+            covers(guide.x, guide.y, guide.width, guide.height) &&
             !is_guide_hidden_by_collapsed_group(scene, guide))
-          return true;
+          return false;
       }
-      for (const auto &label : labels) {
-        const auto p = view.to_view({label.x, label.y});
-        if (overlay.overlaps(p.x, p.y, label.w * scale, label.h * scale, 4.0))
-          return true;
+      for (const auto *boxes : {&out.labels, &labels}) {
+        for (const auto &label : *boxes) {
+          if (covers(label.x, label.y, label.w, label.h))
+            return false;
+        }
       }
-      return false;
+      return true;
     };
-    if (!fits && !obscures_content()) {
+    const auto *corner =
+        fits ? std::end(corners)
+             : std::find_if(std::begin(corners), std::end(corners), clear);
+    if (corner != std::end(corners)) {
+      const double sx = corner->x, sy = corner->y;
       const double wx = view.origin.x + sx / scale;
       const double wy = view.origin.y + sy / scale;
       const double ww = mm_w / scale;
@@ -3383,7 +3649,7 @@ void render_decorations_layer(
       d_lb.add_rect(wx, wy, ww, wh, alpha_color(pal.card_alt_bg, 224),
                     alpha_color(pal.card_border, 235),
                     scale_stroke(1.1f, scale), scale_radius(7.0f, scale), true,
-                    "Diagram Minimap");
+                    std::string(localize("Diagram Minimap")));
       dec_items.back().id = minimap_id;
       out.item_to_target.emplace(
           minimap_id, HitTarget{HitTarget::Kind::Minimap, "minimap", {}});

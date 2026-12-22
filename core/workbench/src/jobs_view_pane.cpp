@@ -1,4 +1,5 @@
 #include <rmlui_visual/jobs_view_pane.hpp>
+#include <rmlui_visual/locale.hpp>
 
 #include "icon_markup.hpp"
 #include "view_elements.hpp"
@@ -21,6 +22,7 @@ struct JobsViewPane::Impl final : Rml::EventListener {
         Rml::ElementText *label, *phase, *percent;
         double fraction = -1;
         int value = 0;
+        std::uint64_t language = 0;
 
         static Rml::ElementText* text(Rml::Element* parent) {
             return static_cast<Rml::ElementText*>(parent->AppendChild(parent->GetOwnerDocument()->CreateTextNode("")));
@@ -49,6 +51,7 @@ struct JobsViewPane::Impl final : Rml::EventListener {
                 label->GetParentNode()->SetAttribute("title", job.label);
                 progress->SetAttribute("aria-label", job.label);
             }
+            const bool translated = std::exchange(language, language_revision()) != language_revision();
             const bool terminal = job.finished || job.cancelled || !job.error.empty();
             const bool cancel = job.running && job.cancellable && !job.cancelled && !job.finished;
             const bool dismiss = !job.running && terminal;
@@ -64,14 +67,15 @@ struct JobsViewPane::Impl final : Rml::EventListener {
                 button = nullptr;
                 action_changed = true;
             }
-            if (*action && (!button || renamed)) {
-                const std::string caption = cancel ? "Cancel" : "Dismiss";
+            if (*action && (!button || renamed || translated)) {
+                const std::string caption(cancel ? localize("Cancel") : localize("Dismiss"));
                 if (!button) {
-                    button = view_elements::append(*heading, "button", "rv-view-button", caption);
+                    button = view_elements::append_button(*heading, caption);
                     button->SetAttribute("data-job", id);
                     button->SetAttribute("data-command", action);
-                }
-                button->SetAttribute("aria-label", caption + " " + job.label);
+                } else static_cast<Rml::ElementText*>(button->GetLastChild()->GetFirstChild())->SetText(caption);
+                button->SetAttribute("aria-label", cancel ? localize("Cancel {job}", {{"job", job.label}}) :
+                    localize("Dismiss {job}", {{"job", job.label}}));
                 if (had_focus && !action_changed) button->Focus(true);
             }
             set_pending(false, false);
@@ -85,11 +89,13 @@ struct JobsViewPane::Impl final : Rml::EventListener {
                 fill->SetProperty("width", std::to_string(fraction * 100) + "%");
                 fill->SetClass("full", fraction == 1);
             }
-            const char* status = !job.error.empty() ? "Failed" : job.cancelled ? "Cancelled" :
-                job.finished ? "Completed" : job.running ? "Running" : "Queued";
+            const std::string_view state = !job.error.empty() ? message("Failed") :
+                job.cancelled ? message("Cancelled") : job.finished ? message("Completed") :
+                job.running ? message("Running") : message("Queued");
+            const std::string status(localize(state));
             const std::string_view glyph = !job.error.empty() ? "$(error)" : job.cancelled ? "$(stop)" :
                 job.finished ? "$(check_circle)" : "";
-            if (indicator != glyph) {
+            if (indicator != glyph || translated) {
                 indicator = glyph;
                 icon->SetClass("failed", !job.error.empty());
                 icon->SetClass("cancelled", job.error.empty() && job.cancelled);
@@ -102,8 +108,9 @@ struct JobsViewPane::Impl final : Rml::EventListener {
                     icon->SetAttribute("title", status);
                 }
             }
-            if (job.phase.empty()) phase->SetText(status);
-            else if ((terminal || queued) && job.phase != status) phase->SetText(job.phase + " - " + status);
+            // The phase is the host's text. Only the state is ours to translate.
+            if (job.phase.empty() || job.phase == state) phase->SetText(status);
+            else if (terminal || queued) phase->SetText(job.phase + " - " + status);
             else phase->SetText(job.phase);
             phase->GetParentNode()->SetAttribute("title", phase->GetText());
             if (!job.error.empty()) {
@@ -151,11 +158,12 @@ struct JobsViewPane::Impl final : Rml::EventListener {
     std::string view_id;
     std::uint64_t revision = 0;
     bool built = false;
+    std::uint64_t language = language_revision();
 
     Impl(Rml::Element& parent, Command callback) : root(parent, "rv-jobs"), command(std::move(callback)) {
         root->AddEventListener("click", this);
         root->SetAttribute("aria-busy", "true");
-        auto* loading = view_elements::append(*root, "div", "rv-jobs-empty", "Loading jobs...");
+        auto* loading = view_elements::append(*root, "div", "rv-jobs-empty", std::string(localize("Loading jobs...")));
         loading->SetClass("loading", true);
         loading->SetAttribute("role", "status");
         // No bound view ID exists until the first snapshot. Two loading panes must not alias.
@@ -174,7 +182,8 @@ struct JobsViewPane::Impl final : Rml::EventListener {
                 ++it;
             }
         }
-        if (built && snapshot.view_id == view_id && snapshot.revision == revision) {
+        const bool translated = std::exchange(language, language_revision()) != language_revision();
+        if (built && snapshot.view_id == view_id && snapshot.revision == revision && !translated) {
             if (expired) {
                 for (auto& row : rows) row.set_pending(pending.count(row.id) > 0);
             }
@@ -182,7 +191,7 @@ struct JobsViewPane::Impl final : Rml::EventListener {
         }
         const bool same_view = built && snapshot.view_id == view_id;
         if (!same_view) pending.clear();
-        const bool rebuild = !same_view || !std::equal(rows.begin(), rows.end(), snapshot.entries.begin(),
+        const bool rebuild = !same_view || (translated && rows.empty()) || !std::equal(rows.begin(), rows.end(), snapshot.entries.begin(),
             snapshot.entries.end(), [](const Row& row, const JobEntry& job) { return row.id == job.id; });
         std::string focused_job, focused_command;
         if (rebuild && same_view) {
@@ -201,7 +210,7 @@ struct JobsViewPane::Impl final : Rml::EventListener {
             view_elements::clear(*root);
             root->SetAttribute("aria-busy", "false");
             if (snapshot.entries.empty())
-                view_elements::append(*root, "div", "rv-jobs-empty", "No jobs.")->SetAttribute("role", "status");
+                view_elements::append(*root, "div", "rv-jobs-empty", std::string(localize("No jobs.")))->SetAttribute("role", "status");
         }
         for (std::size_t i = 0; i < snapshot.entries.size(); ++i) {
             const auto& job = snapshot.entries[i];
@@ -252,14 +261,15 @@ void JobsViewPane::describe_accessibility(AccessibilityFrame& frame, float ratio
     if (frame.modal || !p.root || !p.root->IsVisible(true)) return;
     const auto clip = element_rect(p.root.get(), ratio);
     if (!p.built) {
-        frame.controls.emplace_back("host/" + p.root->GetFirstChild()->GetId(), "", "Loading jobs...",
+        frame.controls.emplace_back("host/" + p.root->GetFirstChild()->GetId(), "", std::string(localize("Loading jobs...")),
             AccessibleRole::Status, clip).live = true;
         return;
     }
     const auto owner = "host/jobs/" + p.view_id;
-    frame.controls.emplace_back(owner, "", "Jobs", AccessibleRole::List, clip);
+    frame.controls.emplace_back(owner, "", std::string(localize("Jobs")), AccessibleRole::List, clip);
     if (p.rows.empty())
-        frame.controls.emplace_back(owner + "/empty", owner, "No jobs.", AccessibleRole::Status, clip).live = true;
+        frame.controls.emplace_back(owner + "/empty", owner, std::string(localize("No jobs.")), AccessibleRole::Status,
+            clip).live = true;
     const auto bounds = [&](Rml::Element* element) { return intersect(element_rect(element, ratio), clip); };
     for (const auto& row : p.rows) {
         const auto id = owner + "/item/" + row.id;

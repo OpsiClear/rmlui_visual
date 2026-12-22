@@ -288,6 +288,19 @@ int main(int argc, char** argv) {
                             "original view kind indices preserved");
                     }
                 }
+                if (entry.contains("expectSettings")) {
+                    std::vector<std::string> ids;
+                    for (const auto& setting : res.config->settings) ids.push_back(setting.id);
+                    check(Json(ids) == entry.at("expectSettings"), "settings keep their order");
+                    const auto written = Json::parse(serialize_ui_config_json(*res.config));
+                    const auto rows = [](const Json& config) {
+                        const auto contributions = config.value("contributions", Json::object());
+                        return contributions.value("settings", Json::array());
+                    };
+                    check(rows(written) == rows(entry.at("input")), "settings round-trip");
+                    check(written.at("workbench").at("settings") == entry.at("input").at("workbench").at("settings"),
+                        "optional framework settings round-trip");
+                }
                 if (entry.contains("expectPolicy")) {
                     const auto& expected = entry.at("expectPolicy");
                     const auto written = Json::parse(serialize_ui_config_json(*res.config));
@@ -318,6 +331,9 @@ int main(int argc, char** argv) {
             for (const auto& entry : doc.at("invalidCases")) {
                 const auto res = load_ui_config_json(entry.at("input").dump());
                 check(!res.config.has_value(), ("Expected invalid ui_config failure: " + entry.at("name").get<std::string>()).c_str());
+                if (entry.contains("expectSetting"))
+                    check(res.error.find("\"" + entry.at("expectSetting").get<std::string>() + "\"") != std::string::npos,
+                        ("The error does not name the setting: " + res.error).c_str());
             }
         }},
         {"table_cases", [] {

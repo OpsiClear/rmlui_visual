@@ -502,9 +502,109 @@ async function checkLabeledRail(store: WorkbenchStore) {
   }
 }
 
+async function checkShortDetails() {
+  const initial = [innerWidth, innerHeight, devicePixelRatio] as const;
+  const host = document.createElement("div");
+  document.getElementById("root")!.append(host);
+  const rows = [
+    { id: "find", title: "Find in project", detail: "Ctrl+P", depth: 0 },
+    { id: "role", title: "Role", detail: "Actor", depth: 0 },
+    { id: "runs", title: "Recordings", detail: "12", depth: 0 },
+    { id: "issues", title: "Open issues", detail: "1", depth: 0 },
+  ];
+  const snapshot = {
+    id: "short",
+    label: "Short",
+    state: "Ready" as const,
+    tree: true,
+    rows,
+    primaryId: "find",
+  };
+  const tree = mountCollection(host, { snapshot });
+  const parts = (id: number) => {
+    const row = host.querySelectorAll('[role="treeitem"]')[id];
+    return {
+      label: row.querySelector<HTMLElement>(".workbench-collection-label")!,
+      title: row.querySelector<HTMLElement>(".workbench-collection-title")!,
+      detail: row.querySelector<HTMLElement>(".workbench-collection-detail")!,
+    };
+  };
+  const width = (element: HTMLElement) => element.getBoundingClientRect().width;
+  // A complete text already has the width it takes when nothing constrains it.
+  const complete = (element: HTMLElement) => {
+    const actual = width(element);
+    element.style.flexShrink = "0";
+    element.style.maxWidth = "none";
+    const natural = width(element);
+    element.style.flexShrink = element.style.maxWidth = "";
+    return actual > 0 && natural <= actual + 0.05;
+  };
+  // The fit runs in the frame after a resize or selection change.
+  const resize = async (value: number) => {
+    host.style.width = `${value}px`;
+    await painted();
+    await painted();
+  };
+  try {
+    for (const scale of [1, 1.1, 1.25, 1.75]) {
+      await viewport(initial[0], initial[1], scale);
+      await resize(420);
+      rows.forEach(({ detail }, i) => {
+        if (!complete(parts(i).title) || !complete(parts(i).detail)) {
+          throw new Error(`Web collection: cut "${detail}" at scale ${scale}`);
+        }
+      });
+      const { label, title, detail } = parts(3);
+      const gap = detail.getBoundingClientRect().left -
+        title.getBoundingClientRect().right;
+      const exact = 420 - width(label) + width(title) + gap + width(detail);
+      await resize(Math.ceil(exact));
+      if (!complete(title) || !complete(detail)) {
+        throw new Error(
+          `Web collection: hid a complete count at scale ${scale}`,
+        );
+      }
+      // Too little to round away, but enough to replace the digit.
+      await resize(exact - 0.4);
+      if (!complete(title) || width(detail) > 0) {
+        throw new Error(
+          `Web collection: kept a count fragment or cut its title at scale ${scale}`,
+        );
+      }
+    }
+    await viewport(...initial);
+    await resize(420);
+    // Exactly enough for the regular title: selecting it makes it bold.
+    const { label, title, detail } = parts(3);
+    const regular = width(title);
+    const gap = detail.getBoundingClientRect().left -
+      title.getBoundingClientRect().right;
+    await resize(
+      Math.ceil(420 - width(label) + regular + gap + width(detail)),
+    );
+    tree.setSelection(["issues"], "issues");
+    await painted();
+    await painted();
+    if (width(title) > regular + 1 && (!complete(title) || width(detail) > 0)) {
+      throw new Error("Web collection: a bold title kept a count fragment");
+    }
+    tree.setSelection(["find"], "find");
+    await painted();
+    await painted();
+    if (!complete(title) || !complete(detail)) {
+      throw new Error("Web collection: deselecting did not restore the count");
+    }
+  } finally {
+    tree.dispose();
+    host.remove();
+    await viewport(...initial);
+  }
+}
+
 export async function checkLayoutGeometry() {
   await checkTreeGeometry();
   await checkCollectionLayouts();
+  await checkShortDetails();
   await checkStackGeometry();
   const initial = [innerWidth, innerHeight, devicePixelRatio] as const;
   await viewport(1440, 820);

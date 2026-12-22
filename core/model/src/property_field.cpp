@@ -1,4 +1,5 @@
 #include <rmlui_visual/property_field.hpp>
+#include <rmlui_visual/locale.hpp>
 #include "exact_number.hpp"
 
 #include <algorithm>
@@ -78,12 +79,16 @@ bool hex_digit(char c) {
     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 }
 
+std::string range_text(std::string_view minimum, std::string_view maximum) {
+    return localize("Range {minimum} to {maximum}", {{"minimum", minimum}, {"maximum", maximum}});
+}
+
 PropertyValidation validate_real(const PropertyRange& range, std::string_view draft) {
     std::istringstream input{std::string(trim_number(draft))};
     input.imbue(std::locale::classic());
     double value = 0;
     if (!(input >> value) || !input.eof() || !std::isfinite(value))
-        return {{}, "Enter a finite number"};
+        return {{}, std::string(localize("Enter a finite number"))};
     const auto* reals = std::get_if<SettingRange>(&range);
     if (reals && !(reals->minimum <= value && value <= reals->maximum))
         return {{}, property_range_label(range)};
@@ -91,15 +96,15 @@ PropertyValidation validate_real(const PropertyRange& range, std::string_view dr
 }
 
 PropertyValidation validate_time(PropertyFrameRate rate, std::string_view draft) {
-    if (!valid_rate(rate)) return {{}, "The field has no valid frame rate"};
-    if (draft.size() > time_draft_max_length) return {{}, "Enter a finite number"};
+    if (!valid_rate(rate)) return {{}, std::string(localize("The field has no valid frame rate"))};
+    if (draft.size() > time_draft_max_length) return {{}, std::string(localize("Enter a finite number"))};
     const auto number = parse_decimal(trim_number(draft));
-    if (!number) return {{}, "Enter a finite number"};
+    if (!number) return {{}, std::string(localize("Enter a finite number"))};
     if (number->digits.empty()) return {PropertyValue{std::int64_t{0}}, {}};
     // A frame lasts between 705,600,000 / (2^63 - 1) and (2^63 - 1) * 705,600,000 flicks, so 10^30 frames or more
     // leave int64, and less than 10^-29 frames lie within a flick after zero or before it.
     const auto order = std::int64_t(number->digits.size()) + number->exponent;
-    if (order > 30) return {{}, "Enter a finite number"};
+    if (order > 30) return {{}, std::string(localize("Enter a finite number"))};
     if (order <= -29) return {PropertyValue{std::int64_t{number->negative ? 0 : 1}}, {}};
     Natural digits;
     for (const char c : number->digits) multiply_add(digits, 10, static_cast<std::uint32_t>(c - '0'));
@@ -117,7 +122,7 @@ PropertyValidation validate_time(PropertyFrameRate rate, std::string_view draft)
     if (inexact && !number->negative) add(flicks, natural(1));
     // -2^63 is the one magnitude that fits only when negative.
     const auto limit = natural(std::uint64_t(std::numeric_limits<std::int64_t>::max()) + (number->negative ? 1 : 0));
-    if (compare(flicks, limit) > 0) return {{}, "Enter a finite number"};
+    if (compare(flicks, limit) > 0) return {{}, std::string(localize("Enter a finite number"))};
     std::uint64_t value = 0;
     for (auto i = flicks.size(); i-- > 0;) value = (value << 32) | flicks[i];
     return {PropertyValue{number->negative ? std::int64_t(std::uint64_t(0) - value) : std::int64_t(value)}, {}};
@@ -127,12 +132,15 @@ PropertyValidation validate_time(PropertyFrameRate rate, std::string_view draft)
 
 std::string property_range_label(const PropertyRange& range) {
     if (const auto* integers = std::get_if<IntegerPropertyRange>(&range))
-        return "Range " + std::to_string(integers->minimum) + " to " + std::to_string(integers->maximum);
+        return range_text(std::to_string(integers->minimum), std::to_string(integers->maximum));
     if (const auto* reals = std::get_if<SettingRange>(&range)) {
-        std::ostringstream text;
-        text.imbue(std::locale::classic());
-        text << "Range " << reals->minimum << " to " << reals->maximum;
-        return text.str();
+        const auto number = [](double value) {
+            std::ostringstream text;
+            text.imbue(std::locale::classic());
+            text << value;
+            return text.str();
+        };
+        return range_text(number(reals->minimum), number(reals->maximum));
     }
     return {};
 }
@@ -163,7 +171,7 @@ std::string time_draft(std::int64_t flicks, PropertyFrameRate rate) {
 }
 
 PropertyValidation validate_property(const PropertyField& field, std::string_view draft) {
-    if (!field.enabled) return {{}, "This field is read-only"};
+    if (!field.enabled) return {{}, std::string(localize("This field is read-only"))};
     switch (field.kind) {
     case PropertyKind::Text:
         return {PropertyValue{std::string(draft)}, {}};
@@ -171,22 +179,22 @@ PropertyValidation validate_property(const PropertyField& field, std::string_vie
         if (std::any_of(field.choices.begin(), field.choices.end(),
                 [draft](const auto& choice) { return choice.value == draft; }))
             return {PropertyValue{std::string(draft)}, {}};
-        return {{}, "Choose an available value"};
+        return {{}, std::string(localize("Choose an available value"))};
     case PropertyKind::Boolean:
         if (draft == "1" || draft == "true") return {PropertyValue{true}, {}};
         if (draft == "0" || draft == "false") return {PropertyValue{false}, {}};
-        return {{}, "Choose a boolean value"};
+        return {{}, std::string(localize("Choose a boolean value"))};
     case PropertyKind::Integer: {
         auto text = trim_number(draft);
         if (!text.empty() && text.front() == '+') {
             text.remove_prefix(1);
-            if (!text.empty() && text.front() == '-') return {{}, "Enter a whole number"};
+            if (!text.empty() && text.front() == '-') return {{}, std::string(localize("Enter a whole number"))};
         }
-        if (text.empty()) return {{}, "Enter a whole number"};
+        if (text.empty()) return {{}, std::string(localize("Enter a whole number"))};
         std::int64_t value = 0;
         const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
         if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size())
-            return {{}, "Enter a whole number"};
+            return {{}, std::string(localize("Enter a whole number"))};
         const auto* range = std::get_if<IntegerPropertyRange>(&field.range);
         if (range && (value < range->minimum || value > range->maximum))
             return {{}, property_range_label(field.range)};
@@ -197,11 +205,11 @@ PropertyValidation validate_property(const PropertyField& field, std::string_vie
         return validate_real(field.range, draft);
     case PropertyKind::Color:
         if (auto color = normalized_property_color(draft)) return {PropertyValue{std::move(*color)}, {}};
-        return {{}, "Enter a color as #RRGGBB or #RRGGBBAA"};
+        return {{}, std::string(localize("Enter a color as #RRGGBB or #RRGGBBAA"))};
     case PropertyKind::Time:
         return validate_time(field.frame_rate, draft);
     }
-    return {{}, "Unsupported property field"};
+    return {{}, std::string(localize("Unsupported property field"))};
 }
 
 } // namespace rmlui_visual

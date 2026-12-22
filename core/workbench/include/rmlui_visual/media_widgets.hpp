@@ -1,6 +1,7 @@
 #pragma once
 
 #include <rmlui_visual/accessibility.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -71,7 +72,7 @@ struct TimelineScrubberOptions {
     int last = -1; // Negative uses the final frame.
     int position = 0;
     bool enabled = true;
-    std::string label = "Timeline position";
+    std::string label = message("Timeline position");  // Shown in the selected language.
 };
 
 // The parent owns the element. User seeks dispatch a bubbling timeline-seek

@@ -22,6 +22,7 @@ import type {
   PropertyPanelPresentation,
 } from "../../workbench/types.ts";
 import { actionMenuItem, ContextMenu } from "../../workbench/views/ContextMenu.tsx";
+import { t } from "../../workbench/locale.ts";
 import { CollectionInspector, InspectorAction, InspectorChoice } from "./CollectionInspector.tsx";
 import { onElementWindow } from "../../utils/elementWindow.ts";
 import { stripIcons } from "../../icons/iconNames.ts";
@@ -179,7 +180,7 @@ function GalleryCopy(props: { action: ActionPresentation; value: string }) {
     <>
       <InspectorAction action={props.action} onAction={copy} />
       <Show when={failed()}>
-        <small role="alert">Clipboard unavailable. Select the value and copy it manually.</small>
+        <small role="alert">{t("Clipboard unavailable. Select the value and copy it manually.")}</small>
       </Show>
     </>
   );
@@ -379,13 +380,13 @@ function GalleryBody(props: {
         <div
           class="workbench-sash workbench-sash--horizontal workbench-gallery-sash"
           role="separator"
-          aria-label="Resize Gallery Details"
+          aria-label={t("Resize Gallery Details")}
           aria-controls={props.listId}
           aria-orientation="horizontal"
           aria-valuemin={Math.round(bounds().min * 100)}
           aria-valuemax={Math.round(bounds().max * 100)}
           aria-valuenow={Math.round(fraction() * 100)}
-          title="Drag to resize. Double-click or press Enter to restore automatic sizing."
+          title={t("Drag to resize. Double-click or press Enter to restore automatic sizing.")}
           tabIndex={0}
           onKeyDown={(event) => {
             if (event.key === "Escape" && drag) {
@@ -752,10 +753,10 @@ export function CollectionView(props: CollectionProps) {
   const message = () =>
     props.collection.message || (
       props.collection.state === "Loading"
-        ? "Loading…"
+        ? t("Loading…")
         : props.collection.state === "Error"
-        ? "Could not load items."
-        : "No items."
+        ? t("Could not load items.")
+        : t("No items.")
     );
   const hasReadyRows = () =>
     props.collection.state === "Ready" && visible().length > 0;
@@ -837,7 +838,7 @@ export function CollectionView(props: CollectionProps) {
             role={props.collection.state === "Error" ? "alert" : "status"}
             tabIndex={emptyAction()?.enabled ? -1 : 0}
           >
-            {noMatches() ? "No matching items." : message()}
+            {noMatches() ? t("No matching items.") : message()}
           </span>
           <Show when={!inspectorAction()}>{emptyButton()}</Show>
         </div>
@@ -922,7 +923,7 @@ export function CollectionView(props: CollectionProps) {
                     style={{ "--collection-depth": Math.min(32, row().depth) }}
                     title={filtering() || expanded(id) === undefined
                       ? undefined
-                      : expanded(id) ? "Collapse" : "Expand"}
+                      : expanded(id) ? t("Collapse") : t("Expand")}
                     onClick={(event) => {
                       const current = expanded(id);
                       if (current === undefined) return;
@@ -978,7 +979,7 @@ export function CollectionView(props: CollectionProps) {
                     <span
                       class="workbench-collection-progress"
                       role="progressbar"
-                      aria-label={row().title + " progress"}
+                      aria-label={t("{name} progress", { name: row().title })}
                       aria-valuenow={progress().total ? progress().completed : undefined}
                       aria-valuemax={progress().total || undefined}
                     >
@@ -1037,9 +1038,9 @@ export function CollectionView(props: CollectionProps) {
             <input
               type="search"
               class="workbench-gallery-filter"
-              aria-label={gallery().filterHint || "Search"}
+              aria-label={gallery().filterHint || t("Search")}
               aria-controls={listId}
-              placeholder={gallery().filterHint || "Search"}
+              placeholder={gallery().filterHint || t("Search")}
               title={gallery().filterHint}
               value={query()}
               onInput={(event) => setQuery(event.currentTarget.value)}

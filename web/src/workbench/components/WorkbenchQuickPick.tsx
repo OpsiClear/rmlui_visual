@@ -4,6 +4,7 @@ import {
   createSelector,
   createUniqueId,
   For,
+  on,
   onCleanup,
   onMount,
   Show,
@@ -12,10 +13,12 @@ import { Portal } from "solid-js/web";
 import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { accessibleIconName } from "../../icons/iconNames.ts";
 import { suspendEditorWindows } from "../editorDocuments.ts";
+import { language, t } from "../locale.ts";
 import { quickPickActions, type QuickPickPrefix } from "../quickPickProviders.ts";
 import type { QuickPickMatchRange } from "../types.ts";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import { shortcutHint } from "../ui/common.tsx";
+import { toolHint } from "../ui/HoverTooltip.tsx";
 
 function HighlightedText(
   props: { text: string; matches: readonly QuickPickMatchRange[] },
@@ -58,9 +61,9 @@ function QuickPickDialog(props: { store: WorkbenchStore }) {
   const help = () => picker()?.prefix === "?";
   const cue = createMemo(() => {
     const current = picker();
-    if (!current?.prefix) return "Type ? to see search providers";
-    if (current.prefix === "?") return "Search providers · Enter to switch";
-    return `${current.prompt.placeholder} · Backspace for Quick Open`;
+    if (!current?.prefix) return t("Type ? to see search providers");
+    if (current.prefix === "?") return t("Search providers · Enter to switch");
+    return t("{search} · Backspace for Quick Open", { search: current.prompt.placeholder });
   });
   const id = createUniqueId();
   const isSelected = createSelector(() => picker()?.selectedIndex);
@@ -139,6 +142,7 @@ function QuickPickDialog(props: { store: WorkbenchStore }) {
     if (version !== undefined && previous !== undefined && version !== previous) props.store.refreshQuickPick();
     return version;
   });
+  createEffect(on(language, () => props.store.refreshQuickPick(), { defer: true }));
 
   // Fit whole rows from the top, counting their headings, wrapped labels and explanations.
   // The keyboard and wheel still scroll the entire list, including any oversized row.
@@ -352,9 +356,9 @@ function QuickPickDialog(props: { store: WorkbenchStore }) {
             <button
               type="button"
               class="workbench-icon-button workbench-quick-pick-help"
-              aria-label="Quick Open Help"
+              aria-label={t("Quick Open Help")}
               aria-pressed={help()}
-              title={help() ? "Back to Quick Open" : "Quick Open Help"}
+              title={help() ? t("Back to Quick Open") : t("Quick Open Help")}
               onClick={() => switchMode(help() ? "" : "?")}
             >?</button>
           </Show>
@@ -367,7 +371,7 @@ function QuickPickDialog(props: { store: WorkbenchStore }) {
           aria-multiselectable={multi() ? true : undefined}
           tabIndex={menu() ? -1 : undefined}
           aria-activedescendant={menu() ? activeId() : undefined}
-          aria-label={menu() ? picker()?.prompt.placeholder : "Results"}
+          aria-label={menu() ? picker()?.prompt.placeholder : t("Results")}
         >
           <For
             each={picker()?.results}
@@ -381,14 +385,13 @@ function QuickPickDialog(props: { store: WorkbenchStore }) {
               const selected = () => isSelected(result.index);
               const markable = () => multi() && canSelect(result.item.id);
               const marked = () => isMarked(result.item.id);
-              const {
-                category,
-                disabledReason,
-                detail: description,
-              } = result.item;
-              const detail = disabledReason && description && disabledReason !== description
-                ? `${disabledReason} · ${description}`
-                : disabledReason || description;
+              const { category } = result.item;
+              const detail = () => {
+                const { disabledReason, detail: description } = result.item;
+                return disabledReason && description && disabledReason !== description
+                  ? `${disabledReason} · ${description}`
+                  : disabledReason || description;
+              };
               const current = picker()!;
               const previous = current.results[position() - 1]?.item;
               const groups = current.prompt.priorityGroups;
@@ -448,12 +451,12 @@ function QuickPickDialog(props: { store: WorkbenchStore }) {
                       <Show when={menu() || result.item.checked}>
                         <span class="workbench-menu-check">
                           <Show when={result.item.checked}>
-                            <WorkbenchIcon name="check" aria-label={multi() ? "Current" : undefined} />
+                            <WorkbenchIcon name="check" aria-label={multi() ? t("Current") : undefined} />
                           </Show>
                         </span>
                       </Show>
                       <span class="workbench-quick-pick-label">
-                        <Show when={!menu() && category}>
+                        <Show when={!menu() && result.item.category}>
                           {(name) => (
                             <span class="workbench-quick-pick-category">
                               <HighlightedText
@@ -471,8 +474,8 @@ function QuickPickDialog(props: { store: WorkbenchStore }) {
                       </span>
                       <Show when={result.item.shortcut} keyed>{shortcutHint}</Show>
                     </div>
-                    <Show when={detail}>
-                      <span class="workbench-quick-pick-detail">{detail}</span>
+                    <Show when={detail()}>
+                      <span class="workbench-quick-pick-detail">{detail()}</span>
                     </Show>
                   </div>
                 </>
@@ -484,16 +487,16 @@ function QuickPickDialog(props: { store: WorkbenchStore }) {
           <div class="workbench-quick-pick-footer" ref={footer}>
             <span id={`${id}-status`} role="status">
               {picker()?.error || (count()
-                ? `${count()} selected · Enter to open`
-                : multi() ? "Ctrl+Space to select across searches"
-                : "Ctrl+Enter to open to the side")}
+                ? t("{count} selected · Enter to open", { count: count() })
+                : multi() ? t("Ctrl+Space to select across searches")
+                : t("Ctrl+Enter to open to the side"))}
             </span>
             <Show when={count() > 0}>
-              <button type="button" onClick={() => props.store.acceptQuickPick()}>Open Selected</button>
+              <button type="button" onClick={() => props.store.acceptQuickPick()}>{t("Open Selected")}</button>
               <button
                 type="button"
-                aria-label="Clear Selection"
-                title="Clear Selection"
+                aria-label={t("Clear Selection")}
+                title={t("Clear Selection")}
                 onClick={() => {
                   props.store.clearQuickPickMarks();
                   input.focus();
@@ -505,8 +508,8 @@ function QuickPickDialog(props: { store: WorkbenchStore }) {
             <Show when={picker()?.prompt.onAcceptSide}>
               <button
                 type="button"
-                aria-label="Open to the Side"
-                title="Open to the Side (Ctrl+Enter)"
+                aria-label={t("Open to the Side")}
+                title={toolHint(t("Open to the Side"), "Ctrl+Enter")}
                 disabled={!selectedItem() || !canSelect(selectedItem()!.id)}
                 onClick={() => props.store.acceptQuickPick(undefined, true)}
               >

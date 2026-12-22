@@ -9,6 +9,7 @@
 
 namespace rmlui_visual {
 
+inline constexpr auto language_setting = "appearance.language";
 inline constexpr auto theme_setting = "appearance.theme";
 inline constexpr auto density_setting = "appearance.density";
 inline constexpr auto scale_setting = "appearance.scale";
@@ -39,6 +40,9 @@ inline constexpr std::initializer_list<const char*> theme_presets = {"dark-2026"
 inline constexpr double scale_minimum = 0.5;
 inline constexpr double scale_maximum = 3.0;
 inline constexpr double scale_step = 0.25;
+
+inline constexpr auto language_default = "auto";
+inline constexpr std::initializer_list<const char*> language_choices = {"auto", "en", "es", "fr", "de", "pt-BR", "it", "zh-CN", "zh-TW", "ja", "ko", "ru", "tr", "nl", "pl", "id", "vi"};
 
 inline constexpr auto theme_default = "dark";
 inline constexpr std::initializer_list<const char*> theme_choices = {"dark", "light", "hc-dark", "hc-light", "dark-plus", "light-plus", "dark-modern", "light-modern", "visual-studio-dark", "visual-studio-light", "abyss", "kimbie-dark", "monokai", "monokai-dimmed", "quiet-light", "red", "solarized-dark", "solarized-light", "tomorrow-night-blue"};

@@ -15,6 +15,8 @@
  * mapping can be unit-tested in isolation.
  */
 
+import { t } from "../../workbench/locale.ts";
+
 /** High-level lifecycle of the websocket connection from the UI's POV. */
 export type ConnectionPhase = "connecting" | "connected" | "reconnecting";
 
@@ -80,18 +82,18 @@ export function deriveConnectionDisplay(
   if (connected) {
     return {
       phase: "connected",
-      label: label && label.length > 0 ? `${label} | Connected` : "Connected",
+      label: label && label.length > 0 ? t("{label} | Connected", { label }) : t("Connected"),
       showRedDot: false,
       showGreenDot: true,
     };
   }
 
   const target = safeServerUrl && safeServerUrl.length > 0
-    ? `Reconnecting to ${safeServerUrl}...`
-    : "Reconnecting...";
+    ? t("Reconnecting to {server}...", { server: safeServerUrl })
+    : t("Reconnecting...");
   const initial = safeServerUrl && safeServerUrl.length > 0
-    ? `Connecting to ${safeServerUrl}...`
-    : "Connecting...";
+    ? t("Connecting to {server}...", { server: safeServerUrl })
+    : t("Connecting...");
 
   return {
     phase: hasEverConnected ? "reconnecting" : "connecting",

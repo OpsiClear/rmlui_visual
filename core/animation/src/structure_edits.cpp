@@ -1,4 +1,5 @@
 #include <rmlui_visual/animation_edits.hpp>
+#include <rmlui_visual/locale.hpp>
 
 #include "animation_naming.hpp"
 #include "animation_schema.hpp"
@@ -16,12 +17,12 @@
 namespace rmlui_visual {
 namespace {
 
-constexpr const char* no_sequence = "The sequence does not exist.";
-constexpr const char* no_track = "The track does not exist.";
-constexpr const char* no_clip = "The clip does not exist.";
-constexpr const char* beyond = "A time must lie within about 74 days of zero.";
-constexpr const char* not_positive = "A duration must be longer than zero.";
-constexpr const char* overlapping = "Clips on one track cannot overlap.";
+constexpr const char* no_sequence = message("The sequence does not exist.");
+constexpr const char* no_track = message("The track does not exist.");
+constexpr const char* no_clip = message("The clip does not exist.");
+constexpr const char* beyond = message("A time must lie within about 74 days of zero.");
+constexpr const char* not_positive = message("A duration must be longer than zero.");
+constexpr const char* overlapping = message("Clips on one track cannot overlap.");
 
 AnimationEdit refuse(const char* reason) {
     return {Change(), reason};
@@ -91,7 +92,7 @@ AnimationEdit set_sequence_range(const Document& document, std::string_view sequ
 
 AnimationEdit set_sequence_rate(const Document& document, std::string_view sequence, FrameRate rate) {
     if (!is_at(document, sequence, sequence_level)) return refuse(no_sequence);
-    if (!exact(rate)) return refuse("A frame rate must give whole flicks per frame.");
+    if (!exact(rate)) return refuse(message("A frame rate must give whole flicks per frame."));
     const std::string id(sequence);
     Change change;
     set_changed(change, document, id, frame_rate_numerator_property, rate.numerator);
@@ -110,7 +111,7 @@ AnimationEdit add_track(const Document& document, std::string_view sequence, std
 AnimationEdit set_tracks_mute(const Document& document, const std::vector<std::string>& tracks, bool mute) {
     for (const auto& track : tracks)
         if (!is_at(document, track, track_level)) return refuse(no_track);
-    if (tracks.empty()) return refuse("Select a track.");
+    if (tracks.empty()) return refuse(message("Select a track."));
     std::unordered_set<std::string_view> seen;
     Change change;
     for (const auto& track : tracks)
@@ -151,7 +152,7 @@ AnimationEdit add_clip(const Document& document, std::string_view track, Time st
 AnimationEdit set_clip_ranges(const Document& document, const std::vector<ClipRange>& ranges) {
     for (const auto& range : ranges)
         if (!is_at(document, range.clip, clip_level)) return refuse(no_clip);
-    if (ranges.empty()) return refuse("Select a clip.");
+    if (ranges.empty()) return refuse(message("Select a clip."));
     // The last entry of each clip, in the order the clips are first listed.
     std::unordered_map<std::string_view, const ClipRange*> last;
     std::vector<std::string_view> order;
@@ -209,7 +210,7 @@ AnimationEdit split_clip(const Document& document, std::string_view clip, Time t
     if (!within_time_limit(time)) return refuse(beyond);
     const auto window = clip_window(document, clip);
     if (!window || !(window->start < time && time < window->end))
-        return refuse("The time must lie inside the clip.");
+        return refuse(message("The time must lie inside the clip."));
     // The right half's content time at the split equals the left's, so every key keeps its sequence time.
     const auto offset = window->offset + (time - window->start);
     if (!within_time_limit(offset)) return refuse(beyond);
@@ -235,9 +236,9 @@ AnimationEdit split_clip(const Document& document, std::string_view clip, Time t
 }
 
 AnimationEdit delete_items(const Document& document, const std::vector<std::string>& items) {
-    if (items.empty()) return refuse("Select a key, clip or track.");
+    if (items.empty()) return refuse(message("Select a key, clip or track."));
     for (const auto& item : items)
-        if (!schema_level(document, item)) return refuse("The item does not exist.");
+        if (!schema_level(document, item)) return refuse(message("The item does not exist."));
     // The topmost items, each once: an item whose ancestor is listed goes with it. An item lies at most four levels
     // below its sequence, so the walk is short.
     const std::unordered_set<std::string_view> listed(items.begin(), items.end());

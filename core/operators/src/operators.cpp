@@ -1,4 +1,5 @@
 #include <rmlui_visual/operators.hpp>
+#include <rmlui_visual/locale.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -44,7 +45,7 @@ const OperatorParameter* find_parameter(const OperatorDescription& description, 
     return nullptr;
 }
 
-constexpr auto unavailable = "The operator is not available.";
+constexpr auto unavailable = message("The operator is not available.");
 
 // Calls the poll. A poll is a query, so an exception from it disables the operator with the unavailable reason, and
 // its message goes to error for the host's log.
@@ -107,13 +108,13 @@ OperatorRegistry::OperatorRegistry(Document& document, UndoStack& undo, ActionRe
     : document_(document), undo_(undo), actions_(actions) {
     ActionStatus no_undo, no_redo;
     no_undo.enabled = false;
-    no_undo.disabled_reason = "Nothing to undo.";
+    no_undo.disabled_reason = message("Nothing to undo.");
     no_redo.enabled = false;
-    no_redo.disabled_reason = "Nothing to redo.";
-    actions_.add({"edit.undo", "Undo", "Edit", "Ctrl+Z", {}, {{"palette", 0, 0}, {"menubar.edit", 0, 0}}},
+    no_redo.disabled_reason = message("Nothing to redo.");
+    actions_.add({"edit.undo", message("Undo"), message("Edit"), "Ctrl+Z", {}, {{"palette", 0, 0}, {"menubar.edit", 0, 0}}},
         [this] { undo_.undo(); }, [this, no_undo] { return undo_.can_undo() ? ActionStatus() : no_undo; });
     try {
-        actions_.add({"edit.redo", "Redo", "Edit", "Ctrl+Shift+Z", {}, {{"palette", 0, 1}, {"menubar.edit", 0, 1}}},
+        actions_.add({"edit.redo", message("Redo"), message("Edit"), "Ctrl+Shift+Z", {}, {{"palette", 0, 1}, {"menubar.edit", 0, 1}}},
             [this] { undo_.redo(); }, [this, no_redo] { return undo_.can_redo() ? ActionStatus() : no_redo; });
     } catch (...) {
         actions_.remove("edit.undo");
@@ -240,7 +241,9 @@ ActionStatus OperatorRegistry::action_status(const Entry& entry, const ActionCon
         if (!parameter.required) continue;
         if (!prompt_ || !is_promptable(parameter.type)) {
             status.enabled = false;
-            status.disabled_reason = required_reason(parameter);
+            // This status is for menus. A run gives an agent the same reason in English.
+            status.disabled_reason = localize(message("The parameter {name} is required."),
+                {{"name", parameter.name}});
             prompts = false;
             return status;
         }
@@ -265,12 +268,13 @@ OperatorResult OperatorRegistry::run(std::string_view id, const OperatorParams& 
     return run_impl(id, params, context, nullptr);
 }
 
-OperatorResult OperatorRegistry::run_captured(const ActionTarget& target, const OperatorParams& params) {
-    return run_impl(target.id(), params, target.context(), &target);
+OperatorResult OperatorRegistry::run_captured(const ActionTarget& target, const OperatorParams& params,
+        ActionTrigger trigger) {
+    return run_impl(target.id(), params, target.context(), &target, trigger);
 }
 
 OperatorResult OperatorRegistry::run_impl(std::string_view id, const OperatorParams& params,
-        const ActionContext& context, const ActionTarget* target) {
+        const ActionContext& context, const ActionTarget* target, ActionTrigger trigger) {
     const auto found = entries_.find(id);
     if (found == entries_.end()) return refused("There is no operator " + std::string(id) + ".");
     const auto entry = found->second;
@@ -279,15 +283,18 @@ OperatorResult OperatorRegistry::run_impl(std::string_view id, const OperatorPar
     auto result = admit(*entry, params, context, filled, target != nullptr);
     if (!result) return result;
     if (target && !actions_.permits_parameters(*target)) return refused(unavailable);
-    const auto change = entry->execute(document_, filled, context);
-    if (change.empty()) return result;
-    undo_.commit(entry->title, change, entry->merge_key ? entry->merge_key(filled, context) : std::string());
-    // A change can create an ID and remove it again, so only the IDs that remain count as created.
-    std::set<std::string_view> listed;
-    for (const auto& edit : change.edits()) {
-        if (edit.kind != Change::Kind::Create || !document_.contains(edit.id)) continue;
-        if (listed.insert(edit.id).second) result.created.push_back(edit.id);
-    }
+    // An operator that runs as an action's handler was already reported by the registry.
+    observe_action(target ? actions_.observer() : nullptr, id, trigger, [&] {
+        const auto change = entry->execute(document_, filled, context);
+        if (change.empty()) return;
+        undo_.commit(entry->title, change, entry->merge_key ? entry->merge_key(filled, context) : std::string());
+        // A change can create an ID and remove it again, so only the IDs that remain count as created.
+        std::set<std::string_view> listed;
+        for (const auto& edit : change.edits()) {
+            if (edit.kind != Change::Kind::Create || !document_.contains(edit.id)) continue;
+            if (listed.insert(edit.id).second) result.created.push_back(edit.id);
+        }
+    });
     return result;
 }
 
@@ -314,29 +321,30 @@ OperatorGroup::~OperatorGroup() {
 
 OperatorResult run_guarded(const OperatorRegistry& operators, const std::function<OperatorResult()>& run,
         const Translate* translate) {
-    const auto text = [&](std::string_view english) {
-        return translate && *translate ? (*translate)(english) : std::string(english);
-    };
+    const auto text = [&](std::string_view english) { return translated(translate, english); };
     const auto& document = operators.document();
     const auto& undo = operators.undo();
     const auto revision = document.revision();
     const auto clears = undo.clear_count();
     std::string error, reason;
     try {
-        return run();
+        auto result = run();
+        // Polls keep their reasons in English, which agents read. This one goes to the user.
+        if (!result) result.reason = localize(result.reason);
+        return result;
     } catch (const std::exception& caught) {
         error = caught.what();
-        reason = guard_sentence(error, text("The command failed."));
+        reason = guard_sentence(error, text(message("The command failed.")));
         if (error.empty()) error = "An exception without a message";
     } catch (...) {
         error = "An exception that is not a std::exception";
-        reason = text("The command failed.");
+        reason = text(message("The command failed."));
     }
     // A change that stays in the document is reported, and so is the clear of the steps that a listener's throw
     // causes. A group that ends while the exception unwinds keeps its step.
     if (document.revision() != revision) {
-        reason += " " + (undo.clear_count() != clears ? text("The change was made, and the undo history was cleared.") :
-            text("The change was made."));
+        reason += " " + (undo.clear_count() != clears ? text(message("The change was made, and the undo history was cleared.")) :
+            text(message("The change was made.")));
     }
     OperatorResult result;
     result.reason = std::move(reason);

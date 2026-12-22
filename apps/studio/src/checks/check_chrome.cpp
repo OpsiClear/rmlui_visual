@@ -143,7 +143,7 @@ void check_notifications(Studio& studio, double& seconds, const std::filesystem:
         !studio.actions.status(clear_notifications_action).enabled, "Notifications: Clear All left entries or actions");
     choose(studio, do_not_disturb_action);
     key(studio, GLFW_KEY_ESCAPE);
-    check(!studio.preferences.values().do_not_disturb && workbench.bounds(toast).width == 0,
+    check(!studio.preferences.on(do_not_disturb_setting) && workbench.bounds(toast).width == 0,
         "Do Not Disturb: disabling the mode replayed a silent notification");
     check(studio.actions.invoke(new_action) && studio.path.empty(), "Notifications: could not return to Untitled");
     draw(studio);
@@ -284,7 +284,7 @@ void check_tool_and_status_menus(Studio& studio, const std::filesystem::path& pr
     key(studio, GLFW_KEY_ESCAPE);
     check(workbench.bounds(operation).width == 0 && workbench.bounds(bell).width == 0,
         "Status Bar: toggling items did not hide their controls");
-    studio.preferences = StudioPreferences(preferences, studio.actions);
+    studio.preferences.load(preferences, studio.actions);
     draw(studio);
     check(workbench.bounds(operation).width == 0 && workbench.bounds(bell).width == 0 &&
         workbench.bounds(add_object_operator).width == 0 && workbench.focus_status_bar() &&
@@ -365,15 +365,14 @@ void check_tool_and_status_menus(Studio& studio, const std::filesystem::path& pr
 void check_chrome(Studio& studio, double& seconds) {
     TemporaryDirectory directory(studio);
     const auto preferences = directory.path / "studio.prefs";
-    auto original = std::move(studio.preferences);
-    studio.preferences = StudioPreferences(preferences, studio.actions);
+    studio.preferences.load(preferences, studio.actions);
     draw(studio);
     check_open_view(studio);
     check_notifications(studio, seconds, directory.path);
     check_overflow_pages(studio);
     check_tool_and_status_menus(studio, preferences);
     check(studio.actions.invoke(new_action) && !studio.undo.can_redo(), "Chrome: New did not clear the toolbar's redo");
-    studio.preferences = std::move(original);
+    studio.preferences.load({}, studio.actions);
     studio.workbench.clear_focus();
     draw(studio);
     expect_settles(studio, "Chrome: returning from the customization menus did not settle");

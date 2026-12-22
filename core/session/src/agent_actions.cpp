@@ -199,7 +199,7 @@ std::string AgentActionCatalog::invoke(const ActionRegistry& actions, std::strin
     }
     if (!command->parameterized) {
         if (params != args.end() && !params->empty()) throw std::invalid_argument("This command takes no parameters");
-        if (!actions.invoke(target)) throw std::runtime_error(unavailable);
+        if (!actions.invoke(target, ActionTrigger::Agent)) throw std::runtime_error(unavailable);
         return R"({"invoked":true})";
     }
     if (!operators || operators != operators_) throw std::runtime_error(unavailable);
@@ -212,7 +212,7 @@ std::string AgentActionCatalog::invoke(const ActionRegistry& actions, std::strin
         throw std::invalid_argument("Invalid operator parameter value");
     }
     const auto revision = operators->document().revision();
-    auto result = operators->run_captured(target, values);
+    auto result = operators->run_captured(target, values, ActionTrigger::Agent);
     if (!result) throw std::runtime_error("Command is not available with these parameters");
     return operator_result(std::move(result), revision != operators->document().revision());
 }

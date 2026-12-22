@@ -15,13 +15,14 @@
 namespace rmlui_visual {
 
 // A question that ParameterPrompt::ask() puts to the user, without an operator: a required promptable parameter, whose
-// description and choices are shown as given, the text that its query starts with, and a check of a typed value.
+// description and labels are shown as given, the text that its query starts with, and a check of a typed value.
 struct PromptQuestion {
     OperatorParameter parameter;
     std::string query;
     // Returns a full sentence that refuses the value, which disables the accept row with it, or an empty string.
     // Choices are not checked.
     std::function<std::string(const DocumentValue&)> validate;
+    std::vector<std::string> labels;  // Shown for the parameter's choices, in order. Empty shows the choices.
 };
 
 // Asks for an operator's missing promptable parameters one at a time in a Quick Pick, then runs it. A host shows
@@ -31,7 +32,7 @@ struct PromptQuestion {
 // operator's reason. Operators that read view state, such as the scene's operators reading the selection, read it
 // as it is when the last answer is accepted. A Document::replace() cancels the prompt, because the captured context
 // names objects of the old document. The prompt never throws from an operator: accept() and invoke() run through
-// run_guarded(). Built-in texts go through translate when it is set. Both the registry and its document outlive
+// run_guarded(). Built-in texts go through translate, or through localize() without one. Both the registry and its document outlive
 // the prompt.
 class ParameterPrompt {
     OperatorRegistry& operators_;
@@ -96,7 +97,8 @@ public:
     // a refusal with the action's disabled reason when it cannot run, or with the message of an exception it threw,
     // and otherwise done, whether the action ran or started a prompt. For an operator whose poll threw, the refusal
     // carries the poll's message in its error, so a host logs it once per invocation and not on every frame.
-    OperatorResult invoke(const ActionRegistry& actions, const ActionTarget& target);
+    OperatorResult invoke(const ActionRegistry& actions, const ActionTarget& target,
+        ActionTrigger trigger = ActionTrigger::Program);
 };
 
 }

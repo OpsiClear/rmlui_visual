@@ -60,6 +60,7 @@ struct BreadcrumbsMount {
 };
 
 struct OverlayMount {
+    std::uint64_t language = 0;
     float placed_scale = 0;
     bool last_blocked = false;
     Rect cached_bounds;

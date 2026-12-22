@@ -50,11 +50,12 @@ class InspectorModule::PropertiesPane final : private Rml::EventListener {
     // The view and its revision that the controls show, and the ones that take_view_moved() last reported. A view is
     // compared by address too, because the host may lend another one between frames. Revisions are unique across views,
     // so a view built where a destroyed one was still differs. The revision of ModuleContext::types goes with them,
-    // because the registry decides which objects the transform and color fields cover.
+    // because the registry decides which objects the transform and color fields cover. The language the labels are in
+    // goes with them too.
     const EvaluatedView* shown_view_ = nullptr;
-    std::uint64_t shown_revision_ = 0, shown_types_ = 0;
+    std::uint64_t shown_revision_ = 0, shown_types_ = 0, shown_language_ = 0;
     const EvaluatedView* asked_view_ = nullptr;
-    std::uint64_t asked_revision_ = 0, asked_types_ = 0;
+    std::uint64_t asked_revision_ = 0, asked_types_ = 0, asked_language_ = 0;
     // Set when place() committed or refused a draft, which the host placed other parts before.
     bool placed_commit_ = false;
     // The refused or failed commits, until each is taken. A commit that applies drops the refusals without an error,

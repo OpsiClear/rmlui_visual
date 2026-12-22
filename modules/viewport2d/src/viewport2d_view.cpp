@@ -2,6 +2,7 @@
 
 #include <rmlui_visual/dawn_backend.hpp>
 #include <rmlui_visual/design_tokens.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/media_widgets.hpp>
 #include <rmlui_visual/rml_panes.hpp>
 
@@ -84,7 +85,8 @@ struct Viewport2DView::Impl final : Rml::EventListener, std::enable_shared_from_
     Viewport2DRenderer* renderer = nullptr;
     RmlPanes panes;
     Rml::ObserverPtr<Rml::Element> surface, document, bar, bar_line, marquee;
-    Rml::ObserverPtr<Rml::Element> readout, scale_text, empty_text, measure_text, zoom_text, calibration_text;
+    Rml::ObserverPtr<Rml::Element> readout, scale_text, empty_text, measure_text, zoom_label, zoom_text,
+        calibration_text;
     Rml::ObserverPtr<Rml::Element> tile_status_text;
     struct Label {
         Rml::ObserverPtr<Rml::Element> node;
@@ -110,6 +112,7 @@ struct Viewport2DView::Impl final : Rml::EventListener, std::enable_shared_from_
     int width = 0, height = 0, max_side = 8192, button = 0;
     float dpr = 1;
     bool shown = false, dirty = true, focus_pending = false;
+    std::uint64_t language = 0;
     bool pressed = false, panning = false, last_was_pan = false, space = false, additive = false;
     bool vertex_editing = false;
 
@@ -149,6 +152,7 @@ struct Viewport2DView::Impl final : Rml::EventListener, std::enable_shared_from_
         calibration_text.reset();
         empty_text.reset();
         tile_status_text.reset();
+        zoom_label.reset();
         zoom_text.reset();
         marquee.reset();
         panes.clear();
@@ -380,7 +384,8 @@ struct Viewport2DView::Impl final : Rml::EventListener, std::enable_shared_from_
         }
         const bool failed = renderer->has_failed_tiles();
         const bool busy = renderer->loading();
-        const std::string label = failed ? "Some tiles failed to load" : (busy ? "Loading tiles..." : "");
+        const std::string label(failed ? localize("Some tiles failed to load") :
+            busy ? localize("Loading tiles...") : std::string_view());
         const bool created = !tile_status_text && !label.empty();
         if (!created && label == last_tile_status && failed == last_tile_failed) return;
         last_tile_status = label;
@@ -405,6 +410,14 @@ struct Viewport2DView::Impl final : Rml::EventListener, std::enable_shared_from_
         }
     }
 
+    void name_readout() {
+        language = language_revision();
+        bar->SetAttribute("aria-label", std::string(localize("Horizontal scale")));
+        static_cast<Rml::ElementText*>(zoom_label.get())->SetText(std::string(localize("Zoom")) + " ");
+        zoom_text->GetParentNode()->SetAttribute("aria-label", std::string(localize("Digital zoom")));
+        dirty = true;
+    }
+
     void update_scale() {
         readout->SetProperty("display", "flex");
         const auto scale = state.scale();
@@ -414,7 +427,7 @@ struct Viewport2DView::Impl final : Rml::EventListener, std::enable_shared_from_
         });
         auto calibration = state.source_scale_caption;
         if (!calibration.empty()) calibration += " \xc2\xb7 ";
-        calibration += scale.unit == "px" ? "Calibration unknown" :
+        calibration += scale.unit == "px" ? std::string(localize("Calibration unknown")) :
             scale.pixel_size(source == state.layers.end() ? 1. : source->pixel_size);
         static_cast<Rml::ElementText*>(zoom_text.get())->SetText(viewport2d_zoom_percent(camera.zoom));
         static_cast<Rml::ElementText*>(calibration_text.get())->SetText(calibration);
@@ -734,7 +747,6 @@ void Viewport2DView::mount(Rml::Element& parent, std::string id) {
     style_readout(*readout);
     auto bar = doc->CreateElement("div");
     bar->SetClass("viewport2d-scale", true);
-    bar->SetAttribute("aria-label", "Horizontal scale");
     bar->SetProperty("display", "flex");
     bar->SetProperty("flex-direction", "column");
     bar->SetProperty("align-items", "flex-start");
@@ -748,10 +760,9 @@ void Viewport2DView::mount(Rml::Element& parent, std::string id) {
     impl.bar_line = bar->AppendChild(std::move(bar_line))->GetObserverPtr();
     impl.bar = readout->AppendChild(std::move(bar))->GetObserverPtr();
     auto values = doc->CreateElement("div");
-    values->AppendChild(doc->CreateTextNode("Zoom "));
+    impl.zoom_label = values->AppendChild(doc->CreateTextNode(""))->GetObserverPtr();
     auto zoom = doc->CreateElement("span");
     zoom->SetClass("viewport2d-zoom", true);
-    zoom->SetAttribute("aria-label", "Digital zoom");
     impl.zoom_text = zoom->AppendChild(doc->CreateTextNode(""))->GetObserverPtr();
     values->AppendChild(std::move(zoom));
     auto calibration = doc->CreateElement("div");
@@ -760,6 +771,7 @@ void Viewport2DView::mount(Rml::Element& parent, std::string id) {
     values->AppendChild(std::move(calibration));
     readout->AppendChild(std::move(values));
     impl.readout = added->AppendChild(std::move(readout))->GetObserverPtr();
+    impl.name_readout();
     auto marquee = doc->CreateElement("div");
     marquee->SetProperty("position", "absolute");
     marquee->SetProperty("border", "var(--border-width) var(--vscode-focusBorder)");
@@ -778,6 +790,7 @@ void Viewport2DView::place(Rect bounds, float dpr) {
         return;
     }
     if (impl.panes.place(impl.id, bounds, dpr)) impl.panes.set_visible(impl.id, true);
+    if (impl.language != language_revision()) impl.name_readout();
     impl.shown = true;
     const auto pixels = [&](float size) { return int(std::clamp(std::round(size * double(dpr)), 1.0, double(impl.max_side))); };
     const auto width = pixels(bounds.width), height = pixels(bounds.height);

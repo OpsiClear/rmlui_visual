@@ -1,6 +1,7 @@
 #include <rmlui_visual/timeline_model.hpp>
 #include <rmlui_visual/animation.hpp>
 #include <rmlui_visual/animation_edits.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/scene_model.hpp>
 
 #include "timeline_operators.hpp"
@@ -22,8 +23,8 @@ namespace {
 
 using Text = std::function<std::string(std::string_view)>;
 
-constexpr auto select_object_reason = "Select an object to key.";
-constexpr auto not_keyable_reason = "Only scene objects can be keyed.";
+constexpr auto select_object_reason = message("Select an object to key.");
+constexpr auto not_keyable_reason = message("Only scene objects can be keyed.");
 
 const std::string* string_parameter(const OperatorParams& params, std::string_view name) {
     const auto found = params.find(name);
@@ -119,7 +120,7 @@ std::string transform_merge_key(const OperatorParams& params, const ActionContex
     return std::string(animated_transform_operator) + ":" + std::to_string(*gesture);
 }
 
-constexpr auto no_sequence_reason = "Add a sequence first.";
+constexpr auto no_sequence_reason = message("Add a sequence first.");
 
 template <typename Value>
 const Value* value_of(const OperatorParams& params, std::string_view name) {
@@ -183,7 +184,7 @@ std::vector<std::string> targets(const Document& document, const OperatorParams&
     return carried(document, std::move(chosen));
 }
 
-constexpr auto shared_channel_reason = "Two keys of one channel cannot move to one time.";
+constexpr auto shared_channel_reason = message("Two keys of one channel cannot move to one time.");
 
 // Whether two of the keys share a channel, where set_key_times() would keep only one of them at one time.
 bool share_a_channel(const Document& document, const std::vector<std::string>& keys) {
@@ -262,7 +263,7 @@ std::vector<KeyTime> moved_keys(const Document& document, const std::vector<std:
 void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
         std::shared_ptr<const AnimationIndex> index) {
     using Type = ParameterType;
-    const auto category = text("Timeline");
+    const auto category = text(message("Timeline"));
     const std::vector<std::string> interpolations{"constant", "linear", "bezier"};
     // The members of the timeline selection of one type, with the builder's sentence for an empty list.
     const auto members = [&selection](const char* parameter, const char* type,
@@ -304,14 +305,14 @@ void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
         return declared;
     };
 
-    add({add_sequence_operator, text("Add Sequence"), category, "", "", {{"palette", 5, 0}}},
+    add({add_sequence_operator, text(message("Add Sequence")), category, "", "", {{"palette", 5, 0}}},
         "Adds a root sequence of 24 fps over frames 1 to 250 with one animation track.",
         {parameter("name", "The new sequence's name; when omitted or blank, Sequence N.", Type::String)}, named,
         [](const Document& document, const OperatorParams& params, const std::vector<std::string>&) {
             const auto* name = string_parameter(params, "name");
             return std::optional<AnimationEdit>(add_sequence(document, name ? *name : std::string_view()));
         }, false);
-    add({set_sequence_range_operator, text("Set Sequence Range"), category},
+    add({set_sequence_range_operator, text(message("Set Sequence Range")), category},
         "Sets the range of a sequence, whose clips and keys keep their times.",
         {parameter("sequence", "The sequence to change; when omitted, the current sequence.", Type::String),
             parameter("start", "The time the range starts at.", Type::Time, true),
@@ -322,7 +323,7 @@ void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
             if (!start || !duration) return std::optional<AnimationEdit>();
             return std::optional<AnimationEdit>(set_sequence_range(document, ids.front(), *start, *duration));
         }, false);
-    add({set_sequence_rate_operator, text("Set Frame Rate"), category},
+    add({set_sequence_rate_operator, text(message("Set Frame Rate")), category},
         "Sets the frame rate of a sequence, keeping every time in flicks.",
         {parameter("sequence", "The sequence to change; when omitted, the current sequence.", Type::String),
             parameter("numerator", "The frames per second times the denominator.", Type::Integer, true),
@@ -335,7 +336,7 @@ void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
             return std::optional<AnimationEdit>(set_sequence_rate(document, ids.front(),
                 FrameRate{*numerator, *denominator}));
         }, false);
-    add({add_track_operator, text("Add Track"), category},
+    add({add_track_operator, text(message("Add Track")), category},
         "Appends an unmuted animation track to a sequence.",
         {parameter("sequence", "The sequence to add the track to.", Type::String, true),
             parameter("name", "The new track's name; when omitted or blank, Track N.", Type::String)}, named,
@@ -345,7 +346,7 @@ void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
             if (!sequence_id) return std::optional<AnimationEdit>();
             return std::optional<AnimationEdit>(add_track(document, *sequence_id, name ? *name : std::string_view()));
         }, false);
-    add({set_track_mute_operator, text("Mute Track"), category},
+    add({set_track_mute_operator, text(message("Mute Track")), category},
         "Mutes or unmutes tracks, whose clips then drive nothing or drive again.",
         {parameter("track", "The track to change; when omitted, the selected tracks, or the context item alone when "
             "that item is not selected.", Type::String),
@@ -355,7 +356,7 @@ void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
             if (!mute) return std::optional<AnimationEdit>();
             return std::optional<AnimationEdit>(set_tracks_mute(document, ids, *mute));
         }, false);
-    add({add_clip_operator, text("Add Clip"), category},
+    add({add_clip_operator, text(message("Add Clip")), category},
         "Appends a clip to a track, or to a new track right after it when the clip would overlap one of its clips.",
         {parameter("track", "The track to add the clip to.", Type::String, true),
             parameter("start", "The sequence time the clip starts at.", Type::Time, true),
@@ -367,7 +368,7 @@ void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
             if (!track || !start || !duration) return std::optional<AnimationEdit>();
             return std::optional<AnimationEdit>(add_clip(document, *track, *start, *duration));
         }, false);
-    add({set_clip_range_operator, text("Set Clip Range"), category},
+    add({set_clip_range_operator, text(message("Set Clip Range")), category},
         "Moves or trims clips, whose keys keep their content times unless a new offset is given.",
         {parameter("clip", "The clip to change; when omitted, the selected clips, or the context item alone when that "
             "item is not selected.", Type::String),
@@ -387,7 +388,7 @@ void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
             for (const auto& clip : ids) ranges.push_back({clip, *start, *duration, offset});
             return std::optional<AnimationEdit>(set_clip_ranges(document, ranges));
         }, true);
-    add({move_clips_operator, text("Move Clips"), category},
+    add({move_clips_operator, text(message("Move Clips")), category},
         "Moves clips by one time with their keys, judging overlaps where the clips end up.",
         {parameter("clip", "The clip to move; when omitted, the selected clips, or the context item alone when that "
             "item is not selected.", Type::String),
@@ -399,7 +400,7 @@ void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
             if (!delta) return std::optional<AnimationEdit>();
             return std::optional<AnimationEdit>(set_clip_ranges(document, moved_clips(document, ids, *delta)));
         }, true);
-    add({split_clip_operator, text("Split Clip"), category},
+    add({split_clip_operator, text(message("Split Clip")), category},
         "Splits clips at a sequence time into two clips that show exactly what the clip showed.",
         {parameter("clip", "The clip to split; when omitted, the selected clips, or the context item alone when that "
             "item is not selected.", Type::String),
@@ -409,7 +410,7 @@ void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
             if (!time) return std::optional<AnimationEdit>();
             return split_clips(document, ids, *time);
         }, false);
-    add({insert_key_operator, text("Insert Key"), category},
+    add({insert_key_operator, text(message("Insert Key")), category},
         "Inserts a key into a channel, or gives a key at the same time the value.",
         {parameter("channel", "The channel to key.", Type::String, true),
             parameter("time", "The key's content time in its clip.", Type::Time, true),
@@ -426,7 +427,7 @@ void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
             return std::optional<AnimationEdit>(insert_key(document, *channel, *time, *value,
                 interpolation.value_or(Interpolation::Bezier)));
         }, false);
-    add({set_key_time_operator, text("Set Key Time"), category},
+    add({set_key_time_operator, text(message("Set Key Time")), category},
         "Moves keys to a content time, where a key dropped onto another key replaces it.",
         {parameter("key", "The key to move; when omitted, the selected keys, or the context item alone when that "
             "item is not selected.", Type::String),
@@ -443,7 +444,7 @@ void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
                 edit = AnimationEdit{Change(), shared_channel_reason};
             return std::optional<AnimationEdit>(std::move(edit));
         }, true);
-    add({move_keys_operator, text("Move Keys"), category},
+    add({move_keys_operator, text(message("Move Keys")), category},
         "Moves keys by one time, where a key dropped onto another key replaces it.",
         {parameter("key", "The key to move; when omitted, the selected keys, or the context item alone when that "
             "item is not selected.", Type::String),
@@ -455,11 +456,11 @@ void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
             if (!delta) return std::optional<AnimationEdit>();
             return std::optional<AnimationEdit>(set_key_times(document, moved_keys(document, ids, *delta)));
         }, true);
-    add({set_key_value_operator, text("Set Key Value"), category, "", "", {{"palette", 5, 1}}},
+    add({set_key_value_operator, text(message("Set Key Value")), category, "", "", {{"palette", 5, 1}}},
         "Sets the value of keys.",
         {parameter("key", "The key to change; when omitted, the selected keys, or the context item alone when that "
             "item is not selected.", Type::String),
-            parameter("value", "The new value, a finite number.", Type::Real, true),
+            parameter("value", message("The new value, a finite number."), Type::Real, true),
             parameter("gesture", "A drag's number, so the commits that share it merge into one undo step.",
                 Type::Integer)}, keys,
         [](const Document& document, const OperatorParams& params, const std::vector<std::string>& ids) {
@@ -467,11 +468,11 @@ void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
             if (!value) return std::optional<AnimationEdit>();
             return std::optional<AnimationEdit>(set_key_values(document, ids, *value));
         }, true);
-    add({set_key_interpolation_operator, text("Set Interpolation"), category, "", "", {{"palette", 5, 2}}},
+    add({set_key_interpolation_operator, text(message("Set Interpolation")), category, "", "", {{"palette", 5, 2}}},
         "Sets how the segment after each key moves, giving Bezier keys flat handles a third of a segment long.",
         {parameter("key", "The key to change; when omitted, the selected keys, or the context item alone when that "
             "item is not selected.", Type::String),
-            with_choices(parameter("interpolation", "How the segment after the key moves.", Type::String, true),
+            with_choices(parameter("interpolation", message("How the segment after the key moves."), Type::String, true),
                 interpolations)}, keys,
         [](const Document& document, const OperatorParams& params, const std::vector<std::string>& ids) {
             const auto* name = string_parameter(params, "interpolation");
@@ -479,7 +480,7 @@ void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
             if (!interpolation) return std::optional<AnimationEdit>();
             return std::optional<AnimationEdit>(set_key_interpolation(document, ids, *interpolation));
         }, false);
-    add({set_key_handles_operator, text("Set Key Handles"), category},
+    add({set_key_handles_operator, text(message("Set Key Handles")), category},
         "Sets the Bezier handles of keys, relative to each key.",
         {parameter("key", "The key to change; when omitted, the selected keys, or the context item alone when that "
             "item is not selected.", Type::String),
@@ -496,7 +497,7 @@ void add_edits(const AddEdit& add, const Text& text, const Selection& selection,
             return std::optional<AnimationEdit>(set_key_handles(document, ids, *left_time, *right_time, *left_value,
                 *right_value));
         }, false);
-    add({delete_timeline_items_operator, text("Delete Timeline Items"), category, "", "",
+    add({delete_timeline_items_operator, text(message("Delete Timeline Items")), category, "", "",
             {{"palette", 5, 3}, {timeline_context_surface, 1, 0}}},
         "Deletes keys, clips and tracks with their descendants and the channels left without keys.",
         {parameter("item", "The item to delete; when omitted, the selected keys, clips and tracks, or the context "
@@ -529,7 +530,7 @@ std::vector<std::string> add_timeline_operators(TimelineOperatorContext context,
         return translate && *translate ? (*translate)(english) : std::string(english);
     };
     auto& operators = context.operators;
-    const auto category = text("Animation");
+    const auto category = text(message("Animation"));
     std::vector<std::string> added;
     const auto add = [&](ActionDefinition action, const char* description, std::vector<OperatorParameter> parameters,
             OperatorRegistry::Execute execute, OperatorRegistry::Poll poll, OperatorRegistry::MergeKey merge_key = {}) {
@@ -541,7 +542,7 @@ std::vector<std::string> add_timeline_operators(TimelineOperatorContext context,
     auto& object_selection = context.object_selection;
     auto* types = context.types;
     try {
-        add({key_property_operator, text("Key Property"), category},
+        add({key_property_operator, text(message("Key Property")), category},
             "Keys a property of objects at a time in the current sequence, creating the sequence, track, clip and "
             "channel it lacks.",
             {parameter("object", "The scene object to key; when omitted, the operator keys the spatial objects of the "
@@ -574,7 +575,7 @@ std::vector<std::string> add_timeline_operators(TimelineOperatorContext context,
                 return status_of(commit_edit(document, *index, params, property), text);
             };
         };
-        add({animated_transform_operator, text("Set Transform at Time"), category},
+        add({animated_transform_operator, text(message("Set Transform at Time")), category},
             "Sets an object's transform as shown at a time, keying the animated components that change and storing "
             "the others.",
             {parameter("object", "The object to change.", ParameterType::String, true),
@@ -584,7 +585,7 @@ std::vector<std::string> add_timeline_operators(TimelineOperatorContext context,
                 parameter("gesture", "A drag's number, so the commits that share it merge into one undo step.",
                     ParameterType::Integer)},
             commit(object_transform_property), poll(object_transform_property), transform_merge_key);
-        add({animated_color_operator, text("Set Color at Time"), category},
+        add({animated_color_operator, text(message("Set Color at Time")), category},
             "Sets an object's color as shown at a time, keying the animated channels that change and storing the "
             "others.",
             {parameter("object", "The object to change.", ParameterType::String, true),
@@ -716,20 +717,18 @@ OperatorResult refused(std::string reason) {
 std::vector<PropertyField> key_fields(const Document& document, std::string_view key, const Translate* translate) {
     const auto place = key_place(document, key);
     if (!place) return {};
-    const auto text = [translate](std::string_view english) {
-        return translate && *translate ? (*translate)(english) : std::string(english);
-    };
+    const auto text = [translate](std::string_view english) { return translated(translate, english); };
     const auto* name = stored<std::string>(document, key, interpolation_property);
     const auto interpolation = name ? parse_interpolation(*name).value_or(Interpolation::Linear) :
         Interpolation::Linear;
     const char* chosen = interpolation == Interpolation::Constant ? "constant" :
         interpolation == Interpolation::Bezier ? "bezier" : "linear";
     std::vector<PropertyField> fields;
-    fields.push_back(key_field(key_time_control, text("Time"), PropertyKind::Time,
+    fields.push_back(key_field(key_time_control, text(message("Time")), PropertyKind::Time,
         time_draft((place->start + place->time - place->offset).flicks, place->rate), place->rate));
-    fields.push_back(key_field(key_value_control, text("Value"), PropertyKind::Real, number_draft(place->value)));
-    auto choice = key_field(key_interpolation_control, text("Interpolation"), PropertyKind::Choice, chosen);
-    choice.choices = {{"constant", text("Constant")}, {"linear", text("Linear")}, {"bezier", text("Bezier")}};
+    fields.push_back(key_field(key_value_control, text(message("Value")), PropertyKind::Real, number_draft(place->value)));
+    auto choice = key_field(key_interpolation_control, text(message("Interpolation")), PropertyKind::Choice, chosen);
+    choice.choices = {{"constant", text(message("Constant"))}, {"linear", text(message("Linear"))}, {"bezier", text(message("Bezier"))}};
     fields.push_back(std::move(choice));
     if (interpolation != Interpolation::Bezier) return fields;
     const auto handle_time = [&](const char* property) {
@@ -740,13 +739,13 @@ std::vector<PropertyField> key_fields(const Document& document, std::string_view
         const auto* value = stored<double>(document, key, property);
         return number_draft(value ? *value : 0);
     };
-    fields.push_back(key_field(left_time_control, text("Left Handle Time"), PropertyKind::Time,
+    fields.push_back(key_field(left_time_control, text(message("Left Handle Time")), PropertyKind::Time,
         handle_time(left_time_property), place->rate));
-    fields.push_back(key_field(left_value_control, text("Left Handle Value"), PropertyKind::Real,
+    fields.push_back(key_field(left_value_control, text(message("Left Handle Value")), PropertyKind::Real,
         handle_value(left_value_property)));
-    fields.push_back(key_field(right_time_control, text("Right Handle Time"), PropertyKind::Time,
+    fields.push_back(key_field(right_time_control, text(message("Right Handle Time")), PropertyKind::Time,
         handle_time(right_time_property), place->rate));
-    fields.push_back(key_field(right_value_control, text("Right Handle Value"), PropertyKind::Real,
+    fields.push_back(key_field(right_value_control, text(message("Right Handle Value")), PropertyKind::Real,
         handle_value(right_value_property)));
     return fields;
 }
@@ -755,9 +754,7 @@ std::string key_caption(const Document& document, std::string_view key, const Tr
     if (!document.contains(key) || document.type(key) != key_type) return {};
     const auto channel = document.parent(key);
     if (channel.empty() || document.type(channel) != channel_type) return {};
-    const auto text = [translate](std::string_view english) {
-        return translate && *translate ? (*translate)(english) : std::string(english);
-    };
+    const auto text = [translate](std::string_view english) { return translated(translate, english); };
     const auto* target = stored<Ref>(document, channel, target_property);
     const auto* property = stored<std::string>(document, channel, channel_property_property);
     const auto* component = stored<std::string>(document, channel, component_property);
@@ -768,10 +765,10 @@ std::string key_caption(const Document& document, std::string_view key, const Tr
     std::string caption = object + " · " + timeline_property_label(property ? *property : std::string(), translate);
     const std::string_view part = component ? std::string_view(*component) : std::string_view();
     // The groups and axes of a transform as Properties labels them, and a color's channels.
-    constexpr std::pair<const char*, const char*> groups[] = {{"translation.", "Location"},
-        {"rotation_degrees.", "Rotation"}, {"scale.", "Scale"}};
-    constexpr std::pair<const char*, const char*> channels[] = {{"r", "Red"}, {"g", "Green"}, {"b", "Blue"},
-        {"a", "Alpha"}};
+    constexpr std::pair<const char*, const char*> groups[] = {{"translation.", message("Location")},
+        {"rotation_degrees.", message("Rotation")}, {"scale.", message("Scale")}};
+    constexpr std::pair<const char*, const char*> channels[] = {{"r", message("Red")}, {"g", message("Green")},
+        {"b", message("Blue")}, {"a", message("Alpha")}};
     const auto axis = [](std::string_view name) {
         return name.size() == 1 && name[0] >= 'x' && name[0] <= 'z' ? std::string(1, char(name[0] - 'a' + 'A')) :
             std::string(name);
@@ -791,11 +788,9 @@ std::string timeline_property_label(std::string_view property, const Translate* 
         const char* property;
         const char* label;
     };
-    constexpr PropertyLabel property_labels[] = {{object_transform_property, "Transform"},
-        {object_color_property, "Color"}};
-    const auto text = [translate](std::string_view english) {
-        return translate && *translate ? (*translate)(english) : std::string(english);
-    };
+    constexpr PropertyLabel property_labels[] = {{object_transform_property, message("Transform")},
+        {object_color_property, message("Color")}};
+    const auto text = [translate](std::string_view english) { return translated(translate, english); };
     for (const auto& known : property_labels)
         if (property == known.property) return text(known.label);
     std::string out(property);
@@ -805,12 +800,12 @@ std::string timeline_property_label(std::string_view property, const Translate* 
 
 OperatorResult commit_key_handle(OperatorRegistry& operators, const Document& document, std::string_view key,
         std::string_view property, const DocumentValue& value, const ActionContext& context) {
-    if (!key_place(document, key)) return refused("The key does not exist.");
+    if (!key_place(document, key)) return refused(std::string(localize("The key does not exist.")));
     const auto* interpolation = stored<std::string>(document, key, interpolation_property);
     if (!interpolation || *interpolation != "bezier" ||
             (property != left_time_property && property != right_time_property &&
                 property != left_value_property && property != right_value_property))
-        return refused("The field does not exist.");
+        return refused(std::string(localize("The field does not exist.")));
 
     OperatorParams handles;
     handles.emplace("key", std::string(key));
@@ -830,17 +825,16 @@ OperatorResult commit_key_handle(OperatorRegistry& operators, const Document& do
 
 OperatorResult commit_key_field(OperatorRegistry& operators, const Document& document, std::string_view key,
         std::string_view control, std::string_view draft, const Translate* translate) {
-    const auto text = [translate](std::string_view english) {
-        return translate && *translate ? (*translate)(english) : std::string(english);
-    };
-    if (!document.contains(key) || document.type(key) != key_type) return refused(text("The key does not exist."));
+    const auto text = [translate](std::string_view english) { return translated(translate, english); };
+    if (!document.contains(key) || document.type(key) != key_type) return refused(text(message("The key does not exist.")));
     const auto fields = key_fields(document, key);
     const auto field = std::find_if(fields.begin(), fields.end(),
         [&](const PropertyField& candidate) { return candidate.id == control; });
-    if (field == fields.end()) return refused(text("The field does not exist."));
+    if (field == fields.end()) return refused(text(message("The field does not exist.")));
     const auto validation = validate_property(*field, draft);
-    // The panel's messages are fragments, such as "Enter a finite number"; a refusal's reason is a sentence.
-    if (!validation) return refused(text(validation.error + "."));
+    // The panel's messages, such as "Enter a finite number", have no full stop; a refusal's reason is a sentence.
+    if (!validation)
+        return refused(translated(translate, message("{problem}."), {{"problem", validation.error}}));
     if (control == left_time_control || control == right_time_control)
         return commit_key_handle(operators, document, key,
             control == left_time_control ? left_time_property : right_time_property,
@@ -858,7 +852,7 @@ OperatorResult commit_key_field(OperatorRegistry& operators, const Document& doc
         // or clamp the typed number into another one.
         const Time typed{std::get<std::int64_t>(*validation.value)};
         if (within_time_limit(typed) && (typed < place.start || !(typed < place.end)))
-            return refused(text("The time must lie inside the key's clip."));
+            return refused(text(message("The time must lie inside the key's clip.")));
         const auto content = within_time_limit(typed) ? typed - place.start + place.offset : Time{time_limit + 1};
         return operators.run(set_key_time_operator, {{"key", id}, {"time", content}});
     }

@@ -257,7 +257,7 @@ void check_ui_navigation(Studio& studio) {
         "Close Editor: did not close the split that received accessibility focus");
 
     auto& prefs = studio.preferences;
-    check(prefs.edit(SettingScope::User, true, rename_object_operator, "F2").empty(),
+    check(prefs.edit_shortcut(SettingScope::User, rename_object_operator, "F2").empty(),
         "Shortcuts: could not bind Rename Object");
     press_key(window, GLFW_KEY_F2);
     draw(studio);
@@ -265,7 +265,7 @@ void check_ui_navigation(Studio& studio) {
     answer(studio, U"Renamed");
     check(name_of(studio, "cube-1") == "Renamed" && studio.actions.invoke(undo_action) &&
         studio.actions.invoke(undo_action) && studio.document.objects().empty() &&
-        prefs.edit(SettingScope::User, true, rename_object_operator, {}).empty(),
+        prefs.edit_shortcut(SettingScope::User, rename_object_operator, {}).empty(),
         "Shortcuts: rename did not apply to the selected cube as one undoable change");
 
     auto& layout = studio.layout;
@@ -414,14 +414,14 @@ void check_theme(Studio& studio) {
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
     ColorTheme published;
     check(update_studio_web_theme(published, workbench), "Web theme: the initial colors were missing");
-    studio.preferences.set(&StudioPreferenceValues::density, "compact");
+    studio.preferences.set(density_setting, "compact");
     draw(studio);
     check(!update_studio_web_theme(published, workbench),
         "Web theme: changing only native density reset the browser's live theme");
-    studio.preferences.set(&StudioPreferenceValues::density, "default");
+    studio.preferences.set(density_setting, "default");
     draw(studio);
 #endif
-    studio.preferences.set(&StudioPreferenceValues::theme, "dark-plus");
+    studio.preferences.set(theme_setting, "dark-plus");
     draw(studio);
     check(workbench.theme_label() == "Dark+" && theme_class("vs-dark"), "Theme: Dark+ was not selected");
     expect("Theme: the visible content did not follow a dark-to-dark switch");
@@ -430,14 +430,14 @@ void check_theme(Studio& studio) {
         published.colors.at("editor.background") == theme_color(studio, "editor.background"),
         "Web theme: same-mode changes lost their label or resolved colors");
 #endif
-    studio.preferences.set(&StudioPreferenceValues::theme, "visual-studio-dark");
+    studio.preferences.set(theme_setting, "visual-studio-dark");
     draw(studio);
     check(workbench.theme_label() == "Dark (Visual Studio)", "Theme: identical colors hid a distinct selection");
 #ifdef RMLUI_VISUAL_WITH_WEB_BRIDGE
     check(update_studio_web_theme(published, workbench) && published.label == "Dark (Visual Studio)",
         "Web theme: an identical palette retained the old selection's name");
 #endif
-    studio.preferences.edit(SettingScope::User, false, theme_setting, {});
+    studio.preferences.store().reset(theme_setting);
     draw(studio);
     studio.frame.light = true;
     check(studio.frame_needed(), "Theme: a theme change did not ask for a frame");

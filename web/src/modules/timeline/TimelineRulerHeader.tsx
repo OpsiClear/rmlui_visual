@@ -21,6 +21,7 @@ import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import HoverTooltip from "../../workbench/ui/HoverTooltip.tsx";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { COLORS } from "../../workbench/ui/StyleConstants.ts";
+import { message, t } from "../../workbench/locale.ts";
 
 import { TimelineKeyframeOverlays } from "./TimelineKeyframeOverlays.tsx";
 import { useTimelineBarContext } from "./TimelineBarContext.ts";
@@ -75,7 +76,7 @@ export const TimelineRulerHeader: Component<TimelineRulerHeaderProps> = (
 
       <div class="rvis-timeline-ruler">
         <Show when={!ctx.cameraEditorMode() && ctx.hasBindingRowSections()}>
-          <div class="rvis-timeline-corner">Tracks</div>
+          <div class="rvis-timeline-corner">{t("Tracks")}</div>
         </Show>
         <div class="rvis-timeline-axis">
           <div
@@ -108,8 +109,8 @@ export const TimelineRulerHeader: Component<TimelineRulerHeaderProps> = (
             <input
               type="range"
               class="rvis-timeline-scrubber"
-              aria-label="Timeline playhead"
-              aria-valuetext={`${ctx.currentDisplayLabel()} of ${ctx.totalDisplayLabel()}`}
+              aria-label={t("Timeline playhead")}
+              aria-valuetext={t("{time} of {total}", { time: ctx.currentDisplayLabel(), total: ctx.totalDisplayLabel() })}
               min={0}
               max={controllerProps.duration()}
               step={1 / ctx.playbackFps()}
@@ -198,10 +199,10 @@ const RangeAssetSelector: Component = () => {
             as="button"
             class="rvis-toolbar-button rvis-timeline-picker"
             data-active={ctx.rangeAssetMenuOpen() || undefined}
-            aria-label="Select sequence range asset"
+            aria-label={t("Select sequence range asset")}
             title={ctx.activeRangeAsset()?.label}
           >
-            <span>{ctx.activeRangeAsset()?.label ?? "Select asset"}</span>
+            <span>{ctx.activeRangeAsset()?.label ?? t("Select asset")}</span>
             <WorkbenchIcon name="expand_more" size="sm" />
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal mount={ctx.ownerDocument().body}>
@@ -250,16 +251,32 @@ const RangeAssetSelector: Component = () => {
   );
 };
 
+const rangeText = {
+  preview: {
+    name: message("Preview"),
+    create: message("Create preview range"),
+    clear: message("Clear preview range"),
+    start: message("Adjust preview range start"),
+    end: message("Adjust preview range end"),
+  },
+  work: {
+    name: message("Work"),
+    create: message("Create work range"),
+    clear: message("Clear work range"),
+    start: message("Adjust work range start"),
+    end: message("Adjust work range end"),
+  },
+};
+
 const RangeKindBadge: Component<{ kind: TimelineSequenceRangeKind }> = (
   badgeProps,
 ) => {
   const ctx = useTimelineBarContext();
   const controllerProps = ctx.props;
-  const label = badgeProps.kind === "preview" ? "Preview" : "Work";
   const range = () => ctx.displayedRangeForKind(badgeProps.kind);
   return (
     <div class="rvis-timeline-field">
-      <span>{label}</span>
+      <span>{t(rangeText[badgeProps.kind].name)}</span>
       <Show
         when={range() !== null}
         fallback={
@@ -269,11 +286,11 @@ const RangeKindBadge: Component<{ kind: TimelineSequenceRangeKind }> = (
             onClick={() => ctx.createOrResetRange(badgeProps.kind)}
             disabled={ctx.activeRangeAsset() === null ||
               controllerProps.setSequenceRange === undefined}
-            aria-label={`Create ${badgeProps.kind} range`}
+            aria-label={t(rangeText[badgeProps.kind].create)}
             style={{ width: "auto", padding: "0 var(--space-2)" }}
           >
             <WorkbenchIcon name="add" size="sm" />
-            Set
+            {t("Set")}
           </button>
         }
       >
@@ -284,13 +301,13 @@ const RangeKindBadge: Component<{ kind: TimelineSequenceRangeKind }> = (
         >
           {ctx.formatRangeSummary(range())}
         </span>
-        <HoverTooltip text={`Clear ${badgeProps.kind} range`} popup>
+        <HoverTooltip text={t(rangeText[badgeProps.kind].clear)} popup>
           <button
             type="button"
             class="rvis-toolbar-button"
             onClick={() => ctx.clearRange(badgeProps.kind)}
             disabled={controllerProps.clearSequenceRange === undefined}
-            aria-label={`Clear ${badgeProps.kind} range`}
+            aria-label={t(rangeText[badgeProps.kind].clear)}
             style={{ color: COLORS.textDimmed }}
           >
             <WorkbenchIcon name="close" size="sm" />
@@ -385,7 +402,7 @@ const RangeEdgeHandle: Component<{
           handleProps.edge,
           handleProps.getRange(),
         )}
-      aria-label={`Adjust ${handleProps.kind} range ${handleProps.edge}`}
+      aria-label={t(rangeText[handleProps.kind][handleProps.edge])}
       aria-disabled={controllerProps.setSequenceRange === undefined
         ? true
         : undefined}

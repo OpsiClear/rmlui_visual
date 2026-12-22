@@ -1,5 +1,6 @@
 #include <rmlui_visual/view_stack.hpp>
 #include <rmlui_visual/design_scale.hpp>
+#include <rmlui_visual/translate.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -40,7 +41,7 @@ const std::vector<StackSection>& ViewStack::present(Workbench& workbench, Rect b
     sections_.clear();
     const auto expanded = [&](std::string_view view) { return !layout_.view_collapsed(view); };
     const auto count = std::count_if(members.begin(), members.end(), expanded);
-    const auto label = [&](std::string_view value) { return translate ? translate(value) : std::string(value); };
+    const auto label = [&](std::string_view value) { return translated(translate, value); };
     const auto section_items = [&](std::size_t i) {
         const auto view = members[i];
         const bool open = expanded(view);
@@ -50,10 +51,10 @@ const std::vector<StackSection>& ViewStack::present(Workbench& workbench, Rect b
         items.front().expanded = open;
         items.front().first_section = i == 0;
         if (i > 0)
-            items.emplace_back(ViewHeaderAction::Earlier, view, label("Move view earlier"), 0, false, !blocked).glyph =
+            items.emplace_back(ViewHeaderAction::Earlier, view, label(message("Move view earlier")), 0, false, !blocked).glyph =
                 "$(arrow_upward)";
         if (i + 1 < members.size())
-            items.emplace_back(ViewHeaderAction::Later, view, label("Move view later"), 0, false, !blocked).glyph =
+            items.emplace_back(ViewHeaderAction::Later, view, label(message("Move view later")), 0, false, !blocked).glyph =
                 "$(arrow_downward)";
         return items;
     };
@@ -153,7 +154,7 @@ bool ViewStack::resize(const Resize& pair, float offset) {
 }
 
 bool ViewStack::input(Workbench& workbench, const Input& input, int keyboard_resize) {
-    const bool blocked = blocked_ || workbench.quick_pick_open();
+    const bool blocked = blocked_ || workbench.modal_open();
     if (blocked || (resize_ && (input.cancel_view_drag || input.escape))) {
         workbench.set_view_sash_state(id_, {}, {});
         if (resize_) {
@@ -201,7 +202,7 @@ bool ViewStack::input(Workbench& workbench, const Input& input, int keyboard_res
 
 void ViewStack::dispatch(Workbench& workbench) {
     // Pressing a section takes RmlUi focus before it is known to be a click or a drag.
-    if (!blocked_ && !workbench.quick_pick_open() && !workbench.view_drag_active())
+    if (!blocked_ && !workbench.modal_open() && !workbench.view_drag_active())
         if (const auto view = focused_view(workbench); !view.empty() && layout_.visible(view) &&
                 (workbench.focus_origin() == FocusOrigin::Keyboard || workbench.collection_focused(view)) &&
                 layout_.selected_container(layout_.area(view)) == id_)
@@ -210,7 +211,7 @@ void ViewStack::dispatch(Workbench& workbench) {
     for (std::size_t i = 0; i < sections_.size(); ++i) {
         const auto& section = sections_[i];
         for (const auto& action : workbench.take_view_commands(section.mount)) {
-            if (handled || blocked_ || workbench.quick_pick_open() || layout_.container(section.view) != id_ ||
+            if (handled || blocked_ || workbench.modal_open() || layout_.container(section.view) != id_ ||
                 !layout_.visible(section.view) || layout_.selected_container(layout_.area(section.view)) != id_) continue;
             if (action == view_header_id(ViewHeaderAction::StackSection, section.view)) {
                 layout_.set_view_collapsed(section.view, !layout_.view_collapsed(section.view));

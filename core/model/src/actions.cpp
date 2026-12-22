@@ -2,11 +2,28 @@
 #include <rmlui_visual/icon_names.hpp>
 
 #include <algorithm>
+#include <array>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
 
 namespace rmlui_visual {
+namespace {
+
+constexpr std::array<std::string_view, 7> trigger_names{
+    "click", "shortcut", "menu", "palette", "gesture", "agent", "program"};
+
+}
+
+std::string_view action_trigger_name(ActionTrigger trigger) {
+    return trigger_names[static_cast<std::size_t>(trigger)];
+}
+
+std::optional<ActionTrigger> parse_action_trigger(std::string_view name) {
+    const auto found = std::find(trigger_names.begin(), trigger_names.end(), name);
+    if (found == trigger_names.end()) return {};
+    return static_cast<ActionTrigger>(found - trigger_names.begin());
+}
 
 void ToolbarPresentation::validate() const {
     if ((role == ToolbarRole::Choice) != !group.empty())
@@ -94,7 +111,7 @@ ActionStatus ActionRegistry::status(std::string_view id, const ActionContext& co
     return effective_status(*binding, context);
 }
 
-bool ActionRegistry::invoke(std::string_view id, const ActionContext& context) const {
+bool ActionRegistry::invoke(std::string_view id, const ActionContext& context, ActionTrigger trigger) const {
     const auto found = bindings_.find(id);
     if (found == bindings_.end()) return false;
     const auto binding = found->second;
@@ -102,7 +119,7 @@ bool ActionRegistry::invoke(std::string_view id, const ActionContext& context) c
     if (!current.visible || !current.enabled) return false;
     const auto latest = bindings_.find(id);
     if (latest == bindings_.end() || latest->second != binding) return false;
-    binding->invoke(context);
+    observe_action(observer_, id, trigger, [&] { binding->invoke(context); });
     return true;
 }
 
@@ -191,9 +208,10 @@ std::vector<ActionPresentation> ActionRegistry::present(const std::vector<Action
     return result;
 }
 
-bool ActionRegistry::invoke(const ActionTarget& target) const {
+bool ActionRegistry::invoke(const ActionTarget& target, ActionTrigger trigger) const {
     const auto found = bindings_.find(target.id_);
-    return found != bindings_.end() && target.binding_.lock() == found->second && invoke(target.id_, target.context_);
+    return found != bindings_.end() && target.binding_.lock() == found->second &&
+        invoke(target.id_, target.context_, trigger);
 }
 
 bool ActionRegistry::permits_parameters(const ActionTarget& target) const {

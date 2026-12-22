@@ -2,6 +2,7 @@
 #include "agent_history.hpp"
 
 #include <rmlui_visual/session.hpp>
+#include <rmlui_visual/locale.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -101,25 +102,25 @@ std::string host_project_state(const std::function<std::string()>& read) {
 
 std::string numeric_statistics(std::string_view input, JobProgress& progress) {
     const auto report = [&](double fraction, const char* phase) {
-        if (progress.cancelled()) throw std::runtime_error("Statistics cancelled");
+        if (progress.cancelled()) throw std::runtime_error(message("Statistics cancelled"));
         progress.report(fraction, phase);
     };
-    report(0, "Reading values");
+    report(0, message("Reading values"));
     const auto args = arguments(input, 1);
     const auto values = args.find("values");
     if (values == args.end() || !values->is_array() || values->empty() || values->size() > max_values)
-        throw std::invalid_argument("Supply between 1 and 32768 numbers");
-    report(0.25, "Checking values");
+        throw std::invalid_argument(message("Supply between 1 and 32768 numbers"));
+    report(0.25, message("Checking values"));
     double low = std::numeric_limits<double>::infinity(), high = -low;
     for (const auto& value : *values) {
-        if (!value.is_number()) throw std::invalid_argument("Each value must be a finite number");
+        if (!value.is_number()) throw std::invalid_argument(message("Each value must be a finite number"));
         const double x = value.get<double>();
         low = std::min(low, x);
         high = std::max(high, x);
     }
     double mean = low, deviation = 0;
     if (low != high) {
-        report(0.5, "Computing mean");
+        report(0.5, message("Computing mean"));
         // Scale by a power of two to avoid overflow even for opposite extremes. Compensate the sum
         // so small readings between cancelling large values still contribute to the mean.
         const double magnitude = std::max(std::abs(low), std::abs(high));
@@ -134,7 +135,7 @@ std::string numeric_statistics(std::string_view input, JobProgress& progress) {
         const auto count = static_cast<double>(values->size());
         const double center = (sum + correction) / count;
         mean = std::clamp(center * scale, low, high);
-        report(0.75, "Computing deviation");
+        report(0.75, message("Computing deviation"));
         double residual = 0, squares = 0;
         for (const auto& value : *values) {
             const double delta = value.get<double>() / scale - center;
@@ -144,7 +145,7 @@ std::string numeric_statistics(std::string_view input, JobProgress& progress) {
         const double variance = (squares - residual * residual / count) / count;
         deviation = std::min(magnitude, std::sqrt(std::max(0.0, variance)) * scale);
     }
-    report(1, "Statistics complete");
+    report(1, message("Statistics complete"));
     return Json{{"count", values->size()}, {"min", low}, {"max", high}, {"mean", mean}, {"stddev", deviation}}.dump();
 }
 
@@ -162,7 +163,7 @@ AgentTool operator_tool(Session& session, ActionTarget target, std::string_view 
         if (decode) params = decode(input);
         else arguments(input, 0);
         const auto before = session.document().revision();
-        auto result = session.operators().run_captured(target, params);
+        auto result = session.operators().run_captured(target, params, ActionTrigger::Agent);
         if (!result) throw std::runtime_error(result.reason);
         return Json{{"changed", session.document().revision() != before}, {"created", std::move(result.created)}}.dump();
     };
@@ -274,7 +275,7 @@ AgentTool agent_action_tool(Session& session, std::string_view action_id, std::s
     if (!target) throw std::invalid_argument("Unknown agent action: " + std::string(action_id));
     auto execute = [&session, target = std::move(*target)](std::string_view input) {
         arguments(input, 0);
-        if (!session.actions().invoke(target)) throw std::runtime_error("Action is not available");
+        if (!session.actions().invoke(target, ActionTrigger::Agent)) throw std::runtime_error("Action is not available");
         return std::string(R"({"invoked":true})");
     };
     return {std::string(name), std::string(description), detail::empty_agent_schema, true, std::move(execute), {}};
@@ -410,8 +411,8 @@ std::string agent_selection_context(const Session& session) {
 namespace {
 
 std::size_t image_size(std::uintmax_t size) {
-    if (size > 8 * 1024 * 1024) throw std::invalid_argument("Choose an image no larger than 8 MiB");
-    if (size < 3) throw std::invalid_argument("Choose a PNG or JPEG file");
+    if (size > 8 * 1024 * 1024) throw std::invalid_argument(message("Choose an image no larger than 8 MiB"));
+    if (size < 3) throw std::invalid_argument(message("Choose a PNG or JPEG file"));
     return static_cast<std::size_t>(size);
 }
 
@@ -422,7 +423,7 @@ void append_image_block(std::string& url, const unsigned char* bytes, std::size_
     if (url.empty()) {
         const bool is_png = count >= sizeof(png) && std::equal(std::begin(png), std::end(png), bytes);
         if (!is_png && !(bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff))
-            throw std::invalid_argument("Choose a PNG or JPEG file");
+            throw std::invalid_argument(message("Choose a PNG or JPEG file"));
         const std::string_view prefix = is_png ? "data:image/png;base64," : "data:image/jpeg;base64,";
         url.reserve(prefix.size() + ((size + 2) / 3) * 4);
         url += prefix;
@@ -447,9 +448,9 @@ std::string encode_agent_image(std::string_view bytes) {
 
 std::string read_agent_image(const std::filesystem::path& path) {
     std::error_code error;
-    if (!std::filesystem::is_regular_file(path, error)) throw std::invalid_argument("Choose a PNG or JPEG file");
+    if (!std::filesystem::is_regular_file(path, error)) throw std::invalid_argument(message("Choose a PNG or JPEG file"));
     const auto file_size = std::filesystem::file_size(path, error);
-    if (error) throw std::runtime_error("Could not read the image");
+    if (error) throw std::runtime_error(message("Could not read the image"));
     const auto size = image_size(file_size);
     std::ifstream input(path, std::ios::binary);
     std::array<unsigned char, 3 * 4096> bytes;
@@ -457,12 +458,12 @@ std::string read_agent_image(const std::filesystem::path& path) {
     for (auto left = size; left;) {
         const auto count = std::min(left, bytes.size());
         if (!input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(count)))
-            throw std::runtime_error("Could not read the image");
+            throw std::runtime_error(message("Could not read the image"));
         append_image_block(url, bytes.data(), count, size);
         left -= count;
     }
     if (input.peek() != std::char_traits<char>::eof() || input.bad())
-        throw std::runtime_error("The image changed while it was being read");
+        throw std::runtime_error(message("The image changed while it was being read"));
     return url;
 }
 

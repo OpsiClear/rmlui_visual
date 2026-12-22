@@ -3,6 +3,7 @@ import {
   assertAlmostEquals,
   assertEquals,
   assertFalse,
+  assertStringIncludes,
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { parseUiConfig, serializeUiConfig } from "../protocol/config/uiConfigSchema.ts";
 import { createDocumentStore } from "../protocol/documentStore.ts";
@@ -248,12 +249,20 @@ Deno.test("shared parity: ui_config_cases.json", () => {
         toolbarTools: Readonly<Record<string, readonly string[]>>;
         toolbar: Record<string, unknown>;
       };
+      expectSettings?: string[];
     }>
   ) {
     const res = parseUiConfig(entry.input);
     assert(res.config, `Valid ui_config failed: ${entry.name}: ${res.error}`);
     assertEquals(res.config.title, entry.expectTitle);
     assertEquals(res.config.mode, entry.expectMode);
+    if (entry.expectSettings) {
+      assertEquals(res.config.contributions?.settings?.map(({ id }) => id) ?? [], entry.expectSettings);
+      const input = entry.input as Partial<Record<"contributions" | "workbench", { settings?: unknown }>>;
+      const saved = JSON.parse(serializeUiConfig(res.config));
+      assertEquals(saved.contributions?.settings, input.contributions?.settings, entry.name);
+      assertEquals(saved.workbench?.settings, input.workbench?.settings, entry.name);
+    }
     if (entry.expectRowColor) {
       const binding = res.config.views?.["scene.tree"];
       assert(binding?.kind === "collection" && binding.collection?.rows.length);
@@ -294,9 +303,10 @@ Deno.test("shared parity: ui_config_cases.json", () => {
     const res = parseUiConfig(entry.input);
     assert(res.config && res.diagnostics.length > 0);
   }
-  for (const entry of doc.invalidCases as Array<{ name: string; input: unknown }>) {
+  for (const entry of doc.invalidCases as Array<{ name: string; input: unknown; expectSetting?: string }>) {
     const res = parseUiConfig(entry.input);
     assertFalse(Boolean(res.config), `Expected failure for ${entry.name}`);
+    if (entry.expectSetting) assertStringIncludes(res.error ?? "", `"${entry.expectSetting}"`, entry.name);
   }
 });
 

@@ -2,6 +2,7 @@
 import { type Component, Index } from "solid-js";
 
 import { useTimelineBarContext } from "./TimelineBarContext.ts";
+import { t } from "../../workbench/locale.ts";
 
 export const TimelineKeyframeOverlays: Component = () => {
   const ctx = useTimelineBarContext();
@@ -14,9 +15,9 @@ export const TimelineKeyframeOverlays: Component = () => {
             type="button"
             class="rvis-timeline-marker"
             data-selected={selected() || undefined}
-            aria-label={`Seek to key at ${ctx.markerDisplayLabel(marker().time)}`}
+            aria-label={t("Seek to key at {time}", { time: ctx.markerDisplayLabel(marker().time) })}
             aria-current={selected() ? "time" : undefined}
-            title={`Key at ${ctx.markerDisplayLabel(marker().time)}`}
+            title={t("Key at {time}", { time: ctx.markerDisplayLabel(marker().time) })}
             onClick={(event) => {
               event.stopPropagation();
               ctx.seekToTimelineMarker(marker().time);

@@ -19,7 +19,7 @@ import type {
 } from "../../protocol/layer1Messages.ts";
 import { createLayer1Animation, timelineField } from "./layer1Animation.ts";
 import {
-  componentLabel,
+  componentName,
   type Graph,
   insideClip,
   projectAnimation,
@@ -27,6 +27,7 @@ import {
   type Track,
   validTime,
 } from "./layer1AnimationGraph.ts";
+import { t } from "../../workbench/locale.ts";
 
 export const FLICKS_PER_SECOND = 705_600_000;
 
@@ -60,10 +61,7 @@ export function formatLayer1ChannelLabel(
   component: string,
 ): string {
   if (!component) return property;
-  const label = componentLabel(component);
-  return label === component || label.length === 1
-    ? `${property} · ${component}`
-    : label;
+  return componentName(component) ?? `${property} · ${component}`;
 }
 
 function toWebInterpolation(
@@ -419,7 +417,10 @@ export function createLayer1TimelineController(
           get canDeleteKey() {
             return this.hasKeyAtCurrentTime;
           },
-          statusText: `${ch.keys.length} key${ch.keys.length === 1 ? "" : "s"}`,
+          get statusText() {
+            const count = ch.keys.length;
+            return count === 1 ? t("{count} key", { count }) : t("{count} keys", { count });
+          },
           createTargets: [],
           laneSegments: [],
         };

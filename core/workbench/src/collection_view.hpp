@@ -37,6 +37,7 @@ class CollectionView {
   enum class Press { None, Click, DoubleClick };
   Press press_ = Press::None;
   bool visible_ = false, blocked_ = false;
+  std::uint64_t language_ = 0;
 
   bool ready() const {
     return snapshot_ && snapshot_->state == CollectionState::Ready;
@@ -45,6 +46,7 @@ class CollectionView {
   float row_at(float position) const;
   float scroll_rows() const;
   void rebuild();
+  void name_state();
   void
   update_selection(const std::function<bool(std::string_view)> &selected = {});
   void choose(const CollectionRow &, CollectionAction, bool ctrl = false,

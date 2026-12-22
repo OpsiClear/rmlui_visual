@@ -1,11 +1,12 @@
 import { stripIcons } from "../icons/iconNames.ts";
+import { message, t } from "./locale.ts";
 import type { ActivityDestination, CollectionSnapshot, QuickPickItem, QuickPickPrompt } from "./types.ts";
 import type { ViewLayout } from "./viewLayout.ts";
 
 const docks = [
-  ["PrimarySideBar", "Primary Side Bar"],
-  ["SecondarySideBar", "Secondary Side Bar"],
-  ["Panel", "Panel"],
+  ["PrimarySideBar", message("Primary Side Bar"), message("Move Container to Primary Side Bar")],
+  ["SecondarySideBar", message("Secondary Side Bar"), message("Move Container to Secondary Side Bar")],
+  ["Panel", message("Panel"), message("Move Container to Panel")],
 ] as const;
 
 type DockArea = (typeof docks)[number][0];
@@ -32,17 +33,19 @@ export function createViewPickers(
   readLayout: () => ViewLayout,
   activities: () => readonly ActivityDestination[],
   collections: () => Readonly<Record<string, CollectionSnapshot>>,
+  viewLabel: (id: string) => string,
+  containerLabel: (id: string) => string,
 ) {
   function groupName(layout: ViewLayout, container: string) {
-    const label = layout.containerTitle(container);
-    const caption = label === container ? activities().find((item) => item.id === container)?.title : label;
-    return caption && caption !== container ? stripIcons(caption) : "";
+    if (layout.containerTitle(container) !== container) return stripIcons(containerLabel(container));
+    const caption = activities().find((item) => item.id === container)?.title;
+    return caption && caption !== container ? stripIcons(t(caption)) : "";
   }
 
   function viewName(layout: ViewLayout, id: string) {
-    const name = layout.viewTitle(id);
-    const candidate = name === id ? collections()[id]?.label : name;
-    return candidate && candidate !== id ? candidate : "";
+    if (layout.viewTitle(id) !== id) return viewLabel(id);
+    const label = collections()[id]?.label;
+    return label && label !== id ? label : "";
   }
 
   function items(areaEnabled: (area: DockArea) => boolean, include: (id: string) => boolean) {
@@ -50,13 +53,16 @@ export function createViewPickers(
     const items: QuickPickItem[] = [];
     for (const [area, region] of docks) {
       if (!areaEnabled(area)) continue;
+      const place = t(region);
       for (const container of layout.containers(area)) {
         const members = layout.views(container);
         const group = groupName(layout, container);
         for (const id of members) {
           if (!include(id)) continue;
-          const title = viewName(layout, id) || (members.length === 1 && group ? group : `View ${items.length + 1}`);
-          items.push({ id, title, detail: group && group !== title ? `${region} · ${group}` : region });
+          const name = viewName(layout, id);
+          const title = name || (members.length === 1 && group ? group : t("View {number}", { number: items.length + 1 }));
+          const alias = name && layout.viewTitle(id) !== name ? layout.viewTitle(id) : undefined;
+          items.push({ id, title, alias, detail: group && group !== title ? `${place} · ${group}` : place });
         }
       }
     }
@@ -69,26 +75,29 @@ export function createViewPickers(
     const group = groupName(layout, layout.container(id));
     for (const move of moves(layout, id)) {
       if ("area" in move) {
-        const region = docks.find(([area]) => area === move.area)![1];
-        items.push({ id: `area:${move.area}`, title: `Move Container to ${region}`, detail: group || "All views", move });
+        const title = t(docks.find(([area]) => area === move.area)![2]);
+        items.push({ id: `area:${move.area}`, title, detail: group || t("All views"), move });
       } else if (move.anchorId) {
-        const name = viewName(layout, move.anchorId) || `View ${items.length + 1}`;
-        const title = `${move.after ? "Move After" : "Move Before"} ${name}`;
+        const view = viewName(layout, move.anchorId) || t("View {number}", { number: items.length + 1 });
+        const title = move.after ? t("Move After {view}", { view }) : t("Move Before {view}", { view });
         items.push({ id: `order:${move.anchorId}`, title, move });
       } else {
         const area = layout.containerArea(move.container);
-        const region = docks.find(([target]) => target === area)![1];
-        const name = groupName(layout, move.container) || `View Group ${items.length + 1}`;
+        const region = t(docks.find(([target]) => target === area)![1]);
+        const name = groupName(layout, move.container) || t("View Group {number}", { number: items.length + 1 });
         items.push({
-          id: `group:${move.container}`, title: `Move View to ${name}`, detail: name === region ? undefined : region, move,
+          id: `group:${move.container}`, title: t("Move View to {container}", { container: name }),
+          detail: name === region ? undefined : region, move,
         });
       }
     }
     if (!items.length) return;
     const name = stripIcons(viewName(layout, id)) || group;
     return {
-      title: "Move View", placeholder: name ? `Move ${name} to...` : "Select a destination",
-      presentation: "Search", items, empty: "No matching destinations",
+      get title() { return t("Move View"); },
+      get placeholder() { return name ? t("Move {view} to...", { view: name }) : t("Select a destination"); },
+      presentation: "Search", items,
+      get empty() { return t("No matching destinations"); },
       onAccept(key) {
         const choice = items.find((item) => item.id === key);
         if (choice) accept(choice.move);

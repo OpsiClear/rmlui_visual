@@ -1,5 +1,6 @@
 #include <rmlui_visual/timeline.hpp>
 #include <rmlui_visual/animation.hpp>
+#include <rmlui_visual/locale.hpp>
 
 #include "timeline_view.hpp"
 
@@ -17,7 +18,7 @@ namespace rmlui_visual {
 
 namespace {
 
-constexpr auto no_row_reason = "Open the menu on an object or property row.";
+constexpr auto no_row_reason = message("Open the menu on an object or property row.");
 
 ActionStatus disabled(std::string reason) {
     ActionStatus status;
@@ -44,15 +45,15 @@ struct TimelineModule::Impl final : TimelineViewHost {
     }
 
     void add_menu_actions(ActionRegistry& registry) {
-        const auto category = text("Timeline");
+        const auto category = text(message("Timeline"));
         const auto add = [&](const char* id, const char* title, int group, int order, ActionRegistry::Handler invoke,
                 ActionRegistry::Availability status) {
             registry.add_contextual({id, text(title), category, "", "", {{timeline_context_surface, group, order}}},
                 std::move(invoke), std::move(status));
             menu_actions.push_back(id);
         };
-        const std::pair<const char*, const char*> interpolations[] = {{"constant", "Constant Interpolation"},
-            {"linear", "Linear Interpolation"}, {"bezier", "Bezier Interpolation"}};
+        const std::pair<const char*, const char*> interpolations[] = {{"constant", message("Constant Interpolation")},
+            {"linear", message("Linear Interpolation")}, {"bezier", message("Bezier Interpolation")}};
         const char* ids[] = {constant_interpolation_action, linear_interpolation_action, bezier_interpolation_action};
         for (int i = 0; i < 3; ++i) {
             const std::string name = interpolations[i].first;
@@ -66,7 +67,7 @@ struct TimelineModule::Impl final : TimelineViewHost {
                 return status;
             });
         }
-        add(insert_key_here_action, "Insert Key Here", 2, 0, [this](const ActionContext& run) {
+        add(insert_key_here_action, message("Insert Key Here"), 2, 0, [this](const ActionContext& run) {
             const auto* target = menu_target(run);
             if (!target) return;
             menu_runs.push_back([this, target = *target] { insert_keys(target); });
@@ -140,13 +141,16 @@ struct TimelineModule::Impl final : TimelineViewHost {
         const auto runs = key_runs(target);
         for (const auto& params : runs) {
             auto polled = operators.poll(key_property_operator, params);
-            if (!polled) return report(std::move(polled));
+            if (!polled) {
+                polled.reason = localize(polled.reason);
+                return report(std::move(polled));
+            }
         }
         std::vector<std::string> created;
         OperatorResult last;
         {
             std::optional<OperatorGroup> group;
-            if (runs.size() > 1) group.emplace(operators, text("Insert Key Here"));
+            if (runs.size() > 1) group.emplace(operators, text(message("Insert Key Here")));
             for (const auto& params : runs) {
                 last = run_guarded(operators, [&] { return operators.run(key_property_operator, params); },
                     context->translate);
@@ -185,7 +189,7 @@ struct TimelineModule::Impl final : TimelineViewHost {
         pane = std::make_unique<TimelineView>(host, *this);
         ViewPaneDescriptor descriptor;
         descriptor.id = timeline_view;
-        descriptor.title = text("Timeline");
+        descriptor.title = text(message("Timeline"));
         descriptor.default_area = ViewArea::Panel;
         descriptor.on_layout = [this](const Rect& bounds) {
             if (pane) pane->place(bounds);

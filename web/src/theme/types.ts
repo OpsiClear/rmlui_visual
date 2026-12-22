@@ -39,6 +39,8 @@ export type VSCodeTheme = VSCodeThemeConfig;
 export interface ProfileAppearanceStore {
   read(name: string | undefined): AppearancePreferences | undefined;
   write(name: string | undefined, value: AppearancePreferences): void;
+  /** A theme held above the profile's own, which stays as it is. */
+  session(): AppearancePreferences | undefined;
 }
 
 export interface ThemeContextValue {
@@ -57,6 +59,8 @@ export interface ThemeContextValue {
   writeProfileAppearance: (name: string | undefined, value: AppearancePreferences) => void;
   appearanceSaved: () => boolean;
   themeName: () => string;
+  /** The theme in effect when the user has not chosen one. */
+  defaultTheme: () => { name: string; mode: ThemeMode };
   themePreset: () => ThemePreset | "custom";
   setThemePreset: (preset: ThemePreset) => void;
   setMode: (mode: ThemeMode) => void;

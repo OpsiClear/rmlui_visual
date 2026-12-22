@@ -12,9 +12,10 @@ namespace rmlui_visual {
 StudioObjectTable::StudioObjectTable(StudioHost& studio, std::string id, StudioObjectTable* primary)
     : studio_(studio), primary_(primary ? primary : this), id_(std::move(id)), model_(id_) {
     auto* pane = panes_.create_editor(id_, *studio.context.content);
-    if (!pane) throw std::runtime_error("Could not create Objects table");
+    if (!pane) throw std::runtime_error(message("Could not create Objects table"));
     panes_.set_visible(id_, false);
-    model_.set_columns({{"name", "Name", false, true, 180}, {"type", "Type"}, {"id", "Object ID"}});
+    model_.set_columns({{"name", message("Name"), false, true, 180}, {"type", message("Type")},
+        {"id", message("Object ID")}});
     table_ = std::make_unique<TableView>(*pane, [this](std::string_view, std::string_view row,
             std::string_view sort, bool ascending, std::string_view filter, std::size_t offset, std::size_t limit,
             bool ctrl, bool shift) {
@@ -33,7 +34,7 @@ StudioObjectTable::StudioObjectTable(StudioHost& studio, std::string id, StudioO
     });
     ViewPaneDescriptor descriptor;
     descriptor.id = id_;
-    descriptor.title = "Objects";
+    descriptor.title = message("Objects");
     descriptor.default_area = ViewArea::Editor;
     descriptor.open_by_default = false;
     descriptor.on_layout = [this](const Rect& bounds) { place(bounds, studio_.frame.framebuffer_scale); };
@@ -134,10 +135,10 @@ bool StudioObjectTable::accessibility_request(const AccessibilityRequest& reques
 }
 
 void register_objects_table(StudioHost& studio) {
-    studio.add_ui_action("studio.ui.objects", "Objects Table", [&studio] {
+    studio.add_ui_action("studio.ui.objects", message("Objects Table"), [&studio] {
         (void)studio.ensure_object_table();
         if (studio.controller.editor_detached(objects_view)) return studio.dock_floating_editor(objects_view);
-        if (studio.preferences.values().enable_preview ? studio.controller.preview_editor(objects_view) :
+        if (studio.preferences.on(preview_setting) ? studio.controller.preview_editor(objects_view) :
                 studio.controller.open_editor(objects_view)) studio.controller.request_focus(objects_view);
     }, {}, {}, 2);
 }

@@ -1,6 +1,7 @@
 #include "properties_pane.hpp"
 
 #include <rmlui_visual/parameter_prompt.hpp>
+#include <rmlui_visual/locale.hpp>
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -17,8 +18,6 @@ namespace rmlui_visual {
 namespace {
 
 constexpr auto pane_id = "inspector.properties";
-constexpr auto empty_markup =
-    "<div class=\"properties-empty\" role=\"status\">Select an object to edit its properties.</div>";
 
 // One input of the form: a whole field, or one component of a Vector field.
 struct Control {
@@ -132,7 +131,7 @@ const EvaluatedView& InspectorModule::PropertiesPane::view() const { return eval
 bool InspectorModule::PropertiesPane::shows_view() const {
     const auto& current = view();
     return &current == shown_view_ && current.revision() == shown_revision_ &&
-        types_revision(context_) == shown_types_;
+        types_revision(context_) == shown_types_ && language_revision() == shown_language_;
 }
 
 void InspectorModule::PropertiesPane::remember_view() {
@@ -140,6 +139,7 @@ void InspectorModule::PropertiesPane::remember_view() {
     shown_view_ = &current;
     shown_revision_ = current.revision();
     shown_types_ = types_revision(context_);
+    shown_language_ = language_revision();
 }
 
 void InspectorModule::PropertiesPane::follow_view() {
@@ -153,10 +153,13 @@ bool InspectorModule::PropertiesPane::take_view_moved() {
     const auto& current = view();
     const auto revision = current.revision();
     const auto types = types_revision(context_);
-    if (&current == asked_view_ && revision == asked_revision_ && types == asked_types_) return false;
+    const auto language = language_revision();
+    if (&current == asked_view_ && revision == asked_revision_ && types == asked_types_ && language == asked_language_)
+        return false;
     asked_view_ = &current;
     asked_revision_ = revision;
     asked_types_ = types;
+    asked_language_ = language;
     return true;
 }
 
@@ -197,7 +200,8 @@ void InspectorModule::PropertiesPane::rebuild() {
     const auto shown_fields = fields(selection);
     updating_ = true;
     layout_.clear();
-    element_->SetInnerRML(shown_fields.empty() ? std::string(empty_markup) :
+    element_->SetInnerRML(shown_fields.empty() ? "<div class=\"properties-empty\" role=\"status\">" +
+        Rml::StringUtilities::EncodeRml(std::string(localize("Select an object to edit its properties."))) + "</div>" :
         property_panel_markup(shown_fields, PropertyPanelLabels::Explicit));
     for (std::size_t i = 0; i < shown_fields.size(); ++i) {
         const auto& field = shown_fields[i];
@@ -224,7 +228,7 @@ void InspectorModule::PropertiesPane::refresh_values() {
     // The objects stopped existing or the form changed shape, as when a key button appears or goes, so show the form
     // again from scratch. A form for the same objects keeps the focused control and its edit.
     if (shown_fields.empty() && !form_.empty()) return rebuild();
-    if (form_of(shown_fields) != form_) return rebuild_keeping_focus();
+    if (form_of(shown_fields) != form_ || shown_language_ != language_revision()) return rebuild_keeping_focus();
     const auto* focused = element_->GetContext() ? element_->GetContext()->GetFocusElement() : nullptr;
     updating_ = true;
     for (const auto& control : controls_of(shown_fields)) {

@@ -9,6 +9,7 @@ import { type Component, For, Show } from "solid-js";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 
 import { COLORS } from "../../workbench/ui/StyleConstants.ts";
+import { t } from "../../workbench/locale.ts";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { useTimelineBarContext } from "./TimelineBarContext.ts";
 
@@ -24,10 +25,10 @@ export const BindingTreeDropdown: Component = () => {
         as="button"
         class="rvis-toolbar-button rvis-timeline-picker rvis-timeline-target"
         data-active={ctx.bindingMenuOpen() || undefined}
-        aria-label="Select animation target"
+        aria-label={t("Select animation target")}
         title={props.activeBindingLabel?.() ?? undefined}
       >
-        <span>{props.activeBindingLabel?.() ?? "Select target"}</span>
+        <span>{props.activeBindingLabel?.() ?? t("Select target")}</span>
         <WorkbenchIcon name="expand_more" size="sm" />
       </DropdownMenu.Trigger>
 

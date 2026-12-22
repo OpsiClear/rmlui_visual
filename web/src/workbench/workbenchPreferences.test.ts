@@ -2,13 +2,22 @@ import { assert, assertEquals, assertThrows } from "https://deno.land/std@0.224.
 import { Window as BrowserWindow } from "npm:happy-dom@20.8.9";
 import { bindCameraKeyboard, type CameraKeyboardCode } from "../modules/viewport/keyboardControlUtils.ts";
 import { createWorkbenchPreferences } from "./workbenchPreferences.ts";
+import type { SettingDefinition } from "./workbenchPreferencesData.ts";
 import { createPreferenceSync, type SyncFile } from "./workbenchPreferencesSync.ts";
 import { createWorkbenchStore } from "./workbenchStore.ts";
 import { bindWorkbenchShortcuts, shortcutConflicts, shortcutIndex } from "./shortcutDispatcher.ts";
 import { shortcutFromEvent } from "./shortcutKeys.ts";
 
-function workspaceStorage() {
-  const saved = new Map<string, string>();
+const garden: SettingDefinition[] = [
+  { id: "garden.depth", title: "Bed depth", section: "Beds", default: 30, minimum: 5, maximum: 90 },
+  {
+    id: "garden.grid", title: "Map grid", section: "Map", default: "dots",
+    choices: [{ value: "dots", label: "Dots" }, { value: "lines", label: "Lines" }],
+  },
+  { id: "garden.labels", title: "Plant labels", section: "Map", default: true },
+];
+
+function workspaceStorage(saved = new Map<string, string>()) {
   const storage = {
     getItem: (key: string) => saved.get(key) ?? null,
     setItem: (key: string, value: string) => { saved.set(key, value); },
@@ -19,6 +28,163 @@ function workspaceStorage() {
     return preferences;
   };
 }
+
+Deno.test("values this version does not know survive loading, saving, merging and importing", () => {
+  const key = "rmlui_visual.workbench-preferences.v1:garden";
+  const saved = new Map([[key, JSON.stringify({
+    profiles: [{
+      name: "Default",
+      user: { density: "compact", future: { a: 1 } },
+      settings: { "garden.depth": 45, "garden.retired": "x" },
+    }],
+    workspace: { futureShared: true },
+    workspaceSettings: { "garden.other": 1 },
+  })]]);
+  const read = () => JSON.parse(saved.get(key)!);
+  const reopen = workspaceStorage(saved);
+  const first = reopen("garden");
+  first.setCatalog({ title: "Garden", settings: garden });
+  assertEquals(first.setting("garden.depth"), 45);
+  assertEquals(first.setting("garden.retired"), undefined);
+  const second = reopen("garden");
+  second.setCatalog({ title: "Garden", settings: garden });
+
+  first.setSetting("garden.grid", "lines");
+  first.set("textSize", 1.2);
+  // This window has not seen the other one's changes yet.
+  second.setSetting("garden.labels", false);
+  assertEquals(second.setting("garden.grid"), "lines");
+  second.setSetting("garden.grid", "dots", "workspace");
+  assertEquals(read().profiles[0].settings, {
+    "garden.depth": 45, "garden.retired": "x", "garden.grid": "lines", "garden.labels": false,
+  });
+  assertEquals(read().profiles[0].user, { density: "compact", future: { a: 1 }, textSize: 1.2 });
+  assertEquals(read().workspace, { futureShared: true });
+  assertEquals(read().workspaceSettings, { "garden.other": 1, "garden.grid": "dots" });
+
+  // The same setting changed on both sides is a conflict.
+  first.setSetting("garden.depth", 50);
+  assert(!first.storageConflict());
+  second.setSetting("garden.depth", 60);
+  assert(second.storageConflict());
+  second.resolveStorageConflict(false);
+  assertEquals(read().profiles[0].settings["garden.depth"], 60);
+
+  const exported = second.exportUserData();
+  assert(!/garden|future/.test(exported));
+  const data = JSON.parse(exported);
+  data.profiles[0].user = { density: "default" };
+  data.profiles.push({ ...data.profiles[0], name: "Guest" });
+  second.importUserData(JSON.stringify(data));
+  assertEquals(read().profiles[0].settings["garden.retired"], "x");
+  assertEquals(read().profiles[0].user, { future: { a: 1 }, density: "default" });
+  assertEquals(read().profiles[1].settings, {});
+  // An application that declares the setting again finds its value.
+  const later = reopen("garden");
+  later.setCatalog({
+    title: "Garden", settings: [{ id: "garden.retired", title: "Retired", section: "Map", default: "" }],
+  });
+  assertEquals(later.setting("garden.retired"), "x");
+});
+
+Deno.test("an invalid saved value falls back alone, is reported and stays until it is replaced", () => {
+  const key = "rmlui_visual.workbench-preferences.v1:garden";
+  const saved = new Map([[key, JSON.stringify({
+    profiles: [{
+      name: "Default",
+      theme: "chartreuse",
+      user: { density: "roomy", language: "tlh", textSize: 1.2, hiddenTools: "all" },
+      settings: { "garden.depth": 900, "garden.grid": "lines", "garden.labels": "yes" },
+    }],
+    workspace: { zoom: "huge", pinnedRow: true },
+  })]]);
+  const preferences = workspaceStorage(saved)("garden");
+  preferences.setCatalog({ title: "Garden", settings: garden });
+  assertEquals(preferences.values().density, "default");
+  assertEquals(preferences.values().language, "auto");
+  assertEquals(preferences.values().textSize, 1.2);
+  assertEquals(preferences.values().zoom, 1);
+  assertEquals(preferences.values().pinnedRow, true);
+  assertEquals(preferences.setting("garden.depth"), 30);
+  assertEquals(preferences.setting("garden.grid"), "lines");
+  assertEquals(preferences.setting("garden.labels"), true);
+  assertEquals(preferences.rejectedSettings().toSorted(), [
+    "appearance.density", "appearance.language", "appearance.scale", "appearance.theme",
+    "garden.depth", "garden.labels", "workbench.hiddenTools",
+  ]);
+  const depth = preferences.settingState("garden.depth", "user")!;
+  assert(depth.rejected && !depth.modified);
+  preferences.setSetting("garden.depth", 45);
+  assert(!preferences.rejectedSettings().includes("garden.depth"));
+  const profile = JSON.parse(saved.get(key)!).profiles[0];
+  assertEquals(profile.settings, { "garden.depth": 45, "garden.grid": "lines", "garden.labels": "yes" });
+  assertEquals(profile.user.density, "roomy");
+  assertEquals(profile.theme, "chartreuse");
+});
+
+Deno.test("a session value wins without being saved or modified, until the next saved choice", () => {
+  const saved = new Map<string, string>();
+  const preferences = workspaceStorage(saved)("garden");
+  preferences.setCatalog({ title: "Garden", settings: garden });
+  preferences.setSetting("garden.depth", 45);
+  const before = saved.get([...saved.keys()][0]);
+  for (const [id, value] of [["garden.depth", 60], ["appearance.density", "compact"], ["appearance.theme", "abyss"]]) {
+    assert(preferences.setSetting(id as string, value, "session"));
+    assertEquals(preferences.setting(id as string), value);
+    assertEquals(preferences.settingState(id as string, "user")!.source, "session");
+  }
+  assertEquals(preferences.values().density, "compact");
+  assert(!preferences.settingState("appearance.density", "user")!.modified);
+  assert(!preferences.settingState("appearance.theme", "user")!.modified);
+  assertEquals([...saved.values()], [before]);
+  assertEquals(JSON.parse(preferences.exportUserData()).profiles[0].theme, undefined);
+  // It outlives a change to something else, and a profile.
+  preferences.set("pinnedRow", true);
+  preferences.createProfile("Guest");
+  assertEquals(preferences.setting("garden.depth"), 60);
+  preferences.selectProfile("Default");
+  preferences.resetSetting("garden.depth");
+  assertEquals(preferences.setting("garden.depth"), 30);
+  preferences.setSetting("appearance.density", "default");
+  assertEquals(preferences.values().density, "default");
+  preferences.setSetting("appearance.theme", "");
+  assertEquals(preferences.setting("appearance.theme"), "");
+});
+
+Deno.test("settings by ID refuse what does not fit, and a return to the inherited value saves nothing", () => {
+  const preferences = createWorkbenchPreferences();
+  preferences.setCatalog({ title: "Garden", settings: garden });
+  for (const [id, value] of [
+    ["garden.depth", 4], ["garden.depth", "45"], ["garden.depth", NaN], ["garden.grid", "waves"], ["garden.labels", 1],
+    ["garden.unknown", true], ["appearance.theme", "custom"], ["appearance.scale", 1.25], ["appearance.language", ""],
+  ] as [string, string | number | boolean][]) {
+    assert(!preferences.setSetting(id, value), `${id} ${value}`);
+    assert(!preferences.setSetting(id, value, "session"), `${id} ${value}`);
+  }
+  assert(!preferences.setSetting("appearance.theme", "abyss", "workspace"));
+  const state = (id: string) => preferences.settingState(id, "user")!;
+  preferences.setSetting("garden.grid", "lines");
+  assert(state("garden.grid").modified);
+  preferences.setSetting("garden.grid", "dots");
+  assert(!state("garden.grid").modified);
+  assertEquals(state("garden.grid").source, "default");
+  // An existing workspace value is the one in effect, so it is the one to change.
+  preferences.setSetting("garden.depth", 45, "workspace");
+  preferences.setSetting("garden.depth", 60);
+  assertEquals(preferences.settingState("garden.depth", "workspace")!.value, 60);
+  assertEquals(state("garden.depth").value, 30);
+  assertEquals(state("garden.depth").source, "workspace");
+  assert(preferences.hasWorkspaceValues());
+  preferences.resetSetting("garden.depth", "workspace");
+  assert(!preferences.hasWorkspaceValues());
+
+  preferences.set("hiddenStatus", ["a", "b"]);
+  const values = preferences.settingValues();
+  assertEquals(values["workbench.hiddenStatus"], "a,b");
+  assertEquals(values["workbench.hiddenTools"], "");
+  assertEquals(values["appearance.theme"], "");
+  assertEquals(values["garden.depth"], 30);
+});
 
 Deno.test("contributed shortcuts shadow built-in defaults without overwriting the user's keymap", () => {
   const preferences = createWorkbenchPreferences({ reservedShortcuts: new Set(["Ctrl+P", "Ctrl+B"]) });
@@ -232,6 +398,49 @@ Deno.test("serialized drafts merge independent edits and discard a conflicting p
   second.resolveStorageConflict(true);
   assertEquals(second.profileAppearance("Review")?.mode, "dark");
   assert(!second.values().enablePreview);
+});
+
+Deno.test("a change queued behind another tab's lock keeps the page until both tabs' edits are saved", async () => {
+  const key = "rmlui_visual.workbench-preferences.v1:garden";
+  const saved = new Map<string, string>();
+  const storage = {
+    getItem: (name: string) => saved.get(name) ?? null,
+    setItem: (name: string, value: string) => { saved.set(name, value); },
+  };
+  const open = (options?: Parameters<typeof createWorkbenchPreferences>[0]) => {
+    const preferences = createWorkbenchPreferences({ storage, ...options });
+    preferences.setWorkspace("garden");
+    return preferences;
+  };
+  open().set("density", "compact");
+
+  // The other tab is its own process. It holds the lock, has read the storage and has yet to write its edit.
+  const { promise: paused, resolve: resume } = Promise.withResolvers<void>();
+  const theirs = JSON.parse(saved.get(key)!);
+  let lock = paused.then(() => {
+    theirs.profiles[0].user.pinnedRow = true;
+    saved.set(key, JSON.stringify(theirs));
+  });
+  const preferences = open({ withLock: (_key, write) => lock = lock.then(write) });
+  const page = new EventTarget();
+  const release = preferences.watchStorage(page as Window & typeof globalThis);
+  const leave = () => page.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  try {
+    assert(leave());
+    const before = saved.get(key);
+    preferences.set("zoom", 1.2);
+    const left = leave();
+    const written = saved.get(key);
+    resume();
+    await lock;
+    const { density, pinnedRow, zoom } = open().values();
+    assertEquals({ density, pinnedRow, zoom }, { density: "compact", pinnedRow: true, zoom: 1.2 });
+    assertEquals(written, before);
+    assert(!left);
+    assert(leave());
+  } finally {
+    release();
+  }
 });
 
 Deno.test("a rejected browser lock keeps the draft private and retryable across workspace switches", async () => {

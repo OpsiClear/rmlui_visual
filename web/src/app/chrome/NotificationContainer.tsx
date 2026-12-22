@@ -4,6 +4,7 @@ import { accessibleIconName } from "../../icons/iconNames.ts";
 import { useWorkbenchStore } from "../../session/ViewerContext.tsx";
 import HoverTooltip from "../../workbench/ui/HoverTooltip.tsx";
 import WorkbenchDialog from "../../workbench/ui/WorkbenchDialog.tsx";
+import { message, t } from "../../workbench/locale.ts";
 import {
   type Notification,
   useNotifications,
@@ -15,6 +16,13 @@ const severityIcon = {
   warning: "warning",
   error: "error",
   success: "check_circle",
+};
+
+const severityName = {
+  info: message("info"),
+  warning: message("warning"),
+  error: message("error"),
+  success: message("success"),
 };
 
 function severity(color: Notification["color"]): keyof typeof severityIcon {
@@ -40,8 +48,8 @@ function NotificationItem(props: {
   const store = useNotifications();
   const kind = () => severity(props.notification.color);
   const closeLabel = () => props.center
-    ? `Clear notification: ${props.notification.title}`
-    : "Close notification";
+    ? t("Clear notification: {title}", { title: props.notification.title })
+    : t("Close notification");
   let article!: HTMLElement;
 
   let hovered = false;
@@ -71,7 +79,7 @@ function NotificationItem(props: {
       ref={article}
       class="workbench-toast"
       role={props.center ? "article" : kind() === "error" ? "alert" : "status"}
-      aria-label={props.center ? `${kind()}: ${props.notification.title}` : kind()}
+      aria-label={props.center ? `${t(severityName[kind()])}: ${props.notification.title}` : t(severityName[kind()])}
       onMouseEnter={() => {
         hovered = true;
         if (!props.center) store.pause?.(props.notification.id);
@@ -104,8 +112,8 @@ function NotificationItem(props: {
           class={`workbench-toast-icon--${kind()}`}
         />
         <Show when={props.notification.loading}>
-          <span class="workbench-toast-spinner" aria-label="Loading" role="progressbar">
-            <span aria-hidden="true">Loading</span>
+          <span class="workbench-toast-spinner" aria-label={t("Loading")} role="progressbar">
+            <span aria-hidden="true">{t("Loading")}</span>
           </span>
         </Show>
         <strong class="workbench-toast-title">{props.notification.title}</strong>
@@ -155,19 +163,19 @@ export function NotificationContainer() {
   const workbench = useWorkbenchStore();
   const [open, setOpen] = createSignal(false);
   const quiet = () => workbench.preferences.values().doNotDisturb;
-  const category = "Notifications";
+  const category = message("Notifications");
   onCleanup(workbench.registerLocalAction(
-    { id: "local.notifications.show", title: "Show Notification Center", category,
+    { id: "local.notifications.show", title: message("Show Notification Center"), category,
       placements: [{ surface: "menubar.help", group: 0, order: 1 }] },
     () => setOpen(true),
   ));
   onCleanup(workbench.registerLocalAction(
-    { id: "local.notifications.quiet", title: "Toggle Do Not Disturb", category, placements: [] },
+    { id: "local.notifications.quiet", title: message("Toggle Do Not Disturb"), category, placements: [] },
     () => workbench.preferences.setEffective("doNotDisturb", !quiet()),
     () => ({ checked: quiet() }),
   ));
   onCleanup(workbench.registerLocalAction(
-    { id: "local.notifications.clear", title: "Clear All Notifications", category, placements: [] },
+    { id: "local.notifications.clear", title: message("Clear All Notifications"), category, placements: [] },
     store.clear,
     () => ({ enabled: store.history.length > 0 }),
   ));
@@ -201,7 +209,7 @@ export function NotificationContainer() {
     >
       <WorkbenchDialog open onOpenChange={setOpen}>
         <WorkbenchDialog.Header>
-          <WorkbenchDialog.Title>Notification Center</WorkbenchDialog.Title>
+          <WorkbenchDialog.Title>{t("Notification Center")}</WorkbenchDialog.Title>
           <WorkbenchDialog.CloseButton />
         </WorkbenchDialog.Header>
         <WorkbenchDialog.Body>
@@ -211,31 +219,31 @@ export function NotificationContainer() {
                 ref={toggle}
                 type="button"
                 class="workbench-toast-action"
-                aria-label="Do Not Disturb"
+                aria-label={t("Do Not Disturb")}
                 aria-pressed={quiet()}
                 onClick={() => workbench.invokeAction("local.notifications.quiet")}
               >
                 <WorkbenchIcon name={quiet() ? "check" : "notifications"} />
-                Do Not Disturb
+                {t("Do Not Disturb")}
               </button>
               <button
                 type="button"
                 class="workbench-toast-action"
-                aria-label="Clear All"
+                aria-label={t("Clear All")}
                 disabled={!store.history.length}
                 onClick={() => {
                   toggle.focus();
                   workbench.invokeAction("local.notifications.clear");
                 }}
               >
-                Clear All
+                {t("Clear All")}
               </button>
             </div>
             <Show when={quiet()}>
-              <div class="rvis-dialog-hint">Only errors appear as toasts. Other messages stay here.</div>
+              <div class="rvis-dialog-hint">{t("Only errors appear as toasts. Other messages stay here.")}</div>
             </Show>
             <div class="workbench-notification-history">
-              <For each={historyIds()} fallback={<div role="status">No notifications</div>}>
+              <For each={historyIds()} fallback={<div role="status">{t("No notifications")}</div>}>
                 {(id) => (
                   <Show when={historyById().get(id)}>
                     {(entry) => <NotificationItem center notification={entry()} />}

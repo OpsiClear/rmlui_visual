@@ -1,4 +1,5 @@
 #include <rmlui_visual/inspector.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/parameter_prompt.hpp>
 #include <rmlui_visual/scene.hpp>
 
@@ -95,7 +96,7 @@ void InspectorModule::attach(ModuleContext& context) {
 
     ViewPaneDescriptor outliner;
     outliner.id = outliner_view;
-    outliner.title = "Outliner";
+    outliner.title = message("Outliner");
     outliner.default_area = ViewArea::PrimarySideBar;
     outliner.collection = [this] { return this->outliner(); };
     outliner.on_interaction = [this](const CollectionInteraction& interaction) {
@@ -125,7 +126,7 @@ void InspectorModule::attach(ModuleContext& context) {
     if (!pane_) return;
     ViewPaneDescriptor properties;
     properties.id = properties_view;
-    properties.title = "Properties";
+    properties.title = message("Properties");
     properties.default_area = ViewArea::SecondarySideBar;
     properties.on_layout = [this](const Rect& box) { pane_->place(box); };
     properties.on_visibility_changed = [this](bool visible) {
@@ -137,7 +138,7 @@ void InspectorModule::attach(ModuleContext& context) {
     if (!controls_pane_) return;
     ViewPaneDescriptor controls;
     controls.id = controls_view;
-    controls.title = "Controls";
+    controls.title = message("Controls");
     controls.default_area = ViewArea::SecondarySideBar;
     controls.on_layout = [this](const Rect& box) { controls_pane_->place(box); };
     controls.on_visibility_changed = [this](bool visible) {

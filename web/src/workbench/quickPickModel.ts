@@ -77,11 +77,12 @@ export function filterQuickPickItems(
   const terms = foldedQuery ? foldedQuery.split(/ +/) : [];
   const ranked = items.flatMap((item, index) => {
     if (!terms.length || item.prefiltered) return [{ item, index, rank: 0 }];
-    const title = fold(item.title);
+    const titles = item.alias ? [fold(item.title), fold(item.alias)] : [fold(item.title)];
     const searchable = fold(
       [
         item.category,
         item.title,
+        item.alias,
         item.shortcut,
         item.searchId ?? item.id,
         item.keywords,
@@ -92,14 +93,14 @@ export function filterQuickPickItems(
     if (
       !exact && (presentation !== "Search" ||
         !terms.every((term) =>
-          searchable.includes(term) || match(term, title, true).length
+          searchable.includes(term) || titles.some((title) => match(term, title, true).length)
         ))
     ) return [];
     const rank = !exact
       ? 3
-      : title === foldedQuery
+      : titles.includes(foldedQuery)
       ? 0
-      : title.startsWith(foldedQuery)
+      : titles.some((title) => title.startsWith(foldedQuery))
       ? 1
       : 2;
     return [{ item, index, rank }];

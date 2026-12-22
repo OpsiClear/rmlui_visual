@@ -71,11 +71,11 @@ void check_animation(Studio& studio, GLFWwindow* window, std::vector<std::string
     name->Blur();
     check(undo.state() == steps && timeline.sequence().empty(),
         "Animation: K keyed, or I keyed while a field held the keyboard");
-    check(studio.preferences.edit(SettingScope::User, true, key_transform_action, "").empty(),
+    check(studio.preferences.edit_shortcut(SettingScope::User, key_transform_action, "").empty(),
         "Animation: Key Transform could not be unbound");
     press_key(window, GLFW_KEY_I);
     check(undo.state() == steps && timeline.sequence().empty() &&
-        studio.preferences.edit(SettingScope::User, true, key_transform_action, {}).empty(),
+        studio.preferences.edit_shortcut(SettingScope::User, key_transform_action, {}).empty(),
         "Animation: removing I still inserted an animation key or could not be reset");
     // I keys every component of the transform at frame 1 in one step, and the key made the sequence, frames 1 to 250,
     // that the timeline follows.
@@ -1562,8 +1562,8 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
         "Timeline: a click on empty space did not focus the rows");
     expect_workbench_follows(studio, "Timeline: the studio did not idle with the rows focused");
     auto& preferences = studio.preferences;
-    check(preferences.edit(SettingScope::User, true, next_frame_action, "Ctrl+Shift+F11").empty() &&
-        preferences.edit(SettingScope::Workspace, true, last_frame_action, "").empty(),
+    check(preferences.edit_shortcut(SettingScope::User, next_frame_action, "Ctrl+Shift+F11").empty() &&
+        preferences.edit_shortcut(SettingScope::Workspace, last_frame_action, "").empty(),
         "Timeline: transport shortcuts could not be reassigned");
     press_key(window, GLFW_KEY_RIGHT);
     press_key(window, GLFW_KEY_RIGHT, GLFW_MOD_SHIFT);
@@ -1575,8 +1575,8 @@ void check_timeline(Studio& studio, GLFWwindow* window, double& seconds) {
     check(playhead_at(2), "Timeline: the replacement shortcut failed to advance the playhead");
     press_key(window, GLFW_KEY_LEFT);
     draw(studio);
-    check(playhead_at(1) && preferences.edit(SettingScope::User, true, next_frame_action, {}).empty() &&
-        preferences.edit(SettingScope::Workspace, true, last_frame_action, {}).empty(),
+    check(playhead_at(1) && preferences.edit_shortcut(SettingScope::User, next_frame_action, {}).empty() &&
+        preferences.edit_shortcut(SettingScope::Workspace, last_frame_action, {}).empty(),
         "Timeline: changing a binding disturbed an unrelated key or could not be reset");
     for (std::int64_t number = 2; number <= 49; ++number) {
         const auto before = rows->item_bounds("playhead");

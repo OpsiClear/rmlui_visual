@@ -1,4 +1,5 @@
 import { onCleanup } from "solid-js";
+import { t } from "./locale.ts";
 import type { SplitOrientation } from "./types.ts";
 
 export function splitTracks(orientation: SplitOrientation, ratio: number) {
@@ -35,7 +36,7 @@ export function EditorSash(props: {
     <div
       class={`workbench-sash workbench-sash--${horizontal() ? "vertical" : "horizontal"}`}
       role="separator"
-      aria-label={props.label ?? "Resize Editor Groups"}
+      aria-label={props.label ?? t("Resize Editor Groups")}
       aria-orientation={horizontal() ? "vertical" : "horizontal"}
       aria-valuemin={15}
       aria-valuemax={85}

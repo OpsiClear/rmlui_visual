@@ -51,6 +51,7 @@ class UiOwnershipTests(unittest.TestCase):
         contract = json.loads((CHECKER.parents[2] / "specs/appearance.json").read_text(encoding="utf-8"))
         contract["settings"]["appearance.futureOption"] = {"default": True}
         put(self.framework, "specs/appearance.json", json.dumps(contract))
+        put(self.framework, "specs/settings.json", (CHECKER.parents[2] / "specs/settings.json").read_text(encoding="utf-8"))
         put(self.framework, "core/workbench/include/rmlui_visual/workbench.hpp", "class Workbench {};")
         put(self.framework, "core/workbench/src/workbench_impl.hpp", "struct Workbench::Impl {};")
         put(self.framework, "core/workbench/src/workbench.cpp", '#include "workbench_impl.hpp"')
@@ -71,7 +72,7 @@ class UiOwnershipTests(unittest.TestCase):
         put(self.framework, "apps/studio/src/host.cpp", '''
             #include <rmlui_visual/workbench.hpp>
             auto items = appearance_settings();
-            items.push_back({"appearance.language", "Language", "Appearance", language});
+            items.push_back({"studio.startPage", "Start page", "Studio", page});
             settings.set(scope, theme_setting, selected);
             auto ids = {theme_setting, density_setting, signals_setting};
             auto legacy = {"appearance.theme", "appearance.density"};
@@ -346,6 +347,17 @@ class UiOwnershipTests(unittest.TestCase):
             put(self.host, "cpp/navigation.cpp", NAVIGATION)
         self.rejected("examples/notes/camera.ts", CAMERA_EXPORT, "framework-owned viewport symbol fitCamera")
 
+    def test_hosts_can_reuse_a_common_word_that_the_sdk_exports(self):
+        viewport = self.owners["viewport"]
+        put(self.framework, "web/src/modules/text.ts", "export function message(source) { return source; }")
+        put_features(self.framework, REGISTRY, self.owners | {
+            "viewport": viewport | {"web": viewport["web"] | {"web/src/modules/text.ts": ["message"]}},
+        })
+        put(self.host, "cpp/status.cpp", 'void report() { std::string message = "Saved"; }')
+        self.assertEqual(MODULE.check(self.framework, self.host, self.profile), [])
+        put(self.framework, "web/src/modules/text.ts", "export function text(source) { return source; }")
+        self.assert_problem(MODULE.check(self.framework), "missing web export message")
+
     def test_lockfile_checks_package_names_but_not_integrity_bytes(self):
         path = "core/session/agent/package-lock.json"
         digest = "sha512-QpX" + "A" * 83 + "=="
@@ -594,12 +606,17 @@ class UiOwnershipTests(unittest.TestCase):
             'constexpr auto zoom_setting = "appearance.scale";',
             'auto fields = { Preference{&Values::signal, signals_setting, "Sounds", "Local"} };',
             'defs.emplace_back("appearance.futureOption", title, category);',
+            'defs.push_back({rmlui_visual::preview_setting, "Preview", "Viewer", "on"});',
+            'SettingDefinition local{rmlui_visual::pinned_row_setting, "Pinned", "Viewer", "off"};',
         ]:
             self.rejected("cpp/overrides.hpp", source, "framework-owned setting", host=True)
         self.rejected("apps/photo/src/catalog.cpp", 'auto local = SettingDefinition{theme_setting, title};', "framework-owned setting")
         self.rejected("examples/prefs.cpp", 'local.id = "accessibility.signals";', "framework-owned setting")
         self.rejected("web/src/app/prefs.ts", 'registerSetting({ id: "appearance.theme", default: "day" });', "framework-owned setting")
+        self.rejected("web/src/app/prefs.ts", 'rows.push({ id: frameworkSettings.pinnedRow.id });', "framework-owned setting")
         self.rejected("examples/notes/extensions/override.rvis.json", '{"settings":{"appearance.scale":{}}}', "framework-owned setting")
+        self.rejected("examples/notes/ui.json", '{"contributions":{"settings":[{"id":"editor.pinnedRow"}]}}',
+                      "framework-owned setting")
         self.rejected("assets/ui-extensions/override.rvis.json", r'{"settings":[{"id":"accessibility.\u0073ignals"}]}',
                       "framework-owned setting", host=True)
 
@@ -872,6 +889,8 @@ class UiOwnershipTests(unittest.TestCase):
         empty = self.framework.parent / "incomplete"
         self.assertTrue(any("appearance.json" in error for error in MODULE.check(empty)))
         put(empty, "specs/appearance.json", '{"settings":{"appearance.theme":{}}}')
+        self.assertTrue(any("settings.json" in error for error in MODULE.check(empty)))
+        put(empty, "specs/settings.json", '{"settings":{"editor.pinnedRow":{}}}')
         put_features(empty, REGISTRY, self.owners)
         put(empty, "web/src/test.test.ts", "export const id = 1;")
         errors = MODULE.check(empty)

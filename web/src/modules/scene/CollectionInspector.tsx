@@ -2,13 +2,17 @@ import { createMemo, createSignal, For, Index, type JSX, Match, Show, Switch, cr
 import { accessibleIconName, parseIconLabel } from "../../icons/iconNames.ts";
 import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import type { ActionPresentation, CollectionSnapshot, PropertyField } from "../../workbench/types.ts";
+import { t } from "../../workbench/locale.ts";
 
 export function InspectorAction(props: {
   action: ActionPresentation;
   primary?: boolean;
   onAction?: (id: string) => void;
 }) {
-  const label = createMemo(() => accessibleIconName(props.action.definition.title, props.action.definition.id));
+  const label = createMemo(() => accessibleIconName(t(props.action.definition.title), props.action.definition.id));
+  const disabledReason = createMemo(() =>
+    props.action.status.disabledReason ? t(props.action.status.disabledReason) : undefined
+  );
   const icon = createMemo(() => parseIconLabel(props.action.definition.title).find((part) => part.icon)?.icon);
   const pressed = () => {
     const { definition, status } = props.action;
@@ -27,8 +31,8 @@ export function InspectorAction(props: {
       }}
       aria-label={label()}
       aria-pressed={pressed()}
-      aria-description={props.action.status.disabledReason || undefined}
-      title={props.action.status.disabledReason || label()}
+      aria-description={disabledReason()}
+      title={disabledReason() || label()}
       disabled={!props.action.status.enabled || !props.onAction}
       onClick={() => props.onAction?.(props.action.definition.id)}
     >
@@ -135,13 +139,15 @@ export function CollectionInspector(props: CollectionInspectorProps) {
     }
     return title;
   });
+  // The empty key collects uncategorized commands under the collection's own name.
   const sections = createMemo(() => {
     const groups = new Map<string, ActionPresentation[]>();
     for (const action of props.actionsAt?.("sections") ?? []) {
-      const title = action.definition.category || props.collection.label;
-      const group = groups.get(title);
+      const { category } = action.definition;
+      const key = category === props.collection.label ? "" : category ?? "";
+      const group = groups.get(key);
       if (group) group.push(action);
-      else groups.set(title, [action]);
+      else groups.set(key, [action]);
     }
     return groups;
   });
@@ -189,15 +195,15 @@ export function CollectionInspector(props: CollectionInspectorProps) {
         <div class="workbench-inspector-commands">{buttons(() => props.actionsAt?.("details"))}</div>
       </Show>
       <For each={[...sections().keys()]}>
-        {(title) => {
+        {(category) => {
           const [open, setOpen] = createSignal(false);
           return (
             <details class="workbench-inspector-section" onToggle={(event) => setOpen(event.currentTarget.open)}>
               <summary>
                 <WorkbenchIcon name={open() ? "expand_more" : "chevron_right"} />
-                {title}
+                {category ? t(category) : props.collection.label}
               </summary>
-              <div class="workbench-inspector-commands">{buttons(() => sections().get(title))}</div>
+              <div class="workbench-inspector-commands">{buttons(() => sections().get(category))}</div>
             </details>
           );
         }}

@@ -104,6 +104,8 @@ export type QuickPickPresentation = "Picker" | "Menu" | "Search";
 export interface QuickPickItem {
   id: string;
   title: string;
+  /** English title of a translated item. Searched and ranked like the title, never shown. */
+  alias?: string;
   category?: string;
   shortcut?: string;
   enabled?: boolean;
@@ -173,6 +175,9 @@ export interface ActionContext {
   documentScope?: string;
   documentItem?: string;
 }
+
+/** What started a dispatch. Only code calling an action itself is a `program`. */
+export type ActionTrigger = "click" | "shortcut" | "menu" | "palette" | "gesture" | "agent" | "program";
 
 export interface ActionPresentation {
   definition: ActionDefinition;

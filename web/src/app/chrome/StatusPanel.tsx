@@ -13,6 +13,7 @@ import "./statusChrome.css";
 import HoverTooltip, {
   useHoverText,
 } from "../../workbench/ui/HoverTooltip.tsx";
+import { message, t } from "../../workbench/locale.ts";
 
 const connectionId = "local.connection";
 const bellId = "local.notifications.show";
@@ -21,7 +22,7 @@ const runPrefix = "run:";
 const togglePrefix = "toggle:";
 
 function statusLabel(item: StatusBarItem) {
-  return accessibleIconName(item.text, item.tooltip) || item.id;
+  return accessibleIconName(t(item.text), item.tooltip && t(item.tooltip)) || item.id;
 }
 
 function StatusItem(props: { item: StatusBarItem; store: WorkbenchStore; overflow: boolean }) {
@@ -31,7 +32,10 @@ function StatusItem(props: { item: StatusBarItem; store: WorkbenchStore; overflo
       ? props.store.describeAction(props.item.command)?.status
       : undefined
   );
-  const help = () => status()?.disabledReason || props.item.tooltip;
+  const help = () => {
+    const text = status()?.disabledReason || props.item.tooltip;
+    return text && t(text);
+  };
 
   return (
     <HoverTooltip
@@ -48,7 +52,7 @@ function StatusItem(props: { item: StatusBarItem; store: WorkbenchStore; overflo
             role="status"
             aria-label={label()}
           >
-            <IconLabel text={props.item.text} />
+            <IconLabel text={t(props.item.text)} />
           </span>
         }
       >
@@ -62,7 +66,7 @@ function StatusItem(props: { item: StatusBarItem; store: WorkbenchStore; overflo
             disabled={!status()?.enabled}
             onClick={() => props.store.invokeAction(command())}
           >
-            <IconLabel text={props.item.text} />
+            <IconLabel text={t(props.item.text)} />
           </button>
         )}
       </Show>
@@ -97,8 +101,8 @@ export function StatusPanel() {
   const quiet = () => store.preferences.values().doNotDisturb;
   const notificationInfo = createMemo(() => {
     const count = notifications.history.length;
-    const description = `${count} notification${count === 1 ? "" : "s"}`;
-    return quiet() ? `${description} · Do Not Disturb on` : description;
+    const description = count === 1 ? t("{count} notification", { count }) : t("{count} notifications", { count });
+    return quiet() ? `${description} · ${t("Do Not Disturb on")}` : description;
   });
   const connectionInMenu = () => viewer.messageSource === "websocket" && store.editorToolbar();
   const hidden = createMemo(() => store.preferences.values().hiddenStatus);
@@ -116,7 +120,7 @@ export function StatusPanel() {
   );
   const menu = createChromeMenu(true);
   onCleanup(store.registerLocalAction({
-    id: "local.status.customize", title: "Customize Status Bar", category: "View",
+    id: "local.status.customize", title: message("Customize Status Bar"), category: message("View"),
     placements: [{ surface: "menubar.view", group: 4, order: 2 }],
   }, () => menu.open()));
   const [overflow, setOverflow] = createSignal(new Set<string>(), {
@@ -230,28 +234,29 @@ export function StatusPanel() {
     for (const item of ordered()) {
       if (!item.command || !overflow().has(item.id) && !hidden().includes(item.id)) continue;
       const status = store.describeAction(item.command)?.status;
+      const reason = status?.disabledReason || item.tooltip;
       const commands = hidden().includes(item.id) ? hiddenCommands : choices;
       commands.push({
         id: runPrefix + item.id,
-        label: `Run ${statusLabel(item)}`,
+        label: t("Run {command}", { command: statusLabel(item) }),
         enabled: !!status?.enabled,
-        disabledReason: status?.disabledReason || item.tooltip,
+        disabledReason: reason && t(reason),
       });
     }
     if (hidden().includes(bellId)) {
-      hiddenCommands.push({ id: runPrefix + bellId, label: "Run Notification Center" });
+      hiddenCommands.push({ id: runPrefix + bellId, label: t("Run {command}", { command: t("Notification Center") }) });
     }
     if (connectionInMenu()) {
       choices.push({
         id: serverSettings,
-        label: viewer.websocketConnected() ? "Connected · Server Settings" : "Server Settings",
+        label: viewer.websocketConnected() ? t("Connected · Server Settings") : t("Server Settings"),
         hint: sanitizeDisplayServerUrl(viewer.serverUrl()),
         separatorBefore: choices.length > 0,
       });
     } else {
       choices.push({
         id: togglePrefix + connectionId,
-        label: standalone ? "Standalone" : menuControls() ? "Connection Alerts" : "Connection Status",
+        label: standalone ? t("Standalone") : menuControls() ? t("Connection Alerts") : t("Connection Status"),
         checked: !hidden().includes(connectionId),
         keepOpen: true,
         separatorBefore: choices.length > 0,
@@ -268,7 +273,7 @@ export function StatusPanel() {
     if (offerBell() || hidden().includes(bellId)) {
       choices.push({
         id: togglePrefix + bellId,
-        label: "Notification Center",
+        label: t("Notification Center"),
         checked: !hidden().includes(bellId),
         keepOpen: true,
       });
@@ -280,7 +285,7 @@ export function StatusPanel() {
     }
     choices.push({
       id: "local.status.restore",
-      label: "Show All Status Items",
+      label: t("Show All Status Items"),
       enabled: hidden().length > 0,
       separatorBefore: true,
     });
@@ -294,7 +299,7 @@ export function StatusPanel() {
         "workbench-status-bar--menu-controls": menuControls(),
         "workbench-status-bar--editor-toolbar": store.editorToolbar(),
       }}
-      aria-label="Status Bar"
+      aria-label={t("Status Bar")}
       ref={menu.region}
       tabIndex={-1}
       onContextMenu={menu.contextMenu}
@@ -313,7 +318,7 @@ export function StatusPanel() {
         >
           <Show when={standalone} fallback={<ConnectionStatus />}>
             <span class="workbench-status-item">
-              <IconLabel text="$(layers) Standalone" />
+              <IconLabel text={`$(layers) ${t("Standalone")}`} />
             </span>
           </Show>
         </span>
@@ -326,28 +331,28 @@ export function StatusPanel() {
         {side("right")}
       </div>
       <Show when={offerBell() && !hidden().includes(bellId)}>
-        <HoverTooltip text={`Notification Center · ${notificationInfo()}`} popup>
+        <HoverTooltip text={`${t("Notification Center")} · ${notificationInfo()}`} popup>
           <button
             type="button"
             class="workbench-status-item workbench-notification-trigger"
-            aria-label={store.editorToolbar() ? quiet() ? "Do Not Disturb · Notifications" : "Notifications"
-              : "Notification Center"}
+            aria-label={store.editorToolbar() ? quiet() ? t("Do Not Disturb · Notifications") : t("Notifications")
+              : t("Notification Center")}
             aria-description={notificationInfo()}
             aria-haspopup="dialog"
             onClick={() => store.invokeAction(bellId)}
           >
             <WorkbenchIcon name="notifications" />
             <Show when={store.editorToolbar()}>
-              <span class="workbench-notification-label">{quiet() ? "Do Not Disturb" : "Notifications"}</span>
+              <span class="workbench-notification-label">{quiet() ? t("Do Not Disturb") : t("Notifications")}</span>
             </Show>
-            <Show when={quiet()}><span class="workbench-notification-quiet">DND</span></Show>
+            <Show when={quiet()}><span class="workbench-notification-quiet">{t("DND")}</span></Show>
             <Show when={notifications.history.length > 0}>
               <span>{store.editorToolbar() ? `(${notifications.history.length})` : notifications.history.length}</span>
             </Show>
           </button>
         </HoverTooltip>
       </Show>
-      <HoverTooltip text="Customize Status Bar" popup>
+      <HoverTooltip text={t("Customize Status Bar")} popup>
         <button
           ref={(element) => {
             trigger = element;
@@ -355,7 +360,7 @@ export function StatusPanel() {
           }}
           type="button"
           class="workbench-status-item"
-          aria-label="Customize Status Bar"
+          aria-label={t("Customize Status Bar")}
           hidden={!store.editorToolbar() && menuControls() && !hidden().length && !overflow().size}
           aria-expanded={!!menu.anchor()}
           aria-haspopup="menu"
@@ -363,14 +368,14 @@ export function StatusPanel() {
         >
           <WorkbenchIcon name={store.editorToolbar() ? "tune" : "more_horiz"} />
           <Show when={store.editorToolbar() && quiet() && hidden().includes(bellId)}>
-            <span>DND</span>
+            <span>{t("DND")}</span>
           </Show>
         </button>
       </HoverTooltip>
       <Show when={menu.anchor()} keyed>
         {(anchor) => (
           <ContextMenu
-            label="Customize Status Bar"
+            label={t("Customize Status Bar")}
             anchor={anchor}
             above
             items={items()}

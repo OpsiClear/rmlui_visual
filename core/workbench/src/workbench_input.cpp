@@ -6,6 +6,7 @@
 #include <rmlui_visual/design_scale.hpp>
 #include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/icon_names.hpp>
+#include <rmlui_visual/locale.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -30,8 +31,9 @@ std::string control_help(const Options &options, Rml::Element &button,
   help = caption;
   if (!hint.shortcut.empty())
     help += " (" + hint.shortcut + ")";
-  if (!hint.description.empty() && hint.description != caption)
-    help += "\n" + hint.description;
+  const auto description = localize(hint.description);
+  if (!description.empty() && description != caption)
+    help.append("\n").append(description);
   return help;
 }
 
@@ -123,6 +125,8 @@ Rect Workbench::Impl::button_bounds(Rml::Element *button) const {
 
 bool Workbench::contains(float x, float y) const {
   const auto &p = *impl_;
+  if (p.modal_pane())
+    return true;
   const auto hit = [=](const Rect &box) { return point_in(box, x, y); };
   for (std::size_t i = 0; i < p.buttons.size(); ++i) {
     if (p.visible(i) && hit(p.button_bounds(p.buttons[i])))
@@ -166,7 +170,8 @@ bool Workbench::contains(float x, float y) const {
 // so an open Quick Pick, a blocking host dialog or the host's own focus shows
 // it inactive, as VS Code's lists are when focus leaves them.
 void Workbench::Impl::sync_list_focus() {
-  const bool active = focused && !frame.blocked && !picker_open();
+  const bool active =
+      focused && !frame.blocked && !picker_open() && !modal_pane();
   bool changed = false;
   for (auto &[mount, collection] : collections)
     changed |= collection.sync_focus(active);
@@ -175,13 +180,20 @@ void Workbench::Impl::sync_list_focus() {
 }
 
 void Workbench::Impl::sync_navigation() {
-  const bool covered = frame.blocked || picker_open();
+  const bool above = frame.blocked || picker_open();
+  const auto *modal = modal_pane();
+  const bool covered = above || modal;
   if (focused || covered)
-    for (auto *pane : mounted_panes)
-      pane->blur();
+    for (auto *pane : mounted_panes) {
+      if (pane != modal)
+        pane->blur();
+      else if (above)
+        pane->cancel_press(); // Gets the input back with its focus.
+    }
   if (pane_context)
     pane_context->GetDocument(0)->SetClass(
-        "keyboard-navigation", !focused && keyboard_navigation && !covered);
+        "keyboard-navigation",
+        keyboard_navigation && !above && (modal || !focused));
   const bool visible = focused && keyboard_navigation && !covered;
   document->SetClass("keyboard-navigation", visible);
   // RmlUi doesn't change :focus-visible when a press or key stays on the same
@@ -206,7 +218,6 @@ bool Workbench::Impl::focus_button(Rml::Element *button, bool keyboard) {
     button->ScrollIntoView(Rml::ScrollAlignment::Adaptive);
   focused = true;
   show_keyboard_navigation(keyboard);
-  hover = button;
   return true;
 }
 
@@ -254,7 +265,7 @@ void Workbench::Impl::navigate_activity(CollectionNavigation direction) {
 }
 
 bool Workbench::keyboard_active() const {
-  return impl_->focused && !impl_->frame.blocked && !quick_pick_open();
+  return impl_->focused && !impl_->frame.blocked && !modal_open();
 }
 
 FocusOrigin Workbench::focus_origin() const {
@@ -360,6 +371,12 @@ void Workbench::describe_accessibility(AccessibilityFrame &host) const {
     p.quick_pick->describe_accessibility(host);
     return;
   }
+  if (const auto *modal = p.modal_pane(); modal && !p.frame.blocked) {
+    host = {};
+    modal->describe_accessibility(host, p.frame.framebuffer_scale);
+    host.modal = true;
+    return;
+  }
   if (!p.frame.blocked)
     for (auto *pane : p.mounted_panes)
       pane->describe_accessibility(host, p.frame.framebuffer_scale);
@@ -402,7 +419,7 @@ void Workbench::describe_accessibility(AccessibilityFrame &host) const {
   // layout engine.
   const auto rail = p.element_bounds(p.rail_element);
   if (p.rail_visible && rail.width > 0 && rail.height > 0) {
-    host.controls.emplace_back("activity", "", "Activity Bar",
+    host.controls.emplace_back("activity", "", std::string(localize("Activity Bar")),
                                AccessibleRole::TabList, rail);
     for (std::size_t i = 0; i < p.activities.size(); ++i)
       describe_activity(p.activity_buttons[i], p.activities[i].selected,
@@ -411,8 +428,9 @@ void Workbench::describe_accessibility(AccessibilityFrame &host) const {
   const auto toolbar = p.element_bounds(p.toolbar_element);
   if (p.toolbar_visible && toolbar.width > 0 && toolbar.height > 0) {
     host.controls.emplace_back("toolbar", "",
-                               p.toolbar_caption.empty() ? "Toolbar"
-                                                         : p.toolbar_caption,
+                               p.toolbar_caption.empty()
+                                   ? std::string(localize("Toolbar"))
+                                   : p.toolbar_caption,
                                AccessibleRole::Toolbar, toolbar);
     describe(p.toolbar_more, "toolbar");
   }
@@ -450,7 +468,9 @@ void Workbench::describe_accessibility(AccessibilityFrame &host) const {
     const auto group = "header/" + mount;
     const auto bounds = p.element_bounds(header.root);
     host.controls.emplace_back(group, "",
-                               header.command_center ? "Command Center" : "",
+                               std::string(header.command_center
+                                               ? localize("Command Center")
+                                               : std::string_view()),
                                AccessibleRole::Group, bounds);
     std::optional<unsigned> row, container_row;
     for (std::size_t i = 0; i < header.items.size(); ++i) {
@@ -478,10 +498,11 @@ void Workbench::describe_accessibility(AccessibilityFrame &host) const {
       const auto tablist = group + (container ? "/containers/" : "/tabs/") +
                            std::to_string(item.row);
       if (previous != item.row) {
-        const auto label = container                   ? "View containers"
-                           : item.editor_tab().empty() ? "Views"
-                                                       : "Editor tabs";
-        host.controls.emplace_back(tablist, group, label,
+        const auto label = container ? localize("View containers")
+                           : item.editor_tab().empty()
+                               ? localize("Views")
+                               : localize("Editor tabs");
+        host.controls.emplace_back(tablist, group, std::string(label),
                                    AccessibleRole::TabList, bounds);
         previous = item.row;
       }
@@ -494,7 +515,8 @@ void Workbench::describe_accessibility(AccessibilityFrame &host) const {
     if (!bc.visible)
       continue;
     const auto group = "breadcrumbs/" + mount;
-    host.controls.emplace_back(group, "", "Breadcrumbs", AccessibleRole::Group,
+    host.controls.emplace_back(group, "", std::string(localize("Breadcrumbs")),
+                               AccessibleRole::Group,
                                p.element_bounds(bc.root));
     for (auto *button : bc.buttons)
       describe(button, group);
@@ -554,6 +576,11 @@ std::vector<AccessibilityRequest> Workbench::take_accessibility_requests() {
   for (auto &request : p.accessibility.take_requests()) {
     set_focus_origin(FocusOrigin::Keyboard);
     const std::string_view id = request.id;
+    if (auto *modal = p.modal_pane();
+        modal && !quick_pick_open() && !p.frame.blocked) {
+      modal->accessibility_request(request);
+      continue;
+    }
     if (auto *button = p.status.accessible_button(id)) {
       if (!quick_pick_open() && !p.frame.blocked &&
           !button->HasAttribute("disabled")) {
@@ -947,8 +974,10 @@ void Workbench::Impl::ProcessEvent(Rml::Event &event) {
   const auto &type = event.GetType();
   if (drag && drag->moved && (type == "click" || type == "dblclick"))
     return;
+  // Focus is not hover: a control that regains focus after a rebuild must not
+  // show the pointer's tooltip. update_tooltip() reads keyboard focus itself.
   const auto observe_hover = [&](Rml::Element *button) {
-    if (type == "mouseover" || type == "focus")
+    if (type == "mouseover")
       hover = button;
     if ((type == "mouseout" || type == "blur") && hover == button)
       hover = nullptr;
@@ -1076,9 +1105,23 @@ void Workbench::Impl::ProcessEvent(Rml::Event &event) {
   }
 }
 
-void Workbench::Impl::update_tooltip(bool dismiss, bool pane_pass) {
+Rml::Element *Workbench::Impl::tooltip_control() const {
+  if (modal_pane())
+    return nullptr;
   auto *focus =
       focused && keyboard_navigation ? context->GetFocusElement() : nullptr;
+  return focus && focus->GetTagName() == "button" &&
+                 !focus->IsClassSet("collection-row")
+             ? focus
+             : hover;
+}
+
+void Workbench::Impl::update_tooltip(bool dismiss, bool pane_pass) {
+  const bool modal = modal_pane() != nullptr;
+  auto *tip = modal ? pane_tooltip : tooltip;
+  auto *focus = focused && keyboard_navigation && !modal
+                    ? context->GetFocusElement()
+                    : nullptr;
   auto *target = focus && focus->GetTagName() == "button" &&
                          focus->HasAttribute("aria-label")
                      ? focus
@@ -1086,7 +1129,7 @@ void Workbench::Impl::update_tooltip(bool dismiss, bool pane_pass) {
   // Mounted panes route input in their own context. Only controls that
   // supply a hint participate, never a whole pane or the text it contains.
   if (!target && pane_context && !picker_open() && !drag) {
-    auto *pane_focus = !focused && keyboard_navigation
+    auto *pane_focus = (modal || !focused) && keyboard_navigation
                            ? pane_context->GetFocusElement()
                            : nullptr;
     if (pane_focus && pane_focus->HasAttribute("data-help")) {
@@ -1113,7 +1156,7 @@ void Workbench::Impl::update_tooltip(bool dismiss, bool pane_pass) {
   const auto anchor = button_bounds(target);
   if (dismissed_tooltip || frame.blocked || anchor.width <= 0 ||
       anchor.height <= 0 || title_bar.menu_at(target)) {
-    tooltip->SetProperty("display", "none");
+    tip->SetProperty("display", "none");
     return;
   }
   const bool activity = belongs_to(target, rail_element);
@@ -1125,7 +1168,7 @@ void Workbench::Impl::update_tooltip(bool dismiss, bool pane_pass) {
             std::chrono::steady_clock::now() - hover_tooltip_since)
             .count();
     if (elapsed < delay_ms) {
-      tooltip->SetProperty("display", "none");
+      tip->SetProperty("display", "none");
       return;
     }
   }
@@ -1144,41 +1187,41 @@ void Workbench::Impl::update_tooltip(bool dismiss, bool pane_pass) {
       (view_header && help.empty() && !target->IsClassSet("has-icon") &&
        Rml::ElementUtilities::GetStringWidth(label, caption) <=
            label->GetBox().GetSize(Rml::BoxArea::Content).x)) {
-    tooltip->SetProperty("display", "none");
+    tip->SetProperty("display", "none");
     return;
   }
   const auto ratio = frame.framebuffer_scale;
   const auto scale = frame.scale * ratio;
   const bool rail_item =
       activity && activity_position == ActivityBarPosition::Side;
-  tooltip->SetClass("activity-tooltip", activity);
+  tip->SetClass("activity-tooltip", activity);
   if (rail_item) {
     const float room = sidebar_position == SideBarPosition::Left
                            ? frame.width - anchor.x - anchor.width
                            : anchor.x;
-    set_px(tooltip, "max-width",
+    set_px(tip, "max-width",
            std::max(
                0.f,
                std::min(room * ratio - options.activity_tooltip_gap * scale,
                         design_metric(*document, "--size-popup-max") * scale)));
   } else
-    tooltip->RemoveProperty("max-width");
-  tooltip->SetProperty("display", "block");
+    tip->RemoveProperty("max-width");
+  tip->SetProperty("display", "block");
   const auto &shown = help.empty() ? caption : help;
   const auto text =
       target->HasAttribute("data-icons") ? label_markup(shown) : escaped(shown);
-  if (tooltip->GetInnerRML() != text) {
-    tooltip->SetInnerRML(text);
-    tooltip->SetAttribute("aria-label", target->HasAttribute("data-icons")
-                                            ? strip_icons(shown)
-                                            : shown);
+  if (tip->GetInnerRML() != text) {
+    tip->SetInnerRML(text);
+    tip->SetAttribute("aria-label", target->HasAttribute("data-icons")
+                                        ? strip_icons(shown)
+                                        : shown);
   }
-  context->Update();
-  const auto size = tooltip->GetBox().GetSize(Rml::BoxArea::Border);
-  const float top = top_bar_bottom * ratio,
+  tip->GetContext()->Update();
+  const auto size = tip->GetBox().GetSize(Rml::BoxArea::Border);
+  const float top = modal ? 0.f : top_bar_bottom * ratio,
               bottom = frame.height * ratio - size.y;
   if (bottom < top) {
-    tooltip->SetProperty("display", "none");
+    tip->SetProperty("display", "none");
     return;
   }
   const float gap = options.toolbar_tooltip_gap * scale;
@@ -1200,7 +1243,7 @@ void Workbench::Impl::update_tooltip(bool dismiss, bool pane_pass) {
     y = std::clamp(keyboard ? rail.y * ratio : center, top, bottom);
   } else if (!fits(preferred)) {
     if (!fits(alternate)) {
-      tooltip->SetProperty("display", "none");
+      tip->SetProperty("display", "none");
       return;
     }
     y = alternate;
@@ -1210,15 +1253,15 @@ void Workbench::Impl::update_tooltip(bool dismiss, bool pane_pass) {
     x += sidebar_position == SideBarPosition::Left
              ? anchor.width * ratio + options.activity_tooltip_gap * scale
              : -size.x - options.activity_tooltip_gap * scale;
-  const float edge = design_metric(*tooltip, "--space-icon") * scale;
+  const float edge = design_metric(*tip, "--space-icon") * scale;
   const float min_x = (frame.width * ratio > size.x + 2.f * edge) ? edge : 0.f;
   const float max_x = std::max(min_x, frame.width * ratio - size.x - min_x);
-  set_px(tooltip, "left", std::clamp(x, min_x, max_x));
-  set_px(tooltip, "top", y);
+  set_px(tip, "left", std::clamp(x, min_x, max_x));
+  set_px(tip, "top", y);
 }
 
 void Workbench::input(const Input &input, const ViewLayout *views) {
-  if (quick_pick_open())
+  if (modal_open())
     return;
   auto &p = *impl_;
   const bool cancel = input.cancel_view_drag || input.escape || p.frame.blocked;

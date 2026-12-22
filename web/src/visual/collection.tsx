@@ -11,6 +11,7 @@ import { render } from "solid-js/web";
 import { accessibleIconName, stripIcons } from "../icons/iconNames.ts";
 import { IconLabel, WorkbenchIcon } from "../icons/WorkbenchIcon.tsx";
 import { activate_row } from "../theme/generated/workbenchPolicy.ts";
+import { t } from "../workbench/locale.ts";
 import type {
   CollectionRow,
   CollectionSnapshot,
@@ -85,9 +86,9 @@ const emptySnapshot: CollectionSnapshot = {
 
 function defaultMessage(snapshot: CollectionSnapshot): string {
   if (snapshot.message) return snapshot.message;
-  if (snapshot.state === "Loading") return "Loading…";
-  if (snapshot.state === "Error") return "Could not load items.";
-  return "No items.";
+  if (snapshot.state === "Loading") return t("Loading…");
+  if (snapshot.state === "Error") return t("Could not load items.");
+  return t("No items.");
 }
 
 function indexCollection(snapshot: CollectionSnapshot, autoTree: boolean) {
@@ -331,7 +332,11 @@ export function mountCollection(
   function CollectionHost() {
     let listEl: HTMLDivElement | undefined;
     let fitRaf = 0;
-    let resizeObserver: ResizeObserver | undefined;
+    // A title's width also changes when its row is selected or its text is
+    // shaped. Hiding a detail never changes it, so a fit cannot loop.
+    const resizeObserver = typeof ResizeObserver === "undefined"
+      ? undefined
+      : new ResizeObserver(scheduleFit);
 
     function fitDetails() {
       if (!listEl || listEl.clientWidth <= 0) return;
@@ -341,15 +346,24 @@ export function mountCollection(
       for (const el of details) {
         el.classList.remove("rvis-collection-detail-hidden");
       }
+      const narrow: { el: HTMLElement; width: number }[] = [];
       for (const el of details) {
-        // Hide an unusable fragment, not a complete short value such as "0".
-        const width = el.clientWidth;
+        const width = el.getBoundingClientRect().width;
         if (
-          width < 18 && el.scrollWidth > width &&
+          width < 18 &&
           !el.closest(".workbench-collection-row[data-row-layout]")
-        ) {
-          el.classList.add("rvis-collection-detail-hidden");
-        }
+        ) narrow.push({ el, width });
+      }
+      // Hide an unusable fragment, not a complete short value such as "0".
+      // Compare with the unshrunk box: scrollWidth rounds away a sub-pixel cut
+      // and can report the hidden browser glyphs instead of the shaped text.
+      for (const { el } of narrow) el.style.flexShrink = "0";
+      const fragments = narrow.filter(({ el, width }) =>
+        el.getBoundingClientRect().width > width + 0.05
+      );
+      for (const { el } of narrow) el.style.flexShrink = "";
+      for (const { el } of fragments) {
+        el.classList.add("rvis-collection-detail-hidden");
       }
     }
 
@@ -394,12 +408,9 @@ export function mountCollection(
     });
 
     function bindList(el: HTMLDivElement) {
+      if (listEl) resizeObserver?.unobserve(listEl);
       listEl = el;
-      resizeObserver?.disconnect();
-      if (typeof ResizeObserver !== "undefined") {
-        resizeObserver = new ResizeObserver(scheduleFit);
-        resizeObserver.observe(el);
-      }
+      resizeObserver?.observe(el);
       scheduleFit();
     }
 
@@ -513,6 +524,11 @@ export function mountCollection(
                     .filter(Boolean)
                     .join(" ");
                 };
+                const disclosureTitle = () => {
+                  const { expanded } = entry();
+                  if (snapshot().filtering || expanded === undefined) return;
+                  return expanded ? t("Collapse") : t("Expand");
+                };
                 const titleText = () =>
                   attrs()?.title ?? row().disabledReason ?? undefined;
                 let appliedDatasetKeys: string[] = [];
@@ -582,12 +598,7 @@ export function mountCollection(
                       <span
                         class="workbench-collection-disclosure"
                         aria-hidden="true"
-                        title={snapshot().filtering ||
-                            entry().expanded === undefined
-                          ? undefined
-                          : entry().expanded
-                          ? "Collapse"
-                          : "Expand"}
+                        title={disclosureTitle()}
                         onClick={(event) => {
                           if (entry().expanded === undefined) return;
                           event.stopPropagation();
@@ -620,6 +631,10 @@ export function mountCollection(
                     </Show>
                     <span class="workbench-collection-label">
                       <span
+                        ref={(el) => {
+                          resizeObserver?.observe(el);
+                          onCleanup(() => resizeObserver?.unobserve(el));
+                        }}
                         class="workbench-collection-title"
                         title={row().title}
                       >
@@ -652,7 +667,7 @@ export function mountCollection(
                         <span
                           class="workbench-collection-progress"
                           role="progressbar"
-                          aria-label={`${row().title} progress`}
+                          aria-label={t("{name} progress", { name: row().title })}
                           aria-valuenow={progress().total
                             ? progress().completed
                             : undefined}

@@ -14,6 +14,7 @@ import { type EditorToolbarModel, EditorToolbarRow } from "../../workbench/compo
 import { WorkbenchQuickPick } from "../../workbench/components/WorkbenchQuickPick.tsx";
 import { CustomizeLayout } from "../../workbench/layout/CustomizeLayout.tsx";
 import { useLayoutCommands } from "../../workbench/layout/layoutCommands.ts";
+import { selectPseudoLocale } from "../../workbench/locale.ts";
 import { bindWorkbenchShortcuts } from "../../workbench/shortcutDispatcher.ts";
 import { WorkbenchAccessibility } from "../../workbench/ui/WorkbenchAccessibility.tsx";
 import { NotificationContainer } from "./NotificationContainer.tsx";
@@ -812,6 +813,20 @@ Deno.test("Quick Open ranks recent documents, visits open tabs once and respects
     launcher.click();
     accept("Book");
     assert.deepEqual(sent[1], { type: "WorkbenchCollectionInteractionMessage", viewId: view, rowId: "b" });
+    const empty = () => {
+      launcher.click();
+      searchFor("no such title");
+      const text = document.querySelector(".workbench-quick-pick-results")!.textContent;
+      store.dismissQuickPick();
+      return text;
+    };
+    assert.equal(empty(), "No matching books");
+    try {
+      selectPseudoLocale((source) => source);
+      assert.equal(empty(), "No matching Books", "another language keeps the host's capitals, as German nouns need");
+    } finally {
+      selectPseudoLocale();
+    }
   } finally {
     release();
     await cleanup();

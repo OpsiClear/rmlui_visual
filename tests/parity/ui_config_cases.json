@@ -124,6 +124,42 @@
           "legacy": null
         }
       }
+    },
+    {
+      "name": "application settings of every type",
+      "input": {
+        "schemaVersion": 1,
+        "title": "Garden",
+        "mode": "hybrid",
+        "workbench": { "settings": ["workbench.compactRail", "accessibility.signals"] },
+        "contributions": {
+          "settings": [
+            {
+              "id": "garden.map.grid", "title": "Map grid", "description": "Pattern behind every map.",
+              "section": "Maps", "default": "dots",
+              "choices": [{ "value": "dots", "label": "Dots" }, { "value": "lines", "label": "Lines" }],
+              "keywords": "background pattern"
+            },
+            { "id": "garden.map.labels", "title": "Plant labels", "section": "Maps", "default": true },
+            {
+              "id": "garden.beds.depth", "title": "Bed depth", "section": "Beds", "default": 2.3,
+              "minimum": 1, "maximum": 12, "step": 0.5, "unit": "m"
+            },
+            { "id": "garden.beds.offset", "title": "Bed offset", "section": "Beds", "default": -0.25 },
+            { "id": "garden.contact", "title": "Gardener", "section": "Maps", "default": "" }
+          ]
+        }
+      },
+      "expectTitle": "Garden",
+      "expectMode": "hybrid",
+      "expectSettings": ["garden.map.grid", "garden.map.labels", "garden.beds.depth", "garden.beds.offset", "garden.contact"]
+    },
+    {
+      "name": "no optional framework settings",
+      "input": { "schemaVersion": 1, "title": "Plain", "mode": "web", "workbench": { "settings": [] } },
+      "expectTitle": "Plain",
+      "expectMode": "web",
+      "expectSettings": []
     }
   ],
   "diagnosticCases": [
@@ -307,6 +343,361 @@
     {
       "name": "invalid binding identifier type",
       "input": { "schemaVersion": 1, "views": { "bad": { "kind": "table", "tableBinding": 17 } } }
+    },
+    {
+      "name": "setting without an ID",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "title": "Broken", "section": "Beds", "default": "a" }
+        ] }
+      }
+    },
+    {
+      "name": "setting with an empty ID",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "", "title": "Broken", "section": "Beds", "default": "a" }
+        ] }
+      }
+    },
+    {
+      "name": "setting without a title",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "section": "Beds", "default": "a" }
+        ] }
+      }
+    },
+    {
+      "name": "setting with a blank title",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "  ", "section": "Beds", "default": "a" }
+        ] }
+      }
+    },
+    {
+      "name": "setting without a section",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "default": "a" }
+        ] }
+      }
+    },
+    {
+      "name": "setting with a blank section",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "", "default": "a" }
+        ] }
+      }
+    },
+    {
+      "name": "setting with an unknown field",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds", "default": "a", "scope": "user" }
+        ] }
+      }
+    },
+    {
+      "name": "setting without a default",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds" }
+        ] }
+      }
+    },
+    {
+      "name": "setting with a null default",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds", "default": null }
+        ] }
+      }
+    },
+    {
+      "name": "setting with a list default",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds", "default": ["a"] }
+        ] }
+      }
+    },
+    {
+      "name": "setting default outside its choices",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds", "default": "a", "choices": [{"value": "b", "label": "B"}, {"value": "c", "label": "C"}] }
+        ] }
+      }
+    },
+    {
+      "name": "setting with a repeated choice",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds", "default": "a", "choices": [{"value": "a", "label": "A"}, {"value": "a", "label": "Again"}] }
+        ] }
+      }
+    },
+    {
+      "name": "setting with an empty choice list",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds", "default": "a", "choices": [] }
+        ] }
+      }
+    },
+    {
+      "name": "setting choice without a label",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds", "default": "a", "choices": [{"value": "a"}] }
+        ] }
+      }
+    },
+    {
+      "name": "setting choice with a blank label",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds", "default": "a", "choices": [{"value": "a", "label": " "}] }
+        ] }
+      }
+    },
+    {
+      "name": "setting choice with an unknown field",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds", "default": "a", "choices": [{"value": "a", "label": "A", "icon": "add"}] }
+        ] }
+      }
+    },
+    {
+      "name": "setting choices on a number",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds", "default": 1, "choices": [{"value": "1", "label": "One"}] }
+        ] }
+      }
+    },
+    {
+      "name": "setting choices on a checkbox",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds", "default": true, "choices": [{"value": "on", "label": "On"}] }
+        ] }
+      }
+    },
+    {
+      "name": "setting default below its minimum",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds", "default": 0, "minimum": 1 }
+        ] }
+      }
+    },
+    {
+      "name": "setting default above its maximum",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds", "default": 13, "maximum": 12 }
+        ] }
+      }
+    },
+    {
+      "name": "setting minimum above its maximum",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds", "default": 2, "minimum": 3, "maximum": 1 }
+        ] }
+      }
+    },
+    {
+      "name": "setting step of zero",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds", "default": 1, "step": 0 }
+        ] }
+      }
+    },
+    {
+      "name": "setting limit that is not a number",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds", "default": 1, "minimum": "0" }
+        ] }
+      }
+    },
+    {
+      "name": "setting range on text",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds", "default": "a", "minimum": 1 }
+        ] }
+      }
+    },
+    {
+      "name": "setting unit on a checkbox",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds", "default": false, "unit": "px" }
+        ] }
+      }
+    },
+    {
+      "name": "setting text above 1024 bytes in fewer characters",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds", "default": "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界" }
+        ] }
+      }
+    },
+    {
+      "name": "setting declared twice",
+      "expectSetting": "garden.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "garden.bad", "title": "Broken", "section": "Beds", "default": "a" },
+          { "id": "garden.bad", "title": "Again", "section": "Beds", "default": "a" }
+        ] }
+      }
+    },
+    {
+      "name": "setting under the reserved prefix appearance",
+      "expectSetting": "appearance.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "appearance.bad", "title": "Broken", "section": "Beds", "default": "a" }
+        ] }
+      }
+    },
+    {
+      "name": "setting under the reserved prefix accessibility",
+      "expectSetting": "accessibility.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "accessibility.bad", "title": "Broken", "section": "Beds", "default": "a" }
+        ] }
+      }
+    },
+    {
+      "name": "setting under the reserved prefix workbench",
+      "expectSetting": "workbench.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "workbench.bad", "title": "Broken", "section": "Beds", "default": "a" }
+        ] }
+      }
+    },
+    {
+      "name": "setting under the reserved prefix editor",
+      "expectSetting": "editor.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "editor.bad", "title": "Broken", "section": "Beds", "default": "a" }
+        ] }
+      }
+    },
+    {
+      "name": "setting under the reserved prefix notifications",
+      "expectSetting": "notifications.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "notifications.bad", "title": "Broken", "section": "Beds", "default": "a" }
+        ] }
+      }
+    },
+    {
+      "name": "setting under the reserved prefix extension",
+      "expectSetting": "extension.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "extension.bad", "title": "Broken", "section": "Beds", "default": "a" }
+        ] }
+      }
+    },
+    {
+      "name": "setting under the reserved prefix local",
+      "expectSetting": "local.bad",
+      "input": {
+        "schemaVersion": 1,
+        "contributions": { "settings": [
+          { "id": "local.bad", "title": "Broken", "section": "Beds", "default": "a" }
+        ] }
+      }
+    },
+    {
+      "name": "settings that are not a list",
+      "input": { "schemaVersion": 1, "contributions": {"settings": {}} }
+    },
+    {
+      "name": "unknown optional framework setting",
+      "input": { "schemaVersion": 1, "workbench": {"settings": ["workbench.unknown"]} }
+    },
+    {
+      "name": "core setting listed as optional",
+      "input": { "schemaVersion": 1, "workbench": {"settings": ["appearance.theme"]} }
+    },
+    {
+      "name": "repeated optional framework setting",
+      "input": { "schemaVersion": 1, "workbench": {"settings": ["editor.pinnedRow", "editor.pinnedRow"]} }
     }
   ]
 }

@@ -4,9 +4,22 @@ import type { QuickPickCandidate } from "../../workbench/quickPickModel.ts";
 import type { QuickPickProvider, QuickPickSearch } from "../../workbench/quickPickProviders.ts";
 import type { CollectionSnapshot, QuickPickPrompt } from "../../workbench/types.ts";
 import type { WorkbenchStore } from "../../workbench/workbenchStore.ts";
+import { language, message, t } from "../../workbench/locale.ts";
 
-const stale = "The search target changed. Reopen Quick Open to refresh results.";
-const disconnected = "Connect to the workspace to search.";
+// Quick pick text is shown as given, so translate these where a prompt returns them.
+const stale = message("The search target changed. Reopen Quick Open to refresh results.");
+const disconnected = message("Connect to the workspace to search.");
+const noMatchesBySection: Record<string, string> = {
+  "": message("No matching documents"),
+  Documents: message("No matching documents"),
+  Images: message("No matching images"),
+};
+
+function noSectionMatches(section: string) {
+  if (Object.hasOwn(noMatchesBySection, section)) return t(noMatchesBySection[section]);
+  // The host names its own sections. Only English lower-cases such a name inside a sentence.
+  return t("No matching {section}", { section: language() === "en" ? section.toLowerCase() : section });
+}
 
 function sameCollection(snapshot: CollectionSnapshot, current?: CollectionSnapshot) {
   return current?.id === snapshot.id && current.scope === snapshot.scope &&
@@ -47,13 +60,13 @@ function galleryPrompt(
   for (const item of editors.items) {
     const row = linked.get(item.id);
     if (row === undefined) {
-      other.push({ ...item, id: `editor:${item.id}`, searchId: item.id, category: item.category || "Open Editors" });
+      other.push({ ...item, id: `editor:${item.id}`, searchId: item.id, category: item.category || t("Open Editors") });
     } else if (!visits.has(row) || (visits.get(row)!.priority ?? 0) < (item.priority ?? 0)) {
       visits.set(row, item);
     }
   }
-  const unavailable = !connected() ? disconnected : snapshot.state === "Ready" ? undefined
-    : snapshot.message || "Documents are unavailable";
+  const unavailable = !connected() ? t(disconnected) : snapshot.state === "Ready" ? undefined
+    : snapshot.message || t("Documents are unavailable");
   const items: QuickPickCandidate[] = snapshot.rows.map((row) => {
     const visit = visits.get(row.id);
     const disabledReason = row.disabledReason || unavailable;
@@ -67,19 +80,21 @@ function galleryPrompt(
   items.push(...other);
   const rowId = (id: string) => id.slice(4);
   return {
-    title: editors.title, placeholder: gallery.filterHint || "Search documents", presentation: "Search", items,
-    empty: snapshot.message || `No matching ${gallery.section.toLocaleLowerCase() || "documents"}`,
+    get title() { return editors.title; },
+    get placeholder() { return gallery.filterHint || t("Search documents"); },
+    get empty() { return snapshot.message || noSectionMatches(gallery.section); },
+    presentation: "Search", items,
     canSelect: (id) => id.startsWith("row:"),
     validate(ids, operation) {
       if (operation === "open" && ids[0].startsWith("editor:")) return;
-      if (!connected()) return disconnected;
+      if (!connected()) return t(disconnected);
       const current = store.collections()[view];
       if (store.quickOpenCollection() !== view || !current?.gallery || current.tree ||
-        !sameCollection(snapshot, current) || current.state !== "Ready") return stale;
+        !sameCollection(snapshot, current) || current.state !== "Ready") return t(stale);
       if (operation !== "open") {
         const action = capability(operation);
         if (!action?.status.enabled || action.definition.id !== (operation === "side" ? side : multi)?.definition.id) {
-          return action?.status.disabledReason || stale;
+          return t(action?.status.disabledReason || stale);
         }
       }
       const pending = new Set(ids.map(rowId));
@@ -87,7 +102,7 @@ function galleryPrompt(
         if (pending.delete(row.id) && row.disabledReason) return row.disabledReason;
         if (!pending.size) return;
       }
-      return stale;
+      return t(stale);
     },
     onAccept: (id) => {
       if (id.startsWith("editor:")) return editors.onAccept(id.slice(7));
@@ -128,7 +143,10 @@ function workspaceViews(store: WorkbenchStore) {
   for (const area of ["PrimarySideBar", "SecondarySideBar", "Panel"] as const) {
     for (const container of store.containersInArea(area, true)) {
       for (const id of store.viewsInContainer(container)) {
-        items.push({ id: JSON.stringify([null, id]), searchId: id, title: store.viewTitle(id), category: "Views" });
+        items.push({
+          id: JSON.stringify([null, id]), searchId: id,
+          title: store.viewLabel(id), alias: store.viewTitle(id), category: t("Views"),
+        });
       }
     }
   }
@@ -144,10 +162,11 @@ function dataProvider(store: WorkbenchStore, connected: () => boolean, mode: "ob
     if (!action) return [];
     const query = store.actionsAt(`quickOpen.query.${view}`, context)[0];
     const scope = query && queryScope(snapshot.scope);
-    const disabledReason = !connected() ? disconnected : !action.status.enabled
-      ? action.status.disabledReason || "Search is unavailable"
-      : query && (!query.status.enabled || !scope) ? query.status.disabledReason || "Search is unavailable" : undefined;
-    return [{ view, snapshot, action, query, scope, disabledReason }];
+    const reason = !connected() ? disconnected : !action.status.enabled
+      ? action.status.disabledReason || message("Search is unavailable")
+      : query && (!query.status.enabled || !scope)
+      ? query.status.disabledReason || message("Search is unavailable") : undefined;
+    return [{ view, snapshot, action, query, scope, disabledReason: reason && t(reason) }];
   }));
 
   return {
@@ -171,21 +190,22 @@ function dataProvider(store: WorkbenchStore, connected: () => boolean, mode: "ob
         const [view, item]: [string | null, string] = JSON.parse(id);
         return { view, item, source: targets.find((entry) => entry.view === view) };
       };
-      const placeholder = workspace ? "Search workspace" : "Search objects in the active document";
-      const empty = workspace ? "No matching workspace items" : "No matching objects";
+      const noMatches = () => workspace ? t("No matching workspace items") : t("No matching objects");
       return {
-        presentation: "Search", placeholder, empty, items: [],
+        presentation: "Search", items: [],
+        get placeholder() { return workspace ? t("Search workspace") : t("Search objects in the active document"); },
+        get empty() { return noMatches(); },
         resolve(text) {
-          if (!workspace && store.activeEditorGroup().activeTabId !== documentId) return { items: [], empty: stale };
+          if (!workspace && store.activeEditorGroup().activeTabId !== documentId) return { items: [], empty: t(stale) };
           const groups: QuickPickCandidate[][] = [];
-          let message: string | undefined;
+          let status: string | undefined;
           for (const entry of targets) {
             const { view, snapshot, query, scope } = entry;
             const live = sources().find((source) => source.view === view);
             if (!live || live.action.definition.id !== entry.action.definition.id ||
               query?.definition.id !== live.query?.definition.id ||
               (query ? !scope || live.scope?.[0] !== scope[0] : !sameCollection(snapshot, live.snapshot))) {
-              message = stale;
+              status = t(stale);
               continue;
             }
             const current = live.snapshot;
@@ -195,13 +215,13 @@ function dataProvider(store: WorkbenchStore, connected: () => boolean, mode: "ob
                 entry.pending = store.invokeAction(query.definition.id, { view, scope: current.scope, item: text });
               }
               if (live.scope?.[1] !== text) {
-                message = live.disabledReason || (entry.pending
-                  ? "Searching…" : "These results were replaced. Edit the query to search again.");
+                status = live.disabledReason || (entry.pending
+                  ? t("Searching…") : t("These results were replaced. Edit the query to search again."));
                 continue;
               }
               entry.pending = false;
             }
-            message ||= live.disabledReason || current.message;
+            status ||= live.disabledReason || current.message;
             if (entry.page !== current || entry.disabledReason !== live.disabledReason) {
               entry.page = current;
               entry.disabledReason = live.disabledReason;
@@ -219,19 +239,19 @@ function dataProvider(store: WorkbenchStore, connected: () => boolean, mode: "ob
             if (entry.items.length) groups.push(entry.items);
           }
           if (local.length) groups.push(local);
-          return { items: groups.length === 1 ? groups[0] : groups.flat(), empty: message || empty };
+          return { items: groups.length === 1 ? groups[0] : groups.flat(), empty: status || noMatches() };
         },
         validate([id]) {
           const { view, item, source } = target(id);
-          if (view === null) return store.hasView(item) ? undefined : stale;
+          if (view === null) return store.hasView(item) ? undefined : t(stale);
           const live = sources().find((entry) => entry.view === view);
           if ((!workspace && store.activeEditorGroup().activeTabId !== documentId) ||
             !source || !live || live.action.definition.id !== source.action.definition.id ||
             source.query?.definition.id !== live.query?.definition.id ||
             (source.query ? !source.scope || live.scope?.[0] !== source.scope[0] || live.scope?.[1] !== source.requested
-              : !sameCollection(source.snapshot, live.snapshot))) return stale;
+              : !sameCollection(source.snapshot, live.snapshot))) return t(stale);
           const row = live.snapshot.rows.find((row) => row.id === item);
-          return row ? live.disabledReason || row.disabledReason : stale;
+          return row ? live.disabledReason || row.disabledReason : t(stale);
         },
         onAccept(id) {
           const { view, item, source } = target(id);
@@ -259,9 +279,9 @@ function locationProvider(viewer: ViewerContextValue, connected: () => boolean):
     const bindings = store.viewBindings();
     const id = Object.hasOwn(states, tab.id) ? tab.id : Object.hasOwn(bindings, view) ? bindings[view] : view;
     const state = Object.hasOwn(states, id) ? states[id] : undefined;
-    const disabledReason = !connected() ? disconnected : !action.status.enabled
-      ? action.status.disabledReason || "Location search is unavailable"
-      : !state || state.emptyMessage ? state?.emptyMessage || "Waiting for the active document" : undefined;
+    const disabledReason = !connected() ? t(disconnected) : !action.status.enabled
+      ? t(action.status.disabledReason || message("Location search is unavailable"))
+      : !state || state.emptyMessage ? state?.emptyMessage || t("Waiting for the active document") : undefined;
     return { id, disabledReason, layer: state?.layers.find((layer) => layer.kind === "pyramid") };
   }
   return {
@@ -273,21 +293,22 @@ function locationProvider(viewer: ViewerContextValue, connected: () => boolean):
       const target = active()!;
       const layer = target.layer;
       return {
-        presentation: "Search", placeholder: "Go to Location", items: [],
-        empty: "Enter coordinates as x, y or x y",
+        presentation: "Search", items: [],
+        get placeholder() { return t("Go to Location"); },
+        get empty() { return t("Enter coordinates as x, y or x y"); },
         resolve(text) {
           const pair = locationPattern.exec(text.trim());
           if (!pair) return { items: [] };
           const x = Number(pair[1]), y = Number(pair[2]);
           if (!Number.isFinite(x) || !Number.isFinite(y)) return { items: [] };
           if (layer && (x < 0 || y < 0 || x >= layer.width * layer.pixelSize || y >= layer.height * layer.pixelSize)) {
-            return { items: [], empty: "Location is outside the document" };
+            return { items: [], empty: t("Location is outside the document") };
           }
-          return { items: [{ id: `${x},${y}`, title: `Go to ${x}, ${y}`, prefiltered: true }] };
+          return { items: [{ id: `${x},${y}`, title: t("Go to {x}, {y}", { x, y }), prefiltered: true }] };
         },
         validate() {
           const live = active();
-          if (live?.id !== target.id || live.layer?.id !== layer?.id || live.layer?.revision !== layer?.revision) return stale;
+          if (live?.id !== target.id || live.layer?.id !== layer?.id || live.layer?.revision !== layer?.revision) return t(stale);
           return live.disabledReason;
         },
         onAccept(id) {
@@ -313,7 +334,9 @@ export function useQuickPickHost(viewer: ViewerContextValue) {
   });
   const galleryTitle = createMemo(() => {
     const snapshot = gallery();
-    if (snapshot) return store.titleBar().title || snapshot.gallery!.filterHint || snapshot.label || "Quick Open";
+    if (snapshot) {
+      return store.titleBar().title || snapshot.gallery!.filterHint || snapshot.label || message("Quick Open");
+    }
   });
   const recent: string[] = [];
   createEffect(on([gallery, store.quickOpenCollection], ([current, view], previous) => {
@@ -340,9 +363,9 @@ export function useQuickPickHost(viewer: ViewerContextValue) {
     const title = galleryTitle();
     if (!title) return;
     onCleanup(store.registerLocalAction({
-      id: "local.gallery.open", title, category: "File",
+      id: "local.gallery.open", title, category: message("File"),
       placements: [{ surface: "menubar.file", group: 0, order: 0 }],
-    }, (ctx) => store.openQuickAccess("", ctx, title), () => ({
+    }, (ctx) => store.openQuickAccess("", ctx, t(title)), () => ({
       enabled: connected() && !store.dialog()?.open, disabledReason: connected() ? undefined : disconnected,
     })));
   });

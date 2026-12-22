@@ -3,6 +3,7 @@ import {
   isEditableKeyboardContext,
   shouldIgnoreKeyboardTargets,
 } from "../utils/keyboardEventUtils.ts";
+import { message } from "./locale.ts";
 import { sceneShortcuts, shortcutFromEvent } from "./shortcutKeys.ts";
 import type { ActionDefinition } from "./types.ts";
 import { whenClausesOverlap } from "./whenClause.ts";
@@ -66,7 +67,7 @@ export function shortcutIndex(store: WorkbenchStore, live: boolean): ShortcutInd
         if (!viewport && "requiresViewport" in binding) {
           if (host >= 0) commands.splice(host, 1);
         } else if (host >= 0) commands[host].scene = true;
-        else commands.push({ ...binding, category: "Scene", scene: true });
+        else commands.push({ ...binding, category: message("Scene"), scene: true });
       }
     }
     // Status snapshots bump actionsVersion, but must not unmount an open recorder.
@@ -191,7 +192,7 @@ export function bindWorkbenchShortcuts(
         (plain && id !== "local.chrome.help" && shouldIgnoreKeyboardTargets(focused) &&
           !(focused.activeElement && widgetShortcut?.(id, focused.activeElement, event.key)))
       ) continue;
-      if (store.invokeAction(id, cycle ? { scope: "local.editor.cycle" } : undefined)) {
+      if (store.invokeAction(id, cycle ? { scope: "local.editor.cycle" } : undefined, "shortcut")) {
         event.preventDefault();
         event.stopPropagation();
         return;

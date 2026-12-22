@@ -10,6 +10,7 @@ import {
 import { LogView } from "../workbench/views/LogView.tsx";
 import { TableView } from "../workbench/views/TableView.tsx";
 import { JobsView } from "../workbench/views/JobsView.tsx";
+import { t } from "../workbench/locale.ts";
 import { DocumentGuiPanel } from "../modules/inspector/DocumentGuiPanel.tsx";
 import { PropertyPanelView } from "../modules/inspector/PropertyPanelView.tsx";
 import { useViewer } from "../session/ViewerContext.tsx";
@@ -51,6 +52,10 @@ function TimelinePanel(props: { store: WorkbenchStore }) {
     const action = props.store.describeAction("sequence.add");
     return action?.status.visible ? action : undefined;
   };
+  const disabledReason = () => {
+    const reason = addSequence()?.status.disabledReason;
+    return reason && t(reason);
+  };
 
   return (
     <div class="workbench-timeline-panel">
@@ -59,19 +64,19 @@ function TimelinePanel(props: { store: WorkbenchStore }) {
         keyed
         fallback={
           <div class="workbench-view-empty workbench-view-empty--compact">
-            <span role="status">No sequence yet.</span>
+            <span role="status">{t("No sequence yet.")}</span>
             <Show when={addSequence()}>
               {(action) => (
                 <button
                   type="button"
                   class="workbench-view-action"
                   disabled={!action().status.enabled}
-                  title={action().status.disabledReason}
-                  aria-label={accessibleIconName(action().definition.title, "Add Sequence")}
-                  aria-description={action().status.disabledReason}
+                  title={disabledReason()}
+                  aria-label={accessibleIconName(t(action().definition.title), t("Add Sequence"))}
+                  aria-description={disabledReason()}
                   onClick={() => props.store.invokeAction(action().definition.id)}
                 >
-                  <IconLabel text={action().definition.title} />
+                  <IconLabel text={t(action().definition.title)} />
                 </button>
               )}
             </Show>
@@ -272,7 +277,7 @@ export function createWorkbenchViewRenderer(
         liveDrafts={presentation === "multiline" && !standalone}
         selection={live?.propertySelection(id)}
         objectInspector={objectInspector}
-        emptyMessage={objectInspector ? "Select an object to edit its properties." : undefined}
+        emptyMessage={objectInspector ? t("Select an object to edit its properties.") : undefined}
         readOnly={!standalone && !live?.enabled()}
         timeUnit={live?.timeUnit(id)}
         onFieldChange={changeField}
@@ -283,7 +288,7 @@ export function createWorkbenchViewRenderer(
       />
     );
     return (
-      <Switch fallback={<span>{store.viewLayout().viewTitle(id)}</span>}>
+      <Switch fallback={<span>{store.viewLabel(id)}</span>}>
         <Match when={id === agentViewId && !standalone && store.agentAvailable()}>
           <AssistantPanel />
         </Match>
@@ -294,7 +299,7 @@ export function createWorkbenchViewRenderer(
           <Show
             keyed
             when={Object.hasOwn(store.viewport2d(), targetId()) && targetId()}
-            fallback={<div class="workbench-view-empty">Waiting for viewport…</div>}
+            fallback={<div class="workbench-view-empty">{t("Waiting for viewport…")}</div>}
           >
             {(viewId) => {
               // The tab strip can still read the outgoing toolbar while Solid disposes this canvas.
@@ -331,8 +336,8 @@ export function createWorkbenchViewRenderer(
             fallback={
               <div class="workbench-view-empty" role={emptyState()?.state === "Error" ? "alert" : "status"}>
                 {emptyState()?.message || (standalone || emptyState()?.state === "Empty"
-                  ? "No results yet."
-                  : live?.enabled() ? "Loading rows…" : "Waiting for connection…")}
+                  ? t("No results yet.")
+                  : live?.enabled() ? t("Loading rows…") : t("Waiting for connection…"))}
               </div>
             }
           >
@@ -375,7 +380,7 @@ export function createWorkbenchViewRenderer(
         </Match>
         <Match when={id === "inspector.controls" || controlsRoot !== undefined}>
           <DocumentGuiPanel
-            emptyMessage={emptyState()?.message || (controlsRoot ? "No controls in this view." : "No controls in this document.")}
+            emptyMessage={emptyState()?.message || (controlsRoot ? t("No controls in this view.") : t("No controls in this document."))}
             rootId={controlsRoot}
           />
         </Match>

@@ -13,14 +13,16 @@ import {
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { accessibleIconName, parseIconLabel } from "../../icons/iconNames.ts";
 import { onEditorWindow } from "../editorDocuments.ts";
+import { t } from "../locale.ts";
 import { ToolButton, toolHint } from "../ui/HoverTooltip.tsx";
+import type { ActionTrigger } from "../types.ts";
 import { actionMenuItem, ContextMenu, type ContextMenuItem } from "../views/ContextMenu.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import { appendToolbarChoices, createChromeMenu, customizeToolbar, editorToolScope } from "./chromeVisibility.ts";
 import "./editorArea.css";
 
 export interface EditorTool extends ContextMenuItem {
-  run: () => void;
+  run: (trigger?: ActionTrigger) => void;
   primary?: boolean;
   group?: number;
   glyph?: () => JSX.Element;
@@ -46,13 +48,13 @@ export function editorCloseAction(store: WorkbenchStore, view: string, bar?: Edi
   return {
     id: definition.id,
     context,
-    label: accessibleIconName(definition.title, definition.id),
+    label: accessibleIconName(t(definition.title), definition.id),
     shortcut: definition.shortcut,
     enabled: status.enabled,
-    disabledReason: status.disabledReason,
-    run: () => {
+    disabledReason: status.disabledReason && t(status.disabledReason),
+    run: (trigger?: ActionTrigger) => {
       // A tab menu can outlive the document it was opened for.
-      if (bar?.scope === context.scope) store.invokeAction(definition.id, context);
+      if (bar?.scope === context.scope) store.invokeAction(definition.id, context, trigger);
     },
   };
 }
@@ -130,11 +132,11 @@ export function EditorToolbarRow(props: {
       const action: EditorTool = {
         ...actionMenuItem(entry),
         id: `editor.title:${definition.id}`,
-        label: accessibleIconName(definition.title, definition.id),
+        label: accessibleIconName(t(definition.title), definition.id),
         icon: parseIconLabel(definition.title).find((part) => part.icon)?.icon,
         primary: !toggleGroups.size || toggleGroups.has(entry.group),
         group: entry.group,
-        run: () => store.invokeAction(definition.id, context),
+        run: (trigger) => store.invokeAction(definition.id, context, trigger),
       };
       props.bar.configureAction?.(definition.id, action);
       commands.push(action);
@@ -143,14 +145,11 @@ export function EditorToolbarRow(props: {
     const reset = props.groupActions && store.describeAction(resetId);
     if (reset?.status.visible && !contributed.some(({ definition }) => definition.id === resetId)) {
       commands.push({
-        id: resetId,
-        label: reset.definition.title,
+        ...actionMenuItem(reset),
         icon: "restart_alt",
         toolbar: { role: "command" },
-        shortcut: reset.definition.shortcut,
-        enabled: reset.status.enabled,
-        disabledReason: reset.status.disabledReason,
-        run: () => store.invokeAction(resetId),
+        checked: undefined,
+        run: (trigger) => store.invokeAction(resetId, {}, trigger),
       });
     }
     return commands;
@@ -220,6 +219,9 @@ export function EditorToolbarRow(props: {
     const mode = remaining >= 4 * button ? current?.label : undefined;
     return { tools, groups, more, mode };
   });
+  const moreHint = () => props.locked
+    ? t("Locked Group: More tools: {toolbar}, editor actions and customization", { toolbar: props.bar.label })
+    : t("More tools: {toolbar}, editor actions and customization", { toolbar: props.bar.label });
   const displayed = () => layout().tools;
   const hasMore = () => layout().more;
   function menuItems() {
@@ -252,7 +254,7 @@ export function EditorToolbarRow(props: {
     if (props.store && customizeToolbar(props.store.preferences, id, menu, scope())) return;
     const { tools, overflow, group } = resolved();
     const match = (item: EditorTool) => item.id === id;
-    (tools.find(match) ?? overflow?.find(match) ?? group?.find(match))?.run();
+    (tools.find(match) ?? overflow?.find(match) ?? group?.find(match))?.run("menu");
   }
   createEffect(() => {
     if (menu.anchor() && (!hasMore() || props.store?.dialog()?.open || props.store?.quickPick())) menu.close();
@@ -323,7 +325,7 @@ export function EditorToolbarRow(props: {
                 aria-keyshortcuts={action().ariaKeyShortcuts ?? action().shortcut?.replace("Ctrl+", "Control+")}
                 hint={toolHint(action().label, action().shortcut, action().disabledReason || action().hint)}
                 disabled={action().enabled === false}
-                onClick={() => action().run()}
+                onClick={() => action().run("click")}
               >
                 {action().glyph?.() ?? <WorkbenchIcon name={action().icon!} size="md" />}
                 <Show when={selected() && action().enabled !== false}>
@@ -343,9 +345,9 @@ export function EditorToolbarRow(props: {
               menu.trigger(element);
             }}
             class="workbench-icon-button"
-            hint={`${props.locked ? "Locked Group: " : ""}More tools: ${props.bar.label}, editor actions and customization`}
-            aria-label="More tools"
-            aria-description={`${props.bar.label}, editor actions and customization`}
+            hint={moreHint()}
+            aria-label={t("More tools")}
+            aria-description={t("{toolbar}, editor actions and customization", { toolbar: props.bar.label })}
             aria-expanded={!!menu.anchor()}
             aria-haspopup="menu"
             onClick={() => menu.open()}
@@ -358,7 +360,7 @@ export function EditorToolbarRow(props: {
         </Show>
         <Show when={menu.anchor()} keyed>
           {(anchor) => (
-            <ContextMenu anchor={anchor} label="More tools" items={menuItems()} close={menu.close} invokeAction={invoke} />
+            <ContextMenu anchor={anchor} label={t("More tools")} items={menuItems()} close={menu.close} invokeAction={invoke} />
           )}
         </Show>
       </div>

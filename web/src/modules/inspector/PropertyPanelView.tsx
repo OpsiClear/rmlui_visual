@@ -22,6 +22,7 @@ import type {
 } from "../../workbench/types.ts";
 import { onElementWindow } from "../../utils/elementWindow.ts";
 import { watchSwatchFrame } from "../../workbench/controlFrames.ts";
+import { t } from "../../workbench/locale.ts";
 import { InspectorAction, InspectorChoice } from "../scene/CollectionInspector.tsx";
 import { decodeGuiHistogram, writeRgbPixels } from "./documentGuiModel.ts";
 
@@ -62,9 +63,13 @@ function KeyButton(props: {
           keyed: props.state === "Keyed",
           animated: props.state === "Animated",
         }}
-        aria-label={"Key " + props.label}
+        aria-label={t("Key {label}", { label: props.label })}
         aria-pressed={props.state === "Keyed"}
-        title={`Key ${props.label} (${props.state})`}
+        title={props.state === "Keyed"
+          ? t("Key {label} (Keyed)", { label: props.label })
+          : props.state === "Animated"
+          ? t("Key {label} (Animated)", { label: props.label })
+          : t("Key {label} (Unkeyed)", { label: props.label })}
         disabled={props.disabled}
         onClick={props.onClick}
       >
@@ -100,20 +105,20 @@ export function PropertyInput(props: {
   };
   const range = () => {
     if (props.min !== undefined && props.max !== undefined) {
-      return `Range ${props.min} to ${props.max}`;
+      return t("Range {min} to {max}", { min: props.min, max: props.max });
     }
-    if (props.min !== undefined) return `Minimum ${props.min}`;
-    if (props.max !== undefined) return `Maximum ${props.max}`;
+    if (props.min !== undefined) return t("Minimum {value}", { value: props.min });
+    if (props.max !== undefined) return t("Maximum {value}", { value: props.max });
   };
   const error = createMemo(() => {
     const text = edit();
     if (text === undefined) return;
-    if (props.color && !color()) return "Enter a color as #RRGGBB or #RRGGBBAA";
+    if (props.color && !color()) return t("Enter a color as #RRGGBB or #RRGGBBAA");
     if (!props.numeric) return;
     const value = Number(text);
-    if (!text || !Number.isFinite(value)) return "Enter a finite number";
+    if (!text || !Number.isFinite(value)) return t("Enter a finite number");
     if (props.integer && (!/^[+-]?\d+$/.test(text) || !Number.isSafeInteger(value))) {
-      return "Enter a whole number";
+      return t("Enter a whole number");
     }
     if (
       (props.min !== undefined && value < props.min) ||
@@ -171,8 +176,8 @@ export function PropertyInput(props: {
         >
           <input
             type="color"
-            aria-label={"Choose " + props.label}
-            title={"Choose " + props.label}
+            aria-label={t("Choose {label}", { label: props.label })}
+            title={t("Choose {label}", { label: props.label })}
             value={color()?.slice(0, 7) ?? ""}
             disabled={props.disabled}
             onChange={(event) => {
@@ -309,7 +314,8 @@ function PropertyTextTransfer(props: {
   let picker!: HTMLInputElement;
   let generation = 0;
   const [edit, setEdit] = createSignal<string>();
-  const [notice, setNotice] = createSignal("");
+  const [notice, setNotice] = createSignal<() => string>();
+  const notify = (text?: () => string) => setNotice(() => text);
   const locked = () => props.readOnly || props.field.enabled === false;
   onCleanup(() => { ++generation; });
 
@@ -323,7 +329,7 @@ function PropertyTextTransfer(props: {
     if (text === undefined) return;
     if (text.length > maxTextBytes || (text.length > maxTextBytes / 3 && new Blob([text]).size > maxTextBytes)) {
       commit("");
-      setNotice("Text exceeds the 16,380 KiB transfer limit.");
+      notify(() => t("Text exceeds the 16,380 KiB transfer limit."));
       return;
     }
     commit(text);
@@ -333,21 +339,21 @@ function PropertyTextTransfer(props: {
     const current = ++generation;
     commit("");
     if (file.size > maxTextBytes) {
-      setNotice("File exceeds the 16,380 KiB transfer limit.");
+      notify(() => t("File exceeds the 16,380 KiB transfer limit."));
       return;
     }
-    setNotice("Reading file…");
+    notify(() => t("Reading file…"));
     let text: string;
     try {
       const bytes = await file.arrayBuffer();
       if (current !== generation || locked()) return;
       text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     } catch {
-      if (current === generation) setNotice("Cannot read this file as UTF-8 text.");
+      if (current === generation) notify(() => t("Cannot read this file as UTF-8 text."));
       return;
     }
     commit(text);
-    setNotice(text ? file.name : "The file is empty.");
+    notify(() => text ? file.name : t("The file is empty."));
   }
 
   async function copy() {
@@ -355,12 +361,12 @@ function PropertyTextTransfer(props: {
     const text = props.field.draft;
     try {
       await area.ownerDocument.defaultView!.navigator.clipboard.writeText(text);
-      if (current === generation && props.field.draft === text) setNotice("Copied.");
+      if (current === generation && props.field.draft === text) notify(() => t("Copied."));
     } catch {
       if (current !== generation || props.field.draft !== text) return;
       area.focus();
       area.select();
-      setNotice("Clipboard unavailable. Press Ctrl+C or Command+C to copy the selected text.");
+      notify(() => t("Clipboard unavailable. Press Ctrl+C or Command+C to copy the selected text."));
     }
   }
 
@@ -389,7 +395,7 @@ function PropertyTextTransfer(props: {
         value={edit() ?? props.field.draft}
         onInput={(event) => {
           ++generation;
-          setNotice("");
+          notify();
           setEdit(event.currentTarget.value);
           if (event.inputType === "insertFromPaste" || event.inputType === "insertFromDrop") finish();
         }}
@@ -411,7 +417,7 @@ function PropertyTextTransfer(props: {
               type="file"
               accept={props.options.accept}
               disabled={locked()}
-              aria-label={"Choose file for " + props.field.label}
+              aria-label={t("Choose file for {label}", { label: props.field.label })}
               onChange={(event) => {
                 const file = event.currentTarget.files?.[0];
                 event.currentTarget.value = "";
@@ -419,19 +425,19 @@ function PropertyTextTransfer(props: {
               }}
             />
             <button type="button" class="workbench-view-action" disabled={locked()} onClick={() => picker.click()}>
-              Choose file
+              {t("Choose file")}
             </button>
           </>
         }
       >
         <button type="button" class="workbench-view-action" disabled={props.readOnly} onClick={copy}>
-          Copy text
+          {t("Copy text")}
         </button>
         <button type="button" class="workbench-view-action" disabled={props.readOnly} onClick={download}>
-          Download file
+          {t("Download file")}
         </button>
       </Show>
-      <Show when={notice()}>{(text) => <small role="status">{text()}</small>}</Show>
+      <Show when={notice()?.()}>{(text) => <small role="status">{text()}</small>}</Show>
     </div>
   );
 }
@@ -471,7 +477,7 @@ export function PropertySlider(props: {
         id={props.id}
         type="range"
         aria-label={props.label}
-        title="Drag or use the arrow keys. Enter or F2 focuses the number."
+        title={t("Drag or use the arrow keys. Enter or F2 focuses the number.")}
         aria-keyshortcuts="Enter F2"
         min={props.min}
         max={props.max}
@@ -504,7 +510,7 @@ export function PropertySlider(props: {
         onBlur={() => setDrag(undefined)}
       />
       <PropertyInput
-        label={`${props.label} value`}
+        label={t("{label} value", { label: props.label })}
         draft={readout()}
         numeric
         integer={props.integer}
@@ -683,7 +689,9 @@ function FieldRow(props: PropertyPanelProps & { field: PropertyField; sectioned:
     !field().components?.length && isHistogram(field().value);
   const time = () => field().kind === "Time";
   const label = () => time()
-    ? `${field().label} (${props.timeUnit ?? "frame"})`
+    ? props.timeUnit === "flicks"
+      ? t("{label} (flicks)", { label: field().label })
+      : t("{label} (frame)", { label: field().label })
     : field().label;
 
   let controls!: HTMLDivElement;
@@ -1025,7 +1033,7 @@ export function PropertyPanelView(props: PropertyPanelProps) {
                 each={ids()}
                 fallback={
                   <div class="workbench-view-empty" role="status">
-                    {props.emptyMessage ?? "No properties."}
+                    {props.emptyMessage ?? t("No properties.")}
                   </div>
                 }
               >

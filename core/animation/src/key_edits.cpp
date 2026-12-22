@@ -1,4 +1,5 @@
 #include <rmlui_visual/animation_edits.hpp>
+#include <rmlui_visual/locale.hpp>
 
 #include "animation_naming.hpp"
 #include "animation_schema.hpp"
@@ -19,10 +20,10 @@
 namespace rmlui_visual {
 namespace {
 
-constexpr const char* no_key = "The key does not exist.";
-constexpr const char* no_selection = "Select a key.";
-constexpr const char* beyond = "A time must lie within about 74 days of zero.";
-constexpr const char* not_finite = "A value must be a finite number.";
+constexpr const char* no_key = message("The key does not exist.");
+constexpr const char* no_selection = message("Select a key.");
+constexpr const char* beyond = message("A time must lie within about 74 days of zero.");
+constexpr const char* not_finite = message("A value must be a finite number.");
 
 AnimationEdit refuse(const char* reason) {
     return {Change(), reason};
@@ -63,7 +64,7 @@ struct NewHandles {
 
 AnimationEdit insert_key(const Document& document, std::string_view channel, Time time, double value,
         Interpolation interpolation) {
-    if (!is_at(document, channel, channel_level)) return refuse("The channel does not exist.");
+    if (!is_at(document, channel, channel_level)) return refuse(message("The channel does not exist."));
     if (!within_time_limit(time)) return refuse(beyond);
     if (!std::isfinite(value)) return refuse(not_finite);
     Change change;
@@ -212,7 +213,7 @@ AnimationEdit set_key_handles(const Document& document, const std::vector<std::s
     if (!within_time_limit(left_time) || !within_time_limit(right_time)) return refuse(beyond);
     if (!std::isfinite(left_value) || !std::isfinite(right_value)) return refuse(not_finite);
     if (Time{} < left_time || right_time < Time{})
-        return refuse("The left handle must lie before its key and the right handle after it.");
+        return refuse(message("The left handle must lie before its key and the right handle after it."));
     Change change;
     for (const auto key : each_once(keys)) {
         set_changed(change, document, key, left_time_property, left_time, &no_time);

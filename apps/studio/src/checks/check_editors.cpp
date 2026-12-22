@@ -12,7 +12,7 @@ void check_editors(Studio& studio) {
     auto& workbench = studio.workbench;
     auto& actions = studio.actions;
     auto& preferences = studio.preferences;
-    auto saved_preferences = std::exchange(preferences, StudioPreferences({}, actions));
+    preferences.load({}, actions);
     check(controller.open_editor(viewport_view) && actions.invoke("studio.ui.duplicate-editor") &&
         actions.invoke("studio.ui.pin-editor"), "Editor sizing: could not open and pin a copy");
     draw_once(studio);
@@ -106,7 +106,7 @@ void check_editors(Studio& studio) {
     draw_once(studio);
     check(groups.active() == right && studio.content->GetFocusElement() == right_view->element(),
         "Editor dimming: a press on the dimmed surface did not activate its group");
-    preferences.set(&StudioPreferenceValues::theme, "hc-dark");
+    preferences.set(theme_setting, "hc-dark");
     draw_once(studio);
     check(workbench.focus_control(pinned_tab), "Editor dimming: keyboard could not focus the inactive tab");
     draw_once(studio);
@@ -117,7 +117,7 @@ void check_editors(Studio& studio) {
         "Editor dimming: high contrast weakened or hid the focused tab outline");
 
     workbench.clear_focus();
-    check(preferences.edit(SettingScope::User, false, theme_setting, {}).empty(),
+    check(preferences.store().reset(theme_setting),
         "Editor dimming: could not restore the initial theme");
     constexpr auto reopen = "studio.ui.reopen-closed-editor";
     const auto state = studio.undo.state(), revision = studio.document.revision();
@@ -170,7 +170,7 @@ void check_editors(Studio& studio) {
     check(groups.active().empty() && !actions.status("studio.ui.close-all").enabled &&
         !actions.status("studio.ui.close-saved").enabled && actions.status(reopen).enabled,
         "Close Saved left a saved view open or offered another close on an empty group");
-    check(preferences.edit(SettingScope::User, true, reopen, "Ctrl+Alt+F12").empty(),
+    check(preferences.edit_shortcut(SettingScope::User, reopen, "Ctrl+Alt+F12").empty(),
         "Editor recovery: could not rebind Reopen Closed Editor");
     key(GLFW_KEY_T, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT);
     check(groups.active().empty(), "the released Reopen Closed Editor shortcut still ran");
@@ -184,7 +184,7 @@ void check_editors(Studio& studio) {
         !actions.status(reopen).enabled && !groups.location(objects_view),
         "a new document retained a recovery action for the previous document");
     draw_once(studio);
-    preferences = std::move(saved_preferences);
+    preferences.load({}, actions);
 }
 
 } // namespace rmlui_visual::studio_check

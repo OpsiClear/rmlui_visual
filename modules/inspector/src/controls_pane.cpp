@@ -1,6 +1,7 @@
 #include "controls_pane.hpp"
 
 #include <rmlui_visual/image_decode.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/media_widgets.hpp>
 #include <rmlui_visual/parameter_prompt.hpp>
 #include <rmlui_visual/property_field.hpp>
@@ -41,7 +42,6 @@ namespace rmlui_visual {
 namespace {
 
 constexpr auto pane_id = controls_view;
-constexpr auto empty_text = "No controls in this document.";
 constexpr std::array<const char*, 5> chart_color_vars = {
     "--vscode-charts-blue",
     "--vscode-charts-orange",
@@ -702,8 +702,8 @@ void append_labeled_row(Rml::ElementDocument& doc, const GuiControlNode& node, R
     if (include_label) append_text_child(doc, *row_out, "div", "gui-label", node.label);
 }
 
-constexpr std::array range_fields{"Minimum", "Maximum", "Gamma"};
-constexpr std::array channel_fields{"Min", "Max", "Gamma", "Opacity"};
+constexpr std::array range_fields{message("Minimum"), message("Maximum"), message("Gamma")};
+constexpr std::array channel_fields{message("Min"), message("Max"), message("Gamma"), message("Opacity")};
 constexpr std::array channel_values{&GuiChannelEntry::min_val, &GuiChannelEntry::max_val,
     &GuiChannelEntry::gamma, &GuiChannelEntry::opacity};
 
@@ -808,7 +808,8 @@ const EvaluatedView& InspectorModule::ControlsPane::view() const { return evalua
 bool InspectorModule::ControlsPane::shows_view() const {
     const auto& current = view();
     return &current == shown_view_ && current.revision() == shown_revision_ &&
-        types_revision(context_) == shown_types_ && stream_revision_ == shown_stream_revision_;
+        types_revision(context_) == shown_types_ && stream_revision_ == shown_stream_revision_ &&
+        language_revision() == shown_language_;
 }
 
 void InspectorModule::ControlsPane::remember_view() {
@@ -817,6 +818,7 @@ void InspectorModule::ControlsPane::remember_view() {
     shown_revision_ = current.revision();
     shown_types_ = types_revision(context_);
     shown_stream_revision_ = stream_revision_;
+    shown_language_ = language_revision();
 }
 
 void InspectorModule::ControlsPane::follow_view() {
@@ -830,12 +832,13 @@ bool InspectorModule::ControlsPane::take_view_moved() {
     const auto revision = current.revision();
     const auto types = types_revision(context_);
     if (&current == asked_view_ && revision == asked_revision_ && types == asked_types_ &&
-            stream_revision_ == asked_stream_revision_)
+            stream_revision_ == asked_stream_revision_ && language_revision() == asked_language_)
         return false;
     asked_view_ = &current;
     asked_revision_ = revision;
     asked_types_ = types;
     asked_stream_revision_ = stream_revision_;
+    asked_language_ = language_revision();
     return true;
 }
 
@@ -886,7 +889,7 @@ void InspectorModule::ControlsPane::rebuild(const std::vector<GuiControlNode>& t
 
     element_->SetClass("has-controls", !tree.empty());
     if (tree.empty()) {
-        append_text_child(*doc, *element_, "div", "controls-empty", empty_text).SetAttribute("role", "status");
+        append_text_child(*doc, *element_, "div", "controls-empty", localize("No controls in this document.")).SetAttribute("role", "status");
         updating_ = false;
         structure_signature_ = build_structure_signature(tree, folder_expanded_);
         built_ = true;
@@ -983,8 +986,7 @@ void InspectorModule::ControlsPane::rebuild(const std::vector<GuiControlNode>& t
             slider.SetValue(val_str);
             shown_[cid] = val_str;
             const auto key = "gui-slider-val-" + node.id;
-            const auto* translate = context_.translate;
-            const auto label = node.label + " " + (translate && *translate ? (*translate)("value") : "value");
+            const auto label = translated(context_.translate, message("{label} value"), {{"label", node.label}});
             auto& number = append_data_input(*srow, node, key, "slider-value", "text", "gui-number", label);
             set_text_control(number, key, val_str, nullptr);
             row_ptr->AppendChild(std::move(srow));
@@ -1128,10 +1130,10 @@ void InspectorModule::ControlsPane::rebuild(const std::vector<GuiControlNode>& t
                 for (std::size_t axis = 0; axis < range_fields.size(); ++axis) {
                     auto wrapper = doc->CreateElement("div");
                     wrapper->SetClass("gui-data-field", true);
-                    append_text_child(*doc, *wrapper, "span", "gui-data-label", range_fields[axis]);
+                    append_text_child(*doc, *wrapper, "span", "gui-data-label", localize(range_fields[axis]));
                     auto& input = append_data_input(*wrapper, node, control_id_for_axis(node.id, axis),
                         axis < 2 ? "range-endpoint" : "range-gamma", axis < 2 ? "range" : "text",
-                        axis < 2 ? "gui-slider" : "gui-text", range_fields[axis]);
+                        axis < 2 ? "gui-slider" : "gui-text", std::string(localize(range_fields[axis])));
                     input.SetAttribute("data-gui-axis", std::to_string(axis));
                     if (axis < 2) {
                         input.SetAttribute("orientation", "horizontal");
@@ -1161,9 +1163,9 @@ void InspectorModule::ControlsPane::rebuild(const std::vector<GuiControlNode>& t
                 fields->SetClass("gui-channel-fields", true);
                 for (std::size_t j = 0; j < channel_fields.size(); ++j) {
                     auto field = doc->CreateElement("div");
-                    append_text_child(*doc, *field, "span", "", channel_fields[j]);
+                    append_text_child(*doc, *field, "span", "", localize(channel_fields[j]));
                     auto& input = append_data_input(*field, node, key + "-" + std::to_string(j),
-                        "channel-value", "text", "gui-text", channel_fields[j]);
+                        "channel-value", "text", "gui-text", std::string(localize(channel_fields[j])));
                     input.SetAttribute("data-channel", std::to_string(i));
                     input.SetAttribute("data-channel-id", node.channels[i].id);
                     input.SetAttribute("data-gui-axis", std::to_string(j));
@@ -1181,7 +1183,7 @@ void InspectorModule::ControlsPane::rebuild(const std::vector<GuiControlNode>& t
             button->SetClass("gui-button", true);
             button->SetAttribute("data-gui-id", node.id);
             button->SetAttribute("data-gui-kind", "file-browse");
-            button->AppendChild(doc->CreateTextNode("Browse"));
+            button->AppendChild(doc->CreateTextNode(std::string(localize("Browse"))));
             field->AppendChild(std::move(button));
             row_ptr->AppendChild(std::move(field));
             if (!node.file_filters.empty())
@@ -1402,7 +1404,7 @@ void InspectorModule::ControlsPane::refresh_values() {
     if (!element_) return;
     const auto tree = project_gui_tree(view(), stream_overrides_);
     const std::string next_sig = build_structure_signature(tree, folder_expanded_);
-    if (next_sig != structure_signature_) {
+    if (next_sig != structure_signature_ || shown_language_ != language_revision()) {
         if (active_range_) return;
         rebuild_keeping_focus(tree);
         return;
@@ -1507,7 +1509,7 @@ void InspectorModule::ControlsPane::commit_control(Rml::Element& target, std::op
                 }
             } catch (const std::exception& error) {
                 OperatorResult result;
-                result.reason = "The file picker could not open.";
+                result.reason = localize("The file picker could not open.");
                 result.error = error.what();
                 record_result("", "", std::move(result));
             }

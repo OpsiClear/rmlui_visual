@@ -10,6 +10,7 @@ import {
 } from "solid-js";
 import { Portal } from "solid-js/web";
 import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
+import { message, t } from "../locale.ts";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import type { ActionPresentation, MenuBarMenu } from "../types.ts";
 import HoverTooltip, { ToolButton, toolHint } from "../ui/HoverTooltip.tsx";
@@ -66,7 +67,7 @@ function MenuEntry(props: {
           props.onToggle(trigger, true);
         }}
       >
-        <IconLabel text={props.menu.title} />
+        <IconLabel text={t(props.menu.title)} />
       </button>
       <Show when={props.open}>
         <Portal>
@@ -95,13 +96,13 @@ function MenuEntry(props: {
             }}
             class="workbench-menu workbench-menubar-dropdown"
             role="menu"
-            aria-label={props.menu.title}
+            aria-label={t(props.menu.title)}
           >
             <MenuItems
               menubar
               items={items()}
               close={props.onClose}
-              invokeAction={(id) => props.store.invokeAction(id)}
+              invokeAction={(id) => props.store.invokeAction(id, {}, "menu")}
             />
           </div>
         </Portal>
@@ -122,8 +123,8 @@ function LayoutMenu(props: { store: WorkbenchStore; controls: readonly LayoutBut
       const { enabled, checked, disabledReason } = action.status;
       const target = props.store.areaToggleContainer(area);
       entries.push({
-        id, enabled, checked, disabledReason, shortcut: action.definition.shortcut,
-        label: target ? accessibleIconName(props.store.containerTitle(target), label) : label,
+        id, enabled, checked, disabledReason: disabledReason && t(disabledReason), shortcut: action.definition.shortcut,
+        label: target ? accessibleIconName(props.store.containerLabel(target), t(label)) : t(label),
       });
     }
     const customize = props.store.describeAction("local.layout.customize");
@@ -140,13 +141,13 @@ function LayoutMenu(props: { store: WorkbenchStore; controls: readonly LayoutBut
         type="button"
         class="workbench-menubar-trigger workbench-layout-menu-trigger"
         classList={{ open: !!menu.anchor() }}
-        aria-label="Layout"
+        aria-label={t("Layout")}
         aria-haspopup="menu"
         aria-expanded={!!menu.anchor()}
         onKeyDown={menu.keyDown}
         onClick={() => menu.anchor() ? menu.close() : menu.open()}
       >
-        <IconLabel text="Layout" />
+        <IconLabel text={t("Layout")} />
         <WorkbenchIcon name="expand_more" />
       </button>
       <Show when={menu.anchor()} keyed>
@@ -155,7 +156,7 @@ function LayoutMenu(props: { store: WorkbenchStore; controls: readonly LayoutBut
             anchor={anchor}
             items={items()}
             close={menu.close}
-            invokeAction={(id) => props.store.invokeAction(id)}
+            invokeAction={(id) => props.store.invokeAction(id, {}, "menu")}
           />
         )}
       </Show>
@@ -179,10 +180,10 @@ export function WorkbenchTitleBar(props: {
   const config = createMemo(() => {
     const bar = props.store.titleBar();
     if (!props.store.agentAvailable() || bar.menus.some((menu) => menu.surface === "menubar.view")) return bar;
-    return { ...bar, menus: [...bar.menus, { id: "workbench.view", title: "View", surface: "menubar.view" }] };
+    return { ...bar, menus: [...bar.menus, { id: "workbench.view", title: message("View"), surface: "menubar.view" }] };
   });
   // Host captions are file names, not icon markup.
-  const caption = createMemo(() => props.store.documentTitle()?.replaceAll("$(", "\\$(") ?? config().title);
+  const caption = createMemo(() => props.store.documentTitle()?.replaceAll("$(", "\\$(") ?? t(config().title));
   const hidden = () => props.store.preferences.values().hiddenTools;
   const layoutControls = createMemo(() => {
     const bar = config();
@@ -211,20 +212,21 @@ export function WorkbenchTitleBar(props: {
   const [collapsed, setCollapsed] = createSignal(false);
   const [choosing, setChoosing] = createSignal(false);
   const [compactSearch, setCompactSearch] = createSignal(false);
-  const quickOpenName = () => props.quickOpenAction?.definition.title || "Quick Open";
+  const quickOpenName = () => t(props.quickOpenAction?.definition.title || message("Quick Open"));
   const quickOpenHelp = createMemo(() => {
     const action = props.quickOpenAction;
-    if (action?.status.disabledReason) return action.status.disabledReason;
+    if (action?.status.disabledReason) return t(action.status.disabledReason);
     const shortcut = action
       ? action.definition.shortcut
       : props.store.preferences.shortcut("local.quickOpen", "Ctrl+P");
     const help = shortcut ? `${quickOpenName()} (${shortcut})` : quickOpenName();
     const document = props.store.documentTitle();
-    return document ? `${help} · ${document}${props.store.documentModified() ? " · Modified" : ""}` : help;
+    if (!document) return help;
+    return props.store.documentModified() ? `${help} · ${document} · ${t("Modified")}` : `${help} · ${document}`;
   });
   const paletteHelp = createMemo(() => {
     const shortcut = props.store.preferences.shortcut("workbench.action.showCommands", "Ctrl+Shift+P");
-    return shortcut ? `Command Palette (${shortcut})` : "Command Palette";
+    return toolHint(t("Command Palette"), shortcut);
   });
   let appIcon!: HTMLSpanElement;
   let center!: HTMLDivElement;
@@ -386,7 +388,7 @@ export function WorkbenchTitleBar(props: {
     >
       <div class="workbench-titlebar-left">
         <Show when={config().visible}>
-          <span ref={appIcon} class="workbench-titlebar-app-icon" title={config().title}>
+          <span ref={appIcon} class="workbench-titlebar-app-icon" aria-hidden="true">
             <Show when={!props.compact && config().appIcon}>
               <IconLabel text={config().appIcon} />
             </Show>
@@ -423,7 +425,7 @@ export function WorkbenchTitleBar(props: {
                   ref={applicationMenu}
                   class="workbench-menubar-trigger"
                   classList={{ open: choosing() || !!openMenu() }}
-                  aria-label="Application Menu"
+                  aria-label={t("Application Menu")}
                   aria-haspopup="menu"
                   aria-expanded={choosing() || !!openMenu()}
                   onClick={() => openMenu() ? closeMenu() : setChoosing(true)}
@@ -438,8 +440,8 @@ export function WorkbenchTitleBar(props: {
                 <Show when={choosing()}>
                   <ContextMenu
                     anchor={applicationMenu}
-                    label="Application Menu"
-                    items={config().menus.map(({ id, title }) => ({ id, label: title }))}
+                    label={t("Application Menu")}
+                    items={config().menus.map(({ id, title }) => ({ id, label: t(title) }))}
                     close={() => setChoosing(false)}
                     invokeAction={(id) => open(id, applicationMenu, true)}
                   />
@@ -462,7 +464,7 @@ export function WorkbenchTitleBar(props: {
           <div
             class="workbench-command-center-group"
             role="group"
-            aria-label="Command Center"
+            aria-label={t("Command Center")}
             ref={fitCommandCenter}
           >
             <HoverTooltip popup text={quickOpenHelp()}>
@@ -474,12 +476,12 @@ export function WorkbenchTitleBar(props: {
                 aria-description={quickOpenHelp()}
                 aria-haspopup="dialog"
                 disabled={props.quickOpenAction?.status.enabled === false}
-                onClick={() => props.store.invokeAction(props.quickOpenAction?.definition.id ?? "local.quickOpen")}
+                onClick={() => props.store.invokeAction(props.quickOpenAction?.definition.id ?? "local.quickOpen", {}, "click")}
               >
                 <WorkbenchIcon name="search" size="search" />
                 <span class="workbench-command-center-label">
                   <IconLabel text={!props.store.documentTitle() && (props.quickOpenAction || !caption())
-                    ? (compactSearch() ? "Search" : props.quickOpenCaption || quickOpenName())
+                    ? (compactSearch() ? t("Search") : t(props.quickOpenCaption || "") || quickOpenName())
                     : caption()} />
                 </span>
               </button>
@@ -489,10 +491,10 @@ export function WorkbenchTitleBar(props: {
                 type="button"
                 class="workbench-command-center workbench-command-palette"
                 data-chrome-tool={commandCenterId}
-                aria-label="Command Palette"
+                aria-label={t("Command Palette")}
                 aria-description={paletteHelp()}
                 aria-haspopup="dialog"
-                onClick={() => props.store.invokeAction("workbench.action.showCommands")}
+                onClick={() => props.store.invokeAction("workbench.action.showCommands", {}, "click")}
               >
                 <WorkbenchIcon name="chevron_right" />
               </button>
@@ -503,24 +505,29 @@ export function WorkbenchTitleBar(props: {
       <div class="workbench-titlebar-end">
         <div class="workbench-titlebar-right" ref={right}>
           <Show when={icons()?.length}>
-            <div class="workbench-header-actions" role="group" aria-label="Layout">
+            <div class="workbench-header-actions" role="group" aria-label={t("Layout")}>
               <For each={icons()}>
                 {(control) => {
                   const action = createMemo(() => props.store.describeAction(control.id));
-                  const label = "Toggle " + control.label;
-                  const help = createMemo(() => toolHint(label, action()?.definition.shortcut, action()?.status.disabledReason));
+                  const label = () => t(control.toggle);
+                  const reason = () => {
+                    const text = action()?.status.disabledReason;
+                    return text && t(text);
+                  };
+                  const help = createMemo(() => toolHint(label(), action()?.definition.shortcut, reason()));
                   const position = createMemo(() => dockPosition(control.area));
                   return (
                     <ToolButton
                       class="workbench-icon-button workbench-dock-toggle"
                       aria-pressed={action()?.status.checked ?? false}
                       aria-keyshortcuts={action()?.definition.shortcut?.replace("Ctrl+", "Control+")}
-                      aria-description={action()?.status.disabledReason}
+                      aria-description={reason()}
                       disabled={!action()?.status.enabled}
                       data-chrome-tool={control.id}
-                      aria-label={label}
+                      data-dock-toggle={control.area}
+                      aria-label={label()}
                       hint={help()}
-                      onClick={() => props.store.invokeAction(control.id)}
+                      onClick={() => props.store.invokeAction(control.id, {}, "click")}
                     >
                       <WorkbenchIcon
                         name={dockIcons[position()]}
@@ -540,7 +547,8 @@ export function WorkbenchTitleBar(props: {
           <Show when={dockAction()}>
             {(action) => {
               const id = () => action().definition.id;
-              const label = createMemo(() => accessibleIconName(action().definition.title, id()));
+              const label = createMemo(() => accessibleIconName(t(action().definition.title), id()));
+              const reason = () => action().status.disabledReason && t(action().status.disabledReason!);
               const pressed = createMemo(() => props.store.viewShowing(id()));
               return (
                 <ToolButton
@@ -549,8 +557,8 @@ export function WorkbenchTitleBar(props: {
                   aria-label={label()}
                   aria-pressed={pressed()}
                   aria-keyshortcuts={action().definition.shortcut?.replace("Ctrl+", "Control+")}
-                  aria-description={action().status.disabledReason}
-                  hint={toolHint(label(), action().definition.shortcut, action().status.disabledReason)}
+                  aria-description={reason()}
+                  hint={toolHint(label(), action().definition.shortcut, reason())}
                   disabled={!action().status.enabled || !props.store.areaToggleStatus("SecondarySideBar").enabled}
                   onClick={(event) => {
                     event.currentTarget.focus({ preventScroll: true });

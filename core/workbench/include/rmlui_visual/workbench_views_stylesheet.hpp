@@ -1,6 +1,14 @@
 #pragma once
 
+#include <string>
+#include <string_view>
+
 namespace rmlui_visual {
+
+// Append a text action to a host's RML, e.g. inside a .rv-view-actions row. Listen for clicks
+// on data-<key> (data-action by default). The label is plain text, not icon or RML syntax.
+void append_view_button(std::string& markup, std::string_view action, std::string_view label,
+    bool primary = false, std::string_view key = "action", std::string_view extra_class = {});
 
 inline constexpr char workbench_views_stylesheet[] = R"rcss(
 .rv-table, .rv-jobs, .rv-agent, .rv-table-pane, .rv-dialog-overlay, .rv-context-overlay {
@@ -8,7 +16,7 @@ inline constexpr char workbench_views_stylesheet[] = R"rcss(
     line-height: var(--line-body);
     pointer-events: auto;
 }
-.rv-table-filter, .rv-dialog-input {
+.rv-table-filter, .rv-dialog-input, .rv-setting-field {
     display: block;
     box-sizing: border-box;
     height: var(--size-control);
@@ -24,7 +32,7 @@ inline constexpr char workbench_views_stylesheet[] = R"rcss(
 .rv-table-filter:placeholder-shown, .rv-dialog-input:placeholder-shown {
     color: var(--workbench-contrast-placeholder);
 }
-.rv-table-filter:focus, .rv-dialog-input:focus { border-color: var(--vscode-focusBorder); }
+.rv-table-filter:focus, .rv-dialog-input:focus, .rv-setting-field:focus { border-color: var(--vscode-focusBorder); }
 
 .rv-pane-tools {
     display: none;
@@ -340,27 +348,28 @@ button.rv-table-cell:focus { border-color: var(--vscode-focusBorder); }
 
 .rv-jobs { display: block; height: 100%; overflow: auto; }
 .rv-table-pane scrollbarvertical, .rv-agent scrollbarvertical, .rv-table-viewport scrollbarvertical,
-.rv-jobs scrollbarvertical, .rv-dialog scrollbarvertical {
+.rv-jobs scrollbarvertical, .rv-dialog scrollbarvertical, .rv-settings scrollbarvertical {
     width: var(--size-scrollbar);
     pointer-events: auto;
 }
 .rv-table-viewport scrollbarhorizontal { height: var(--size-scrollbar); pointer-events: auto; }
 .rv-table-pane scrollbarvertical sliderbar, .rv-agent scrollbarvertical sliderbar, .rv-table-viewport scrollbarvertical sliderbar,
-.rv-jobs scrollbarvertical sliderbar, .rv-dialog scrollbarvertical sliderbar {
+.rv-jobs scrollbarvertical sliderbar, .rv-dialog scrollbarvertical sliderbar, .rv-settings scrollbarvertical sliderbar {
     width: var(--size-scrollbar);
     min-height: var(--space-5);
 }
 .rv-table-viewport scrollbarhorizontal sliderbar { height: var(--size-scrollbar); min-width: var(--space-5); }
-.rv-table-pane sliderbar, .rv-agent sliderbar, .rv-table-viewport sliderbar, .rv-jobs sliderbar, .rv-dialog sliderbar {
+.rv-table-pane sliderbar, .rv-agent sliderbar, .rv-table-viewport sliderbar, .rv-jobs sliderbar, .rv-dialog sliderbar,
+.rv-settings sliderbar {
     background-color: var(--vscode-scrollbarSlider-background);
     pointer-events: auto;
 }
 .rv-table-pane sliderbar:hover, .rv-agent sliderbar:hover, .rv-table-viewport sliderbar:hover,
-.rv-jobs sliderbar:hover, .rv-dialog sliderbar:hover {
+.rv-jobs sliderbar:hover, .rv-dialog sliderbar:hover, .rv-settings sliderbar:hover {
     background-color: var(--vscode-scrollbarSlider-hoverBackground);
 }
 .rv-table-pane sliderbar:active, .rv-agent sliderbar:active, .rv-table-viewport sliderbar:active,
-.rv-jobs sliderbar:active, .rv-dialog sliderbar:active {
+.rv-jobs sliderbar:active, .rv-dialog sliderbar:active, .rv-settings sliderbar:active {
     background-color: var(--vscode-scrollbarSlider-activeBackground);
 }
 .rv-jobs-empty { display: block; padding: var(--space-3) var(--space-4); color: var(--vscode-descriptionForeground); }
@@ -475,7 +484,6 @@ body.contrast .rv-job, body.contrast .rv-job-progress, body.contrast .rv-job-fil
     word-break: break-word;
 }
 .rv-agent-confirmation .rv-agent-warning, .rv-agent-confirmation .rv-agent-row { margin-top: var(--space-3); }
-.rv-agent-confirmation .rv-agent-button-label { min-width: 0; word-break: break-word; }
 .rv-agent-settings { display: none; flex-shrink: 0; min-width: 0; word-break: break-word; }
 .rv-agent.configuring .rv-agent-settings, .rv-agent-details { display: block; }
 .rv-agent-title { display: block; flex: 1; min-width: 0; font-weight: bold; }
@@ -493,13 +501,13 @@ body.contrast .rv-job, body.contrast .rv-job-progress, body.contrast .rv-job-fil
     border: var(--border-width) transparent;
     tab-index: auto;
 }
-.rv-agent-picker {
+.rv-select {
     display: block;
     position: relative;
     flex: 1 1 var(--size-command-center-min);
     min-width: 0;
 }
-.rv-agent-picker select {
+.rv-select select {
     display: block;
     width: 100%;
     box-sizing: border-box;
@@ -520,9 +528,9 @@ body.contrast .rv-job, body.contrast .rv-job-progress, body.contrast .rv-job-fil
 }
 .rv-agent-heading select:hover { background-color: var(--vscode-toolbar-hoverBackground); }
 /* The select owns both pointer focus and subsequent keyboard navigation, not its internal display elements. */
-.rv-agent-picker selectvalue, .rv-agent-picker selectarrow { pointer-events: none; }
+.rv-select selectvalue, .rv-select selectarrow { pointer-events: none; }
 /* The select widget formats its value against the full border box, then offsets it by the input inset. */
-.rv-agent-picker selectvalue {
+.rv-select selectvalue {
     display: block;
     height: var(--line-control);
     margin-right: var(--size-view-header);
@@ -530,7 +538,7 @@ body.contrast .rv-job, body.contrast .rv-job-progress, body.contrast .rv-job-fil
     white-space: nowrap;
     text-overflow: ellipsis;
 }
-.rv-agent-arrow {
+.rv-select-arrow {
     display: flex;
     align-items: center;
     position: absolute;
@@ -538,7 +546,7 @@ body.contrast .rv-job, body.contrast .rv-job-progress, body.contrast .rv-job-fil
     color: var(--vscode-dropdown-foreground);
     pointer-events: none;
 }
-.rv-agent-picker selectbox {
+.rv-select selectbox {
     display: block;
     box-sizing: border-box;
     max-height: var(--size-command-center-compact);
@@ -549,20 +557,25 @@ body.contrast .rv-job, body.contrast .rv-job-progress, body.contrast .rv-job-fil
     background-color: var(--vscode-dropdown-background);
     color: var(--vscode-dropdown-foreground);
 }
-.rv-agent-picker option {
+.rv-select option {
     display: block;
     padding: var(--space-2) var(--space-icon);
     line-height: var(--line-tight);
     word-break: break-word;
 }
-.rv-agent-picker option:hover {
+.rv-select option:hover {
     background-color: var(--vscode-list-hoverBackground);
     color: var(--vscode-list-hoverForeground);
 }
-.rv-agent-picker option:checked {
+.rv-select option:checked {
     background-color: var(--vscode-list-activeSelectionBackground);
     color: var(--vscode-list-activeSelectionForeground);
     border-color: var(--vscode-contrastActiveBorder);
+}
+.rv-select option:disabled {
+    background-color: transparent;
+    color: var(--workbench-contrast-muted);
+    cursor: unavailable;
 }
 .rv-agent-body {
     display: block;
@@ -666,7 +679,6 @@ body.contrast .rv-job, body.contrast .rv-job-progress, body.contrast .rv-job-fil
     background-color: var(--vscode-toolbar-hoverBackground);
     border-color: var(--vscode-contrastActiveBorder);
 }
-.rv-agent button.has-icon { gap: var(--space-2); }
 .rv-agent button.has-icon .icon { display: block; flex-shrink: 0; }
 .rv-agent button.has-icon:not(.with-label) {
     width: var(--size-control);
@@ -674,16 +686,12 @@ body.contrast .rv-job, body.contrast .rv-job-progress, body.contrast .rv-job-fil
     padding: 0;
 }
 .rv-agent button.flat.has-icon { color: var(--vscode-icon-foreground); }
-.rv-agent-button-label { display: block; pointer-events: none; }
 .rv-agent-compose button.flat { color: var(--vscode-input-foreground); }
 .rv-agent button.flat.rv-agent-toggle { padding: 0 var(--space-1); font-size: var(--font-small); }
-.rv-agent button.rv-agent-toggle, .rv-agent-check {
+.rv-check {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: var(--space-2);
-}
-.rv-agent-check {
     width: var(--size-check);
     height: var(--size-check);
     border: var(--border-width) var(--workbench-contrast-checkbox-border);
@@ -691,7 +699,7 @@ body.contrast .rv-job, body.contrast .rv-job-progress, body.contrast .rv-job-fil
     background-color: var(--vscode-checkbox-background);
     pointer-events: none;
 }
-.rv-agent-check .icon {
+.rv-check .icon {
     display: block;
     visibility: hidden;
     width: var(--size-check);
@@ -700,12 +708,11 @@ body.contrast .rv-job, body.contrast .rv-job-progress, body.contrast .rv-job-fil
     line-height: var(--size-check);
     color: var(--vscode-input-foreground);
 }
-.rv-agent button.selected .rv-agent-check { background-color: var(--vscode-button-background); }
-.rv-agent button.selected .icon { visibility: visible; color: var(--workbench-contrast-checkbox-mark); }
-.rv-agent-toggle-label { display: block; pointer-events: none; }
+button.selected .rv-check { background-color: var(--vscode-button-background); }
+button.selected .rv-check .icon { visibility: visible; color: var(--workbench-contrast-checkbox-mark); }
 .rv-agent button.end { margin-left: auto; }
 .rv-agent .agent-hidden { display: none; }
-.rv-agent button:disabled, .rv-agent button.flat.has-icon:disabled, .rv-agent-picker select:disabled {
+.rv-agent button:disabled, .rv-agent button.flat.has-icon:disabled, .rv-select select:disabled {
     color: var(--workbench-contrast-muted);
     cursor: unavailable;
     tab-index: none;
@@ -716,8 +723,203 @@ body.contrast .rv-job, body.contrast .rv-job-progress, body.contrast .rv-job-fil
     border-color: var(--vscode-panel-border);
     background-color: transparent;
 }
-.rv-agent button:focus, .rv-agent-picker select:focus, .rv-agent-log:focus, .rv-agent-description:focus,
+.rv-agent button:focus, .rv-select select:focus, .rv-agent-log:focus, .rv-agent-description:focus,
 .rv-agent-preview:focus, .rv-agent-compose.focused { border-color: var(--vscode-focusBorder); }
+)rcss"
+                                                     R"rcss(
+.rv-settings-layer {
+    display: block;
+    z-index: 100;
+    pointer-events: auto;
+    font-size: var(--font-body);
+    font-weight: normal;
+    line-height: var(--line-body);
+}
+.rv-settings-shade {
+    position: absolute;
+    top: 0; right: 0; bottom: 0; left: 0;
+    background-color: var(--vscode-editor-background);
+    opacity: 0.55;
+}
+/* The rows scroll. The whole panel does only in a window too short for a few of them. */
+.rv-settings {
+    display: flex;
+    flex-direction: column;
+    position: absolute;
+    box-sizing: border-box;
+    overflow: auto;
+    border: var(--border-width) var(--vscode-editorWidget-border);
+    border-radius: var(--radius-l);
+    background-color: var(--vscode-editorWidget-background);
+    color: var(--vscode-editorWidget-foreground);
+    word-break: break-word;
+}
+.rv-settings-header, .rv-settings-search {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+}
+.rv-settings-heading { display: block; flex: 1; min-width: 0; font-weight: bold; }
+.rv-settings-search {
+    flex-wrap: wrap;
+    padding: 0 var(--space-4) var(--space-3);
+    border-bottom: var(--border-width) var(--vscode-editorWidget-border);
+}
+.rv-settings-search .rv-table-search { flex: 1 1 var(--size-command-center-min); min-width: 0; }
+.rv-settings .action-label { display: block; min-width: 0; pointer-events: none; }
+.rv-settings-scope { display: flex; flex-shrink: 0; }
+.rv-settings button.flat {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    min-width: var(--size-control);
+    min-height: var(--size-control);
+    padding: 0 var(--space-icon);
+    border: var(--border-width) transparent;
+    border-radius: var(--radius);
+    background-color: transparent;
+    color: var(--vscode-foreground);
+    cursor: pointer;
+    tab-index: auto;
+}
+.rv-settings button.flat:hover { background-color: var(--vscode-toolbar-hoverBackground); }
+.rv-settings button.flat.square { padding: 0; color: var(--vscode-icon-foreground); }
+.rv-settings-scope button.flat.selected {
+    border-color: var(--vscode-focusBorder);
+    background-color: var(--vscode-list-inactiveSelectionBackground);
+    color: var(--vscode-list-inactiveSelectionForeground);
+}
+.rv-settings-jump { display: none; flex-shrink: 0; padding: var(--space-3) var(--space-4) 0; }
+.rv-settings-body {
+    display: block;
+    position: relative;
+    flex: 1 0 var(--size-editor-tab);
+    min-height: var(--size-editor-tab);
+}
+.rv-settings-sections, .rv-settings-rows { display: block; position: absolute; top: 0; bottom: 0; box-sizing: border-box; }
+.rv-settings-sections {
+    left: 0;
+    width: var(--size-menu-min);
+    padding: var(--space-3) 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    border-right: var(--border-width) var(--vscode-editorWidget-border);
+}
+.rv-settings-entry {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: var(--size-control);
+    padding: var(--space-1) var(--space-3);
+    border: var(--border-width) transparent;
+    border-left: var(--border-indicator) transparent;
+    background-color: transparent;
+    color: var(--vscode-editorWidget-foreground);
+    text-align: left;
+    cursor: pointer;
+    tab-index: auto;
+}
+.rv-settings-entry:hover { background-color: var(--vscode-list-hoverBackground); }
+.rv-settings-entry.selected {
+    border-left-color: var(--vscode-focusBorder);
+    background-color: var(--vscode-list-inactiveSelectionBackground);
+    color: var(--vscode-list-inactiveSelectionForeground);
+    font-weight: bold;
+}
+.rv-settings-owner {
+    display: block;
+    padding: var(--space-4) var(--space-3) var(--space-1);
+    color: var(--vscode-descriptionForeground);
+    font-size: var(--font-small);
+    line-height: var(--line-tight);
+}
+.rv-settings-rows {
+    left: var(--size-menu-min);
+    right: 0;
+    padding: 0 var(--space-4) var(--space-4);
+    overflow-x: hidden;
+    overflow-y: auto;
+}
+.rv-settings-sections .rv-settings-owner { border-left: var(--border-indicator) transparent; }
+.rv-settings-rows .rv-settings-owner { padding: var(--space-5) 0 0; }
+.rv-settings-found { display: flex; flex-direction: column; align-items: flex-start; padding-top: var(--space-3); }
+.rv-settings-found .rv-view-button { margin-top: var(--space-3); }
+.rv-settings-section { display: block; padding-top: var(--space-3); }
+.rv-settings-category {
+    display: block;
+    padding-bottom: var(--space-2);
+    border-bottom: var(--border-width) var(--vscode-editorWidget-border);
+    font-weight: bold;
+}
+.rv-setting {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--space-5);
+    row-gap: var(--space-1);
+    padding: var(--space-2) 0 var(--space-2) var(--space-3);
+    border-left: var(--border-indicator) transparent;
+}
+.rv-setting.modified { border-left-color: var(--vscode-focusBorder); }
+.rv-setting-info { display: block; flex: 3 1 0; min-width: 0; }
+/* The title's line is as tall as a control, so the two line up and Reset does not move the rows below. */
+.rv-setting-heading, .rv-setting-control {
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    min-height: var(--size-control);
+}
+.rv-setting-heading { flex-wrap: wrap; column-gap: var(--space-3); }
+.rv-setting-title { display: block; min-width: 0; padding: var(--space-2) 0; font-weight: bold; }
+.rv-setting-control { flex: 2 1 0; align-self: flex-start; min-width: 0; gap: var(--space-2); }
+.rv-setting-control .rv-select, .rv-setting-field { flex: 1 1 0; min-width: 0; }
+.rv-setting-unit { display: block; flex-shrink: 0; }
+.rv-setting-hint, .rv-setting-problem, .rv-settings-status {
+    display: block;
+    font-size: var(--font-small);
+    line-height: var(--line-tight);
+    color: var(--vscode-descriptionForeground);
+}
+.rv-setting-note { white-space: pre-line; }
+.rv-setting-problem { flex: 1 1 100%; color: var(--vscode-errorForeground); }
+.rv-setting-field.invalid { border-color: var(--vscode-errorForeground); }
+.rv-settings button.flat.rv-setting-reset { color: var(--vscode-textLink-foreground); }
+.rv-settings button.flat.rv-setting-reset:hover { color: var(--vscode-textLink-activeForeground); }
+.rv-settings button.flat.rv-setting-toggle { padding: 0; }
+.rv-setting-toggle .rv-check { box-sizing: border-box; width: var(--line-body); height: var(--line-body); }
+.rv-settings-status {
+    flex-shrink: 0;
+    padding: var(--space-2) var(--space-4);
+    border-top: var(--border-width) var(--vscode-editorWidget-border);
+    color: var(--vscode-errorForeground);
+}
+.narrow .rv-settings-sections { display: none; }
+.narrow .rv-settings-jump { display: block; }
+.narrow .rv-settings-rows { left: 0; }
+.narrow .rv-setting-control { flex: 1 1 100%; }
+.narrow .toggle .rv-setting-control { flex: 0 0 auto; }
+.keyboard-navigation .rv-settings button:focus { border-color: var(--vscode-focusBorder); }
+.rv-settings .rv-hidden, .rv-settings button.flat.rv-hidden { display: none; }
+.rv-pane-tooltip {
+    display: none;
+    position: absolute;
+    z-index: 110;
+    box-sizing: border-box;
+    max-width: var(--size-popup-max);
+    padding: var(--space-2) var(--space-3);
+    border: var(--border-width) var(--vscode-editorHoverWidget-border);
+    border-radius: var(--radius-hover);
+    background-color: var(--vscode-editorHoverWidget-background);
+    color: var(--vscode-editorHoverWidget-foreground);
+    font-size: var(--font-small);
+    line-height: var(--line-tight);
+    white-space: pre-wrap;
+    word-break: break-word;
+    pointer-events: none;
+}
 )rcss"
                                                      R"rcss(
 
@@ -803,20 +1005,30 @@ body.contrast .rv-job, body.contrast .rv-job-progress, body.contrast .rv-job-fil
 .rv-dialog-message { display: block; white-space: pre-wrap; }
 .rv-dialog-input { width: 100%; margin-top: var(--space-3); }
 .rv-dialog-hint { display: block; }
-.rv-dialog-actions {
+.rv-view-actions, .rv-dialog-actions {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
+    min-width: 0;
+    gap: var(--space-2);
+}
+.rv-view-actions { font-size: var(--font-small); }
+.rv-dialog-actions {
     justify-content: flex-end;
     gap: var(--space-3);
     padding: 0 var(--space-4) var(--space-4);
 }
 /* RmlUi already caps intrinsic flex widths to the available space. A percentage max-width here resolves against zero. */
 .rv-view-button {
-    display: block;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
     flex-shrink: 0;
     box-sizing: border-box;
     width: auto;
     height: auto;
+    min-width: var(--size-pointer-target);
     min-height: var(--size-control);
     line-height: var(--line-control);
     padding: 0 var(--space-3);
@@ -839,13 +1051,7 @@ body.contrast .rv-job, body.contrast .rv-job-progress, body.contrast .rv-job-fil
     background-color: var(--vscode-foreground);
     color: var(--vscode-editor-background);
 }
-.rv-view-button.destructive {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-2);
-    border-color: var(--vscode-errorForeground);
-}
+.rv-view-button.destructive { border-color: var(--vscode-errorForeground); }
 .rv-view-button.destructive .icon {
     display: block;
     flex-shrink: 0;
@@ -853,7 +1059,13 @@ body.contrast .rv-job, body.contrast .rv-job-progress, body.contrast .rv-job-fil
     height: var(--size-icon-s);
     pointer-events: none;
 }
-.rv-view-button .action-label { display: block; min-width: 0; word-break: break-word; }
+/* RmlUi only lays out text in a flex item, not a bare text node directly under the button. */
+.rv-view-button .action-label {
+    display: block;
+    min-width: 0;
+    word-break: break-word;
+    pointer-events: none;
+}
 .rv-view-button:focus { border-color: var(--vscode-focusBorder); }
 .rv-dialog-actions .rv-view-button:disabled {
     color: var(--workbench-contrast-muted);

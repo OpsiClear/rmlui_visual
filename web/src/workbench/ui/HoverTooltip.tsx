@@ -1,6 +1,7 @@
 import {
   type Component,
   createEffect,
+  createRenderEffect,
   createRoot,
   createSelector,
   createSignal,
@@ -13,6 +14,7 @@ import {
 } from "solid-js";
 import { Portal, render } from "solid-js/web";
 import { card_max_width, text_line } from "../../theme/generated/designScale.ts";
+import { t } from "../locale.ts";
 import { observeViewport } from "./overlayViewport.ts";
 
 interface HoverSource {
@@ -299,6 +301,7 @@ const HoverTooltip: Component<{
   );
 };
 
+/** English text, translated when shown. */
 export interface ToolHelp {
   label: string;
   description?: string;
@@ -343,28 +346,30 @@ export function ToolButton(props: JSX.ButtonHTMLAttributes<HTMLButtonElement> & 
  * The returned disposer restores the original attributes without moving the control. */
 export function attachToolHelp(target: HTMLElement, { label, description, shortcut }: ToolHelp) {
   const doc = target.ownerDocument;
-  const text = toolHint(label, shortcut, description);
+  const text = () => toolHint(t(label), shortcut, description && t(description));
   return render(() => {
     const previous = new Map<string, string | null>();
-    for (const [key, value] of Object.entries({
-      "aria-label": label,
-      "aria-description": description,
-      "aria-keyshortcuts": shortcut?.replace("Ctrl+", "Control+"),
-      "data-workbench-hover": text,
-      title: null,
-    })) {
-      if (value === undefined) continue;
-      previous.set(key, target.getAttribute(key));
-      if (value === null) target.removeAttribute(key);
-      else target.setAttribute(key, value);
-    }
+    createRenderEffect(() => {
+      for (const [key, value] of Object.entries({
+        "aria-label": t(label),
+        "aria-description": description && t(description),
+        "aria-keyshortcuts": shortcut?.replace("Ctrl+", "Control+"),
+        "data-workbench-hover": text(),
+        title: null,
+      })) {
+        if (value === undefined) continue;
+        if (!previous.has(key)) previous.set(key, target.getAttribute(key));
+        if (value === null) target.removeAttribute(key);
+        else target.setAttribute(key, value);
+      }
+    });
     onCleanup(() => {
       for (const [key, value] of previous) {
         if (value === null) target.removeAttribute(key);
         else target.setAttribute(key, value);
       }
     });
-    return toolPopup(target, () => text);
+    return toolPopup(target, text);
   }, doc.createDocumentFragment());
 }
 

@@ -3,6 +3,7 @@ import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import type { AnimationClip, AnimationKey, TimelineAnimation } from "../../session/animationTimeline.ts";
 import { isPlainKeyboardShortcut } from "../../utils/keyboardEventUtils.ts";
 import { ContextMenu, type ContextMenuItem } from "../../workbench/views/ContextMenu.tsx";
+import { message, t } from "../../workbench/locale.ts";
 import { FLICKS_PER_SECOND } from "./layer1TimelineController.ts";
 import { useTimelineBarContext } from "./TimelineBarContext.ts";
 
@@ -61,10 +62,10 @@ export function AnimationNumber(props: {
   const error = () => {
     if (draft() === undefined) return;
     const value = parsed();
-    if (value === undefined) return "Enter a finite number";
+    if (value === undefined) return t("Enter a finite number");
     const clip = props.clip;
     if (clip && (value < clip.start || value >= clip.start + clip.duration)) {
-      return "The time must lie inside the key's clip.";
+      return t("The time must lie inside the key's clip.");
     }
   };
   function commit() {
@@ -82,7 +83,7 @@ export function AnimationNumber(props: {
       aria-label={props.label}
       aria-invalid={error() ? true : undefined}
       aria-description={error()}
-      title={error() ?? (props.rate ? `${props.label} (frames)` : props.label)}
+      title={error() ?? (props.rate ? t("{label} (frames)", { label: props.label }) : props.label)}
       data-editing={draft() !== undefined || undefined}
       value={draft() ?? shown()}
       onInput={(event) => {
@@ -109,8 +110,10 @@ export function AnimationNumber(props: {
 }
 
 const handles = [
-  ["leftTime", "In time", "Left Handle Time"], ["leftValue", "In value", "Left Handle Value"],
-  ["rightTime", "Out time", "Right Handle Time"], ["rightValue", "Out value", "Right Handle Value"],
+  ["leftTime", message("In time"), message("Left Handle Time")],
+  ["leftValue", message("In value"), message("Left Handle Value")],
+  ["rightTime", message("Out time"), message("Right Handle Time")],
+  ["rightValue", message("Out value"), message("Right Handle Value")],
 ] as const;
 
 function KeyFields(props: {
@@ -123,31 +126,31 @@ function KeyFields(props: {
   return (
     <div class="rvis-animation-fields">
       <label>
-        <span>Time</span>
-        <AnimationNumber label="Key time" value={key().time} clip={key().clip} rate={animation}
+        <span title={t("Time")}>{t("Time")}</span>
+        <AnimationNumber label={t("Key time")} value={key().time} clip={key().clip} rate={animation}
           commit={(value) => animation.setKeyTime(props.id, value)} />
       </label>
       <label>
-        <span>Value</span>
-        <AnimationNumber label="Key value" value={key().value} ref={props.valueRef}
+        <span title={t("Value")}>{t("Value")}</span>
+        <AnimationNumber label={t("Key value")} value={key().value} ref={props.valueRef}
           commit={(value) => animation.setKeyValue(props.id, value)} />
       </label>
       <label class="rvis-animation-interpolation">
-        <span>Interpolation</span>
-        <select aria-label="Set keyframe interpolation" title="Interpolation"
+        <span title={t("Interpolation")}>{t("Interpolation")}</span>
+        <select aria-label={t("Set keyframe interpolation")} title={t("Interpolation")}
           onChange={(event) => animation.setKeyInterpolation(props.id, event.currentTarget.value)}>
-          <option value="constant" selected={key().interpolation === "constant"}>Constant</option>
-          <option value="linear" selected={key().interpolation === "linear"}>Linear</option>
-          <option value="bezier" selected={key().interpolation === "bezier"}>Bezier</option>
+          <option value="constant" selected={key().interpolation === "constant"}>{t("Constant")}</option>
+          <option value="linear" selected={key().interpolation === "linear"}>{t("Linear")}</option>
+          <option value="bezier" selected={key().interpolation === "bezier"}>{t("Bezier")}</option>
         </select>
       </label>
       <Show when={key().interpolation === "bezier"}>
         <div class="rvis-animation-handles">
           <For each={handles}>
             {([field, caption, label]) => (
-              <label title={label}>
-                <span>{caption}</span>
-                <AnimationNumber label={label} value={key()[field]}
+              <label title={t(label)}>
+                <span>{t(caption)}</span>
+                <AnimationNumber label={t(label)} value={key()[field]}
                   rate={field.endsWith("Time") ? animation : undefined}
                   commit={(value) => animation.setKeyHandle(props.id, field, value)} />
               </label>
@@ -160,7 +163,7 @@ function KeyFields(props: {
 }
 
 function position(index: number, count: number) {
-  return count > 1 ? ` · ${index} of ${count}` : "";
+  return count > 1 ? ` · ${t("{index} of {count}", { index, count })}` : "";
 }
 
 interface KeyAction extends ContextMenuItem {
@@ -215,7 +218,7 @@ export function AnimationStrip(props: { animation: TimelineAnimation; playhead: 
     !choice() && props.playhead === animation.time() ? animation.keyAtPlayhead() : undefined
   );
   const summary = createMemo(() =>
-    choice()?.caption ?? clipCaption() ?? (quickKey() ? "Key at playhead" : "No key selected.")
+    choice()?.caption ?? clipCaption() ?? (quickKey() ? t("Key at playhead") : t("No key selected."))
   );
   function edit(key: AnimationKey) {
     caption.focus({ preventScroll: true });
@@ -258,13 +261,13 @@ export function AnimationStrip(props: { animation: TimelineAnimation; playhead: 
             toolbar: { role: "choice", group: "diamond" }, checked: key.id === current.key.id, run: () => edit(key) });
         }
       }
-      items.push({ id: "clear", label: "Clear key selection", shortcut: "Escape", run: clear });
-      items.push({ id: "delete", label: `Delete ${current.key.label} key`, icon: "delete",
+      items.push({ id: "clear", label: t("Clear key selection"), shortcut: "Escape", run: clear });
+      items.push({ id: "delete", label: t("Delete {channel} key", { channel: current.key.label }), icon: "delete",
         run: () => animation.remove([current.key.id]) });
     }
-    if (controller.jumpToPreviousMarker) items.push({ id: "previous", label: "Previous key", run: controller.jumpToPreviousMarker });
-    if (controller.jumpToNextMarker) items.push({ id: "next", label: "Next key", run: controller.jumpToNextMarker });
-    if (controller.addKey) items.push({ id: "add", label: "Add key at playhead", icon: "add",
+    if (controller.jumpToPreviousMarker) items.push({ id: "previous", label: t("Previous key"), run: controller.jumpToPreviousMarker });
+    if (controller.jumpToNextMarker) items.push({ id: "next", label: t("Next key"), run: controller.jumpToNextMarker });
+    if (controller.addKey) items.push({ id: "add", label: t("Add key at playhead"), icon: "add",
       enabled: controller.canAddKey?.(), run: controller.addKey });
     for (const section of ctx.bindingRowSections()) {
       for (const row of section.items) {
@@ -274,19 +277,20 @@ export function AnimationStrip(props: { animation: TimelineAnimation; playhead: 
           toolbar: { role: "choice", group: "channels" }, checked: row.selected, keepOpen: true,
           run: () => controller.selectBindingOption?.(id) });
         if (!row.selected) continue;
+        const channel = row.label;
         const key = animation.keyAtPlayhead(id);
-        if (controller.jumpToPreviousBindingMarker) items.push({ id: "channel-previous", label: `Previous ${row.label} key`,
+        if (controller.jumpToPreviousBindingMarker) items.push({ id: "channel-previous", label: t("Previous {channel} key", { channel }),
           enabled: row.canJumpToPreviousKey, run: () => controller.jumpToPreviousBindingMarker?.(id) });
-        if (controller.jumpToNextBindingMarker) items.push({ id: "channel-next", label: `Next ${row.label} key`,
+        if (controller.jumpToNextBindingMarker) items.push({ id: "channel-next", label: t("Next {channel} key", { channel }),
           enabled: row.canJumpToNextKey, run: () => controller.jumpToNextBindingMarker?.(id) });
         if (key && current?.key.id !== key.id) {
-          items.push({ id: "channel-edit", label: `Edit ${row.label} key at playhead`, icon: "edit", run: () => edit(key) });
-          items.push({ id: "channel-delete", label: `Delete ${row.label} key at playhead`, icon: "delete",
+          items.push({ id: "channel-edit", label: t("Edit {channel} key at playhead", { channel }), icon: "edit", run: () => edit(key) });
+          items.push({ id: "channel-delete", label: t("Delete {channel} key at playhead", { channel }), icon: "delete",
             enabled: row.canDeleteKey, run: () => animation.remove([key.id]) });
         }
-        if (key && controller.overwriteBindingKey) items.push({ id: "channel-overwrite", label: `Overwrite ${row.label} key at playhead`,
+        if (key && controller.overwriteBindingKey) items.push({ id: "channel-overwrite", label: t("Overwrite {channel} key at playhead", { channel }),
           enabled: row.canOverwriteKey, run: () => controller.overwriteBindingKey?.(id) });
-        if (!row.hasKeyAtCurrentTime && controller.addBindingKey) items.push({ id: "channel-add", label: `Add ${row.label} key at playhead`,
+        if (!row.hasKeyAtCurrentTime && controller.addBindingKey) items.push({ id: "channel-add", label: t("Add {channel} key at playhead", { channel }),
           enabled: row.canAddKey, run: () => controller.addBindingKey?.(id) });
       }
     }
@@ -295,7 +299,8 @@ export function AnimationStrip(props: { animation: TimelineAnimation; playhead: 
 
   return (
     <div class="rvis-animation-strip" role="group" data-key={choice()?.key.id}
-      aria-label={choice() ? `Key: ${summary()}` : clipCaption() ? `Clip: ${summary()}` : summary()}
+      aria-label={choice() ? t("Key: {key}", { key: summary() })
+        : clipCaption() ? t("Clip: {clip}", { clip: summary() }) : summary()}
       on:keydown={(event) => {
         if (!event.defaultPrevented && event.key === "Escape" && choice() && isPlainKeyboardShortcut(event)) {
           event.preventDefault();
@@ -307,14 +312,14 @@ export function AnimationStrip(props: { animation: TimelineAnimation; playhead: 
         ref={caption}
         type="button"
         class="rvis-animation-caption"
-        aria-label="Select animation target"
+        aria-label={t("Select animation target")}
         aria-description={summary()}
         aria-haspopup={hasMenu() ? "menu" : undefined}
         aria-expanded={!!anchor()}
         disabled={!hasMenu()}
         title={choice() || clipCaption()
-          ? `${summary()} — Choose a key or channel`
-          : "Animation channels and key actions"}
+          ? t("{selection} — Choose a key or channel", { selection: summary() })
+          : t("Animation channels and key actions")}
         onClick={() => setAnchor(caption)}
         onBlur={() => setFocusKey(undefined)}
         onKeyDown={(event) => {
@@ -336,7 +341,7 @@ export function AnimationStrip(props: { animation: TimelineAnimation; playhead: 
         {(button) => {
           const actions = createMemo(keyActions);
           return (
-            <ContextMenu anchor={button} above items={actions()} label="Animation channels and key actions"
+            <ContextMenu anchor={button} above items={actions()} label={t("Animation channels and key actions")}
               invokeAction={(id) => actions().find((item) => item.id === id)?.run()} close={() => setAnchor(undefined)} />
           );
         }}
@@ -344,12 +349,12 @@ export function AnimationStrip(props: { animation: TimelineAnimation; playhead: 
       <Show when={quickKey()} keyed>
         {(key) => (
           <>
-            <button class="rvis-toolbar-button" type="button" aria-label="Edit key at playhead"
-              title="Edit key at playhead" onClick={() => edit(key)}>
+            <button class="rvis-toolbar-button" type="button" aria-label={t("Edit key at playhead")}
+              title={t("Edit key at playhead")} onClick={() => edit(key)}>
               <WorkbenchIcon name="edit" />
             </button>
-            <button class="rvis-toolbar-button" type="button" aria-label="Delete key at playhead"
-              title="Delete key at playhead" onClick={() => animation.remove([key.id])}>
+            <button class="rvis-toolbar-button" type="button" aria-label={t("Delete key at playhead")}
+              title={t("Delete key at playhead")} onClick={() => animation.remove([key.id])}>
               <WorkbenchIcon name="delete" />
             </button>
           </>

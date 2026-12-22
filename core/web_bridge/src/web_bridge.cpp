@@ -1600,7 +1600,8 @@ void WebBridge::Impl::dispatch_command(const WsEvent& event, const Json& message
         const auto& id = message.at("id").get_ref<const std::string&>();
         if (allow_action && !allow_action(id)) return;
         const auto before = host.layout ? host.layout->serialize() : std::string();
-        host.actions->invoke(id, read_context(message));
+        // The message does not name the browser control, but a user operated one.
+        host.actions->invoke(id, read_context(message), ActionTrigger::Click);
         if (host.layout) {
             auto after = host.layout->serialize();
             if (before != after) layout_changed({}, std::move(after));

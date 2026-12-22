@@ -1,8 +1,20 @@
 #include <rmlui_visual/editor_tabs.hpp>
+#include <rmlui_visual/locale.hpp>
 
 #include <stdexcept>
 
 namespace rmlui_visual {
+namespace {
+
+std::string close_label(std::string_view close, const std::string& title) {
+    constexpr std::string_view field = "{name}";
+    std::string label(close);
+    const auto at = label.find(field);
+    if (at == std::string::npos) return label + " " + title;
+    return label.replace(at, field.size(), title);
+}
+
+}
 
 std::vector<ViewHeaderItem> editor_tab_header(const std::vector<EditorTab>& tabs,
         std::string_view more, std::string_view close, bool blocked, std::vector<ViewHeaderItem> actions) {
@@ -24,7 +36,7 @@ std::vector<ViewHeaderItem> editor_tab_header(const std::vector<EditorTab>& tabs
         label.preview = tab.preview && !tab.pinned && !tab.dirty;
         label.marked = tab.marked;
         if (tab.closable) items.emplace_back(ViewHeaderAction::EditorClose, tab.id,
-            std::string(close) + " " + tab.title, tab.row, false, !blocked).glyph = "$(close)";
+            close_label(close, tab.title), tab.row, false, !blocked).glyph = "$(close)";
     }
     items.emplace_back(ViewHeaderAction::Overflow, std::string_view{}, std::string(more),
         tabs.back().row, false, !blocked).glyph = "$(more_horiz)";
@@ -37,11 +49,11 @@ std::vector<ViewHeaderItem> editor_tab_header(const std::vector<EditorTab>& tabs
 }
 
 void append_editor_window_actions(std::vector<CommandContribution>& rows, bool allow_copy, bool allow_group) {
-    rows.push_back({"float", "Move Editor into Floating Window", {}, {}, true});
-    if (allow_copy) rows.push_back({"float-copy", "Copy Editor into Floating Window", {}, {}, true});
+    rows.push_back({"float", localize("Move Editor into Floating Window"), {}, {}, true});
+    if (allow_copy) rows.push_back({"float-copy", localize("Copy Editor into Floating Window"), {}, {}, true});
     if (allow_group) {
-        rows.push_back({"float-group", "Move Editor Group into Floating Window", {}, {}, true});
-        if (allow_copy) rows.push_back({"float-copy-group", "Copy Editor Group into Floating Window", {}, {}, true});
+        rows.push_back({"float-group", localize("Move Editor Group into Floating Window"), {}, {}, true});
+        if (allow_copy) rows.push_back({"float-copy-group", localize("Copy Editor Group into Floating Window"), {}, {}, true});
     }
 }
 

@@ -24,10 +24,12 @@ import {
   createContext,
   JSX,
   Show,
+  untrack,
   useContext,
 } from "solid-js";
 import { Dialog } from "@kobalte/core/dialog";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
+import { t } from "../locale.ts";
 import { fitOverlay } from "./overlayViewport.ts";
 
 // =============================================================================
@@ -93,7 +95,9 @@ function WorkbenchDialogRoot(props: WorkbenchDialogProps) {
               onOpenAutoFocus={(event) => {
                 // These controlled dialogs have no Dialog.Trigger to return to.
                 previousFocus = document.activeElement;
-                props.onOpenAutoFocus?.(event);
+                // Kobalte is inside an effect here. A signal read by a blur or focus listener would run it again,
+                // which takes the focus back to the opener.
+                untrack(() => props.onOpenAutoFocus?.(event));
               }}
               onCloseAutoFocus={(event) => {
                 if (!event.defaultPrevented && previousFocus instanceof HTMLElement && previousFocus.isConnected) {
@@ -156,8 +160,8 @@ function WorkbenchDialogCloseButton(props: WorkbenchDialogCloseButtonProps) {
   return (
     <Dialog.CloseButton
       class="rvis-dialog-close-button workbench-icon-button"
-      aria-label="Close"
-      title="Close"
+      aria-label={t("Close")}
+      title={t("Close")}
       disabled={props.disabled}
     >
       {props.children ?? <WorkbenchIcon name="close" />}

@@ -1,8 +1,15 @@
 import { createEffect, createSignal, type JSX, onCleanup, Show } from "solid-js";
 import { hasOpenKeyboardDialog, isPlainKeyboardShortcut } from "../../utils/keyboardEventUtils.ts";
+import { language, message, t } from "../locale.ts";
 import { actionMenuItem, ContextMenu, type ContextMenuItem } from "../views/ContextMenu.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
-import { layoutButtons } from "./chromeVisibility.ts";
+
+const moveTitles = {
+  PrimarySideBar: message("Move {container} to Primary Side Bar"),
+  Panel: message("Move {container} to Panel"),
+  SecondarySideBar: message("Move {container} to Secondary Side Bar"),
+};
+const destinations = ["PrimarySideBar", "Panel", "SecondarySideBar"] as const;
 
 export interface ViewMenuItem extends ContextMenuItem {
   run: () => void;
@@ -39,10 +46,12 @@ export function createViewMenu(store: WorkbenchStore): ViewMenu {
     label: string;
     items: ViewMenuItem[];
     version: number;
+    /** Item text does not change while the menu is open. */
+    locale: string;
   }>();
   createEffect(() => {
     const current = menu();
-    if (current && (current.version !== store.layoutVersion() || store.dialog()?.open || store.quickPick() || store.zenMode())) {
+    if (current && (current.version !== store.layoutVersion() || current.locale !== language() || store.dialog()?.open || store.quickPick() || store.zenMode())) {
       setMenu(undefined);
     }
   });
@@ -60,7 +69,7 @@ export function createViewMenu(store: WorkbenchStore): ViewMenu {
     const visible = active && (!view || stacked || view === preferred);
     if (!visible) {
       items.push({
-        id: "show", label: `Show ${groupTitle || store.viewTitle(view!)}`,
+        id: "show", label: t("Show {view}", { view: groupTitle || store.viewLabel(view!) }),
         run: () => groupTitle ? store.revealContainer(area, container) : store.revealView(view!),
       });
     }
@@ -72,32 +81,32 @@ export function createViewMenu(store: WorkbenchStore): ViewMenu {
         items.push({
           ...actionMenuItem(command, command === commands[0] && items.length > 0),
           id: `action:${id}`,
-          run: () => store.invokeAction(id, context),
+          run: () => store.invokeAction(id, context, "menu"),
         });
       }
       if (visible && !store.hostManaged(view)) {
         const collapsed = store.viewCollapsed(view);
         items.push({
-          id: "collapse", label: collapsed ? "Expand View" : "Collapse View", separatorBefore: items.length > 0,
+          id: "collapse", label: collapsed ? t("Expand View") : t("Collapse View"), separatorBefore: items.length > 0,
           run: () => store.setViewCollapsed(view, !collapsed),
         });
       }
       if (store.canShowMoveView(view) && (!groupTitle || members.length > 1 || store.viewDestinations(view).length)) {
-        items.push({ id: "moveView", label: "Move View…", run: () => store.showMoveView(view) });
+        items.push({ id: "moveView", label: t("Move View…"), run: () => store.showMoveView(view) });
       }
       if (store.canResetViewLocation(view)) {
-        items.push({ id: "resetView", label: "Reset View Location", run: () => store.resetViewLocation(view) });
+        items.push({ id: "resetView", label: t("Reset View Location"), run: () => store.resetViewLocation(view) });
       }
     }
     if (panelId && visible && preferred && !stacked && !store.viewCollapsed(preferred)) {
       items.push({
-        id: "focus", label: "Focus panel content",
+        id: "focus", label: t("Focus panel content"),
         run: () => anchor.ownerDocument.getElementById(panelId)?.focus(),
       });
     }
     if (active && members.length > 1 && store.canMoveContainer(container, area)) {
       items.push({
-        id: "stack", label: stacked ? "Unstack Views" : "Stack Views", separatorBefore: items.length > 0,
+        id: "stack", label: stacked ? t("Unstack Views") : t("Stack Views"), separatorBefore: items.length > 0,
         run: () => store.setContainerStacked(container, !stacked, view),
       });
     }
@@ -109,16 +118,18 @@ export function createViewMenu(store: WorkbenchStore): ViewMenu {
         const sibling = order[position + (after ? 1 : -1)];
         if (!sibling || !store.canMoveContainer(container, area, sibling, after)) continue;
         items.push({
-          id: after ? "later" : "earlier", label: `Move ${groupTitle} ${after ? "Later" : "Earlier"}`,
+          id: after ? "later" : "earlier",
+          label: after ? t("Move {container} Later", { container: groupTitle })
+            : t("Move {container} Earlier", { container: groupTitle }),
           run: () => {
             if (store.moveContainer(container, area, sibling, after) && preferred) store.focusView(preferred);
           },
         });
       }
-      for (const { area: destination, label } of layoutButtons) {
+      for (const destination of destinations) {
         if (destination === area || !store.canMoveContainer(container, destination)) continue;
         items.push({
-          id: `move:${destination}`, label: `Move ${groupTitle} to ${label}`,
+          id: `move:${destination}`, label: t(moveTitles[destination], { container: groupTitle }),
           run: () => {
             if (store.moveContainer(container, destination) && preferred) store.focusView(preferred);
           },
@@ -126,7 +137,7 @@ export function createViewMenu(store: WorkbenchStore): ViewMenu {
       }
       if (store.canResetContainerLocation(container) && !(view === container && store.canResetViewLocation(view))) {
         items.push({
-          id: "resetContainer", label: "Reset View Container Location",
+          id: "resetContainer", label: t("Reset View Container Location"),
           run: () => {
             if (store.resetContainerLocation(container) && preferred) store.focusView(preferred);
           },
@@ -136,17 +147,24 @@ export function createViewMenu(store: WorkbenchStore): ViewMenu {
       if (area !== "Panel") {
         const opposite = store.sideBarPosition() === "Left" ? "Right" : "Left";
         const primary = area === "PrimarySideBar";
-        const label = primary ? "Primary Side Bar" : "Secondary Side Bar";
+        const left = (primary ? opposite : store.sideBarPosition()) === "Left";
         items.push({
-          id: "position", label: `Move ${label} ${primary ? opposite : store.sideBarPosition()}`,
+          id: "position",
+          label: primary ? left ? t("Move Primary Side Bar Left") : t("Move Primary Side Bar Right")
+            : left ? t("Move Secondary Side Bar Left") : t("Move Secondary Side Bar Right"),
           separatorBefore: items.length > 0,
           run: () => store.setSideBarPosition(opposite),
         });
-        if (target.onReset) items.push({ id: "resetWidth", label: "Reset Side Bar Width", run: target.onReset });
-        items.push({ id: "close", label: `Close ${label}`, run: () => store.toggleArea(area) });
+        if (target.onReset) items.push({ id: "resetWidth", label: t("Reset Side Bar Width"), run: target.onReset });
+        items.push({
+          id: "close", label: primary ? t("Close Primary Side Bar") : t("Close Secondary Side Bar"),
+          run: () => store.toggleArea(area),
+        });
       }
     }
-    if (items.length) setMenu({ anchor, label: target.label ?? "View actions", items, version: store.layoutVersion() });
+    if (items.length) setMenu({
+      anchor, label: target.label ?? t("View actions"), items, version: store.layoutVersion(), locale: language(),
+    });
   }
 
   function Popup() {

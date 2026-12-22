@@ -87,6 +87,7 @@ set(markup_sources ${canvas_sources} ${timeline_sources}
   core/workbench/src/context_menu.cpp
   core/workbench/src/dialog_overlay.cpp
   core/workbench/src/jobs_view_pane.cpp
+  core/workbench/src/settings_pane.cpp
   core/workbench/src/table_view.cpp
   core/workbench/src/view_elements.hpp
   modules/inspector/src/controls_pane.cpp

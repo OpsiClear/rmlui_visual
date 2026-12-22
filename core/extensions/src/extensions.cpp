@@ -1,7 +1,9 @@
 #include <rmlui_visual/extensions.hpp>
 #include <rmlui_visual/icon_names.hpp>
+#include <rmlui_visual/locale.hpp>
 #include "extension_store.hpp"
 #include "native_provider.hpp"
+#include "setting_rows.hpp"
 
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -172,13 +174,29 @@ std::string setting_id(const Package& package, std::string_view id) {
     return "extension." + package.info.id + "." + std::string(id);
 }
 
-void parse_settings(Package& package, const Json& data) {
+SettingDefinition parse_typed_setting(const Package& package, Json row) {
+    text_field(row, "title", 160);
+    if (!row.contains("section")) row["section"] = package.info.title;
+    text_field(row, "section", 160);
+    for (const auto* field : {"description", "keywords"})
+        if (row.contains(field)) text_field(row, field, 512);
+    if (row.contains("choices")) array_field(row, "choices", 1, 64);
+    return detail::read_setting(row);
+}
+
+void parse_settings(Package& package, const Json& data, bool typed) {
     if (!data.contains("settings")) return;
     std::set<std::string> ids;
-    for (const auto& row : array_field(data, "settings", 1, 16)) {
-        check_fields(row, {"id", "title", "default", "choices", "keywords"});
+    for (const auto& row : array_field(data, "settings", 1, typed ? 64 : 16)) {
+        if (!typed) check_fields(row, {"id", "title", "default", "choices", "keywords"});
         const auto id = id_field(row, "id");
         if (!ids.insert(id).second) throw std::runtime_error("Duplicate extension setting " + id);
+        if (typed) {
+            auto& setting = package.settings.emplace_back(parse_typed_setting(package, row));
+            setting.id = setting_id(package, id);
+            setting.owner = package.info.title;
+            continue;
+        }
         const auto initial = text_field(row, "default", 96);
         std::vector<std::string> choices;
         for (const auto& item : array_field(row, "choices", 1, 16)) {
@@ -191,6 +209,7 @@ void parse_settings(Package& package, const Json& data) {
             throw std::runtime_error("Unknown default for extension setting " + id);
         package.settings.push_back({setting_id(package, id), text_field(row, "title", 160), package.info.title,
             initial, std::move(choices), {}, row.contains("keywords") ? text_field(row, "keywords", 256) : std::string{}});
+        package.settings.back().owner = package.info.title;
     }
 }
 
@@ -233,7 +252,8 @@ Conditions parse_conditions(const Package& package, const Json& command, const c
             const auto id = setting_id(package, std::string_view(key).substr(config.size()));
             const auto setting = std::find_if(package.settings.begin(), package.settings.end(),
                 [&](const auto& row) { return row.id == id; });
-            const auto choice = value.get<std::string>();
+            const bool toggle = setting != package.settings.end() && setting->toggle;
+            const auto choice = toggle ? std::string(value.get<bool>() ? "on" : "off") : value.get<std::string>();
             if (setting == package.settings.end() ||
                 std::find(setting->choices.begin(), setting->choices.end(), choice) == setting->choices.end())
                 throw std::runtime_error("Unknown extension setting or choice in condition " + key);
@@ -268,11 +288,12 @@ void parse_package(Package& package, std::string_view manifest) {
         package.info.version = text_field(data, "version", 32);
         package_version(package.info.version);
     }
-    if (!version.is_number_integer() || version < 1 || version > 7)
+    if (!version.is_number_integer() || version < 1 || version > 8)
         throw std::runtime_error("Unsupported UI extension API version");
     const bool declarative = version >= 5;
     const bool supports_native = version >= 6;
     const bool supports_icons = version >= 7;
+    const bool typed_settings = version >= 8;
     if (declarative) {
         check_fields(data, {"apiVersion", "id", "title", "version", "container", "views", "commands", "settings"});
         if (data.contains("container")) {
@@ -302,7 +323,7 @@ void parse_package(Package& package, std::string_view manifest) {
             if (group.contains("activityGroup") && group.at("activityGroup") != "")
                 package.info.activity_group = text_field(group, "activityGroup", 96);
         }
-        parse_settings(package, data);
+        parse_settings(package, data, typed_settings);
     } else {
         check_fields(data, {"apiVersion", "id", "title", "version", "views", "commands"});
     }
@@ -332,14 +353,14 @@ void parse_package(Package& package, std::string_view manifest) {
                 throw std::runtime_error("A native provider view needs a single source of rows");
             if (std::any_of(package.views.begin(), package.views.end(), [](const auto& entry) { return bool(entry.native); }))
                 throw std::runtime_error("A UI extension can declare one native provider view");
-            snapshot.message = view.contains("emptyMessage") ? text_field(view, "emptyMessage", 256) : "No entries.";
+            snapshot.message = view.contains("emptyMessage") ? text_field(view, "emptyMessage", 256) : rmlui_visual::message("No entries.");
             package.views.push_back({std::move(snapshot), {}, std::move(sidebars),
                 parse_native_provider(view.at("nativeProvider"))});
             continue;
         }
         if (view.contains("provider")) {
             if (view.contains("rows")) throw std::runtime_error("A live extension view cannot declare static rows");
-            snapshot.message = view.contains("emptyMessage") ? text_field(view, "emptyMessage", 256) : "No entries.";
+            snapshot.message = view.contains("emptyMessage") ? text_field(view, "emptyMessage", 256) : rmlui_visual::message("No entries.");
             package.views.push_back({std::move(snapshot), id_field(view, "provider", true), std::move(sidebars)});
             continue;
         }
@@ -353,7 +374,7 @@ void parse_package(Package& package, std::string_view manifest) {
         }
         if (!snapshot.rows.empty()) snapshot.state = CollectionState::Ready;
         else snapshot.message = view.contains("emptyMessage")
-            ? text_field(view, "emptyMessage", 256) : "No entries.";
+            ? text_field(view, "emptyMessage", 256) : rmlui_visual::message("No entries.");
         if (view.contains("emptyMessage") && !snapshot.rows.empty())
             throw std::runtime_error("An empty message requires an empty extension view");
         package.views.push_back({std::move(snapshot), {}, std::move(sidebars)});
@@ -393,7 +414,7 @@ void parse_package(Package& package, std::string_view manifest) {
                 id_field(command, native ? "providerAction" : "handler", !native), full_view, native, editor,
                 command.value("palette", true), parse_conditions(package, command, "when", provider),
                 parse_conditions(package, command, "enablement", provider),
-                command.contains("disabledReason") ? text_field(command, "disabledReason", 256) : "The current context does not enable this action."});
+                command.contains("disabledReason") ? text_field(command, "disabledReason", 256) : rmlui_visual::message("The current context does not enable this action.")});
         } else {
             const auto view = id_field(command, "revealView");
             if (!view_ids.count(view)) throw std::runtime_error("Extension command must reveal a view in its own package");
@@ -625,12 +646,12 @@ struct Extensions::State : std::enable_shared_from_this<Extensions::State> {
             values = &active->context();
         }
         if (current.view.empty() || !matches(command.when, current, values)) return ActionStatus{false, false};
-        if (current != context) return ActionStatus{true, false, false, "The action target changed. Reopen the menu."};
-        if (blocked) return ActionStatus{true, false, false, "Finish the current dialog first."};
+        if (current != context) return ActionStatus{true, false, false, rmlui_visual::message("The action target changed. Reopen the menu.")};
+        if (blocked) return ActionStatus{true, false, false, rmlui_visual::message("Finish the current dialog first.")};
         if (in_editor && (context.scope.empty() || context.item.empty()))
-            return ActionStatus{true, false, false, "Open a document to use this action."};
+            return ActionStatus{true, false, false, rmlui_visual::message("Open a document to use this action.")};
         if (!in_editor && context.scope.empty() && providers.at(command.view).live())
-            return ActionStatus{true, false, false, "This view has no active data."};
+            return ActionStatus{true, false, false, rmlui_visual::message("This view has no active data.")};
         if (!matches(command.enablement, current, values))
             return ActionStatus{true, false, false, command.disabled_reason};
         return status ? status(context) : ActionStatus{};
@@ -756,7 +777,7 @@ struct Extensions::State : std::enable_shared_from_this<Extensions::State> {
             const auto state = owner.lock();
             const bool enabled = state && state->layout.view_available(view);
             return ActionStatus{enabled, enabled && !state->blocked, false,
-                enabled && state->blocked ? "Finish the current dialog first." : ""};
+                enabled && state->blocked ? rmlui_visual::message("Finish the current dialog first.") : ""};
         };
         registry.add({command.id, command.title, info.title, {}, {}, {{"palette", 3, 0}}},
             [owner, view = command.view] {
@@ -896,7 +917,7 @@ struct Extensions::State : std::enable_shared_from_this<Extensions::State> {
 
     static Settings rebind(const Settings& current, std::vector<SettingDefinition> definitions) {
         Settings revised(std::move(definitions));
-        for (auto scope : {SettingScope::User, SettingScope::Workspace})
+        for (auto scope : {SettingScope::User, SettingScope::Workspace, SettingScope::Session})
             if (!revised.restore(scope, current.serialize(scope)))
                 throw std::runtime_error("The extension change is incompatible with a saved setting");
         return revised;
@@ -960,7 +981,7 @@ struct Extensions::State : std::enable_shared_from_this<Extensions::State> {
 
     template<class Change>
     ExtensionChange apply(Change operation) {
-        if (!can_manage()) return {"The local UI extension directory is unavailable or the workbench is busy"};
+        if (!can_manage()) return {rmlui_visual::message("The local UI extension directory is unavailable or the workbench is busy")};
         changing = true;
         struct Reset {
             bool& flag;
@@ -1078,7 +1099,7 @@ void Extensions::discover(const std::filesystem::path& directory) {
         const auto& id = package.info.id;
         if (state.records.count(id)) continue;
         if (package.info.error.empty() && counts[id] != 1)
-            package.info.error = "Multiple packages declare this extension ID";
+            package.info.error = rmlui_visual::message("Multiple packages declare this extension ID");
         admit(package);
         if (counts[id] == 1 && package.record.current)
             state.records.emplace(id, std::move(package.record));
@@ -1133,10 +1154,10 @@ ExtensionChange Extensions::install_manifest(const std::filesystem::path& manife
             throw std::runtime_error("Choose a local .rvis.json manifest");
         if (preview && (preview->bytes_.empty() || preview->baseline_ != revision() ||
                 !std::filesystem::is_directory(std::filesystem::symlink_status(manifest.parent_path()))))
-            throw std::runtime_error("The selected UI extension changed. Choose it again.");
+            throw std::runtime_error(rmlui_visual::message("The selected UI extension changed. Choose it again."));
         auto bytes = detail::read_extension_file(manifest, detail::manifest_limit);
         if (preview && bytes != preview->bytes_)
-            throw std::runtime_error("The selected UI extension changed. Choose it again.");
+            throw std::runtime_error(rmlui_visual::message("The selected UI extension changed. Choose it again."));
         Package package;
         parse_package(package, bytes);
         const auto previous = state.records.find(package.info.id);
@@ -1307,7 +1328,7 @@ bool Extensions::invoke_shortcut(std::string_view key, std::string_view view) co
         const auto& views = binding.definition.views;
         if (!views.empty() && std::find(views.begin(), views.end(), view) == views.end()) continue;
         if (configured_shortcut(binding.definition, state_->key_preferences).chord == key && state_->shortcut(id) == key &&
-                state_->actions.invoke(id, state_->action_context(view))) return true;
+                state_->actions.invoke(id, state_->action_context(view), ActionTrigger::Shortcut)) return true;
     }
     return false;
 }
@@ -1440,7 +1461,8 @@ std::vector<ActionPresentation> Extensions::row_actions(const ExtensionRowContex
 bool Extensions::invoke_row(std::string_view id, const ExtensionRowContext& context) const {
     if (!current(context)) return false;
     const auto& commands = state_->providers.find(context.target_.view)->second.active->commands;
-    return std::find(commands.begin(), commands.end(), id) != commands.end() && state_->actions.invoke(id, context.target_);
+    return std::find(commands.begin(), commands.end(), id) != commands.end() &&
+        state_->actions.invoke(id, context.target_, ActionTrigger::Menu);
 }
 
 }

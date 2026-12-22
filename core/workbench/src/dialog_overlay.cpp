@@ -1,4 +1,5 @@
 #include <rmlui_visual/dialog_overlay.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/workbench_policy.hpp>
 
 #include "icon_markup.hpp"
@@ -6,6 +7,7 @@
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementInstancer.h>
+#include <RmlUi/Core/ElementText.h>
 #include <RmlUi/Core/Input.h>
 
 #include <algorithm>
@@ -16,7 +18,8 @@ namespace rmlui_visual {
 
 struct DialogOverlay::Impl final : Rml::EventListener {
     enum class Result { Ready, Sending, Sent, Failed };
-    static constexpr auto retry_message = "Could not confirm the response. Try again.";
+    static constexpr auto retry_message = rmlui_visual::message("Could not confirm the response. Try again.");
+    std::uint64_t language = 0;
 
     // A host can publish the state just once. Drive the deadline from the RmlUi frame, not the next host update.
     struct Panel final : Rml::Element {
@@ -84,6 +87,7 @@ struct DialogOverlay::Impl final : Rml::EventListener {
         const bool was_open = state.open;
         state = next;
         result = Result::Ready;
+        language = language_revision();
         retry_focus = error = nullptr;
         root->SetAttribute("aria-busy", "false");
         view_elements::clear(*root);
@@ -118,7 +122,7 @@ struct DialogOverlay::Impl final : Rml::EventListener {
             input = static_cast<Rml::ElementFormControlInput*>(view_elements::append(body, "input", "rv-dialog-input"));
             input->SetAttribute("type", "text");
             input->SetAttribute("placeholder", state.placeholder);
-            input->SetAttribute("aria-label", file ? "Path" : "Response");
+            name_input();
             input->SetValue(file ? state.default_path : state.prompt_value);
             focusable.push_back(input);
             if (file && !state.filters.empty()) view_elements::append(body, "div", "rv-dialog-hint", state.filters);
@@ -126,25 +130,20 @@ struct DialogOverlay::Impl final : Rml::EventListener {
         auto& buttons = *view_elements::append(panel, "div", "rv-dialog-actions");
         auto actions = state.actions;
         if (actions.empty()) {
-            if (state.kind != DialogKind::Info) actions.push_back({"cancel", "Cancel", false, false});
-            actions.push_back({"ok", "OK", true, false});
+            if (state.kind != DialogKind::Info) actions.push_back({"cancel", std::string(default_caption("cancel")), false, false});
+            actions.push_back({"ok", std::string(default_caption("ok")), true, false});
         }
         Rml::Element* primary_button = nullptr;
         Rml::Element* safe_button = nullptr;
         for (const auto& action : actions) {
-            auto* button = view_elements::append(buttons, "button", "rv-view-button");
-            if (action.destructive) {
-                button->SetInnerRML(glyph_markup("$(warning)"));
-                view_elements::append(*button, "span", "action-label", action.label);
-            } else {
-                button->AppendChild(button->GetOwnerDocument()->CreateTextNode(action.label));
-                if (!safe_button) safe_button = button;
-            }
+            auto* button = view_elements::append_button(buttons, action.label,
+                action.destructive ? glyph_markup("$(warning)") : std::string{});
+            if (!action.destructive && !safe_button) safe_button = button;
             button->SetAttribute("data-dialog-action", action.id);
             button->SetAttribute("aria-label", action.label);
             button->SetClass("primary", action.primary);
             button->SetClass("destructive", action.destructive);
-            if (action.destructive) button->SetAttribute("aria-description", "Destructive action");
+            if (action.destructive) button->SetAttribute("aria-description", std::string(localize("Destructive action")));
             focusable.push_back(button);
             // A destructive action must be chosen explicitly, even if designated primary.
             if (action.primary && !action.destructive && !primary_button) {
@@ -158,6 +157,32 @@ struct DialogOverlay::Impl final : Rml::EventListener {
         target->Focus(true);
         target->ScrollIntoView(Rml::ScrollAlignment::Adaptive);
         if (input) input->Select();
+    }
+
+    static std::string_view default_caption(std::string_view action) {
+        return action == "cancel" ? localize("Cancel") : localize("OK");
+    }
+
+    void name_input() {
+        input->SetAttribute("aria-label",
+            std::string(state.kind == DialogKind::File ? localize("Path") : localize("Response")));
+    }
+
+    // The dialog's own words follow the language while it is open. The host's stay as given.
+    void follow_language() {
+        if (std::exchange(language, language_revision()) == language_revision()) return;
+        if (input) name_input();
+        if (error)
+            static_cast<Rml::ElementText*>(error->GetFirstChild())->SetText(std::string(localize(retry_message)));
+        for (auto* element : focusable) {
+            if (element == input) continue;
+            if (element->IsClassSet("destructive"))
+                element->SetAttribute("aria-description", std::string(localize("Destructive action")));
+            if (!state.actions.empty()) continue;
+            const std::string caption(default_caption(element->GetAttribute<Rml::String>("data-dialog-action", "")));
+            element->SetAttribute("aria-label", caption);
+            static_cast<Rml::ElementText*>(element->GetLastChild()->GetFirstChild())->SetText(caption);
+        }
     }
 
     std::string control_id(Rml::Element* element) const {
@@ -174,7 +199,7 @@ struct DialogOverlay::Impl final : Rml::EventListener {
             element->RemoveAttribute("disabled");
             if (element != input) element->SetPseudoClass("disabled", false);
         }
-        error = view_elements::append(*message->GetParentNode(), "div", "rv-dialog-error", retry_message);
+        error = view_elements::append(*message->GetParentNode(), "div", "rv-dialog-error", std::string(localize(retry_message)));
         error->SetAttribute("role", "alert");
         error->SetClass("rv-dialog-hint", true);
         error->SetProperty("color", "var(--vscode-errorForeground)");
@@ -182,6 +207,7 @@ struct DialogOverlay::Impl final : Rml::EventListener {
     }
 
     void check_deadline() {
+        follow_language();
         if (result != Result::Sent) return;
         const double elapsed = now_ms() - sent_at;
         if (design::dialog_can_retry(pending(), elapsed)) unlock_for_retry(input ? input : root.get());
@@ -311,7 +337,7 @@ void DialogOverlay::describe_accessibility(AccessibilityFrame& frame, float rati
     frame.controls.emplace_back(owner + "/message", owner, p.state.message, AccessibleRole::Status,
         intersect(clip, element_rect(p.message, ratio))).live = true;
     if (p.error)
-        frame.controls.emplace_back(owner + "/error", owner, Impl::retry_message, AccessibleRole::Status,
+        frame.controls.emplace_back(owner + "/error", owner, std::string(localize(Impl::retry_message)), AccessibleRole::Status,
             intersect(clip, element_rect(p.error, ratio))).live = true;
     for (auto* element : p.focusable) {
         const bool edit = element == p.input;

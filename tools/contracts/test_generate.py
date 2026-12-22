@@ -1,8 +1,14 @@
+import contextlib
 import importlib.util
+import io
 import json
 from pathlib import Path
+import re
+import sys
 import unittest
+from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 GENERATE_PATH = Path(__file__).resolve().parent / "generate.py"
 SPEC = importlib.util.spec_from_file_location("contracts_generate", GENERATE_PATH)
@@ -14,6 +20,16 @@ SPEC.loader.exec_module(MODULE)
 class ContractGeneratorTests(unittest.TestCase):
     def test_generated_files_match_specs(self) -> None:
         self.assertEqual(MODULE.main(["--check"]), 0)
+
+    def test_check_reports_a_text_that_moved_to_another_part(self) -> None:
+        parts = MODULE.sdk_parts(MODULE.ROOT, MODULE.sdk_texts(MODULE.ROOT))
+        moved = "Use the arrow keys to browse nodes."
+        self.assertIn(moved, parts.web)
+        output = io.StringIO()
+        with (mock.patch.object(MODULE, "sdk_parts", return_value=parts._replace(web=parts.web - {moved})),
+              contextlib.redirect_stderr(output)):
+            self.assertEqual(MODULE.main(["--check"]), 1)
+        self.assertRegex(output.getvalue(), r"^Stale [^,]*locales\.ts\. Run tools/contracts/generate\.py again\.")
 
     def test_specs_have_unique_entries(self) -> None:
         proto = json.loads((MODULE.SPECS_DIR / "protocol.json").read_text(encoding="utf-8"))
@@ -60,6 +76,55 @@ class ContractGeneratorTests(unittest.TestCase):
                 spec = json.loads(source)
                 spec["settings"][key].update(changes)
                 MODULE.appearance_settings(spec)
+
+    def test_framework_settings_are_complete_and_ordered_by_section(self) -> None:
+        appearance = MODULE.appearance_settings(
+            json.loads((MODULE.SPECS_DIR / "appearance.json").read_text(encoding="utf-8")))
+        source = (MODULE.SPECS_DIR / "settings.json").read_text(encoding="utf-8")
+        row = "editor.pinnedRow"
+        for name, change in {
+            "defined in both specs": lambda spec: spec["settings"].update({"appearance.theme": spec["settings"][row]}),
+            "neither core nor optional": lambda spec: spec["optional"].remove(row),
+            "core and optional": lambda spec: spec["core"].append(row),
+            "split section": lambda spec: spec["optional"].insert(0, spec["optional"].pop(spec["optional"].index(row))),
+            "unknown field": lambda spec: spec["settings"][row].update({"scope": "user"}),
+            "no description": lambda spec: spec["settings"][row].pop("description"),
+            "portable field of another setting": lambda spec: spec["settings"][row].update({"portable": "zoom"}),
+            "default outside the choices": lambda spec: spec["settings"]["editor.pinnedSizing"].update({"default": "wide"}),
+        }.items():
+            spec = json.loads(source)
+            change(spec)
+            with self.subTest(name), self.assertRaises(ValueError):
+                MODULE.framework_settings(appearance, spec)
+
+    def test_message_rows_have_one_text_per_language(self) -> None:
+        languages, rows = ["de", "fr"], {"Save": ["Sichern", None]}
+        self.assertEqual(MODULE.message_table({"languages": languages, "messages": rows}, languages), rows)
+        for spec in (
+            {"languages": ["fr", "de"], "messages": rows},
+            {"languages": languages, "messages": {"Save": ["Sichern"]}},
+            {"languages": languages, "messages": {"Save": ["Sichern", ""]}},
+            {"languages": languages, "messages": {"": ["Sichern", None]}},
+            {"languages": languages, "messages": rows, "locale": "de"},
+        ):
+            with self.subTest(spec=spec), self.assertRaises(ValueError):
+                MODULE.message_table(spec, languages)
+
+    def test_cpp_literals_keep_every_byte_within_compiler_limits(self) -> None:
+        def value(code: str) -> str:
+            pieces = re.findall(r'"((?:[^"\\]|\\.)*)"', code)
+            self.assertLessEqual(max(len(piece.encode("utf-8")) for piece in pieces), 16380)
+            octal = re.compile(rb"\\(?:([0-7]{3})|(.))")
+            return b"".join(octal.sub(lambda m: bytes([int(m[1], 8)]) if m[1] else m[2], piece.encode("utf-8"))
+                            for piece in pieces).decode("utf-8")
+
+        for text in ['caf\u00e92 "quoted" \\ C:\\123', "Move\x003D view\x00\x00", "\u754c" * 9000]:
+            for utf8_source in (False, True):
+                with self.subTest(text=text[:20], utf8_source=utf8_source):
+                    code = MODULE.cpp_text(text, utf8_source)
+                    self.assertEqual(value(code), text)
+                    # MSVC warns about a digit after an octal escape.
+                    self.assertNotRegex(code.replace(r"\\", ""), r"\\[0-7]{3}[0-9]")
 
     def test_dimensional_message_constant_names(self) -> None:
         self.assertEqual(MODULE.msg_const_name("Viewport2DStateMessage"), "msg_viewport2d_state")

@@ -22,6 +22,7 @@ public:
     ViewportStats& operator=(const ViewportStats&) = delete;
 
     void pause() { window_.reset(); }
+    // Also follows the selected language.
     void fit(int width, int height);
     void begin_frame();
     void triangles(WGPUBuffer geometry, std::uint64_t count, WGPUBindGroup texture = nullptr);
@@ -36,7 +37,9 @@ private:
     Rml::ObserverPtr<Rml::Element> panel_;
     Rml::ElementText* fps_;
     Rml::ElementText* ms_;
-    std::array<Rml::ElementText*, MetricCount> values_;
+    std::array<Rml::ElementText*, MetricCount> captions_, values_;
+    std::uint64_t language_ = 0;
+    void name();
     float logical_width_ = 0, logical_height_ = 0;
     float cached_line_ = 0, cached_font_ = 0, cached_space_ = 0;
     enum class Layout { Hidden, Timing, Draws, Compact, Full };

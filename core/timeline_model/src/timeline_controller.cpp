@@ -1,6 +1,7 @@
 #include <rmlui_visual/timeline_model.hpp>
 #include <rmlui_visual/animation.hpp>
 #include <rmlui_visual/animation_edits.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/scene_model.hpp>
 
 #include "timeline_operators.hpp"
@@ -26,15 +27,16 @@ struct TypeEntry {
     bool shown;
 };
 
-constexpr TypeEntry timeline_types[] = {{sequence_type, "Sequence", true}, {track_type, "Track", false},
-    {clip_type, "Clip", false}, {channel_type, "Channel", false}, {key_type, "Key", false}};
+constexpr TypeEntry timeline_types[] = {{sequence_type, message("Sequence"), true},
+    {track_type, message("Track"), false}, {clip_type, message("Clip"), false},
+    {channel_type, message("Channel"), false}, {key_type, message("Key"), false}};
 
 constexpr const char* published_keys[] = {timeline_playing_key, timeline_loop_key, timeline_focus_key,
     timeline_has_sequence_key};
 
-constexpr auto no_sequence_reason = "Add a sequence first.";
-constexpr auto inexact_rate_reason = "A frame rate must give whole flicks per frame.";
-constexpr auto select_object_reason = "Select an object to key.";
+constexpr auto no_sequence_reason = message("Add a sequence first.");
+constexpr auto inexact_rate_reason = message("A frame rate must give whole flicks per frame.");
+constexpr auto select_object_reason = message("Select an object to key.");
 constexpr std::int64_t fallback_first_frame = 1, fallback_frames = 250;
 constexpr FrameRate fallback_rate{24, 1};
 
@@ -171,7 +173,7 @@ void TimelineController::seek_key(bool forward) {
 }
 
 void TimelineController::add_actions() {
-    const auto category = text("Timeline");
+    const auto category = text(message("Timeline"));
     auto* registry = host_.actions;
     const auto add = [&](const char* id, const char* title, const char* shortcut, int order,
             std::function<void()> invoke, std::function<ActionStatus()> status) {
@@ -187,18 +189,18 @@ void TimelineController::add_actions() {
             show();
         };
     };
-    add(play_pause_action, "Play/Pause", "Space", 0, [this] {
+    add(play_pause_action, message("Play/Pause"), "Space", 0, [this] {
         if (transport_.playing()) transport_.pause();
         else transport_.play(now());
         show();
         publish();
     }, [this] { return transport_.playing() ? ActionStatus() : transport_status(true); });
-    add(stop_action, "Stop", "", 1, [this] {
+    add(stop_action, message("Stop"), "", 1, [this] {
         transport_.stop();
         show();
         publish();
     }, [this] { return transport_status(false); });
-    add(loop_action, "Loop Playback", "", 2, [this] {
+    add(loop_action, message("Loop Playback"), "", 2, [this] {
         transport_.set_loop(!transport_.loop());
         publish();
     }, [this] {
@@ -206,28 +208,28 @@ void TimelineController::add_actions() {
         status.checked = transport_.loop();
         return status;
     });
-    add(next_frame_action, "Next Frame", "Right", 3, [this] {
+    add(next_frame_action, message("Next Frame"), "Right", 3, [this] {
         transport_.step(1);
         show();
     }, [this] { return transport_status(true); });
-    add(previous_frame_action, "Previous Frame", "Left", 4, [this] {
+    add(previous_frame_action, message("Previous Frame"), "Left", 4, [this] {
         transport_.step(-1);
         show();
     }, [this] { return transport_status(true); });
-    add(first_frame_action, "First Frame", "Home", 5, moved(&Transport::first),
+    add(first_frame_action, message("First Frame"), "Home", 5, moved(&Transport::first),
         [this] { return transport_status(true); });
-    add(last_frame_action, "Last Frame", "End", 6, moved(&Transport::last),
+    add(last_frame_action, message("Last Frame"), "End", 6, moved(&Transport::last),
         [this] { return transport_status(true); });
-    add(next_key_action, "Next Key", "Up", 7, [this] { seek_key(true); },
+    add(next_key_action, message("Next Key"), "Up", 7, [this] { seek_key(true); },
         [this] { return transport_status(false); });
-    add(previous_key_action, "Previous Key", "Down", 8, [this] { seek_key(false); },
+    add(previous_key_action, message("Previous Key"), "Down", 8, [this] { seek_key(false); },
         [this] { return transport_status(false); });
     const auto keyable = [this] {
         return keyable_selection() ? ActionStatus() : disabled(text(select_object_reason));
     };
-    add(key_transform_action, "Key Transform", "I", 9, [this] { key_selection(object_transform_property); },
+    add(key_transform_action, message("Key Transform"), "I", 9, [this] { key_selection(object_transform_property); },
         keyable);
-    add(key_color_action, "Key Color", "", 10, [this] { key_selection(object_color_property); }, keyable);
+    add(key_color_action, message("Key Color"), "", 10, [this] { key_selection(object_color_property); }, keyable);
 }
 
 void TimelineController::attach(TimelineHost host) {

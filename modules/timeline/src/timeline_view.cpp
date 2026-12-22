@@ -3,6 +3,7 @@
 #include <rmlui_visual/animation.hpp>
 #include <rmlui_visual/design_tokens.hpp>
 #include <rmlui_visual/icons.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/parameter_prompt.hpp>
 #include <rmlui_visual/scene.hpp>
 #include <rmlui_visual/timeline.hpp>
@@ -65,7 +66,8 @@ constexpr FrameRate fallback_rate{24, 1};
 
 // key_fields lists the key's time, value and interpolation before the optional Bezier handles.
 constexpr std::size_t key_parameters = 3;
-constexpr const char* handle_labels[] = {"In time", "In value", "Out time", "Out value"};
+constexpr const char* handle_labels[] = {message("In time"), message("In value"), message("Out time"),
+    message("Out value")};
 
 std::string escaped(std::string_view text) {
     std::string out;
@@ -315,29 +317,26 @@ bool TimelineView::alive() {
 }
 
 std::string TimelineView::text(std::string_view english) const {
-    const auto* translate = context_.translate;
-    return translate && *translate ? (*translate)(english) : std::string(english);
+    return translated(context_.translate, english);
 }
 
 void TimelineView::build() {
     if (!context_.content) return;
     std::string markup = "<div id=\"timeline-toolbar\" class=\"timeline-toolbar\">";
-    markup += icon_button("timeline-first", "first", text("First Frame"), first_frame_glyph);
-    markup += icon_button("timeline-previous", "previous", text("Previous Frame"), previous_frame_glyph);
-    markup += icon_button("timeline-play", "play", text("Play"), play_glyph);
-    markup += icon_button("timeline-next", "next", text("Next Frame"), next_frame_glyph);
-    markup += icon_button("timeline-last", "last", text("Last Frame"), last_frame_glyph);
-    markup += icon_button("timeline-loop", "loop", text("Loop Playback"), loop_glyph);
-    markup += "<span id=\"timeline-frame\" class=\"timeline-frame\" aria-label=\"" + escaped(text("Frame")) +
-        "\"></span>";
-    markup += "<select id=\"timeline-sequence\" class=\"timeline-sequence\" data-command=\"sequence\" aria-label=\"" +
-        escaped(text("Sequence")) + "\"></select>";
-    markup += icon_button("timeline-new-sequence", "add-sequence", text("Add Sequence"), add_glyph);
-    markup += text_button("timeline-add-track", "add-track", text("Add Track"));
-    markup += text_button("timeline-add-clip", "add-clip", text("Add Clip"));
-    markup += "</div><div id=\"timeline-empty\" class=\"timeline-empty\"><span class=\"timeline-empty-text\">" +
-        escaped(text("No sequence yet.")) + "</span>" +
-        text_button("timeline-add-sequence", "add-sequence", text("Add Sequence")) + "</div>";
+    markup += icon_button("timeline-first", "first", {}, first_frame_glyph);
+    markup += icon_button("timeline-previous", "previous", {}, previous_frame_glyph);
+    markup += icon_button("timeline-play", "play", {}, play_glyph);
+    markup += icon_button("timeline-next", "next", {}, next_frame_glyph);
+    markup += icon_button("timeline-last", "last", {}, last_frame_glyph);
+    markup += icon_button("timeline-loop", "loop", {}, loop_glyph);
+    markup += "<span id=\"timeline-frame\" class=\"timeline-frame\"></span>";
+    markup += "<select id=\"timeline-sequence\" class=\"timeline-sequence\" data-command=\"sequence\">"
+        "</select>";
+    markup += icon_button("timeline-new-sequence", "add-sequence", {}, add_glyph);
+    markup += text_button("timeline-add-track", "add-track", {});
+    markup += text_button("timeline-add-clip", "add-clip", {});
+    markup += "</div><div id=\"timeline-empty\" class=\"timeline-empty\"><span class=\"timeline-empty-text\">"
+        "</span>" + text_button("timeline-add-sequence", "add-sequence", {}) + "</div>";
     markup += "<div id=\"timeline-body\" class=\"timeline-body\"><div id=\"timeline-corner\" class=\"timeline-corner\">"
         "</div><div id=\"timeline-headers\" class=\"timeline-headers\"><div id=\"timeline-header-rows\" "
         "class=\"timeline-header-rows\"></div></div><div id=\"timeline-ruler-box\" class=\"timeline-ruler\"></div>"
@@ -373,9 +372,9 @@ void TimelineView::build() {
         ActionButton button;
         button.element = find(id);
         button.action = action;
-        button.label = button.element->GetAttribute<Rml::String>("aria-label", "");
         buttons_.push_back(std::move(button));
     }
+    translate_controls();
     pane_->AddEventListener("click", this);
     pane_->AddEventListener("change", this);
     pane_->AddEventListener("mousescroll", this);
@@ -385,6 +384,40 @@ void TimelineView::build() {
     strip_->AddEventListener("change", this);
     strip_->AddEventListener("blur", this, true);
     strip_->AddEventListener("keydown", this, true);
+}
+
+void TimelineView::translate_controls() {
+    language_ = language_revision();
+    const auto name = [&](Rml::Element* element, std::string_view english, bool tooltip) {
+        const auto label = text(english);
+        element->SetAttribute("aria-label", label);
+        if (tooltip) element->SetAttribute("title", label);
+        return label;
+    };
+    const auto caption = [&](const char* id, std::string_view english) {
+        pane_->GetElementById(id)->SetInnerRML(escaped(text(english)));
+    };
+    // In the order build() registers the buttons.
+    constexpr const char* actions[] = {message("First Frame"), message("Previous Frame"), message("Play"),
+        message("Next Frame"), message("Last Frame"), message("Loop Playback")};
+    for (std::size_t i = 0; i < buttons_.size(); ++i) {
+        auto& button = buttons_[i];
+        button.label = name(button.element, actions[i], true);
+        button.shown_title = button.label;
+    }
+    // The next sync names the play button for the transport's state.
+    shown_playing_.reset();
+    name(readout_, message("Frame"), false);
+    name(picker_, message("Sequence"), false);
+    name(pane_->GetElementById("timeline-new-sequence"), message("Add Sequence"), true);
+    caption("timeline-add-track", message("Add Track"));
+    caption("timeline-add-clip", message("Add Clip"));
+    caption("timeline-add-sequence", message("Add Sequence"));
+    empty_->GetFirstChild()->SetInnerRML(escaped(text(message("No sequence yet."))));
+    scene_dirty_ = strip_dirty_ = true;
+    header_signature_.clear();
+    strip_form_.clear();
+    strip_playhead_key_.clear();
 }
 
 void TimelineView::create_canvases() {
@@ -433,6 +466,7 @@ void TimelineView::place(const Rect& bounds) {
     placed_ = true;
     bounds_ = bounds;
     if (!rows_) create_canvases();
+    if (language_ != language_revision()) translate_controls();
     // Undo or redo can change the focus target before the host snapshots its context keys.
     sync_empty_state();
     lay_out();
@@ -679,7 +713,7 @@ void TimelineView::apply(const Command& command) {
         const auto& range = host_.playback().range();
         if (track.empty() || !range) {
             OperatorResult refused;
-            refused.reason = text("Add a track first.");
+            refused.reason = text(message("Add a track first."));
             host_.report(std::move(refused));
             return;
         }
@@ -1379,7 +1413,7 @@ void TimelineView::document_changed(const Document& document, const DocumentChan
         if (drag_.active) {
             end_drag();
             OperatorResult cancelled;
-            cancelled.reason = text("The drag was cancelled because the timeline changed.");
+            cancelled.reason = text(message("The drag was cancelled because the timeline changed."));
             host_.report(std::move(cancelled));
         }
         scene_dirty_ = true;
@@ -1439,7 +1473,7 @@ void TimelineView::sync_headers() {
         markup += std::string("<div class=\"timeline-row timeline-row-") + kind +
             "\" data-command=\"row\" data-row=\"" + id + "\">";
         if (row.expandable) {
-            const auto pattern = text(row.expanded ? "Collapse {label}" : "Expand {label}");
+            const auto pattern = text(row.expanded ? message("Collapse {label}") : message("Expand {label}"));
             const auto label = escaped(with_label(pattern, row.label));
             markup += "<button class=\"timeline-disclosure has-icon\" data-command=\"toggle\" data-row=\"" + id +
                 "\" title=\"" + label + "\" aria-label=\"" + label + "\" aria-expanded=\"" +
@@ -1455,7 +1489,7 @@ void TimelineView::sync_headers() {
         if (row.kind == TimelineRowKind::Track) {
             const auto* mute = stored<bool>(document, row.track, mute_property);
             const bool muted = mute && *mute;
-            const auto label = escaped(text("Mute Track"));
+            const auto label = escaped(text(message("Mute Track")));
             markup += std::string("<button class=\"timeline-mute has-icon") + (muted ? " checked" : "") +
                 "\" data-command=\"mute\" data-row=\"" + id + "\" title=\"" + label + "\" aria-label=\"" + label +
                 "\" aria-pressed=\"" + (muted ? "true" : "false") + "\">" +
@@ -1535,7 +1569,7 @@ void TimelineView::sync_toolbar() {
         const bool playing = transport.playing();
         auto& play = *std::find_if(buttons_.begin(), buttons_.end(),
             [](const ActionButton& button) { return std::string_view(button.action) == play_pause_action; });
-        play.label = text(playing ? "Pause" : "Play");
+        play.label = text(playing ? message("Pause") : message("Play"));
         play_->SetInnerRML(glyph_markup(playing ? pause_glyph : play_glyph));
         play_->SetAttribute("aria-label", play.label);
         shown_playing_ = playing;
@@ -1550,10 +1584,10 @@ void TimelineView::sync_toolbar() {
             button.element->SetAttribute("aria-disabled", status.enabled ? "false" : "true");
             button.shown_enabled = status.enabled;
         }
-        const auto& title = status.enabled ? button.label : status.disabled_reason;
+        const auto title = status.enabled ? std::string_view(button.label) : localize(status.disabled_reason);
         if (title != button.shown_title) {
-            button.element->SetAttribute("title", title);
             button.shown_title = title;
+            button.element->SetAttribute("title", button.shown_title);
         }
     }
     if (shown_loop_ != transport.loop()) {
@@ -1910,8 +1944,8 @@ void TimelineView::build_strip(const std::vector<PropertyField>& fields, bool ke
     updating_ = true;
     if (!strip_playhead_key_.empty()) {
         strip_fields_->SetInnerRML(
-            icon_button("timeline-edit-key", "edit-key", text("Edit key at playhead"), edit_glyph) +
-            icon_button("timeline-delete-key", "delete-key", text("Delete key at playhead"), delete_glyph));
+            icon_button("timeline-edit-key", "edit-key", text(message("Edit key at playhead")), edit_glyph) +
+            icon_button("timeline-delete-key", "delete-key", text(message("Delete key at playhead")), delete_glyph));
     } else {
         std::string markup;
         for (std::size_t i = 0; i < fields.size(); ++i) {
@@ -2029,13 +2063,13 @@ void TimelineView::sync_strip(bool edit_value) {
         }
     }
     if (!caption.empty() && count > 1)
-        caption += " · " + filled(filled(text("{index} of {count}"), "{index}", std::to_string(index)),
+        caption += " · " + filled(filled(text(message("{index} of {count}")), "{index}", std::to_string(index)),
             "{count}", std::to_string(count));
     if (!caption.empty()) {
-        const auto* pattern = key.empty() ? "Clip: {caption}" : "Key: {caption}";
+        const auto* pattern = key.empty() ? message("Clip: {caption}") : message("Key: {caption}");
         show_strip_caption(caption, filled(text(pattern), "{caption}", caption));
     } else if (visible) {
-        const auto status = text(strip_playhead_key_.empty() ? "No key selected." : "Key at playhead");
+        const auto status = text(strip_playhead_key_.empty() ? message("No key selected.") : message("Key at playhead"));
         show_strip_caption(status, status);
     } else show_strip_caption({}, {});
     strip_choice_ = std::move(choice);

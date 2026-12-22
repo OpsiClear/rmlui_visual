@@ -1,4 +1,5 @@
 #include <rmlui_visual/scene_model.hpp>
+#include <rmlui_visual/locale.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -18,22 +19,24 @@ namespace {
 
 using Text = std::function<std::string(std::string_view)>;
 
-constexpr auto delete_reason = "Select an object to delete.";
-constexpr auto set_parent_reason = "Select the children, then the parent last.";
-constexpr auto needs_parent_reason = "Set Parent needs a parent.";
-constexpr auto cycle_reason = "An object cannot become a child of its own descendant.";
-constexpr auto hidden_parent_reason = "An object cannot go under a parent that the Outliner hides.";
-constexpr auto unchanged_reason = "The objects are already under the parent.";
-constexpr auto clear_parent_reason = "Select an object that has a parent.";
-constexpr auto missing_object_reason = "The object does not exist.";
-constexpr auto missing_parent_reason = "The parent does not exist.";
-constexpr auto non_finite_transform_reason = "A transform must hold finite numbers.";
-constexpr auto non_finite_color_reason = "A color must hold finite numbers.";
-constexpr auto select_object_reason = "Select an object.";
-constexpr auto no_transform_reason = "The object has no transform.";
-constexpr auto no_color_reason = "The object has no color.";
-constexpr auto not_parentable_reason = "Only scene objects can be parented.";
-constexpr auto not_a_parent_reason = "Only scene objects can be parents.";
+constexpr auto delete_reason = message("Select an object to delete.");
+constexpr auto set_parent_reason = message("Select the children, then the parent last.");
+constexpr auto needs_parent_reason = message("Set Parent needs a parent.");
+constexpr auto cycle_reason = message("An object cannot become a child of its own descendant.");
+constexpr auto hidden_parent_reason = message("An object cannot go under a parent that the Outliner hides.");
+constexpr auto unchanged_reason = message("The objects are already under the parent.");
+constexpr auto clear_parent_reason = message("Select an object that has a parent.");
+constexpr auto missing_object_reason = message("The object does not exist.");
+constexpr auto missing_parent_reason = message("The parent does not exist.");
+constexpr auto non_finite_transform_reason = message("A transform must hold finite numbers.");
+constexpr auto non_finite_color_reason = message("A color must hold finite numbers.");
+constexpr auto select_object_reason = message("Select an object.");
+constexpr auto no_transform_reason = message("The object has no transform.");
+constexpr auto no_color_reason = message("The object has no color.");
+constexpr auto not_parentable_reason = message("Only scene objects can be parented.");
+constexpr auto not_a_parent_reason = message("Only scene objects can be parents.");
+constexpr auto too_deep_reason = message("The hierarchy cannot be deeper than 256 levels.");
+static_assert(document_max_depth == 256, "too_deep_reason states the limit");
 
 const std::string* string_parameter(const OperatorParams& params, std::string_view name) {
     const auto found = params.find(name);
@@ -211,10 +214,6 @@ std::size_t height_below(const Document& document, std::string_view object) {
     }
 }
 
-std::string too_deep_reason() {
-    return "The hierarchy cannot be deeper than " + std::to_string(document_max_depth) + " levels.";
-}
-
 struct Parenting {
     std::string parent;
     // In document order, without the moves that would change nothing.
@@ -308,7 +307,7 @@ Parenting parenting(const Document& document, const OperatorParams& params, cons
     const auto child_depth = depth_of(document, plan.parent) + 1;
     for (const auto& child : plan.children) {
         if (child_depth + height_below(document, child) > document_max_depth) {
-            plan.refusal = too_deep_reason();
+            plan.refusal = too_deep_reason;
             return plan;
         }
     }
@@ -437,7 +436,7 @@ void SceneController::attach(SceneHost host) {
     auto& operators = *host_.operators;
     auto& selection = *host_.selection;
     auto& document = *host_.document;
-    const auto category = text("Object");
+    const auto category = text(message("Object"));
     std::vector<std::string> added_operators, added_actions;
     const auto add = [&](ActionDefinition action, const char* description, std::vector<OperatorParameter> parameters,
             OperatorRegistry::Execute execute, OperatorRegistry::Poll poll = {},
@@ -449,13 +448,13 @@ void SceneController::attach(SceneHost host) {
     };
     try {
         if (auto* types = current_types()) {
-            types->add(cube_object_type, {text("Cube"), true});
+            types->add(cube_object_type, {text(message("Cube")), true});
             registered_types_ = types;
         }
-        add({add_object_operator, text("Add Cube"), category, "", "", {{"palette", 1, 0}}},
+        add({add_object_operator, text(message("Add Cube")), category, "", "", {{"palette", 1, 0}}},
             "Adds a cube named after its ID with an identity transform, or with the given name.",
             {parameter("name", "The new cube's name.", ParameterType::String)}, add_cube);
-        add({delete_object_operator, text("Delete Object"), category, "", "", {{"palette", 1, 1}}},
+        add({delete_object_operator, text(message("Delete Object")), category, "", "", {{"palette", 1, 1}}},
             "Deletes objects together with their descendants and the objects that refer to them as one undo step.",
             {parameter("object", "The object to delete; when omitted, the operator deletes the selected objects, or "
                 "the context item alone when that item is not selected.", ParameterType::String)},
@@ -468,7 +467,7 @@ void SceneController::attach(SceneHost host) {
                 return finds_none(*memo, deletions, doc, params, run, selection, nullptr) ?
                     disabled(text(delete_reason)) : ActionStatus();
             });
-        add({set_transform_operator, text("Set Transform"), category},
+        add({set_transform_operator, text(message("Set Transform")), category},
             "Sets an object's transform, which is relative to its parent.",
             {parameter("object", "The object to change; when omitted, the operator changes the context item.",
                 ParameterType::String),
@@ -483,25 +482,25 @@ void SceneController::attach(SceneHost host) {
                 if (names_a_missing_object(doc, params)) return disabled(text(missing_object_reason));
                 if (names_a_non_spatial_object(doc, params, types)) return disabled(text(no_transform_reason));
                 const auto* transform = transform_of(params);
-                if (!transform) return disabled(text("Set Transform needs a transform."));
+                if (!transform) return disabled(text(message("Set Transform needs a transform.")));
                 if (!finite(*transform)) return disabled(text(non_finite_transform_reason));
                 const auto object = target_of(params, run);
                 return doc.contains(object) && spatial(doc, types, object) ? ActionStatus() :
                     disabled(text(select_object_reason));
             },
             set_transform_merge_key);
-        add({rename_object_operator, text("Rename Object"), category, "", "", {{"palette", 1, 4}}},
+        add({rename_object_operator, text(message("Rename Object")), category, "", "", {{"palette", 1, 4}}},
             "Renames an object with the trimmed name, where an empty name changes nothing.",
             {parameter("object", "The object to rename; when omitted, the operator renames the context item.",
                 ParameterType::String),
-                parameter("name", "The new name.", ParameterType::String, true)},
+                parameter("name", message("The new name."), ParameterType::String, true)},
             rename_object,
             [text](const Document& doc, const OperatorParams& params, const ActionContext& run) {
                 if (names_a_missing_object(doc, params)) return disabled(text(missing_object_reason));
                 return doc.contains(target_of(params, run)) ? ActionStatus() :
                     disabled(text(select_object_reason));
             });
-        add({set_parent_operator, text("Set Parent"), category, "", "", {{"palette", 1, 2}}},
+        add({set_parent_operator, text(message("Set Parent")), category, "", "", {{"palette", 1, 2}}},
             "Moves objects to the end of a parent's children, keeping their transforms relative to the parent.",
             {parameter("object", "The object to move; when omitted, the operator moves the selected objects other "
                 "than the parent, except those whose ancestor moves too.", ParameterType::String),
@@ -525,7 +524,7 @@ void SceneController::attach(SceneHost host) {
                 }, revision_of(types)).refusal;
                 return refusal.empty() ? ActionStatus() : disabled(text(refusal));
             });
-        add({clear_parent_operator, text("Clear Parent"), category, "", "", {{"palette", 1, 3}}},
+        add({clear_parent_operator, text(message("Clear Parent")), category, "", "", {{"palette", 1, 3}}},
             "Moves objects to the end of the roots, keeping their transforms.",
             {parameter("object", "The object to move; when omitted, the operator moves the selected objects, or the "
                 "context item alone when that item is not selected, except those whose ancestor moves too.",
@@ -545,11 +544,11 @@ void SceneController::attach(SceneHost host) {
                 return finds_none(*memo, parented, doc, params, run, *host_.selection, types) ?
                     disabled(text(clear_parent_reason)) : ActionStatus();
             });
-        add({set_color_operator, text("Set Color"), category, "", "", {{"palette", 1, 5}}},
+        add({set_color_operator, text(message("Set Color")), category, "", "", {{"palette", 1, 5}}},
             "Sets the color of objects as one undo step, where a child does not inherit its parent's color.",
             {parameter("object", "The object to color; when omitted, the operator colors the selected objects, or the "
                 "context item alone when that item is not selected.", ParameterType::String),
-                parameter("color", "The new color.", ParameterType::Color, true)},
+                parameter("color", message("The new color."), ParameterType::Color, true)},
             [this](const Document& doc, const OperatorParams& params, const ActionContext& run) {
                 return set_color(doc, params, run, *host_.selection, current_types());
             },
@@ -565,11 +564,11 @@ void SceneController::attach(SceneHost host) {
             });
 
         if (auto* actions = host_.actions) {
-            const auto selection_category = text("Selection");
-            actions->add({select_all_action, text("Select All"), selection_category, "", "", {{"palette", 2, 0}}},
+            const auto selection_category = text(message("Selection"));
+            actions->add({select_all_action, text(message("Select All")), selection_category, "", "", {{"palette", 2, 0}}},
                 [this] { host_.selection->replace(shown_objects(*host_.document, current_types())); });
             added_actions.push_back(select_all_action);
-            ActionDefinition clear{clear_selection_action, text("Clear Selection"), selection_category, "", "",
+            ActionDefinition clear{clear_selection_action, text(message("Clear Selection")), selection_category, "", "",
                 {{"palette", 2, 1}}};
             // Only a caller that publishes the count may gate on it, or Clear Selection would stay disabled.
             if (host_.keys) clear.enablement = std::string(selection_count_key) + " > 0";

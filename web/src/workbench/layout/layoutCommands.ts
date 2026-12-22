@@ -4,8 +4,20 @@ import {
   SIDE_BAR_POSITIONS,
 } from "../../protocol/generated/contracts.ts";
 import type { WorkbenchStore } from "../workbenchStore.ts";
-import type { ActivityBarPosition, ToolbarPresentation } from "../types.ts";
+import type { ActivityBarPosition, SideBarPosition, ToolbarPresentation } from "../types.ts";
 import type { LayoutButton } from "../components/chromeVisibility.ts";
+import { message } from "../locale.ts";
+
+const sideBarTitles: Record<SideBarPosition, string> = {
+  Left: message("Move Primary Side Bar Left"),
+  Right: message("Move Primary Side Bar Right"),
+};
+const activityBarTitles: Record<ActivityBarPosition, string> = {
+  Side: message("Move Activity Bar to Side"),
+  Top: message("Move Activity Bar to Top"),
+  Bottom: message("Move Activity Bar to Bottom"),
+  Hidden: message("Hide Activity Bar"),
+};
 
 /** Allow the controller's own actions to serve both dialogs and keyboard shortcuts. */
 export interface LayoutCommandBindings {
@@ -60,7 +72,7 @@ export function useLayoutCommands(store: WorkbenchStore, bindings: LayoutCommand
     onCleanup(store.registerLocalAction({
       id: "local.layout." + name,
       title,
-      category: "View",
+      category: message("View"),
       shortcut: menu?.shortcut,
       toolbar: menu?.toolbar,
       placements: menu ? [{ surface: "menubar.view", group: menu.group ?? 4, order: menu.order }] : [],
@@ -72,7 +84,8 @@ export function useLayoutCommands(store: WorkbenchStore, bindings: LayoutCommand
   }
 
   for (const maximize of [true, false]) {
-    register(maximize ? "panel.maximize" : "panel.restore", maximize ? "Maximize Panel" : "Restore Panel",
+    register(maximize ? "panel.maximize" : "panel.restore",
+      maximize ? message("Maximize Panel") : message("Restore Panel"),
       () => store.setPanelMaximized(maximize, true), undefined, {
         group: 2,
         order: -1,
@@ -80,33 +93,33 @@ export function useLayoutCommands(store: WorkbenchStore, bindings: LayoutCommand
         enabled: () => store.areaToggleStatus("Panel").enabled && store.containersInArea("Panel", true).length > 0,
       });
   }
-  register("customize", "Customize Layout", () => setCustomizing(true), undefined, { order: -3 });
+  register("customize", message("Customize Layout"), () => setCustomizing(true), undefined, { order: -3 });
   if (!bindings.zen) {
-    register("zen", "Toggle Zen Mode", () => setZenMode((v) => !v), zenMode,
+    register("zen", message("Toggle Zen Mode"), () => setZenMode((v) => !v), zenMode,
       { order: -2, shortcut: "Ctrl+Alt+Z", toolbar: { role: "toggle" } });
   }
-  register("centered", "Toggle Centered Layout", () => {
+  register("centered", message("Toggle Centered Layout"), () => {
     preferences.setEffective("centeredLayout", !preferences.values().centeredLayout);
   }, () => preferences.values().centeredLayout, { order: -1, toolbar: { role: "toggle" } });
-  register("status", "Toggle Status Bar", () => {
+  register("status", message("Toggle Status Bar"), () => {
     preferences.setEffective("statusBarVisible", !preferences.values().statusBarVisible);
   }, () => preferences.values().statusBarVisible);
   if (!bindings.compactRail) {
     const compact = compactRailCommand(store, bindings.activity?.Side);
-    register("compactRail", "Toggle Compact Side Rail", compact.invoke, compact.checked);
+    register("compactRail", message("Toggle Compact Side Rail"), compact.invoke, compact.checked);
   }
   for (const position of SIDE_BAR_POSITIONS) {
-    register("sidebar." + position, "Move Primary Side Bar " + position,
+    register("sidebar." + position, sideBarTitles[position],
       () => store.setSideBarPosition(position), () => store.sideBarPosition() === position);
   }
   for (const position of ACTIVITY_BAR_POSITIONS) {
     if (bindings.activity?.[position]) continue;
-    register("activity." + position, position === "Hidden" ? "Hide Activity Bar" : "Move Activity Bar to " + position,
+    register("activity." + position, activityBarTitles[position],
       () => store.setActivityBarPosition(position), () => store.activityBarPosition() === position);
   }
   for (const position of ["top", "center"] as const) {
     register("quickInput." + position, position === "top"
-      ? "Move Quick Input to Top (Reset Position)" : "Move Quick Input to Center",
+      ? message("Move Quick Input to Top (Reset Position)") : message("Move Quick Input to Center"),
       () => position === "top"
         ? resetSetting("quickInput")
         : preferences.setEffective("quickInput", position),
@@ -129,8 +142,9 @@ export function useLayoutCommands(store: WorkbenchStore, bindings: LayoutCommand
 
   return {
     customizing, setCustomizing, zenMode,
+    /** The shell's Escape key. */
     exitZen() {
-      if (bindings.zen) store.invokeAction(bindings.zen.exit);
+      if (bindings.zen) store.invokeAction(bindings.zen.exit, {}, "shortcut");
       else setZenMode(false);
     },
   };

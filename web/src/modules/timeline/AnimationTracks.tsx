@@ -19,6 +19,7 @@ import type {
   TimelineAnimation,
 } from "../../session/animationTimeline.ts";
 import { onEditorWindow } from "../../workbench/editorDocuments.ts";
+import { t } from "../../workbench/locale.ts";
 import {
   fitFrames,
   frameAxis,
@@ -409,7 +410,9 @@ export function AnimationTracks(props: { animation: TimelineAnimation }) {
       <Index each={groups()}>
         {(group) => {
           const time = () => group().time + (moving && !trim() ? delta() : 0);
-          const label = () => `${row().property ? "Key" : "Keys"} at frame ${frameText(time())}`;
+          const label = () => row().property
+            ? t("Key at frame {frame}", { frame: frameText(time()) })
+            : t("Keys at frame {frame}", { frame: frameText(time()) });
           const item = (): DragItem => ({ kind: "keys", marker: group() });
           const shown = () => {
             const pressed = moving && drag()?.item;
@@ -473,8 +476,8 @@ export function AnimationTracks(props: { animation: TimelineAnimation }) {
         <input
           type="range"
           data-workbench-focus-target
-          aria-label="Timeline playhead"
-          aria-valuetext={`Frame ${frameText(playhead())}`}
+          aria-label={t("Timeline playhead")}
+          aria-valuetext={t("Frame {frame}", { frame: frameText(playhead()) })}
           min={0}
           max={ctx.props.duration()}
           step="any"
@@ -492,7 +495,7 @@ export function AnimationTracks(props: { animation: TimelineAnimation }) {
         class="rvis-animation-rows"
         data-workbench-focus-target
         role="group"
-        aria-label="Timeline tracks"
+        aria-label={t("Timeline tracks")}
         tabIndex={0}
         onPointerDown={(event) => begin(event)}
         onFocusIn={(event) => reveal(event.target as HTMLElement)}
@@ -503,7 +506,9 @@ export function AnimationTracks(props: { animation: TimelineAnimation }) {
             const track = () => row().track;
             const label = () => (row().property ?? row().target ?? track()).label;
             const expanded = () => !collapsed().has(row().disclosure!);
-            const disclosure = () => `${expanded() ? "Collapse" : "Expand"} ${label()}`;
+            const disclosure = () => expanded()
+              ? t("Collapse {name}", { name: label() })
+              : t("Expand {name}", { name: label() });
             const split = createMemo(() => {
               const { target, property, track } = row();
               const preview = trim();
@@ -553,8 +558,8 @@ export function AnimationTracks(props: { animation: TimelineAnimation }) {
                     <button
                       type="button"
                       class="rvis-animation-icon"
-                      aria-label="Mute Track"
-                      title={`${track().muted ? "Unmute" : "Mute"} ${label()}`}
+                      aria-label={t("Mute Track")}
+                      title={track().muted ? t("Unmute {track}", { track: label() }) : t("Mute {track}", { track: label() })}
                       aria-pressed={track().muted}
                       onClick={() => animation.mute(track().id, !track().muted)}
                     >
@@ -581,9 +586,9 @@ export function AnimationTracks(props: { animation: TimelineAnimation }) {
                           type="button"
                           class="rvis-animation-clip"
                           data-animation-item="clip"
-                          aria-roledescription="clip"
+                          aria-roledescription={t("clip")}
                           aria-label={clip().label}
-                          title={`${clip().label}: frames ${frameText(range().start)} to ${frameText(end())}`}
+                          title={t("{clip}: frames {start} to {end}", { clip: clip().label, start: frameText(range().start), end: frameText(end()) })}
                           aria-pressed={isSelected(clip().id) || !!drag()?.moving.has(clip().id)}
                           style={placement()}
                           onClick={(event) => !event.detail && choose([clip().id], event)}
@@ -594,8 +599,8 @@ export function AnimationTracks(props: { animation: TimelineAnimation }) {
                           }}
                         >
                           <span class="rvis-animation-clip-label">{clip().label}</span>
-                          <span data-trim="start" title={`Trim start of ${clip().label}`} />
-                          <span data-trim="end" title={`Trim end of ${clip().label}`} />
+                          <span data-trim="start" title={t("Trim start of {clip}", { clip: clip().label })} />
+                          <span data-trim="end" title={t("Trim end of {clip}", { clip: clip().label })} />
                         </button>
                       );
                     }}

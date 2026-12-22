@@ -13,10 +13,6 @@
 
 namespace rmlui_visual {
 
-inline constexpr auto preview_setting = "editor.enablePreview";
-inline constexpr auto pinned_sizing_setting = "editor.pinnedSizing";
-inline constexpr auto pinned_row_setting = "editor.pinnedRow";
-inline constexpr auto quick_input_setting = "workbench.quickInput";
 std::vector<SettingDefinition> editor_settings();
 
 using PreferenceIds = std::vector<std::string>;
@@ -28,6 +24,9 @@ struct PortableProfile {
     std::map<std::string, PortableValue, std::less<>> user;
     std::map<std::string, std::optional<std::string>, std::less<>> bindings;
     std::optional<std::string> theme;
+    // The user's other values, for a host that saves its profiles with write_local_preferences(). They never travel.
+    // Without a map, capture and apply leave such values to the host.
+    std::optional<std::map<std::string, SettingValue, std::less<>>> local_user{};
 
     const PreferenceIds& hidden(bool status) const;
     void set_hidden(bool status, PreferenceIds ids);
@@ -50,6 +49,10 @@ struct PortablePreferences {
 
 PortablePreferences parse_portable_preferences(std::string_view bytes);
 std::string write_portable_preferences(const PortablePreferences&);
+// The same for the host's own file, with each profile's local_user. Parsing also reads a portable file, and gives every
+// profile a map.
+PortablePreferences parse_local_preferences(std::string_view bytes);
+std::string write_local_preferences(const PortablePreferences&);
 
 enum class PreferenceCommand { Create, Switch, Export, Import, Connect, Sync, Disconnect, Restore };
 

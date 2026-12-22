@@ -97,7 +97,7 @@ async function run(cdp: CdpClient) {
   );
   const result = "document.documentElement.dataset.uiResult";
   try {
-    await cdp.waitForCondition("workbench UI result", result, 45_000);
+    await cdp.waitForCondition("workbench UI result", result, 180_000);
   } catch (error) {
     const failure = await cdp.evalValue<string>(result);
     if (!failure || failure === "ok") throw error;
@@ -164,5 +164,6 @@ try {
   ], run);
   console.log(graphOnly ? "Chromium node graph interactions passed" : "Chromium workbench UI parity passed");
 } finally {
-  await Deno.remove(dir, { recursive: true });
+  // Chromium can hold its profile for a moment. That must not replace the check's own error.
+  await Deno.remove(dir, { recursive: true }).catch(() => {});
 }

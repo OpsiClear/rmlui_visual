@@ -1,5 +1,6 @@
 #include "agent_history.hpp"
 
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/project.hpp>
 #include <rmlui_visual/sha256.hpp>
 
@@ -167,7 +168,7 @@ AgentHistory::AgentHistory(AgentSnapshot& state, std::filesystem::path path) : s
             if (!error && load()) return;
             path_.clear();   // Never replace an unreadable or newer history with this session's empty one.
             state_.phase = "error";
-            state_.status = "Cannot read assistant history; conversations will stay in memory";
+            state_.status = message("Cannot read assistant history; conversations will stay in memory");
         }
     }
     create(false);
@@ -220,7 +221,7 @@ bool AgentHistory::load() {
 }
 
 void AgentHistory::create(bool branch) {
-    std::string title = "New conversation";
+    std::string title = message("New conversation");
     if (branch) {
         title = agent_line("Branch: " + state_.conversations.front().title, title_bytes);
         inactive_.emplace(state_.conversation, state_.messages);
@@ -294,21 +295,21 @@ void AgentHistory::save() {
     }
     if (path_.empty()) return;
 
-    const auto warn = [&](std::string_view message) {
-        if (!state_.status.empty()) state_.status += " — ";
-        state_.status += message;
+    const auto warn = [&](std::string_view warning) {
+        if (state_.status.empty()) state_.status = warning;
+        else state_.status.assign(localize(state_.status)).append(" — ").append(localize(warning));
     };
-    constexpr auto failure = "Cannot save assistant history; check the folder and available space";
+    constexpr auto failure = message("Cannot save assistant history; check the folder and available space");
     std::error_code error;
     if (path_.has_parent_path()) std::filesystem::create_directories(path_.parent_path(), error);
     if (error) return warn(failure);
 
     const HistoryLock lock(path_);
-    if (!lock.acquired()) return warn("Cannot lock assistant history; local changes are in memory only");
+    if (!lock.acquired()) return warn(message("Cannot lock assistant history; local changes are in memory only"));
     const bool changed = saved_digest_.empty() ? std::filesystem::exists(path_, error) :
         sha256_hex(read_history(path_)) != saved_digest_;
     if (error) return warn(failure);
-    if (changed) return warn("Assistant history changed outside this session; local changes are in memory only");
+    if (changed) return warn(message("Assistant history changed outside this session; local changes are in memory only"));
 
     auto conversations = Json::array();
     for (const auto& tab : tabs) {

@@ -17,6 +17,7 @@ class QuickPickView final : private Rml::EventListener {
         bool enabled;
         std::size_t priority;
         bool checked;
+        std::string source_title, source_category;
 
         explicit Item(const CommandContribution&);
         bool matches(const CommandContribution&) const;
@@ -57,6 +58,7 @@ class QuickPickView final : private Rml::EventListener {
     ColorThemeType theme_type_ = ColorThemeType::Dark;
     std::optional<ContrastColors> contrast_;
     float ratio_ = 1;
+    std::uint64_t language_ = 0;
     // A resting pointer must not take a menu's selection from the keyboard.
     std::optional<std::pair<float, float>> pointer_;
     QuickPickPresentation presentation_ = QuickPickPresentation::Picker;

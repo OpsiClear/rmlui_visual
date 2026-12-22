@@ -17,6 +17,7 @@ import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import HoverTooltip from "../../workbench/ui/HoverTooltip.tsx";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { COLORS } from "../../workbench/ui/StyleConstants.ts";
+import { t } from "../../workbench/locale.ts";
 
 import type {
     TimelineBindingRow,
@@ -61,7 +62,7 @@ const BindingSection: Component<{
             current === props.section.id ? null : props.section.id
           )}
         aria-expanded={expanded()}
-        aria-label={`Toggle ${props.section.label} lanes`}
+        aria-label={t("Toggle {section} lanes", { section: props.section.label })}
         title={props.section.label}
       >
         <span class="rvis-timeline-section-label">
@@ -141,7 +142,7 @@ const BindingRow: Component<{ row: TimelineBindingRow }> = (props) => {
           onClick={() => ctx.props.selectBindingOption?.(props.row.id)}
           aria-pressed={props.row.selectable && props.row.selected}
           aria-label={props.row.selectable
-            ? `Select ${props.row.label}`
+            ? t("Select {track}", { track: props.row.label })
             : props.row.label}
           title={`${props.row.label} · ${formatBindingRowStatus(props.row)}`}
         >
@@ -175,7 +176,7 @@ const BindingRow: Component<{ row: TimelineBindingRow }> = (props) => {
       <div
         ref={laneElement}
         class="rvis-timeline-lane"
-        aria-label={`Timeline lane ${props.row.label}`}
+        aria-label={t("Timeline lane {track}", { track: props.row.label })}
         data-timeline-lane="true"
         data-timeline-row-id={props.row.id}
         data-timeline-row-kind={props.row.rowKind}
@@ -234,11 +235,11 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
     <div
       class="rvis-timeline-actions"
       role="group"
-      aria-label={`${props.row.label} actions`}
+      aria-label={t("{track} actions", { track: props.row.label })}
     >
       <Show when={props.rowCreateTargets().length === 1}>
         <HoverTooltip
-          text={`Create section at playhead | ${props.row.label}`}
+          text={t("Create section at playhead | {track}", { track: props.row.label })}
           popup
         >
           <button
@@ -253,7 +254,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
             }}
             disabled={props.availableRowCreateTargets().length === 0 ||
               controllerProps.createLaneSection === undefined}
-            aria-label={`Create section for ${props.row.label}`}
+            aria-label={t("Create section for {track}", { track: props.row.label })}
           >
             <WorkbenchIcon name="add" size="sm" />
           </button>
@@ -267,7 +268,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
             class="rvis-toolbar-button"
             disabled={props.availableRowCreateTargets().length === 0 ||
               controllerProps.createLaneSection === undefined}
-            aria-label={`Create section for ${props.row.label}`}
+            aria-label={t("Create section for {track}", { track: props.row.label })}
           >
             <WorkbenchIcon name="add" size="sm" />
           </DropdownMenu.Trigger>
@@ -294,14 +295,14 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
       </Show>
 
       <Show when={controllerProps.jumpToPreviousBindingMarker}>
-        <HoverTooltip text={`Previous key | ${props.row.label}`} popup>
+        <HoverTooltip text={t("Previous key | {track}", { track: props.row.label })} popup>
           <button
             type="button"
             class="rvis-toolbar-button"
             onClick={() =>
               controllerProps.jumpToPreviousBindingMarker?.(props.row.id)}
             disabled={!props.row.canJumpToPreviousKey}
-            aria-label={`Previous marker for ${props.row.label}`}
+            aria-label={t("Previous marker for {track}", { track: props.row.label })}
           >
             <WorkbenchIcon name="skip_previous" />
           </button>
@@ -309,14 +310,14 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
       </Show>
 
       <Show when={controllerProps.jumpToNextBindingMarker}>
-        <HoverTooltip text={`Next key | ${props.row.label}`} popup>
+        <HoverTooltip text={t("Next key | {track}", { track: props.row.label })} popup>
           <button
             type="button"
             class="rvis-toolbar-button"
             onClick={() =>
               controllerProps.jumpToNextBindingMarker?.(props.row.id)}
             disabled={!props.row.canJumpToNextKey}
-            aria-label={`Next marker for ${props.row.label}`}
+            aria-label={t("Next marker for {track}", { track: props.row.label })}
           >
             <WorkbenchIcon name="skip_next" />
           </button>
@@ -329,14 +330,14 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
       >
         <DropdownMenu>
           <HoverTooltip
-            text={`Retarget shot bundle | ${props.row.label}`}
+            text={t("Retarget shot bundle | {track}", { track: props.row.label })}
             popup
           >
             <DropdownMenu.Trigger
               as="button"
               class="rvis-toolbar-button rvis-timeline-picker"
               disabled={controllerProps.updateLaneSegment === undefined}
-              aria-label={`Retarget bundle for ${props.row.label}`}
+              aria-label={t("Retarget bundle for {track}", { track: props.row.label })}
             >
               <WorkbenchIcon name="view_in_ar" size="sm" />
               <span class="rvis-timeline-label">
@@ -388,9 +389,9 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
           controllerProps.updateLaneSegment !== undefined}
       >
         <HoverTooltip
-          text={`${
-            props.rowSelectedLaneSegment()?.enabled ? "Disable" : "Enable"
-          } section | ${props.row.label}`}
+          text={props.rowSelectedLaneSegment()?.enabled
+            ? t("Disable section | {track}", { track: props.row.label })
+            : t("Enable section | {track}", { track: props.row.label })}
           popup
         >
           <button
@@ -408,9 +409,9 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
                 enabled: !segment.enabled,
               });
             }}
-            aria-label={`${
-              props.rowSelectedLaneSegment()?.enabled ? "Disable" : "Enable"
-            } section for ${props.row.label}`}
+            aria-label={props.rowSelectedLaneSegment()?.enabled
+              ? t("Disable section for {track}", { track: props.row.label })
+              : t("Enable section for {track}", { track: props.row.label })}
           >
             <WorkbenchIcon
               name={props.rowSelectedLaneSegment()?.enabled
@@ -423,7 +424,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
       </Show>
 
       <Show when={props.selectedSequenceLaneSegment() !== null}>
-        <HoverTooltip text={`Duplicate section | ${props.row.label}`} popup>
+        <HoverTooltip text={t("Duplicate section | {track}", { track: props.row.label })} popup>
           <button
             type="button"
             class="rvis-toolbar-button"
@@ -438,7 +439,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
               controllerProps.duplicateLaneSegment(segment);
             }}
             disabled={controllerProps.duplicateLaneSegment === undefined}
-            aria-label={`Duplicate section for ${props.row.label}`}
+            aria-label={t("Duplicate section for {track}", { track: props.row.label })}
           >
             <WorkbenchIcon name="content_copy" size="sm" />
           </button>
@@ -448,8 +449,8 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
       <Show when={props.selectedSequenceLaneSegment() !== null}>
         <HoverTooltip
           text={props.canSplitSelectedSequenceLaneSegment()
-            ? `Split section at playhead | ${props.row.label}`
-            : `Playhead must be inside a non-looping section | ${props.row.label}`}
+            ? t("Split section at playhead | {track}", { track: props.row.label })
+            : t("Playhead must be inside a non-looping section | {track}", { track: props.row.label })}
           popup
         >
           <button
@@ -468,7 +469,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
             }}
             disabled={controllerProps.splitLaneSegment === undefined ||
               !props.canSplitSelectedSequenceLaneSegment()}
-            aria-label={`Split section for ${props.row.label}`}
+            aria-label={t("Split section for {track}", { track: props.row.label })}
           >
             <WorkbenchIcon name="splitscreen" size="sm" />
           </button>
@@ -476,7 +477,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
       </Show>
 
       <Show when={props.rowSelectedLaneSegment() !== null}>
-        <HoverTooltip text={`Delete section | ${props.row.label}`} popup>
+        <HoverTooltip text={t("Delete section | {track}", { track: props.row.label })} popup>
           <button
             type="button"
             class="rvis-toolbar-button"
@@ -491,7 +492,7 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
               controllerProps.deleteLaneSegment(segment);
             }}
             disabled={controllerProps.deleteLaneSegment === undefined}
-            aria-label={`Delete section for ${props.row.label}`}
+            aria-label={t("Delete section for {track}", { track: props.row.label })}
           >
             <WorkbenchIcon name="delete" size="sm" />
           </button>
@@ -499,39 +500,39 @@ const BindingRowActions: Component<BindingRowActionsProps> = (props) => {
       </Show>
 
       <Show when={props.row.selectable && controllerProps.addBindingKey}>
-        <HoverTooltip text={`Add key | ${props.row.label}`} popup>
+        <HoverTooltip text={t("Add key | {track}", { track: props.row.label })} popup>
           <button
             type="button"
             class="rvis-toolbar-button"
             onClick={() => controllerProps.addBindingKey?.(props.row.id)}
             disabled={!props.row.canAddKey}
-            aria-label={`Add key for ${props.row.label}`}
+            aria-label={t("Add key for {track}", { track: props.row.label })}
           >
             <WorkbenchIcon name="add" size="sm" />
           </button>
         </HoverTooltip>
       </Show>
       <Show when={props.row.selectable && controllerProps.overwriteBindingKey}>
-        <HoverTooltip text={`Overwrite key | ${props.row.label}`} popup>
+        <HoverTooltip text={t("Overwrite key | {track}", { track: props.row.label })} popup>
           <button
             type="button"
             class="rvis-toolbar-button"
             onClick={() => controllerProps.overwriteBindingKey?.(props.row.id)}
             disabled={!props.row.canOverwriteKey}
-            aria-label={`Overwrite key for ${props.row.label}`}
+            aria-label={t("Overwrite key for {track}", { track: props.row.label })}
           >
             <WorkbenchIcon name="edit" size="sm" />
           </button>
         </HoverTooltip>
       </Show>
       <Show when={props.row.selectable && controllerProps.deleteBindingKey}>
-        <HoverTooltip text={`Delete key | ${props.row.label}`} popup>
+        <HoverTooltip text={t("Delete key | {track}", { track: props.row.label })} popup>
           <button
             type="button"
             class="rvis-toolbar-button"
             onClick={() => controllerProps.deleteBindingKey?.(props.row.id)}
             disabled={!props.row.canDeleteKey}
-            aria-label={`Delete key for ${props.row.label}`}
+            aria-label={t("Delete key for {track}", { track: props.row.label })}
           >
             <WorkbenchIcon name="delete" size="sm" />
           </button>
@@ -565,16 +566,25 @@ const LaneSegment: Component<{
   const segmentEditing = () => activeLaneEditState() !== null;
   const segmentBlocked = () => activeLaneEditState()?.blocked ?? false;
   const segmentSnapped = () => activeLaneEditState()?.snapped ?? false;
+  const snapHint = () => {
+    switch (activeLaneEditState()?.snapTarget?.source) {
+      case "frame": return t("Snapped to frame");
+      case "marker": return t("Snapped to marker");
+      case "section_boundary": return t("Snapped to section boundary");
+      case "range_boundary": return t("Snapped to range boundary");
+      case "timeline_boundary": return t("Snapped to timeline boundary");
+    }
+  };
   const segmentEditMode = () =>
     segmentEditing() ? ctx.activeLaneEdit()?.mode ?? null : null;
   return (
     <div
       role="group"
       tabIndex={0}
-      aria-roledescription="timeline section"
-      aria-label={`Timeline section ${props.segment.label} for ${props.row.label}${
-        segmentSelected() ? ", selected" : ""
-      }`}
+      aria-roledescription={t("timeline section")}
+      aria-label={segmentSelected()
+        ? t("Timeline section {section} for {track}, selected", { section: props.segment.label, track: props.row.label })
+        : t("Timeline section {section} for {track}", { section: props.segment.label, track: props.row.label })}
       data-selected={segmentSelected() || undefined}
       data-timeline-segment="true"
       data-timeline-row-id={props.row.id}
@@ -637,21 +647,13 @@ const LaneSegment: Component<{
           ? "var(--border-width) solid var(--timeline-border)"
           : "var(--border-width) dashed var(--vscode-descriptionForeground)",
       }}
-      title={`${props.segment.label} | ${
-        ctx.formatSegmentTime(props.segment.startTime)
-      } - ${ctx.formatSegmentTime(props.segment.endTime)}${
-        segmentBlocked()
-          ? " | Overlaps another section"
-          : activeLaneEditState()?.snapTarget != null
-          ? ` | Snapped to ${
-            activeLaneEditState()!.snapTarget!.source.replaceAll("_", " ")
-          }`
-          : ""
-      }${
-        controllerProps.updateLaneSegment === undefined
-          ? ""
-          : " | Arrow keys move; Alt+right trims start; Ctrl+left trims end"
-      }`}
+      title={[
+        props.segment.label,
+        `${ctx.formatSegmentTime(props.segment.startTime)} - ${ctx.formatSegmentTime(props.segment.endTime)}`,
+        segmentBlocked() ? t("Overlaps another section") : snapHint(),
+        controllerProps.updateLaneSegment &&
+        t("Arrow keys move; Alt+right trims start; Ctrl+left trims end"),
+      ].filter((part) => part !== undefined).join(" | ")}
     >
       <Show
         when={segmentSelected() &&
@@ -659,7 +661,7 @@ const LaneSegment: Component<{
       >
         <button
           type="button"
-          aria-label={`Trim start for ${props.segment.label} in ${props.row.label}`}
+          aria-label={t("Trim start for {section} in {track}", { section: props.segment.label, track: props.row.label })}
           data-timeline-trim-handle="start"
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) =>
@@ -691,7 +693,7 @@ const LaneSegment: Component<{
         />
         <button
           type="button"
-          aria-label={`Trim end for ${props.segment.label} in ${props.row.label}`}
+          aria-label={t("Trim end for {section} in {track}", { section: props.segment.label, track: props.row.label })}
           data-timeline-trim-handle="end"
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) =>

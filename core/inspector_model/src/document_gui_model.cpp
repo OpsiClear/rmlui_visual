@@ -1,4 +1,5 @@
 #include <rmlui_visual/document_gui_model.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/property_field.hpp>
 #include <rmlui_visual/scene_types.hpp>
 
@@ -334,7 +335,7 @@ std::vector<double> normalized_histogram(const std::optional<Blob>& blob) {
 
 OperatorResult refuse(const Translate* translate, std::string_view english) {
     OperatorResult result;
-    result.reason = translate && *translate ? (*translate)(english) : std::string(english);
+    result.reason = translated(translate, english);
     return result;
 }
 
@@ -537,9 +538,9 @@ std::string serialize_gui_channels(const std::vector<GuiChannelEntry>& channels)
 
 OperatorResult commit_gui_range_slider(OperatorRegistry& operators, const Document& document, std::string_view id,
         double min_val, double max_val, double gamma, const Translate* translate) {
-    if (!document.contains(id) || document.type(id) != gui_range_slider_type) return refuse(translate, "The control does not exist.");
+    if (!document.contains(id) || document.type(id) != gui_range_slider_type) return refuse(translate, message("The control does not exist."));
     if (!std::isfinite(min_val) || !std::isfinite(max_val) || !std::isfinite(gamma))
-        return refuse(translate, "Enter a finite number.");
+        return refuse(translate, message("Enter a finite number."));
     const auto bound = [&](std::string_view key, double fallback) {
         if (const auto* value = document.get(id, key)) {
             if (const auto* number = std::get_if<double>(value); number && std::isfinite(*number)) return *number;
@@ -553,21 +554,21 @@ OperatorResult commit_gui_range_slider(OperatorRegistry& operators, const Docume
 
 OperatorResult commit_gui_scatter_selection(OperatorRegistry& operators, const Document& document,
         std::string_view id, std::string_view selected_ids, const Translate* translate) {
-    if (!document.contains(id) || document.type(id) != gui_scatter_type) return refuse(translate, "The control does not exist.");
+    if (!document.contains(id) || document.type(id) != gui_scatter_type) return refuse(translate, message("The control does not exist."));
     return set_gui_property(operators, id, "selected_ids", std::string(selected_ids), translate);
 }
 
 OperatorResult commit_gui_channel_list(OperatorRegistry& operators, const Document& document,
         std::string_view id, std::string_view channels_json, const Translate* translate) {
-    if (!document.contains(id) || document.type(id) != gui_channel_list_type) return refuse(translate, "The control does not exist.");
+    if (!document.contains(id) || document.type(id) != gui_channel_list_type) return refuse(translate, message("The control does not exist."));
     const auto channels = parse_gui_channels(channels_json);
-    if (!channels) return refuse(translate, "Enter a valid channel list.");
+    if (!channels) return refuse(translate, message("Enter a valid channel list."));
     return set_gui_property(operators, id, "channels_json", serialize_gui_channels(*channels), translate);
 }
 
 OperatorResult commit_gui_file_picker(OperatorRegistry& operators, const Document& document,
         std::string_view id, std::string_view path, const Translate* translate) {
-    if (!document.contains(id) || document.type(id) != gui_file_picker_type) return refuse(translate, "The control does not exist.");
+    if (!document.contains(id) || document.type(id) != gui_file_picker_type) return refuse(translate, message("The control does not exist."));
     return set_gui_property(operators, id, "path", std::string(path), translate);
 }
 
@@ -713,22 +714,22 @@ DecodedPlotSeries decode_plot_series(const Blob& x, const Blob& y, std::string_v
 
 OperatorResult click_gui_button(OperatorRegistry& operators, const EvaluatedView& view, std::string_view id,
         const Translate* translate) {
-    if (!view.document().contains(id)) return refuse(translate, "The control does not exist.");
+    if (!view.document().contains(id)) return refuse(translate, message("The control does not exist."));
     const std::int64_t current = prop_int(view, nullptr, id, "clicks", 0);
     return set_gui_property(operators, id, "clicks", current + 1, translate);
 }
 
 OperatorResult commit_gui_checkbox(OperatorRegistry& operators, const Document& document, std::string_view id,
         bool checked, const Translate* translate) {
-    if (!document.contains(id)) return refuse(translate, "The control does not exist.");
+    if (!document.contains(id)) return refuse(translate, message("The control does not exist."));
     return set_gui_property(operators, id, "value", checked, translate);
 }
 
 OperatorResult commit_gui_number(OperatorRegistry& operators, const EvaluatedView& view, std::string_view id,
         std::string_view draft, const Translate* translate) {
-    if (!view.document().contains(id)) return refuse(translate, "The control does not exist.");
+    if (!view.document().contains(id)) return refuse(translate, message("The control does not exist."));
     const auto parsed = parse_finite_real(draft);
-    if (!parsed) return refuse(translate, "Enter a finite number.");
+    if (!parsed) return refuse(translate, message("Enter a finite number."));
     double value = *parsed;
     if (const auto min_val = prop_opt_real(view, nullptr, id, "min"); min_val && value < *min_val) value = *min_val;
     if (const auto max_val = prop_opt_real(view, nullptr, id, "max"); max_val && value > *max_val) value = *max_val;
@@ -737,8 +738,8 @@ OperatorResult commit_gui_number(OperatorRegistry& operators, const EvaluatedVie
 
 OperatorResult commit_gui_slider(OperatorRegistry& operators, const Document& document, std::string_view id,
         double value, const Translate* translate) {
-    if (!document.contains(id)) return refuse(translate, "The control does not exist.");
-    if (!std::isfinite(value)) return refuse(translate, "Enter a finite number.");
+    if (!document.contains(id)) return refuse(translate, message("The control does not exist."));
+    if (!std::isfinite(value)) return refuse(translate, message("Enter a finite number."));
     const auto opt_bound = [&](std::string_view key) -> std::optional<double> {
         const DocumentValue* val = document.get(id, key);
         if (!val) return std::nullopt;
@@ -753,9 +754,9 @@ OperatorResult commit_gui_slider(OperatorRegistry& operators, const Document& do
 
 OperatorResult commit_gui_vector3_component(OperatorRegistry& operators, const EvaluatedView& view,
         std::string_view id, std::size_t axis, std::string_view draft, const Translate* translate) {
-    if (!view.document().contains(id) || axis >= 3) return refuse(translate, "The control does not exist.");
+    if (!view.document().contains(id) || axis >= 3) return refuse(translate, message("The control does not exist."));
     const auto parsed = parse_finite_real(draft);
-    if (!parsed) return refuse(translate, "Enter a finite number.");
+    if (!parsed) return refuse(translate, message("Enter a finite number."));
     double v = *parsed;
     const auto component_of = [axis](const Vec3& vec) { return axis == 0 ? vec.x : axis == 1 ? vec.y : vec.z; };
     if (const auto min_v = prop_opt_vec3(view, nullptr, id, "min"); min_v && v < component_of(*min_v))
@@ -771,21 +772,21 @@ OperatorResult commit_gui_vector3_component(OperatorRegistry& operators, const E
 
 OperatorResult commit_gui_text(OperatorRegistry& operators, const Document& document, std::string_view id,
         std::string_view value, const Translate* translate) {
-    if (!document.contains(id)) return refuse(translate, "The control does not exist.");
+    if (!document.contains(id)) return refuse(translate, message("The control does not exist."));
     return set_gui_property(operators, id, "value", std::string(value), translate);
 }
 
 OperatorResult commit_gui_dropdown(OperatorRegistry& operators, const Document& document, std::string_view id,
         std::string_view value, const Translate* translate) {
-    if (!document.contains(id)) return refuse(translate, "The control does not exist.");
+    if (!document.contains(id)) return refuse(translate, message("The control does not exist."));
     return set_gui_property(operators, id, "value", std::string(value), translate);
 }
 
 OperatorResult commit_gui_color(OperatorRegistry& operators, const Document& document, std::string_view id,
         std::string_view draft, const Translate* translate) {
-    if (!document.contains(id)) return refuse(translate, "The control does not exist.");
+    if (!document.contains(id)) return refuse(translate, message("The control does not exist."));
     const auto parsed = parse_color(trimmed(draft));
-    if (!parsed) return refuse(translate, "Enter a #RRGGBB or #RRGGBBAA color.");
+    if (!parsed) return refuse(translate, message("Enter a #RRGGBB or #RRGGBBAA color."));
     return set_gui_property(operators, id, "value", *parsed, translate);
 }
 

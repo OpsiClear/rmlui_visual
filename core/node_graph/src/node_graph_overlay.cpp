@@ -2,6 +2,7 @@
 
 #include <rmlui_visual/context_menu.hpp>
 #include <rmlui_visual/design_tokens.hpp>
+#include <rmlui_visual/locale.hpp>
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -132,7 +133,7 @@ struct NodeGraphOverlay::Menu {
                              });
       items.push_back({id, {}});
     };
-    add("zoom", "Zoom to Node", false);
+    add("zoom", message("Zoom to Node"), false);
     if (!secondary.empty())
       add("secondary", secondary, true);
     ActionContext context;
@@ -290,7 +291,8 @@ void NodeGraphOverlay::show(const GraphNode &node, Rect box,
   if (!text.empty())
     append(card, "rv-node-details-body", text);
   if (menu_enabled) {
-    const std::string hint = "Right-click or Shift+F10 for Zoom to Node";
+    const std::string hint(
+        localize("Right-click or Shift+F10 for Zoom to Node"));
     append(card, "rv-node-details-hint", hint);
     if (!text.empty())
       text += '\n';

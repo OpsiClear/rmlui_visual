@@ -3,8 +3,9 @@ import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { accessibleIconName } from "../../icons/iconNames.ts";
 import { tabShortcuts } from "../editorController.ts";
 import { canCloseEditorGroup, canCloseEditorSelection } from "../editorGroups.ts";
+import { language, message, t } from "../locale.ts";
 import type { EditorSelectionMode } from "../editorTabSelection.ts";
-import type { EditorGroupLeaf, EditorTabItem } from "../types.ts";
+import type { ActionTrigger, EditorGroupLeaf, EditorTabItem } from "../types.ts";
 import { ToolButton, toolHint } from "../ui/HoverTooltip.tsx";
 import { actionMenuItem, ContextMenu, type ContextMenuItem } from "../views/ContextMenu.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
@@ -23,7 +24,7 @@ export interface EditorControls {
 }
 
 interface MenuEntry extends ContextMenuItem {
-  run: () => void;
+  run: (trigger?: ActionTrigger) => void;
 }
 
 interface EditorMenu {
@@ -31,7 +32,11 @@ interface EditorMenu {
   closeTarget?: { tab: string; owner: EditorToolbarModel; scope: string };
   label: string;
   location: { x: number; y: number } | { anchor: HTMLElement };
+  /** Item text does not change while the menu is open. */
+  locale: string;
   items: MenuEntry[];
+  /** Opened from the group's More button. */
+  groupActions?: boolean;
 }
 
 const keys = Object.entries(tabShortcuts);
@@ -41,11 +46,11 @@ const tabCommands = {
   move: ["moveLeft", "moveRight", "splitRight", "splitDown", "splitLeft", "splitUp"],
 };
 const batchTitles: Record<string, string> = {
-  close: "Close Selected Tabs",
-  pin: "Pin Selected Tabs",
-  unpin: "Unpin Selected Tabs",
-  moveLeft: "Move Selected Tabs Left",
-  moveRight: "Move Selected Tabs Right",
+  close: message("Close Selected Tabs"),
+  pin: message("Pin Selected Tabs"),
+  unpin: message("Unpin Selected Tabs"),
+  moveLeft: message("Move Selected Tabs Left"),
+  moveRight: message("Move Selected Tabs Right"),
 };
 
 export function EditorTabStrip(props: {
@@ -70,6 +75,8 @@ export function EditorTabStrip(props: {
     const tab = tabs().find((item) => item.id === props.group.activeTabId)!;
     return canCloseEditorSelection(props.group, tab);
   });
+  // An inline condition would compile to a memo that can outlive a split group.
+  const lockHint = () => props.group.locked ? t("Locked Group: More Editor Actions") : undefined;
   const separate = createMemo(() => store.preferences.values().pinnedRow &&
     !!tabs()[0]?.pinned && !tabs().at(-1)?.pinned);
   const sizing = createMemo(() => store.preferences.values().pinnedSizing);
@@ -77,7 +84,7 @@ export function EditorTabStrip(props: {
     const current = menu();
     if (!current) return;
     const target = current.closeTarget;
-    if (current.group !== props.group || store.dialog()?.open || store.quickPick() ||
+    if (current.group !== props.group || current.locale !== language() || store.dialog()?.open || store.quickPick() ||
       (target && (controls.toolbar(target.tab) !== target.owner || target.owner.scope !== target.scope))) {
       setMenu(undefined);
     }
@@ -89,7 +96,9 @@ export function EditorTabStrip(props: {
     if (!splitCommands) return;
     for (const id of [splitCommands.right, splitCommands.down]) {
       const action = store.describeAction(id);
-      if (action?.status.visible) items.push({ ...actionMenuItem(action), run: () => store.invokeAction(id) });
+      if (action?.status.visible) {
+        items.push({ ...actionMenuItem(action), run: (trigger) => store.invokeAction(id, {}, trigger) });
+      }
     }
   }
 
@@ -105,9 +114,9 @@ export function EditorTabStrip(props: {
         if (!action?.status.enabled) continue;
         items.push({
           id,
-          label: batch ? batchTitles[command] ?? action.definition.title : action.definition.title,
+          label: t(batch ? batchTitles[command] ?? action.definition.title : action.definition.title),
           shortcut: action.definition.shortcut,
-          run: () => store.invokeAction(id, ctx),
+          run: (trigger) => store.invokeAction(id, ctx, trigger),
         });
       }
     }
@@ -127,7 +136,8 @@ export function EditorTabStrip(props: {
       if (group.id === groupId) continue;
       items.push({
         id: "move:" + group.id,
-        label: `Move ${batch ? "Selected Tabs" : "Tab"} to Group ${index + 1}`,
+        label: batch ? t("Move Selected Tabs to Group {number}", { number: index + 1 })
+          : t("Move Tab to Group {number}", { number: index + 1 }),
         run: () => store.moveEditorTab(groupId, tab.id, { groupId: group.id }),
       });
     }
@@ -139,9 +149,9 @@ export function EditorTabStrip(props: {
         const action = store.describeAction(id);
         if (action?.status.enabled) items.push({
           id,
-          label: action.definition.title,
+          label: t(action.definition.title),
           checked: command === "togglePinnedRow" ? action.status.checked : undefined,
-          run: () => store.invokeAction(id),
+          run: (trigger) => store.invokeAction(id, {}, trigger),
         });
       }
       separateSection(settingsStart);
@@ -152,8 +162,8 @@ export function EditorTabStrip(props: {
     const closeTarget = hosted && !batch && tab.kind === "viewport2d" && bar?.scope
       ? { tab: tab.id, owner: bar, scope: bar.scope } : undefined;
     setMenu({
-      group: props.group, label: bar?.caption || accessibleIconName(tab.title, tab.id),
-      closeTarget, items, location,
+      group: props.group, label: bar?.caption || accessibleIconName(store.editorTabLabel(tab), tab.id),
+      closeTarget, items, location, locale: language(),
     });
   }
 
@@ -162,32 +172,32 @@ export function EditorTabStrip(props: {
     const items: MenuEntry[] = [];
     if (splitCommands) addSplitCommands(items);
     else items.push(
-      { id: "right", label: "Split Editor Right", icon: "splitscreen", run: () => store.splitEditorGroup("horizontal", id) },
-      { id: "down", label: "Split Editor Down", run: () => store.splitEditorGroup("vertical", id) },
+      { id: "right", label: t("Split Editor Right"), icon: "splitscreen", run: () => store.splitEditorGroup("horizontal", id) },
+      { id: "down", label: t("Split Editor Down"), run: () => store.splitEditorGroup("vertical", id) },
     );
     items.push({
       id: "lock",
-      label: locked ? "Unlock Editor Group" : "Lock Editor Group",
+      label: locked ? t("Unlock Editor Group") : t("Lock Editor Group"),
       run: () => store.toggleEditorGroupLock(id),
     });
     const reopen = store.describeAction("local.editor.reopenClosed");
     if (reopen?.status.enabled) items.push({
       id: reopen.definition.id,
-      label: reopen.definition.title,
+      label: t(reopen.definition.title),
       shortcut: reopen.definition.shortcut,
-      run: () => store.invokeAction(reopen.definition.id),
+      run: (trigger) => store.invokeAction(reopen.definition.id, {}, trigger),
     });
     items.push(...controls.windowActions(id));
     if (store.editorGroups().kind === "split") {
       items.push({
         id: "maximize",
-        label: store.maximizedEditorGroupId() === id ? "Restore Editor Group" : "Maximize Editor Group",
+        label: store.maximizedEditorGroupId() === id ? t("Restore Editor Group") : t("Maximize Editor Group"),
         run: () => store.toggleMaximizedEditorGroup(id),
       });
       if (canCloseEditorGroup(props.group)) {
         items.push({
           id: "close",
-          label: "Close Editor Group",
+          label: t("Close Editor Group"),
           run: () => {
             store.closeEditorGroup(id);
             controls.focusEditor();
@@ -196,21 +206,21 @@ export function EditorTabStrip(props: {
       }
     }
     if (props.toolbar || store.editorToolbar()) {
-      items.unshift({ id: "search", label: "Show Open Editors", icon: "search", run: () => store.quickOpen() });
+      items.unshift({ id: "search", label: t("Show Open Editors"), icon: "search", run: () => store.quickOpen() });
       if (tabs().length > 1) {
-        items.unshift({ id: "group", label: "Show Editors in Group", run: () => store.quickOpen(id) });
+        items.unshift({ id: "group", label: t("Show Editors in Group"), run: () => store.quickOpen(id) });
       }
       if (props.toolbar) items[0].separatorBefore = true;
     }
     return items;
   }
 
-  function close(tab: EditorTabItem, hosted: MenuEntry | undefined) {
+  function close(tab: EditorTabItem, hosted: MenuEntry | undefined, trigger: ActionTrigger) {
     if (tab.closable === false && !selection()?.has(tab.id)) {
-      if (hosted?.enabled) hosted.run();
+      if (hosted?.enabled) hosted.run(trigger);
       return;
     }
-    store.invokeAction("local.editor.close", { scope: "local.editor", view: props.group.id, item: tab.id });
+    store.invokeAction("local.editor.close", { scope: "local.editor", view: props.group.id, item: tab.id }, trigger);
   }
 
   function select(tab: EditorTabItem, mode: EditorSelectionMode = "replace") {
@@ -235,7 +245,7 @@ export function EditorTabStrip(props: {
       // A disabled operation on a focused, unselected tab must not bubble
       // to the workbench shortcut handler and act on the active tab instead.
       if ((event.repeat && !command.startsWith("move")) ||
-        store.invokeAction(id, { scope: "local.editor", view: props.group.id, item: tab.id }) ||
+        store.invokeAction(id, { scope: "local.editor", view: props.group.id, item: tab.id }, "shortcut") ||
         props.group.activeTabId !== tab.id) {
         event.preventDefault();
         event.stopPropagation();
@@ -245,7 +255,7 @@ export function EditorTabStrip(props: {
     if (plain && !event.shiftKey && event.key === "Delete") {
       event.preventDefault();
       event.stopPropagation();
-      if (!event.repeat) close(tab, hosted);
+      if (!event.repeat) close(tab, hosted, "shortcut");
       return;
     }
     if (plain && !event.shiftKey && event.key === "Escape" && selection()) {
@@ -318,10 +328,11 @@ export function EditorTabStrip(props: {
     const caption = createMemo(() => bar()?.caption);
     const dirty = createMemo(() => store.editorTabModified(tab()) || bar()?.modified);
     const description = createMemo(() => {
-      const status = tab().pinned && dirty() ? "Pinned, modified" : tab().pinned ? "Pinned"
-        : dirty() ? "Modified" : tab().preview ? "Preview" : undefined;
+      const status = tab().pinned && dirty() ? t("Pinned, modified") : tab().pinned ? t("Pinned")
+        : dirty() ? t("Modified") : tab().preview ? t("Preview") : undefined;
       if (!batch()) return status;
-      return `${status ? status + ", " : ""}${selection()!.size} tabs selected`;
+      const count = t("{count} tabs selected", { count: selection()!.size });
+      return status ? `${status}, ${count}` : count;
     });
     createEffect(() => {
       const item = tab();
@@ -332,7 +343,9 @@ export function EditorTabStrip(props: {
         store.keepEditorTab(props.group.id, item.id);
       }
     });
-    const title = createMemo(() => caption() || accessibleIconName(tab().title, tab().id));
+    const label = () => store.editorTabLabel(tab());
+    const title = createMemo(() => caption() || accessibleIconName(label(), tab().id));
+    const closeTitle = () => batch() ? t("Close Selected Tabs") : t("Close {editor}", { editor: title() });
     const hostedClose = createMemo(() => {
       const { closable, kind, viewId } = tab();
       if (closable !== false || !viewId) return;
@@ -363,7 +376,7 @@ export function EditorTabStrip(props: {
         onAuxClick={(event) => {
           if (event.button !== 1) return;
           event.preventDefault();
-          close(tab(), hostedClose());
+          close(tab(), hostedClose(), "click");
         }}
       >
         <button
@@ -396,7 +409,7 @@ export function EditorTabStrip(props: {
           <Show when={tab().pinned} fallback={tab().icon && <WorkbenchIcon name={tab().icon!} />}>
             <WorkbenchIcon name="push_pin" />
           </Show>
-          <Show when={caption()} fallback={<IconLabel text={tab().title} />}>
+          <Show when={caption()} fallback={<IconLabel text={label()} />}>
             {(text) => <span class="workbench-editor-caption">{text()}</span>}
           </Show>
           <Show when={dirty()}>
@@ -407,11 +420,11 @@ export function EditorTabStrip(props: {
           <ToolButton
             class="workbench-editor-tab-close"
             tabIndex={-1}
-            aria-label={batch() ? "Close Selected Tabs" : `Close ${title()}`}
-            aria-description={batch() ? "Keeps pinned and fixed tabs and protects unsaved work" : hostedClose()?.disabledReason}
-            hint={batch() ? "Close Selected Tabs" : toolHint(`Close ${title()}`, hostedClose()?.shortcut, hostedClose()?.disabledReason)}
+            aria-label={closeTitle()}
+            aria-description={batch() ? t("Keeps pinned and fixed tabs and protects unsaved work") : hostedClose()?.disabledReason}
+            hint={batch() ? closeTitle() : toolHint(closeTitle(), hostedClose()?.shortcut, hostedClose()?.disabledReason)}
             disabled={!canClose()}
-            onClick={() => close(tab(), hostedClose())}
+            onClick={() => close(tab(), hostedClose(), "click")}
           >
             <WorkbenchIcon name="close" />
           </ToolButton>
@@ -424,7 +437,9 @@ export function EditorTabStrip(props: {
     return (
       <Show when={store.activeEditorGroupId() === props.group.id} fallback={
         <div class="workbench-editor-tool-row">
-          <span class="workbench-editor-inactive">Select this editor to use its tools</span>
+          <span class="workbench-editor-inactive" title={t("Select this editor to use its tools")}>
+            {t("Select this editor to use its tools")}
+          </span>
         </div>
       }>
         <EditorToolbarRow
@@ -450,8 +465,8 @@ export function EditorTabStrip(props: {
         <div
           class="workbench-editor-tab-strip"
           role="tablist"
-          aria-label="Editor tabs"
-          aria-description="Shift extends a range. Control or Command with arrow keys moves focus; Space with the same modifier toggles selection."
+          aria-label={t("Editor tabs")}
+          aria-description={t("Shift extends a range. Control or Command with arrow keys moves focus; Space with the same modifier toggles selection.")}
           aria-multiselectable="true"
           data-pinned-sizing={sizing()}
         >
@@ -467,7 +482,7 @@ export function EditorTabStrip(props: {
           <Show when={tabs().length > 1}>
             <ToolButton
               class="workbench-icon-button"
-              aria-label="Show Editors in Group"
+              aria-label={t("Show Editors in Group")}
               onClick={() => store.quickOpen(props.group.id)}
             >
               <WorkbenchIcon name="expand_more" />
@@ -475,7 +490,7 @@ export function EditorTabStrip(props: {
           </Show>
           <ToolButton
             class="workbench-icon-button"
-            aria-label="Show Open Editors"
+            aria-label={t("Show Open Editors")}
             onClick={() => store.quickOpen()}
           >
             <WorkbenchIcon name="search" />
@@ -483,7 +498,7 @@ export function EditorTabStrip(props: {
           <Show when={!splitRight || splitRight()?.status.visible}>
             <ToolButton
               class="workbench-icon-button"
-              aria-label={splitRight?.()?.definition.title ?? "Split Editor Right"}
+              aria-label={t(splitRight?.()?.definition.title ?? message("Split Editor Right"))}
               aria-keyshortcuts={splitRight?.()?.definition.shortcut?.replace("Ctrl+", "Control+")}
               disabled={splitRight?.()?.status.enabled === false}
               onClick={() => store.splitEditorGroup("horizontal", props.group.id)}
@@ -493,15 +508,17 @@ export function EditorTabStrip(props: {
           </Show>
           <ToolButton
             class="workbench-icon-button"
-            aria-label="More Editor Actions"
+            aria-label={t("More Editor Actions")}
             aria-haspopup="menu"
-            aria-expanded={menu()?.label === "Editor Group"}
-            hint={props.group.locked ? "Locked Group: More Editor Actions" : undefined}
+            aria-expanded={!!menu()?.groupActions}
+            hint={lockHint()}
             onClick={(event) => setMenu({
               group: props.group,
-              label: "Editor Group",
+              label: t("Editor Group"),
               items: groupActions(),
               location: { anchor: event.currentTarget },
+              locale: language(),
+              groupActions: true,
             })}
           >
             <WorkbenchIcon name={props.group.locked ? "lock" : "more_horiz"} />
@@ -515,7 +532,7 @@ export function EditorTabStrip(props: {
             label={current.label}
             items={current.items}
             close={() => setMenu(undefined)}
-            invokeAction={(id) => current.items.find((item) => item.id === id)?.run()}
+            invokeAction={(id) => current.items.find((item) => item.id === id)?.run("menu")}
           />
         )}
       </Show>

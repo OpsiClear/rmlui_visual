@@ -104,6 +104,28 @@ int main(int argc, char** argv) {
                 copy.image->width == 1 && copy.image->height == 2 && copy.image->rgb == field.image->rgb &&
                 copy.image->alt == "Red above blue", "RGB scanlines and alternative text survive JSON");
         }},
+        {"application_settings", [] {
+            const auto loaded = load_ui_config_json(R"({"schemaVersion": 1, "title": "$(layers) Garden",
+                "contributions": {"settings": [
+                    {"id": "garden.grid", "title": "Map grid", "section": "Maps", "default": "dots",
+                        "choices": [{"value": "dots", "label": "Dotted"}, {"value": "lines", "label": "Ruled"}]},
+                    {"id": "garden.labels", "title": "Plant labels", "section": "Maps", "default": true},
+                    {"id": "garden.depth", "title": "Bed depth", "section": "Beds", "default": 3, "minimum": 1, "step": 2,
+                        "unit": "m"}]}})");
+            check(loaded.config.has_value(), loaded.error.c_str());
+            check(!loaded.config->workbench.settings, "an omitted list leaves the optional settings to the host");
+            auto definitions = framework_settings();
+            const auto& own = loaded.config->settings;
+            definitions.insert(definitions.end(), own.begin(), own.end());
+            Settings settings(std::move(definitions));
+            check(own[0].owner == "Garden" && own[2].category == "Beds" &&
+                own[0].choice_labels == std::vector<std::string>{"Dotted", "Ruled"}, "sections belong to the application");
+            check(own[1].toggle && settings.value("garden.labels") == SettingValue{"on"} &&
+                settings.set(SettingScope::User, "garden.labels", "off"), "a Boolean default is a checkbox");
+            check(own[2].step == 2 && own[2].unit == "m" && settings.set(SettingScope::User, "garden.depth", 4.) &&
+                settings.set(SettingScope::User, "garden.depth", 1e6) && !settings.set(SettingScope::User, "garden.depth", 0.5),
+                "a number keeps its open range, and its step only suggests values");
+        }},
         {"load_studio", [] {
             const auto config = studio_config();
             check(config.schema_version == 1 && config.mode == UiDeploymentMode::Hybrid, "version and mode");

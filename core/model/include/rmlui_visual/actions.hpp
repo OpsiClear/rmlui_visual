@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace rmlui_visual {
@@ -70,6 +71,38 @@ public:
     const ActionContext& context() const { return context_; }
 };
 
+// What the user or code did to run an action. Program is a call that no user made directly.
+enum class ActionTrigger { Click, Shortcut, Menu, Palette, Gesture, Agent, Program };
+
+std::string_view action_trigger_name(ActionTrigger trigger);
+std::optional<ActionTrigger> parse_action_trigger(std::string_view name);
+
+// Brackets each accepted dispatch on the UI thread. Calls nest when a handler runs another action.
+class ActionObserver {
+public:
+    virtual ~ActionObserver() = default;
+    virtual void before_action(std::string_view id, ActionTrigger trigger) = 0;
+    virtual void after_action() = 0;
+};
+
+// Runs the handler between the observer's calls, and reports its end even when it throws. The handler may detach
+// the observer but not destroy it.
+template <class Handler>
+void observe_action(ActionObserver* observer, std::string_view id, ActionTrigger trigger, Handler&& handler) {
+    if (!observer) {
+        std::forward<Handler>(handler)();
+        return;
+    }
+    observer->before_action(id, trigger);
+    try {
+        std::forward<Handler>(handler)();
+    } catch (...) {
+        observer->after_action();
+        throw;
+    }
+    observer->after_action();
+}
+
 struct ActionPresentation {
     ActionDefinition definition;
     ActionStatus status;
@@ -96,6 +129,7 @@ private:
     };
     std::map<std::string, std::shared_ptr<const Binding>, std::less<>> bindings_;
     const ContextKeyService* context_keys_ = nullptr;
+    ActionObserver* observer_ = nullptr;
     static ActionTarget make_target(const std::shared_ptr<const Binding>& binding, const ActionContext& context,
         int group = 0);
     ActionStatus apply_conditions(const Binding& binding, ActionStatus status) const;
@@ -103,13 +137,17 @@ private:
 
 public:
     void use_context_keys(const ContextKeyService* context) { context_keys_ = context; }
+    // The registry has one observer, which must outlive its use here. Refused dispatches are not reported.
+    void observe(ActionObserver* observer) { observer_ = observer; }
+    ActionObserver* observer() const { return observer_; }
     void add(ActionDefinition definition, std::function<void()> invoke,
         std::function<ActionStatus()> status = {}, Shortcut shortcut = {});
     void add_contextual(ActionDefinition definition, Handler invoke, Availability status = {}, Shortcut shortcut = {});
     bool remove(std::string_view id);
     std::optional<ActionPresentation> describe(std::string_view id, const ActionContext& context = {}) const;
     ActionStatus status(std::string_view id, const ActionContext& context = {}) const;
-    bool invoke(std::string_view id, const ActionContext& context = {}) const;
+    bool invoke(std::string_view id, const ActionContext& context = {},
+        ActionTrigger trigger = ActionTrigger::Program) const;
     std::vector<ActionPresentation> actions_at(std::string_view surface, const ActionContext& context = {}) const;
     std::vector<ActionPresentation> all_actions(const ActionContext& context = {}) const;
     std::optional<ActionTarget> capture_action(std::string_view id, const ActionContext& context = {}) const;
@@ -120,7 +158,7 @@ public:
         const std::function<bool(const ActionPresentation&, ActionTarget)>& visit) const;
     std::optional<ActionPresentation> present_action(const ActionTarget& target) const;
     std::vector<ActionPresentation> present(const std::vector<ActionTarget>& targets) const;
-    bool invoke(const ActionTarget& target) const;
+    bool invoke(const ActionTarget& target, ActionTrigger trigger = ActionTrigger::Program) const;
     // A parameterized owner polls with the supplied arguments, not with the menu's empty arguments.
     // This checks the captured binding and context-key conditions without running that empty poll.
     bool permits_parameters(const ActionTarget& target) const;

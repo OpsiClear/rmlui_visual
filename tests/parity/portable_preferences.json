@@ -9,6 +9,7 @@
     {
       "name": "Review Δ",
       "user": {
+        "language": "zh-CN",
         "density": "compact",
         "zoom": 1.2,
         "textSize": 1.1,

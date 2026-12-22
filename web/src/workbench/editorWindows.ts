@@ -12,6 +12,7 @@ import {
   type WindowHistory,
   windowLayout,
 } from "./editorWindowsState.ts";
+import { message, t } from "./locale.ts";
 import type { ActionContext, EditorGroupLeaf, EditorTabItem } from "./types.ts";
 import type { WorkbenchStore } from "./workbenchStore.ts";
 import "./editorWindows.css";
@@ -105,7 +106,7 @@ export function createEditorWindows(options: {
   function title(id: string) {
     const tab = locate(id)?.tab;
     const bar = options.toolbar(id);
-    const label = bar?.caption || accessibleIconName(tab?.title ?? id, id);
+    const label = bar?.caption || accessibleIconName(tab ? store.editorTabLabel(tab) : id, id);
     return (tab && editorTabDirty(tab)) || bar?.modified ? `* ${label}` : label;
   }
   function engage(id: string, copy: boolean) {
@@ -224,13 +225,13 @@ export function createEditorWindows(options: {
   }
   function blocked(retry: () => void, topmost = false) {
     store.showQuickPick({
-      placeholder: topmost ? "Always on Top is unavailable" : "Editor window blocked",
-      empty: "No matching commands",
+      get placeholder() { return topmost ? t("Always on Top is unavailable") : t("Editor window blocked"); },
+      get empty() { return t("No matching commands"); },
       presentation: "Picker",
       items: [{
-        id: "retry", title: "Try Again",
-        detail: topmost ? "Allow picture-in-picture for this site, then try again from the main window."
-          : "Allow pop-ups for this site. Your editors have not moved.",
+        id: "retry", title: t("Try Again"),
+        detail: topmost ? t("Allow picture-in-picture for this site, then try again from the main window.")
+          : t("Allow pop-ups for this site. Your editors have not moved."),
       }],
       onAccept: retry,
     });
@@ -260,9 +261,10 @@ export function createEditorWindows(options: {
     const copy = pointer.ctrlKey || pointer.metaKey;
     if (copy && !tabs.every(canRenderSecondary)) {
       store.showQuickPick({
-        placeholder: "This editor supports one view only",
-        presentation: "Menu", empty: "No matching commands",
-        items: [{ id: "move", title: "Move to Floating Window Instead" }],
+        get placeholder() { return t("This editor supports one view only"); },
+        presentation: "Menu",
+        get empty() { return t("No matching commands"); },
+        items: [{ id: "move", title: t("Move to Floating Window Instead") }],
         onAccept: () => openTabs(tabs, id, false, pointer),
       });
       return;
@@ -273,7 +275,9 @@ export function createEditorWindows(options: {
     const tabs = editorTabTargets(target.group, target.tab);
     const candidates = [...windows].filter((item) => !item.copy && !item.view.closed);
     store.showQuickPick({
-      placeholder: "Move to Editor Window", presentation: "Picker", empty: "No matching windows",
+      get placeholder() { return t("Move to Editor Window"); },
+      presentation: "Picker",
+      get empty() { return t("No matching windows"); },
       items: candidates.map((item, index) => ({ id: String(index), title: title(item.activeGroup().activeTabId!) })),
       onAccept: (index) => {
         const popup = candidates[Number(index)];
@@ -360,8 +364,8 @@ export function createEditorWindows(options: {
     order?: number,
   ) {
     onCleanup(store.registerLocalAction({
-      id: "local.editor." + name, title: label, category: "View",
-      keywords: "editor pop out new window float dock split",
+      id: "local.editor." + name, title: label, category: message("View"),
+      keywords: message("editor pop out new window float dock split"),
       placements: order === undefined ? [] : [{ surface: "menubar.view", group: 3, order }],
     }, (ctx) => {
       const current = target(ctx);
@@ -375,7 +379,9 @@ export function createEditorWindows(options: {
   }
   function supported(tabs: readonly EditorTabItem[]) {
     const singleton = tabs.find((tab) => !canRenderSecondary(tab));
-    return { disabledReason: singleton ? `${title(singleton.id)} supports one view only` : undefined };
+    return {
+      disabledReason: singleton ? t("{editor} supports one view only", { editor: title(singleton.id) }) : undefined,
+    };
   }
   function updateSplit({ group, tab }: Target, split: EditorTabItem["split"]) {
     store.updateEditorTab(group.id, { ...tab, split });
@@ -386,29 +392,31 @@ export function createEditorWindows(options: {
   }
   const splitCommands = ["splitInGroup", "toggleSplitOrientation", "joinInGroup"];
   const windowCommands = typeof pip?.requestWindow === "function" ? ["compact", "alwaysOnTop"] : ["compact"];
-  register("splitInGroup", "Split Editor in Group", (entry) => updateSplit(entry, "horizontal"),
+  register("splitInGroup", message("Split Editor in Group"), (entry) => updateSplit(entry, "horizontal"),
     ({ tab }) => !tab.split, ({ tab }) => supported([tab]));
-  register("toggleSplitOrientation", "Toggle Split Editor Layout",
+  register("toggleSplitOrientation", message("Toggle Split Editor Layout"),
     (entry) => updateSplit(entry, entry.tab.split === "horizontal" ? "vertical" : "horizontal"),
     ({ tab }) => !!tab.split);
-  register("joinInGroup", "Join Editor in Group", (entry) => updateSplit(entry, undefined), ({ tab }) => !!tab.split);
+  register("joinInGroup", message("Join Editor in Group"), (entry) => updateSplit(entry, undefined),
+    ({ tab }) => !!tab.split);
   for (const group of [false, true]) {
     const targets = (entry: Target) => group ? entry.group.tabs : editorTabTargets(entry.group, entry.tab);
     const available = (entry: Target) => targets(entry).every((tab) => !popupFor(tab.id));
-    const item = group ? "Editor Group" : "Editor";
-    register(group ? "floatGroup" : "float", `Move ${item} into Floating Window`,
+    register(group ? "floatGroup" : "float",
+      group ? message("Move Editor Group into Floating Window") : message("Move Editor into Floating Window"),
       (entry) => openTabs(targets(entry), entry.tab.id, false), available, undefined, group ? undefined : 10);
-    register(group ? "copyGroup" : "copy", `Copy ${item} into Floating Window`,
+    register(group ? "copyGroup" : "copy",
+      group ? message("Copy Editor Group into Floating Window") : message("Copy Editor into Floating Window"),
       (entry) => openTabs(targets(entry), entry.tab.id, true), available, (entry) => supported(targets(entry)));
   }
-  register("addToWindow", "Move Editor to Existing Window", addToWindow,
+  register("addToWindow", message("Move Editor to Existing Window"), addToWindow,
     ({ group, tab }) => editorTabTargets(group, tab).every((item) => !popupFor(item.id)) &&
       [...windows].some((popup) => !popup.copy));
-  register("focusWindow", "Focus Floating Window", ({ tab }) => byEditor.get(tab.id)!.focus(tab.id),
+  register("focusWindow", message("Focus Floating Window"), ({ tab }) => byEditor.get(tab.id)!.focus(tab.id),
     ({ tab }) => !!popupFor(tab.id));
-  register("dock", "Return Editor to Main Window", ({ tab }) => release(byEditor.get(tab.id)!, "dock", tab.id),
+  register("dock", message("Return Editor to Main Window"), ({ tab }) => release(byEditor.get(tab.id)!, "dock", tab.id),
     ({ tab }) => !!popupFor(tab.id), undefined, 10);
-  register("dockGroup", "Return Editor Group to Main Window", ({ group, tab }) => {
+  register("dockGroup", message("Return Editor Group to Main Window"), ({ group, tab }) => {
     const active = byEditor.get(tab.id);
     const members = new Set(group.tabs.map((item) => item.id));
     for (const popup of windows) {
@@ -425,16 +433,17 @@ export function createEditorWindows(options: {
     }
     release(active, "dock", tab.id);
   }, ({ group }) => group.tabs.some((tab) => !!popupFor(tab.id)));
-  register("compact", "Toggle Compact Mode", ({ tab }) => byEditor.get(tab.id)!.setCompact((value) => !value),
+  register("compact", message("Toggle Compact Mode"), ({ tab }) => byEditor.get(tab.id)!.setCompact((value) => !value),
     ({ tab }) => !!popupFor(tab.id), ({ tab }) => ({ checked: byEditor.get(tab.id)!.compact() }));
   if (typeof pip?.requestWindow === "function") {
-    register("alwaysOnTop", "Toggle Always on Top", ({ tab }) => void toggleTopmost(byEditor.get(tab.id)!),
+    register("alwaysOnTop", message("Toggle Always on Top"), ({ tab }) => void toggleTopmost(byEditor.get(tab.id)!),
       ({ tab }) => !!popupFor(tab.id), ({ tab }) => {
         const popup = byEditor.get(tab.id)!;
         return {
           checked: popup.topmost,
-          disabledReason: requesting() ? "Opening picture-in-picture" : !popup.topmost && pip.window && !pip.window.closed
-            ? "Another picture-in-picture window is open" : undefined,
+          disabledReason: requesting() ? message("Opening picture-in-picture")
+            : !popup.topmost && pip.window && !pip.window.closed
+            ? message("Another picture-in-picture window is open") : undefined,
         };
       });
   }
@@ -450,8 +459,8 @@ export function createEditorWindows(options: {
     }
   });
   onCleanup(store.registerLocalAction({
-    id: "local.editor.reopenWindow", title: "Reopen Last Editor Window", category: "View",
-    keywords: "restore floating popup", placements: [{ surface: "menubar.view", group: 3, order: 11 }],
+    id: "local.editor.reopenWindow", title: message("Reopen Last Editor Window"), category: message("View"),
+    keywords: message("restore floating popup"), placements: [{ surface: "menubar.view", group: 3, order: 11 }],
   }, () => {
     const last = reopen();
     if (last) open(last.layout, last.record.copy, last.record.compact, popupBounds(mainView, last.record.bounds));
@@ -465,11 +474,12 @@ export function createEditorWindows(options: {
       const id = "local.editor." + name;
       const action = store.describeAction(id, ctx);
       if (!action?.status.visible) continue;
+      const { title, shortcut } = action.definition;
+      const { enabled, disabledReason, checked } = action.status;
       items.push({
-        id, label: action.definition.title, shortcut: action.definition.shortcut,
-        enabled: action.status.enabled, disabledReason: action.status.disabledReason,
-        checked: windowCommands.includes(name) ? action.status.checked : undefined,
-        run: () => store.invokeAction(id, ctx),
+        id, label: t(title), shortcut, enabled, disabledReason: disabledReason && t(disabledReason),
+        checked: windowCommands.includes(name) ? checked : undefined,
+        run: (trigger) => store.invokeAction(id, ctx, trigger),
       });
     }
     return items;

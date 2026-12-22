@@ -26,20 +26,21 @@ import { DESIGN_METRIC_TOKENS } from "../../theme/generated/designTokens.generat
 import { isPlainKeyboardShortcut } from "../../utils/keyboardEventUtils.ts";
 import { ToolButton } from "../../workbench/ui/HoverTooltip.tsx";
 import "../../workbench/views/workbenchViews.css";
+import { message, t } from "../../workbench/locale.ts";
 import "./assistant.css";
 
-const speakers = { user: "You", assistant: "Assistant", tool: "Tool" };
+const speakers = { user: message("You"), assistant: message("Assistant"), tool: message("Tool") };
 const accessNames = {
-  standard: "Standard", ask: "Ask every time", off: "Chat only", dangerous: "Dangerously skip permissions",
+  standard: message("Standard"), ask: message("Ask every time"), off: message("Chat only"),
+  dangerous: message("Dangerously skip permissions"),
 };
 const accessHelp = {
-  standard: "Default uses the permission set when the tool was registered.",
-  ask: "Each call needs approval. Blocked tools stay blocked.",
-  off: "All tools are blocked. Individual permissions are kept.",
-  dangerous: "Eligible tools run without review. Ask and Block rules and host restrictions still apply.",
+  standard: message("Default uses the permission set when the tool was registered."),
+  ask: message("Each call needs approval. Blocked tools stay blocked."),
+  off: message("All tools are blocked. Individual permissions are kept."),
+  dangerous: message("Eligible tools run without review. Ask and Block rules and host restrictions still apply."),
 };
-const skipWarning = "The assistant can run current and future eligible tools, including SDK tools, without review. " +
-  "They can edit your project or disclose data. This affects all conversations and clients in this session only.";
+const skipWarning = message("The assistant can run current and future eligible tools, including SDK tools, without review. They can edit your project or disclose data. This affects all conversations and clients in this session only.");
 const MAX_ASSISTANT_DRAFTS = 64;
 function writeBoundedDraft(store: Map<string, string>, key: string, value: string) {
   store.delete(key);
@@ -51,8 +52,10 @@ function writeBoundedDraft(store: Map<string, string>, key: string, value: strin
     store.delete(oldest);
   }
 }
-const origins = { builtin: "Built-in", host: "Host", python: "Python", remote: "Remote SDK" };
-const effectiveNames = { ask: "Ask every time", allow: "Allowed", deny: "Blocked" };
+const origins = {
+  builtin: message("Built-in"), host: message("Host"), python: message("Python"), remote: message("Remote SDK"),
+};
+const effectiveNames = { ask: message("Ask every time"), allow: message("Allowed"), deny: message("Blocked") };
 const followDistance = 2 * Number.parseFloat(DESIGN_METRIC_TOKENS["--size-row"]);
 
 function Transcript(props: { state: AgentSnapshot }) {
@@ -82,7 +85,7 @@ function Transcript(props: { state: AgentSnapshot }) {
         ref={log}
         class="wb-agent-log"
         role="log"
-        aria-label="Conversation history"
+        aria-label={t("Conversation history")}
         aria-relevant="additions"
         aria-busy={props.state.phase === "running"}
         tabIndex={props.state.messages.length ? 0 : -1}
@@ -92,16 +95,18 @@ function Transcript(props: { state: AgentSnapshot }) {
       >
         <div ref={content} class="wb-agent-messages">
           <Index each={props.state.messages} fallback={
-            <div class="wb-agent-empty">What would you like to process?</div>
+            <div class="wb-agent-empty">{t("What would you like to process?")}</div>
           }>
             {(message) => (
               <article data-speaker={message().role}>
-                <header>{speakers[message().role]}</header>
+                <header>{t(speakers[message().role])}</header>
                 <div class="wb-agent-text" dir="auto">{message().text}</div>
                 <Show when={message().images > 0}>
                   <div class="wb-agent-image-count">
                     <WorkbenchIcon name="image" />
-                    {message().images === 1 ? "1 image" : `${message().images} images`}
+                    {message().images === 1
+                      ? t("{count} image", { count: 1 })
+                      : t("{count} images", { count: message().images })}
                   </div>
                 </Show>
               </article>
@@ -110,7 +115,7 @@ function Transcript(props: { state: AgentSnapshot }) {
         </div>
       </div>
       <Show when={!following()}>
-        <ToolButton class="wb-view-action wb-agent-latest" aria-label="Jump to latest"
+        <ToolButton class="wb-view-action wb-agent-latest" aria-label={t("Jump to latest")}
           onClick={() => { log.focus(); latest(); }}>
           <WorkbenchIcon name="arrow_downward" />
         </ToolButton>
@@ -182,7 +187,7 @@ function ToolPermissions(props: {
   }
 
   return (
-    <section ref={panel} class="wb-agent-permissions" aria-label="Tool permissions" aria-busy={props.pending}
+    <section ref={panel} class="wb-agent-permissions" aria-label={t("Tool permissions")} aria-busy={props.pending}
       on:keydown={(event) => {
         if (confirming() && event.key === "Escape" && isPlainKeyboardShortcut(event)) {
           event.preventDefault();
@@ -194,45 +199,45 @@ function ToolPermissions(props: {
         if (!event.relatedTarget && event.target.matches(":disabled")) back.focus();
       }}>
       <div class="wb-agent-row">
-        <ToolButton ref={back} class="workbench-icon-button" aria-label="Back to chat"
-          hint="Back to chat (Escape)" aria-keyshortcuts="Escape" onClick={props.back}>
+        <ToolButton ref={back} class="workbench-icon-button" aria-label={t("Back to chat")}
+          hint={t("Back to chat (Escape)")} aria-keyshortcuts="Escape" onClick={props.back}>
           <WorkbenchIcon name="arrow_back" />
         </ToolButton>
-        Tool permissions
+        {t("Tool permissions")}
       </div>
       <Show when={confirming()}>
-        <div class="wb-agent-permission-fields wb-agent-confirm" role="group" aria-label={accessNames.dangerous}>
+        <div class="wb-agent-permission-fields wb-agent-confirm" role="group" aria-label={t(accessNames.dangerous)}>
           <div class="wb-agent-row">
             <WorkbenchIcon name="warning" />
-            {accessNames.dangerous}?
+            {t("Dangerously skip permissions?")}
           </div>
-          <div>{skipWarning}</div>
-          <div class="wb-agent-hint">Ask and Block rules and host restrictions still apply.</div>
+          <div>{t(skipWarning)}</div>
+          <div class="wb-agent-hint">{t("Ask and Block rules and host restrictions still apply.")}</div>
           <div class="wb-agent-row">
-            <button ref={cancel} type="button" class="wb-view-action wb-view-primary" aria-description={skipWarning}
-              aria-keyshortcuts="Escape" onClick={() => setConfirming(false)}>Cancel</button>
-            <button type="button" class="wb-view-action wb-view-destructive" aria-description={skipWarning} disabled={!canSkip()}
+            <button ref={cancel} type="button" class="wb-view-action wb-view-primary" aria-description={t(skipWarning)}
+              aria-keyshortcuts="Escape" onClick={() => setConfirming(false)}>{t("Cancel")}</button>
+            <button type="button" class="wb-view-action wb-view-destructive" aria-description={t(skipWarning)} disabled={!canSkip()}
               onClick={({ currentTarget }) => {
                 if (!currentTarget.isConnected || !confirming() || !canSkip()) return;
                 setConfirming(false);
                 props.send({ op: "dangerouslySkipPermissions" });
               }}>
               <WorkbenchIcon name="warning" />
-              <span>Enable without prompts</span>
+              <span>{t("Enable without prompts")}</span>
             </button>
           </div>
         </div>
       </Show>
       <div class="wb-agent-permission-fields" hidden={confirming()}>
-        <div class="wb-agent-hint">Applies to all conversations and clients in this session only.</div>
+        <div class="wb-agent-hint">{t("Applies to all conversations and clients in this session only.")}</div>
         <Show when={props.busy}>
-          <div role="status">Finish the current request in chat before changing permissions.</div>
+          <div role="status">{t("Finish the current request in chat before changing permissions.")}</div>
         </Show>
         <label>
-          Tool access
+          {t("Tool access")}
           <InspectorChoice>
-            <select ref={access} class="workbench-property-select" aria-label="Tool access" disabled={props.busy}
-              aria-description={accessHelp[props.access]} title={accessNames[props.access]}
+            <select ref={access} class="workbench-property-select" aria-label={t("Tool access")} disabled={props.busy}
+              aria-description={t(accessHelp[props.access])} title={t(accessNames[props.access])}
               onPointerDown={() => { accessKeyboardBrowsing = false; }}
               on:keydown={(event) => {
                 if (isNavKey(event.key)) { accessKeyboardBrowsing = true; return; }
@@ -256,23 +261,23 @@ function ToolPermissions(props: {
               onChange={({ currentTarget }) => {
                 if (!accessKeyboardBrowsing) changeAccess(currentTarget);
               }}>
-              <option value="standard" selected={props.access === "standard"}>{accessNames.standard}</option>
-              <option value="ask" selected={props.access === "ask"}>{accessNames.ask}</option>
-              <option value="off" selected={props.access === "off"}>{accessNames.off}</option>
+              <option value="standard" selected={props.access === "standard"}>{t(accessNames.standard)}</option>
+              <option value="ask" selected={props.access === "ask"}>{t(accessNames.ask)}</option>
+              <option value="off" selected={props.access === "off"}>{t(accessNames.off)}</option>
               <Show when={props.state.dangerousAvailable}>
-                <option value="dangerous" selected={props.access === "dangerous"}>{accessNames.dangerous}</option>
+                <option value="dangerous" selected={props.access === "dangerous"}>{t(accessNames.dangerous)}</option>
               </Show>
             </select>
           </InspectorChoice>
         </label>
-        <div class="wb-agent-hint">{accessHelp[props.access]}</div>
+        <div class="wb-agent-hint">{t(accessHelp[props.access])}</div>
         <label>
-          Tool
+          {t("Tool")}
           <InspectorChoice>
-            <select ref={picker} class="workbench-property-select" aria-label="Tool" title={selected()?.name}
+            <select ref={picker} class="workbench-property-select" aria-label={t("Tool")} title={selected()?.name}
               disabled={!props.state.tools?.length} onChange={({ currentTarget }) => props.choose(currentTarget.value)}>
               <Show when={!selected()}>
-                <option value="" selected disabled>{props.state.tools?.length ? "Choose a tool" : "No tools registered"}</option>
+                <option value="" selected disabled>{props.state.tools?.length ? t("Choose a tool") : t("No tools registered")}</option>
               </Show>
               <Index each={props.state.tools}>
                 {(tool) => <option value={tool().id} selected={tool().id === props.selected}>{tool().name}</option>}
@@ -281,20 +286,20 @@ function ToolPermissions(props: {
           </InspectorChoice>
         </label>
         <Show when={selected()} fallback={
-          <Show when={props.selected}><div role="status">This tool is no longer registered.</div></Show>
+          <Show when={props.selected}><div role="status">{t("This tool is no longer registered.")}</div></Show>
         }>
           {(tool) => (
             <>
-              <div class="wb-agent-hint">{origins[tool().source]} · <bdi>{tool().name}</bdi></div>
-              <pre ref={retainFocus} class="wb-agent-description" role="region" aria-label="Tool description" dir="auto"
+              <div class="wb-agent-hint">{t(origins[tool().source])} · <bdi>{tool().name}</bdi></div>
+              <pre ref={retainFocus} class="wb-agent-description" role="region" aria-label={t("Tool description")} dir="auto"
                 tabIndex={0}>{tool().description}</pre>
               <label>
-                Permission
+                {t("Permission")}
                 <InspectorChoice>
                   <Show when={tool().id} keyed>
                     {(id) => (
-                      <select ref={retainFocus} class="workbench-property-select" aria-label="Permission" disabled={props.busy}
-                        aria-description={`Effective: ${effectiveNames[tool().effective]}`}
+                      <select ref={retainFocus} class="workbench-property-select" aria-label={t("Permission")} disabled={props.busy}
+                        aria-description={t("Effective: {permission}", { permission: t(effectiveNames[tool().effective]) })}
                         onPointerDown={() => { ruleKeyboardBrowsing = false; }}
                         on:keydown={(event) => {
                           if (isNavKey(event.key)) { ruleKeyboardBrowsing = true; return; }
@@ -318,33 +323,33 @@ function ToolPermissions(props: {
                         onChange={({ currentTarget }) => {
                           if (!ruleKeyboardBrowsing) changeRule(currentTarget, id);
                         }}>
-                        <option value="default" selected={tool().rule === "default"}>Default</option>
-                        <option value="ask" selected={tool().rule === "ask"}>Ask</option>
+                        <option value="default" selected={tool().rule === "default"}>{t("Default")}</option>
+                        <option value="ask" selected={tool().rule === "ask"}>{t("Ask")}</option>
                         <Show when={!tool().alwaysAsk}>
-                          <option value="allow" selected={tool().rule === "allow"}>Allow for session</option>
+                          <option value="allow" selected={tool().rule === "allow"}>{t("Allow for session")}</option>
                         </Show>
-                        <option value="deny" selected={tool().rule === "deny"}>Block</option>
+                        <option value="deny" selected={tool().rule === "deny"}>{t("Block")}</option>
                       </select>
                     )}
                   </Show>
                 </InspectorChoice>
               </label>
               <div role="status" aria-atomic="true">
-                Effective: {effectiveNames[tool().effective]}
+                {t("Effective: {permission}", { permission: t(effectiveNames[tool().effective]) })}
                 <Show when={tool().effective === "allow"}>
-                  <div class="wb-agent-hint">Calls to this tool run without asking.</div>
+                  <div class="wb-agent-hint">{t("Calls to this tool run without asking.")}</div>
                 </Show>
                 <Show when={tool().alwaysAsk}>
-                  <div class="wb-agent-hint">This tool cannot receive a session grant.</div>
+                  <div class="wb-agent-hint">{t("This tool cannot receive a session grant.")}</div>
                 </Show>
               </div>
             </>
           )}
         </Show>
         <button type="button" class="wb-view-action" disabled={!canReset()}
-          title="Restore Standard access and all tool defaults"
+          title={t("Restore Standard access and all tool defaults")}
           onClick={() => { if (canReset()) props.send({ op: "resetPermissions" }); }}>
-          Reset permissions
+          {t("Reset permissions")}
         </button>
       </div>
     </section>
@@ -379,7 +384,10 @@ export function Assistant(props: {
   let lastSubmittedDraft: { conversation: string; text: string; messageCount: number } | undefined;
   const [selection, setSelection] = createSignal(false);
   const [images, setImages] = createSignal<Attachment[]>([]);
-  const [error, setError] = createSignal("");
+  // Keep the message as a function so that an error on screen follows a language change.
+  const [failure, setFailure] = createSignal<() => string>();
+  const error = () => failure()?.() ?? "";
+  const setError = (text?: () => string) => setFailure(() => text);
   const [pending, setPending] = createSignal(false);
   const busy = createMemo(() => props.state.phase === "running" || props.state.phase === "approval");
   const locked = () => busy() || pending();
@@ -393,7 +401,7 @@ export function Assistant(props: {
   });
   const canSend = createMemo(() => !locked() && /\S/.test(draft()) && images().every((image) => image.url()));
   const title = createMemo(() =>
-    props.state.conversations.find((chat) => chat.id === props.state.conversation)?.title || "New conversation"
+    props.state.conversations.find((chat) => chat.id === props.state.conversation)?.title || t("New conversation")
   );
   const provider = createMemo(() => props.state.providers.find(({ id }) => id === props.state.provider));
   const accountAction = createMemo<"login" | "logout" | undefined>(() => {
@@ -447,7 +455,7 @@ export function Assistant(props: {
         setDraft(lastSubmittedDraft.text);
         lastSubmittedDraft = undefined;
       }
-      setError("No response from the workbench. Check the connection and try again.");
+      setError(() => t("No response from the workbench. Check the connection and try again."));
     }, 10000);
     onCleanup(() => globalThis.clearTimeout(timer));
   });
@@ -457,10 +465,10 @@ export function Assistant(props: {
     setPending(true);
     if (!props.send(command)) {
       setPending(false);
-      setError("Could not send to the workbench. Check the connection and try again.");
+      setError(() => t("Could not send to the workbench. Check the connection and try again."));
       return false;
     }
-    setError("");
+    setError();
     if (!permissions() && command.op !== "configure" && command.op !== "switch") composer.focus();
     return true;
   }
@@ -481,7 +489,7 @@ export function Assistant(props: {
     setDraftSignal(draftStore().get(id) ?? "");
     lastSubmittedDraft = undefined;
     clearContext();
-    setError("");
+    setError();
   }));
 
   function removeImage(image: Attachment) {
@@ -493,19 +501,19 @@ export function Assistant(props: {
     picker.value = "";
     if (!files.length) return;
     if (files.length + images().length > AGENT_MAX_IMAGES) {
-      setError(`Attach up to ${AGENT_MAX_IMAGES} images per message.`);
+      setError(() => t("Attach up to {count} images per message.", { count: AGENT_MAX_IMAGES }));
       return;
     }
     if (files.some((file) => file.type !== "image/png" && file.type !== "image/jpeg")) {
-      setError("Choose PNG or JPEG images.");
+      setError(() => t("Choose PNG or JPEG images."));
       return;
     }
     const total = images().reduce((bytes, image) => bytes + image.file.size, 0);
     if (files.reduce((bytes, file) => bytes + file.size, total) > AGENT_MAX_IMAGE_BYTES) {
-      setError(`Images must total ${AGENT_MAX_IMAGE_BYTES / 1024 / 1024} MiB or less.`);
+      setError(() => t("Images must total {size} MiB or less.", { size: AGENT_MAX_IMAGE_BYTES / 1024 / 1024 }));
       return;
     }
-    setError("");
+    setError();
     const added = files.map((file) => {
       const reader = new FileReader();
       const [url, setUrl] = createSignal("");
@@ -514,12 +522,12 @@ export function Assistant(props: {
         const data = reader.result as string;
         if (!/^data:image\/(?:png;base64,iVBORw0KGg[o-r]|jpeg;base64,\/9j\/)/.test(data)) {
           removeImage(image);
-          setError(`${file.name} is not a PNG or JPEG image.`);
+          setError(() => t("{file} is not a PNG or JPEG image.", { file: file.name }));
         } else setUrl(data);
       };
       reader.onerror = () => {
         removeImage(image);
-        setError(`Could not read ${file.name}.`);
+        setError(() => t("Could not read {file}.", { file: file.name }));
       };
       reader.readAsDataURL(file);
       return image;
@@ -533,7 +541,7 @@ export function Assistant(props: {
     const text = draft();
     const command: AgentCommand = { op: "send", text };
     if (text.length * 3 > AGENT_MAX_TEXT_BYTES && !isAgentCommand(command)) {
-      setError(`Shorten your message to ${AGENT_MAX_TEXT_BYTES / 1024} KiB of text or less.`);
+      setError(() => t("Shorten your message to {size} KiB of text or less.", { size: AGENT_MAX_TEXT_BYTES / 1024 }));
       return;
     }
     if (selection()) command.selection = true;
@@ -577,36 +585,36 @@ export function Assistant(props: {
     <div class="wb-agent-chat" hidden={permissions()}>
       <div class="wb-agent-row wb-agent-heading">
         <InspectorChoice>
-          <select class="workbench-property-select" aria-label="Conversation" title={title()} disabled={busy()}
+          <select class="workbench-property-select" aria-label={t("Conversation")} title={title()} disabled={busy()}
             onChange={({ currentTarget }) => change(currentTarget, props.state.conversation,
               { op: "switch", conversation: currentTarget.value })}>
             <Show when={!props.state.conversation || !props.state.conversations.length}>
-              <option value="" selected disabled>New conversation</option>
+              <option value="" selected disabled>{t("New conversation")}</option>
             </Show>
             <Index each={props.state.conversations}>
               {(conversation) => (
                 <option value={conversation().id} selected={conversation().id === props.state.conversation}>
-                  {conversation().title || "New conversation"}
+                  {conversation().title || t("New conversation")}
                 </option>
               )}
             </Index>
           </select>
         </InspectorChoice>
-        <ToolButton class="workbench-icon-button" aria-label="New conversation"
+        <ToolButton class="workbench-icon-button" aria-label={t("New conversation")}
           disabled={locked()} onClick={() => send({ op: "new" })}>
           <WorkbenchIcon name="add" />
         </ToolButton>
-        <ToolButton class="workbench-icon-button" aria-label="Branch conversation"
+        <ToolButton class="workbench-icon-button" aria-label={t("Branch conversation")}
           disabled={locked() || !props.state.messages.length} onClick={() => send({ op: "branch" })}>
           <WorkbenchIcon name="account_tree" />
         </ToolButton>
         <Show when={props.state.access}>
           {(access) => (
             <ToolButton ref={settingsButton} class="workbench-icon-button wb-agent-policy-button"
-              aria-label="Tool permissions" aria-description={`Tool access: ${accessNames[access()]}`}
-              hint={`Tool permissions — ${accessNames[access()]}`} onClick={openPermissions}>
+              aria-label={t("Tool permissions")} aria-description={t("Tool access: {access}", { access: t(accessNames[access()]) })}
+              hint={t("Tool permissions — {access}", { access: t(accessNames[access()]) })} onClick={openPermissions}>
               <WorkbenchIcon name="tune" />
-              <Show when={access() === "ask" || access() === "off"}>{accessNames[access()]}</Show>
+              <Show when={access() === "ask" || access() === "off"}>{t(accessNames[access()])}</Show>
             </ToolButton>
           )}
         </Show>
@@ -615,10 +623,10 @@ export function Assistant(props: {
       <Show when={!props.state.approval && (props.state.status || busy() || props.state.canUndo)}>
         <div class="wb-agent-row wb-agent-status" data-phase={props.state.phase}>
           <span role={props.state.phase === "error" ? "alert" : "status"}>
-            {props.state.status || (busy() ? "Working…" : "")}
+            {props.state.status || (busy() ? t("Working…") : "")}
           </span>
           <Show when={props.state.canUndo && !busy()}>
-            <ToolButton class="workbench-icon-button" aria-label="Undo last assistant change" disabled={locked()}
+            <ToolButton class="workbench-icon-button" aria-label={t("Undo last assistant change")} disabled={locked()}
               onClick={() => send({ op: "undo" })}>
               <WorkbenchIcon name="undo" />
             </ToolButton>
@@ -627,30 +635,30 @@ export function Assistant(props: {
       </Show>
       <Show when={props.state.approval?.id} keyed>
         {(id) => (
-          <section class="wb-agent-approval" aria-label="Approval required">
+          <section class="wb-agent-approval" aria-label={t("Approval required")}>
             <header role="status" aria-atomic="true">
-              <div>{props.state.status || "Review this operation"}</div>
+              <div>{props.state.status || t("Review this operation")}</div>
               <div class="wb-agent-operation" title={props.state.approval?.name}>
                 {props.state.approval?.name.replaceAll("_", " ").replace(/^[a-z]/, (first) => first.toUpperCase())}
               </div>
             </header>
             <Show when={approvalTool()}>
-              {(tool) => <div class="wb-agent-hint">{origins[tool().source]} · <bdi>{tool().name}</bdi></div>}
+              {(tool) => <div class="wb-agent-hint">{t(origins[tool().source])} · <bdi>{tool().name}</bdi></div>}
             </Show>
-            <pre ref={review} role="region" tabIndex={0} aria-label="Operation arguments">{props.state.approval?.arguments}</pre>
+            <pre ref={review} role="region" tabIndex={0} aria-label={t("Operation arguments")}>{props.state.approval?.arguments}</pre>
             <Show when={grantableId()}>
-              <div class="wb-agent-hint">Approve runs once. Allow for session also approves future calls to this tool.</div>
+              <div class="wb-agent-hint">{t("Approve runs once. Allow for session also approves future calls to this tool.")}</div>
             </Show>
             <div class="wb-agent-row">
               <button type="button" class="wb-view-action" disabled={pending()} aria-description={props.state.approval?.name}
-                onClick={() => decide("reject", id)}>Reject</button>
+                onClick={() => decide("reject", id)}>{t("Reject")}</button>
               <button type="button" class="wb-view-action wb-view-primary" disabled={pending()}
-                aria-description={props.state.approval?.name} onClick={() => decide("approve", id)}>Approve</button>
+                aria-description={props.state.approval?.name} onClick={() => decide("approve", id)}>{t("Approve")}</button>
               <Show when={grantableId()} keyed>
                 {(tool) => (
                   <button type="button" class="wb-view-action" disabled={pending()}
-                    aria-description={`Approve this and future calls to ${props.state.approval?.name} for this session`}
-                    onClick={() => { if (tool === grantableId()) decide("allow", id); }}>Allow for session</button>
+                    aria-description={t("Approve this and future calls to {tool} for this session", { tool: props.state.approval!.name })}
+                    onClick={() => { if (tool === grantableId()) decide("allow", id); }}>{t("Allow for session")}</button>
                 )}
               </Show>
             </div>
@@ -659,14 +667,14 @@ export function Assistant(props: {
       </Show>
       <Show when={error()}><div role="alert">{error()}</div></Show>
       <div class="wb-agent-compose">
-        <textarea ref={composer} rows={3} aria-label="Message" placeholder="Message the assistant…"
-          aria-description="Enter to send. Shift+Enter for a new line. Escape to stop."
+        <textarea ref={composer} rows={3} aria-label={t("Message")} placeholder={t("Message the assistant…")}
+          aria-description={t("Enter to send. Shift+Enter for a new line. Escape to stop.")}
           value={draft()} onInput={(event) => setDraft(event.currentTarget.value)} />
         <For each={images()}>
           {(image) => (
             <div class="wb-agent-row wb-agent-file" aria-busy={!image.url()}>
-              <span title={image.file.name}>{image.url() ? image.file.name : `Reading ${image.file.name}…`}</span>
-              <ToolButton class="workbench-icon-button" aria-label={`Remove ${image.file.name}`}
+              <span title={image.file.name}>{image.url() ? image.file.name : t("Reading {file}…", { file: image.file.name })}</span>
+              <ToolButton class="workbench-icon-button" aria-label={t("Remove {file}", { file: image.file.name })}
                 onClick={() => { removeImage(image); composer.focus(); }}>
                 <WorkbenchIcon name="close" />
               </ToolButton>
@@ -675,22 +683,22 @@ export function Assistant(props: {
         </For>
         <div class="wb-agent-row wb-agent-tools">
           <input ref={picker} type="file" multiple hidden accept="image/png,image/jpeg" onChange={attach} />
-          <ToolButton class="workbench-icon-button" hint="Attach PNG or JPEG images" aria-label="Attach images"
+          <ToolButton class="workbench-icon-button" hint={t("Attach PNG or JPEG images")} aria-label={t("Attach images")}
             disabled={images().length >= AGENT_MAX_IMAGES} onClick={() => picker.click()}>
             <WorkbenchIcon name="image" />
           </ToolButton>
-          <label title="Include the current selection with this message">
-            <input type="checkbox" checked={selection()} aria-label="Include selection"
+          <label title={t("Include the current selection with this message")}>
+            <input type="checkbox" checked={selection()} aria-label={t("Include selection")}
               onChange={(event) => setSelection(event.currentTarget.checked)} />
-            Selection
+            {t("Selection")}
           </label>
           <Show when={busy()} fallback={
-            <ToolButton class="wb-view-action wb-view-primary" disabled={!canSend()} aria-label="Send"
-              hint="Send (Enter)" aria-keyshortcuts="Enter" onClick={submit}>
+            <ToolButton class="wb-view-action wb-view-primary" disabled={!canSend()} aria-label={t("Send")}
+              hint={t("Send (Enter)")} aria-keyshortcuts="Enter" onClick={submit}>
               <WorkbenchIcon name="arrow_upward" />
             </ToolButton>
           }>
-            <ToolButton class="wb-view-action" aria-label="Stop" hint="Stop (Escape)" aria-keyshortcuts="Escape"
+            <ToolButton class="wb-view-action" aria-label={t("Stop")} hint={t("Stop (Escape)")} aria-keyshortcuts="Escape"
               disabled={pending()} onClick={() => send({ op: "cancel" })}>
               <WorkbenchIcon name="stop" />
             </ToolButton>
@@ -699,7 +707,7 @@ export function Assistant(props: {
       </div>
       <div class="wb-agent-row wb-agent-models">
         <InspectorChoice>
-          <select aria-label="Provider" class="workbench-property-select" disabled={busy()} title={provider()?.label}
+          <select aria-label={t("Provider")} class="workbench-property-select" disabled={busy()} title={provider()?.label}
             onChange={({ currentTarget }) => change(currentTarget, props.state.provider,
               { op: "configure", provider: currentTarget.value, model: "" })}>
             <Index each={props.state.providers}>
@@ -710,10 +718,10 @@ export function Assistant(props: {
           </select>
         </InspectorChoice>
         <InspectorChoice>
-          <select aria-label="Model" class="workbench-property-select" disabled={busy()} title={props.state.model || "Default"}
+          <select aria-label={t("Model")} class="workbench-property-select" disabled={busy()} title={props.state.model || t("Default")}
             onChange={({ currentTarget }) => change(currentTarget, props.state.model,
               { op: "configure", provider: props.state.provider, model: currentTarget.value })}>
-            <option value="" selected={!props.state.model}>Default</option>
+            <option value="" selected={!props.state.model}>{t("Default")}</option>
             <Show when={props.state.model && !props.state.models.includes(props.state.model)}>
               <option value={props.state.model} selected>{props.state.model}</option>
             </Show>
@@ -724,19 +732,21 @@ export function Assistant(props: {
         </InspectorChoice>
       </div>
       <div class="wb-agent-row wb-agent-account">
-        <ToolButton class="workbench-icon-button" aria-label="Refresh"
-          aria-description={props.state.account || (props.state.connected ? "Connected" : "Refresh account and models")}
-          hint={props.state.account ? `${props.state.account} — Refresh account and models` : "Refresh account and models"}
+        <ToolButton class="workbench-icon-button" aria-label={t("Refresh")}
+          aria-description={props.state.account || (props.state.connected ? t("Connected") : t("Refresh account and models"))}
+          hint={props.state.account
+            ? t("{account} — Refresh account and models", { account: props.state.account })
+            : t("Refresh account and models")}
           disabled={locked()} onClick={() => send({ op: "status" })}>
           <WorkbenchIcon name="refresh" />
         </ToolButton>
         <Show when={props.state.account || props.state.connected}>
-          <span role="status">{props.state.account || "Connected"}</span>
+          <span role="status">{props.state.account || t("Connected")}</span>
         </Show>
         <Show when={accountAction()} keyed>
           {(op) => (
             <button type="button" class="wb-view-action" disabled={locked()} onClick={() => send({ op })}>
-              {op === "logout" ? "Sign out" : "Sign in"}
+              {op === "logout" ? t("Sign out") : t("Sign in")}
             </button>
           )}
         </Show>
@@ -745,18 +755,18 @@ export function Assistant(props: {
   );
 
   return (
-    <section ref={panel} class="wb-agent" aria-label="Assistant" on:keydown={keyDown}>
+    <section ref={panel} class="wb-agent" aria-label={t("Assistant")} on:keydown={keyDown}>
       <Show when={props.state.access === "dangerous"}>
         <div class="wb-agent-row wb-agent-danger">
-          <span class="wb-agent-row" role="status" title={accessHelp.dangerous}>
-            <WorkbenchIcon name="warning" /> Approvals skipped
+          <span class="wb-agent-row" role="status" title={t(accessHelp.dangerous)}>
+            <WorkbenchIcon name="warning" /> {t("Approvals skipped")}
           </span>
           <Show when={!permissions()}>
             <button type="button" class="wb-view-action" disabled={locked()}
-              title="Return to Standard access and keep individual permissions"
+              title={t("Return to Standard access and keep individual permissions")}
               onClick={() => {
                 if (!locked() && props.state.access === "dangerous") send({ op: "access", access: "standard" });
-              }}>Restore approvals</button>
+              }}>{t("Restore approvals")}</button>
           </Show>
         </div>
       </Show>

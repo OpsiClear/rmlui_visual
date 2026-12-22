@@ -1,4 +1,5 @@
 #include <rmlui_visual/viewport2d.hpp>
+#include <rmlui_visual/locale.hpp>
 
 #include <utility>
 
@@ -22,7 +23,8 @@ void Viewport2DModule::attach(ModuleContext& context) {
     view->mount(*context.content, std::string(id()));
     ViewPaneDescriptor pane;
     pane.id = id();
-    pane.title = context.translate && *context.translate ? (*context.translate)("2D Viewport") : "2D Viewport";
+    pane.title = context.translate && *context.translate ? (*context.translate)(message("2D Viewport")) :
+        std::string(message("2D Viewport"));
     pane.default_area = ViewArea::Editor;
     pane.on_layout = [surface = view.get(), &context](const Rect& bounds) {
         surface->place(bounds, context.frame ? context.frame->framebuffer_scale : 1.f);

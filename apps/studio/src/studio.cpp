@@ -62,7 +62,9 @@ constexpr auto unsaved_marker = "• ";
 constexpr float menu_margin = 8;  // dp between a menu and the frame's edges
 
 std::vector<MenuBarMenu> menu_bar() {
-    return {{"file", "File", "menubar.file"}, {"edit", "Edit", "menubar.edit"}, {"view", "View", "menubar.view"}};
+    return {{"file", std::string(localize("File")), "menubar.file"},
+        {"edit", std::string(localize("Edit")), "menubar.edit"},
+        {"view", std::string(localize("View")), "menubar.view"}};
 }
 
 Options workbench_options(const std::vector<unsigned char>& font, TitleBar title_bar,
@@ -227,7 +229,7 @@ std::vector<StudioTool> toolbar_tools(const Studio& studio) {
         auto& shown = tools.emplace_back();
         auto tool = studio.actions.describe(control.id);
         if (!tool) continue;
-        shown.label = std::move(tool->definition.title);
+        shown.label = display_text(std::move(tool->definition.title));
         shown.enabled = tool->status.enabled;
         if (!control.layout) continue;
         shown.checked = tool->status.checked;
@@ -235,7 +237,8 @@ std::vector<StudioTool> toolbar_tools(const Studio& studio) {
         if (!shortcut.empty()) shown.help = shown.label + " (" + std::string(shortcut) + ")";
         if (!tool->status.disabled_reason.empty()) {
             if (shown.help.empty()) shown.help = shown.label;
-            shown.help += ": " + tool->status.disabled_reason;
+            shown.help += ": ";
+            shown.help += localize(tool->status.disabled_reason);
         }
     }
     return tools;
@@ -250,7 +253,9 @@ StudioShown shown_now(const Studio& studio, std::vector<StudioTool> tools) {
     shown.reports = studio.reports;
     shown.preferences = studio.preferences.revision();
     shown.ui_revision = studio.ui_revision;
+    shown.language = language_revision();
     shown.quick_pick = studio.workbench.quick_pick_open() ? studio.workbench.quick_pick_session() : 0;
+    shown.settings_open = studio.settings_pane.is_open();
     shown.selection_revision = studio.selection.revision();
     shown.types = studio.context.types ? studio.context.types->revision() : 0;
     shown.evaluated = studio.context.evaluated ? studio.context.evaluated->revision() : 0;
@@ -276,13 +281,14 @@ StudioShown shown_now(const Studio& studio, std::vector<StudioTool> tools) {
 
 bool same(const StudioShown& a, const StudioShown& b) {
     return a.revision == b.revision && a.undo_state == b.undo_state && a.keys == b.keys && a.reports == b.reports &&
-        a.quick_pick == b.quick_pick && a.selection_revision == b.selection_revision && a.types == b.types &&
+        a.quick_pick == b.quick_pick && a.settings_open == b.settings_open &&
+        a.selection_revision == b.selection_revision && a.types == b.types &&
         a.evaluated == b.evaluated && a.stream_revision == b.stream_revision && a.alert == b.alert &&
         a.agent_revision == b.agent_revision && a.layout == b.layout && a.sidebar_preference == b.sidebar_preference &&
         a.pending_focus == b.pending_focus && a.light == b.light && a.scale == b.scale && a.contrast == b.contrast &&
         a.title == b.title && a.file_operation == b.file_operation && a.tools == b.tools && a.editors == b.editors &&
         a.focused_editor == b.focused_editor && a.editor_revision == b.editor_revision &&
-        a.preferences == b.preferences && a.ui_revision == b.ui_revision;
+        a.preferences == b.preferences && a.ui_revision == b.ui_revision && a.language == b.language;
 }
 
 // Seconds before a frame that the window surface could not take is tried again.
@@ -333,15 +339,12 @@ void shut_down(Studio& studio) {
 // in the panel, expanding the panel, and focuses its rows.
 void add_studio_actions(Studio& studio) {
     auto& actions = studio.actions;
-    const auto text = [&studio](std::string_view english) {
-        const auto* translate = studio.context.translate;
-        return translate && *translate ? (*translate)(english) : std::string(english);
-    };
-    actions.add({exit_action, "Exit", "File", "", "", {{"menubar.file", 9, 0}}},
+    constexpr auto view = message("View");
+    actions.add({exit_action, message("Exit"), message("File"), "", "", {{"menubar.file", 9, 0}}},
         [&studio] { request_exit(studio); });
-    actions.add({commands_action, "Command Palette...", "View", "Ctrl+Shift+P", "", {{"menubar.view", 0, 0}}},
+    actions.add({commands_action, message("Command Palette..."), view, "Ctrl+Shift+P", "", {{"menubar.view", 0, 0}}},
         [&studio] { studio.open_palette(); });
-    studio.add_ui_action(clear_command_history, text("Clear Command History"), [&studio] {
+    studio.add_ui_action(clear_command_history, message("Clear Command History"), [&studio] {
         studio.command_history.clear();
     }, [&studio] {
         const bool available = !studio.command_history.empty();
@@ -349,49 +352,49 @@ void add_studio_actions(Studio& studio) {
     });
     register_side_bar_toggle(studio, ViewArea::PrimarySideBar);
     register_side_bar_toggle(studio, ViewArea::SecondarySideBar);
-    actions.add({viewport_action, text("Viewport"), text("View"), "", "", {{"menubar.view", 2, 0}, {"palette", 2, 0}}},
+    actions.add({viewport_action, message("Viewport"), view, "", "", {{"menubar.view", 2, 0}, {"palette", 2, 0}}},
         [&studio] {
             if (studio.controller.editor_detached(viewport_view)) return studio.floating.dock_containing(viewport_view);
             if (studio.controller.open_editor(viewport_view)) studio.controller.request_focus(viewport_view);
         },
-        [&studio, text] {
+        [&studio] {
             ActionStatus status;
             if (studio.viewport.view()) return status;
             status.enabled = false;
-            status.disabled_reason = text("The viewport is not available.");
+            status.disabled_reason = message("The viewport is not available.");
             return status;
         });
-    actions.add({timeline_action, text("Timeline"), text("View"), "", "", {{"menubar.view", 2, 1}, {"palette", 2, 1}}},
+    actions.add({timeline_action, message("Timeline"), view, "", "", {{"menubar.view", 2, 1}, {"palette", 2, 1}}},
         [&studio] {
             exit_studio_zen(studio);
             studio.layout.reveal(timeline_view);
             studio.controller.request_focus(timeline_view);
         },
-        [&studio, text] {
+        [&studio] {
             ActionStatus status;
             if (studio.layout.has_view(timeline_view)) return status;
             status.enabled = false;
-            status.disabled_reason = text("The timeline is not available.");
+            status.disabled_reason = message("The timeline is not available.");
             return status;
         });
-    actions.add({controls_action, text("Controls"), text("View"), "", "", {{"menubar.view", 2, 2}, {"palette", 2, 2}}},
+    actions.add({controls_action, message("Controls"), view, "", "", {{"menubar.view", 2, 2}, {"palette", 2, 2}}},
         [&studio] {
             exit_studio_zen(studio);
             studio.layout.reveal(controls_view);
             studio.controller.request_focus(controls_view);
         },
-        [&studio, text] {
+        [&studio] {
             ActionStatus status;
             if (studio.layout.has_view(controls_view)) return status;
             status.enabled = false;
-            status.disabled_reason = text("Controls are not available.");
+            status.disabled_reason = message("Controls are not available.");
             return status;
         });
-    actions.add({agent_toggle_action, text("Assistant"), text("View"), "Ctrl+Shift+I", "",
+    actions.add({agent_toggle_action, message("Assistant"), view, "Ctrl+Shift+I", "",
         {{"menubar.view", 2, 3}, {"palette", 2, 3}}},
         [&studio] { studio.assistant.toggle(); },
         [&studio] { return ActionStatus{true, true, studio.assistant.visible()}; });
-    actions.add({dismiss_alert_action, "Dismiss Alert", text("View"), "", "", {}},
+    actions.add({dismiss_alert_action, message("Dismiss Alert"), view, "", "", {}},
         [&studio] { studio.alert.clear(); },
         [&studio] {
             ActionStatus status;
@@ -498,45 +501,23 @@ void begin_prompt(Studio& studio, std::string_view id, const ActionContext& cont
     if (studio.prompt.begin(id, context)) ask(studio);
 }
 
-std::string translated(const Studio& studio, std::string_view english) {
-    const auto* translate = studio.context.translate;
-    return translate && *translate ? (*translate)(english) : std::string(english);
-}
-
 OperatorResult done() {
     OperatorResult result;
     result.done = true;
     return result;
 }
 
-// Fills the {name} fields of a translated pattern in one pass, so a sentence is translated whole and a value that
-// holds a field's name is not filled again.
-std::string fill(std::string_view pattern,
-        std::initializer_list<std::pair<std::string_view, std::string_view>> values) {
-    std::string text;
-    for (std::size_t at = 0; at < pattern.size();) {
-        const auto field = std::find_if(values.begin(), values.end(), [&](const auto& value) {
-            return pattern.compare(at, value.first.size() + 2, "{" + std::string(value.first) + "}") == 0;
-        });
-        if (field == values.end()) {
-            text += pattern[at++];
-            continue;
-        }
-        text += field->second;
-        at += field->first.size() + 2;
-    }
-    return text;
-}
-
-// Shows a reason as the alert, as a refused run does.
+// Shows a reason as the alert, as a refused run does. A reason without values stays English, and the alert translates
+// it where it shows.
 void refuse(Studio& studio, std::string reason) {
     OperatorResult result;
     result.reason = std::move(reason);
     report(studio, result);
 }
 
-// Exception messages are fragments, while an alert is a sentence.
+// Exception messages are fragments, while an alert is a sentence. A catalog holds whole sentences for them.
 std::string sentence(std::string text) {
+    if (const auto shown = localize(text); shown != text) return std::string(shown);
     if (!text.empty() && text.back() != '.' && text.back() != '!' && text.back() != '?') text += '.';
     return text;
 }
@@ -548,7 +529,7 @@ ActionStatus file_status(const Studio& studio) {
     ActionStatus status;
     if (!file_busy(studio)) return status;
     status.enabled = false;
-    status.disabled_reason = translated(studio, "A file operation is in progress.");
+    status.disabled_reason = message("A file operation is in progress.");
     return status;
 }
 
@@ -590,32 +571,39 @@ std::string file_name(const std::filesystem::path& file) { return file.filename(
 
 // The name that a question gives the document: its file's name without the extension, or "Untitled".
 std::string document_name(const Studio& studio) {
-    return studio.path.empty() ? translated(studio, "Untitled") : studio.path.stem().u8string();
+    return studio.path.empty() ? std::string(localize("Untitled")) : studio.path.stem().u8string();
 }
 
 // The path question shows a refusal on its accept row, so the question stays open.
-std::string path_refusal(const Studio& studio, std::string_view text, std::string_view extension) {
+std::string path_refusal(std::string_view text, std::string_view extension) {
     const auto target = absolute_path(typed_path(text), extension);
-    if (target.empty()) return translated(studio, "Type a file name.");
+    if (target.empty()) return std::string(localize("Type a file name."));
     std::error_code error;
     if (std::filesystem::is_directory(target, error))
-        return fill(translated(studio, "{file} is a folder."), {{"file", file_name(target)}});
+        return localize("{file} is a folder.", {{"file", file_name(target)}});
     return {};
 }
 
-PromptQuestion path_question(const Studio& studio, std::string description, std::string query,
-        std::string_view extension = {}) {
+PromptQuestion path_question(std::string_view description, std::string query, std::string_view extension = {}) {
     PromptQuestion question;
-    question.parameter = {"path", std::move(description), ParameterType::String, true};
+    question.parameter = {"path", std::string(description), ParameterType::String, true};
     question.query = std::move(query);
-    question.validate = [&studio, extension](const DocumentValue& value) {
-        return path_refusal(studio, std::get<std::string>(value), extension);
+    question.validate = [extension](const DocumentValue& value) {
+        return path_refusal(std::get<std::string>(value), extension);
     };
     return question;
 }
 
+constexpr auto save_choice = message("Save");
+constexpr auto dont_save_choice = message("Don't Save");
+constexpr auto replace_choice = message("Replace");
+constexpr auto cancel_choice = message("Cancel");
+
+// The answer is the English choice, whatever language the rows show.
 PromptQuestion choice_question(std::string description, std::vector<std::string> choices) {
     PromptQuestion question;
+    question.labels.reserve(choices.size());
+    for (const auto& choice : choices) question.labels.emplace_back(localize(choice));
     question.parameter = {"choice", std::move(description), ParameterType::String, true, std::nullopt,
         std::move(choices)};
     return question;
@@ -633,7 +621,7 @@ void complete(Studio& studio, const std::function<void()>& completion) {
     const auto result = run_guarded(studio.operators, [&] {
         completion();
         return done();
-    }, studio.context.translate);
+    });
     if (!result) report(studio, result);
 }
 
@@ -650,13 +638,14 @@ void replace_document(Studio& studio, Document&& next, const std::filesystem::pa
     auto result = run_guarded(studio.operators, [&] {
         studio.document.replace(std::move(next));
         return done();
-    }, studio.context.translate);
+    });
     if (studio.document.revision() != revision) {
         studio.path = file;
         studio.selection.clear();
     }
     report(studio, result);
-    if (result && !file.empty()) notify(studio, "Opened " + file_name(file), false, viewport_action);
+    if (result && !file.empty())
+        notify(studio, localize("Opened {file}", {{"file", file_name(file)}}), false, viewport_action);
 }
 
 // Commits the draft of a focused field in the content, such as a Properties field, as leaving the field does, so a
@@ -679,21 +668,31 @@ bool commit_focused_field(Studio& studio) {
 
 using Then = std::function<void()>;
 
+// A worker names its failure in English, and the UI thread translates it.
+struct FileWrite {
+    bool written = false;
+    const char* failure = nullptr;
+    int code = 0;
+};
+
 // Cancellation after the write but before drain() still has to reconcile a committed file.
 template <class Write, class Saved>
 void start_save(Studio& studio, const std::filesystem::path& file, Write write, Saved saved) {
     const auto committed = std::make_shared<std::atomic<bool>>(false);
-    studio.file_job = studio.jobs.submit<bool>([file, write = std::move(write), committed](JobProgress& progress) {
-        const bool written = write(file, progress);
-        *committed = written;
-        return written;
-    }, [&studio, file, saved = std::move(saved), committed](JobResult<bool> result) {
+    studio.file_job = studio.jobs.submit<FileWrite>([file, write = std::move(write), committed](JobProgress& progress) {
+        const FileWrite result = write(file, progress);
+        *committed = result.written;
+        return result;
+    }, [&studio, file, saved = std::move(saved), committed](JobResult<FileWrite> result) {
         studio.file_operation = FileOperation::None;
         complete(studio, [&] {
             if (!*committed) {
                 if (result.cancelled) return;
-                studio.file_alert = fill(translated(studio, "Could not save {file}: {reason}"),
-                    {{"file", file_name(file)}, {"reason", sentence(result.error)}});
+                const auto reason = result.value && result.value->failure ?
+                    localize(result.value->failure, {{"code", std::to_string(result.value->code)}}) :
+                    sentence(result.error);
+                studio.file_alert = localize("Could not save {file}: {reason}",
+                    {{"file", file_name(file)}, {"reason", reason}});
                 refuse(studio, studio.file_alert);
                 return;
             }
@@ -702,13 +701,13 @@ void start_save(Studio& studio, const std::filesystem::path& file, Write write, 
         after_file_job(studio);
     });
     studio.file_operation = FileOperation::Save;
-    studio.access.progress(studio, translated(studio, "Saving…"));
+    studio.access.progress(studio, message("Saving…"));
 }
 
 void report_saved(Studio& studio, const std::filesystem::path& file, std::string action = {}) {
     if (!studio.file_alert.empty() && studio.alert == studio.file_alert) studio.alert.clear();
     studio.file_alert.clear();
-    notify(studio, "Saved " + file_name(file), false, std::move(action));
+    notify(studio, localize("Saved {file}", {{"file", file_name(file)}}), false, std::move(action));
 }
 
 // Only a project save marks the state copied on the UI thread. Later edits must stay unsaved.
@@ -719,7 +718,7 @@ bool save_to(Studio& studio, const std::filesystem::path& file, Then then) {
     const auto generation = studio.generation;
     start_save(studio, file, [snapshot](const auto& target, JobProgress&) {
         save_project(*snapshot, target);
-        return true;
+        return FileWrite{true};
     }, [&studio, state, generation, then = std::move(then)](const auto& target, bool cancelled) {
         if (studio.generation != generation) return;
         studio.path = target;
@@ -738,18 +737,17 @@ void save_now(Studio& studio, const std::filesystem::path& file, Then then) {
 }
 
 void ask_replace(Studio& studio, const std::filesystem::path& file, Then confirmed) {
-    const auto replace = translated(studio, "Replace"), cancel = translated(studio, "Cancel");
-    const auto question = fill(translated(studio, "Do you want to replace {file}?"), {{"file", file_name(file)}});
-    put(studio, {choice_question(question, {replace, cancel})}, [confirmed = std::move(confirmed), replace](
-            const OperatorParams& answers) {
-        if (std::get<std::string>(answers.at("choice")) == replace) confirmed();
-    });
+    auto question = localize("Do you want to replace {file}?", {{"file", file_name(file)}});
+    put(studio, {choice_question(std::move(question), {replace_choice, cancel_choice})},
+        [confirmed = std::move(confirmed)](const OperatorParams& answers) {
+            if (std::get<std::string>(answers.at("choice")) == replace_choice) confirmed();
+        });
 }
 
 // Save As asks for a path, starting from the document's own, and asks before it replaces another existing file. The
 // path resolves against the working directory when the user answers.
 void ask_save_as(Studio& studio, Then then) {
-    put(studio, {path_question(studio, translated(studio, "The project file to save to, relative to the working "
+    put(studio, {path_question(localize("The project file to save to, relative to the working "
         "directory."), studio.path.u8string(), project_extension)}, [&studio, then](const OperatorParams& answers) {
         const auto file = absolute_path(typed_path(std::get<std::string>(answers.at("path"))), project_extension);
         std::error_code error;
@@ -769,15 +767,15 @@ void ask_save_image(Studio& studio, const ViewportView& view) {
         if (file_busy(studio)) return refuse_busy(studio);
         start_save(studio, file, [pixels, width, height, replace](const auto& target, JobProgress& progress) {
             const auto png = encode_full_viewport_png(*pixels, width, height);
-            if (progress.cancelled()) return false;
+            if (progress.cancelled()) return FileWrite{};
             const auto error = replace ? save_file_atomically(target, png) : create_file_atomically(target, png);
             if (error == std::errc::file_exists)
-                throw std::runtime_error("A file appeared at this path. Save again to confirm replacement");
-            if (error) throw std::runtime_error("Cannot write the PNG file (error " + std::to_string(error.value()) + ")");
-            return true;
+                return FileWrite{false, message("A file appeared at this path. Save again to confirm replacement.")};
+            if (error) return FileWrite{false, message("Cannot write the PNG file (error {code})."), error.value()};
+            return FileWrite{true};
         }, [&studio](const auto& target, bool) { report_saved(studio, target); });
     };
-    put(studio, {path_question(studio, translated(studio, "Save the viewport image as PNG, relative to the working "
+    put(studio, {path_question(localize("Save the viewport image as PNG, relative to the working "
         "directory."), "render.png", ".png")}, [&studio, save = std::move(save)](const OperatorParams& answers) {
         const auto file = absolute_path(typed_path(std::get<std::string>(answers.at("path"))), ".png");
         std::error_code error;
@@ -797,14 +795,13 @@ void request_save(Studio& studio, Then then) {
 // runs again after the save succeeded, which asks again when the document changed meanwhile. ended runs first
 // whenever the question ends, answered or not.
 void ask_unsaved(Studio& studio, Then proceed, Then again, Then ended = {}) {
-    const auto save = translated(studio, "Save"), dont_save = translated(studio, "Don't Save");
-    const auto question = choice_question(fill(translated(studio, "Save changes to {file}?"),
-        {{"file", document_name(studio)}}), {save, dont_save, translated(studio, "Cancel")});
-    put(studio, {question}, [&studio, save, dont_save, proceed, again, ended](const OperatorParams& answers) {
+    const auto question = choice_question(localize("Save changes to {file}?", {{"file", document_name(studio)}}),
+        {save_choice, dont_save_choice, cancel_choice});
+    put(studio, {question}, [&studio, proceed, again, ended](const OperatorParams& answers) {
         if (ended) ended();
         const auto& choice = std::get<std::string>(answers.at("choice"));
-        if (choice == save) request_save(studio, again);
-        else if (choice == dont_save) proceed();
+        if (choice == save_choice) request_save(studio, again);
+        else if (choice == dont_save_choice) proceed();
     }, ended);
 }
 
@@ -816,7 +813,7 @@ void request_new(Studio& studio) {
             auto& target = static_cast<Studio&>(host);
             // A remote request must not blur a desktop field or dismiss a local prompt.
             auto* focused = target.content ? target.content->GetFocusElement() : nullptr;
-            return !file_busy(target) && !target.workbench.quick_pick_open() && !target.prompt.active() &&
+            return !file_busy(target) && !target.workbench.modal_open() && !target.prompt.active() &&
                 !dynamic_cast<Rml::ElementFormControl*>(focused) && commit_focused_field(target);
         }, [](StudioHost& host) { new_document(static_cast<Studio&>(host)); })) return;
 #endif
@@ -838,7 +835,7 @@ void request_open(Studio& studio, const std::filesystem::path& file) {
 // Open asks for a path, which resolves against the working directory when the user answers, and then asks about
 // unsaved changes.
 void ask_open(Studio& studio) {
-    put(studio, {path_question(studio, translated(studio, "The project file to open, relative to the working "
+    put(studio, {path_question(localize("The project file to open, relative to the working "
         "directory."), {})}, [&studio](const OperatorParams& answers) {
         request_open(studio, absolute_path(typed_path(std::get<std::string>(answers.at("path")))));
     });
@@ -890,19 +887,19 @@ void follow_close(Studio& studio) {
 // follows an answer in their own callbacks.
 void add_file_actions(Studio& studio) {
     auto& actions = studio.actions;
-    const auto text = [&studio](std::string_view english) { return translated(studio, english); };
     const auto status = [&studio] { return file_status(studio); };
-    const auto file = text("File");
-    actions.add({new_action, text("New"), file, "Ctrl+N", "", {{"menubar.file", 0, 0}, {"palette", 3, 0}}},
+    constexpr auto file = message("File");
+    actions.add({new_action, message("New"), file, "Ctrl+N", "", {{"menubar.file", 0, 0}, {"palette", 3, 0}}},
         [&studio] { request_new(studio); }, status);
-    actions.add({open_action, text("Open..."), file, "Ctrl+O", "", {{"menubar.file", 0, 1}, {"palette", 3, 1}}},
+    actions.add({open_action, message("Open..."), file, "Ctrl+O", "", {{"menubar.file", 0, 1}, {"palette", 3, 1}}},
         [&studio] { ask_open(studio); }, status);
-    actions.add({save_action, text("Save"), file, "Ctrl+S", "", {{"menubar.file", 1, 0}, {"palette", 3, 2}}},
+    actions.add({save_action, message("Save"), file, "Ctrl+S", "", {{"menubar.file", 1, 0}, {"palette", 3, 2}}},
         [&studio] { request_save(studio, {}); }, status);
-    actions.add({save_as_action, text("Save As..."), file, "Ctrl+Shift+S", "",
+    actions.add({save_as_action, message("Save As..."), file, "Ctrl+Shift+S", "",
         {{"menubar.file", 1, 1}, {"palette", 3, 3}}}, [&studio] { ask_save_as(studio, {}); }, status);
     const auto active = [&studio] { return studio.viewport.find_view(studio.controller.editors().active()); };
-    actions.add({save_image_action, text("Save Image as PNG"), text("Viewport"), "", "screenshot capture",
+    actions.add({save_image_action, message("Save Image as PNG"), message("Viewport"), "",
+        message("screenshot capture"),
         {{"palette", 4, 9}, {"viewport.tools", 2, 1}}, {}, {}, {ToolbarRole::Command}},
         [&studio, active] { ask_save_image(studio, *active()); }, [&studio, active] {
             const auto* view = active();
@@ -910,7 +907,7 @@ void add_file_actions(Studio& studio) {
                     studio.frame.blocked || glfwGetWindowAttrib(studio.window, GLFW_ICONIFIED))
                 return ActionStatus{false, false};
             if (!valid_viewport_image_dimensions(view->texture_width(), view->texture_height()))
-                return ActionStatus{true, false, false, translated(studio, "Reduce the viewport size and try again.")};
+                return ActionStatus{true, false, false, message("Reduce the viewport size and try again.")};
             return file_status(studio);
         });
 }
@@ -920,7 +917,7 @@ void add_file_actions(Studio& studio) {
 TitleBarContent title_bar(const Studio& studio, std::string_view caption, std::string_view compact_caption) {
     TitleBarContent title;
     title.app_icon = "$(deployed_code)";
-    title.labels = {caption, compact_caption, "Command Palette", "Commands"};
+    title.labels = {caption, compact_caption, localize("Command Palette"), localize("Commands")};
     title.command_center_visible = toolbar_visible(studio, command_center_item);
     for (const auto& control : toolbar_controls)
         if (control.layout && toolbar_visible(studio, control.id)) title.layout_controls.push_back(control.id);
@@ -1021,8 +1018,8 @@ void place_pick(Studio& studio) {
         const auto& action = presented[i];
         const auto& definition = action.definition;
         const auto shortcut = studio.preferences.shortcut(definition.id, definition.shortcut);
-        items.push_back({definition.id, definition.title, groups[i], shortcut, action.status.enabled,
-            definition.keywords, action.status.disabled_reason, {}, 0, action.status.checked});
+        items.push_back(localized_command({definition.id, definition.title, groups[i], shortcut, action.status.enabled,
+            definition.keywords, action.status.disabled_reason, {}, 0, action.status.checked}));
     }
     const auto menus = menu_bar();
     if (studio.menu->surface == menu_bar_surface)
@@ -1079,7 +1076,7 @@ void dispatch(Studio& studio) {
             request = MenuBarRequest{chosen->id, chosen->surface, menu->anchor, menu->keyboard};
         }
     }
-    if (request && workbench.open_menu_bar_menu(*request, {"Menu", "No commands."}))
+    if (request && workbench.open_menu_bar_menu(*request, {localize("Menu"), localize("No commands.")}))
         adopt_menu(studio, std::move(*request), selection_context(studio));
     for (const auto action : workbench.take_command_center_actions()) {
         if (action == CommandCenterAction::QuickOpen) studio.run_ui_action("studio.ui.quick-open");
@@ -1106,8 +1103,7 @@ void open_timeline_menu(Studio& studio) {
     anchor.height = std::isfinite(anchor.height) ? std::max(anchor.height, pixel) : pixel;
     auto& workbench = studio.workbench;
     follow_prompt(studio);
-    const auto title = translated(studio, "Timeline"), empty = translated(studio, "No commands.");
-    workbench.open_quick_pick({title, empty, QuickPickPresentation::Menu});
+    workbench.open_quick_pick({localize("Timeline"), localize("No commands."), QuickPickPresentation::Menu});
     if (workbench.quick_pick_open())
         adopt_menu(studio, {{}, request->surface, request->anchor, false}, request->context);
 }
@@ -1125,14 +1121,14 @@ void follow_timeline_menu(Studio& studio) {
 }
 
 // RmlUi keeps one focus element per context, so the content keeps its focus while keyboard input goes to the
-// workbench, to a focused control or the open Quick Pick. When the workbench takes keyboard input, a content element
-// other than a field loses focus, as a click in the workbench takes it, so a canvas reports the loss and stops naming
+// workbench, to a focused control, the open Quick Pick or the Settings panel. When the workbench takes keyboard
+// input, a content element other than a field loses focus, as a click there takes it, so a canvas reports it and stops naming
 // itself focused. A field keeps it, so that a command run meanwhile commits the field's draft first. When the
 // workbench lets keyboard input go, the element takes focus back unless the content focused something else meanwhile
 // or a press reached the content, which ContentFocusListener reports.
 void follow_keyboard(Studio& studio) {
     auto& workbench = studio.workbench;
-    const bool held = workbench.keyboard_active() || workbench.quick_pick_open();
+    const bool held = workbench.keyboard_active() || workbench.modal_open();
     if (held == std::exchange(studio.workbench_keys, held)) return;
     if (!held) {
         auto* target = studio.content_return.get();
@@ -1180,7 +1176,8 @@ void ContentFocusListener::ProcessEvent(Rml::Event& event) {
 
 void Studio::add_ui_action(std::string id, std::string title, std::function<void()> run,
         std::function<ActionStatus()> status, std::string shortcut, int view_group) {
-    ActionDefinition definition{std::move(id), std::move(title), "View", std::move(shortcut), "", {{"palette", 4}}};
+    ActionDefinition definition{std::move(id), std::move(title), message("View"), std::move(shortcut), "",
+        {{"palette", 4}}};
     if (view_group >= 0) definition.placements.push_back({"menubar.view", view_group});
     actions.add(std::move(definition), std::move(run), std::move(status));
 }
@@ -1198,7 +1195,7 @@ void Studio::open_picker(std::string_view title, std::vector<StudioPickItem> ite
     if (picker) finish_picker(*this);
     offered.clear();
     menu.reset();
-    workbench.open_quick_pick({title, "No matching items.", presentation});
+    workbench.open_quick_pick({title, localize("No matching items."), presentation});
     if (!workbench.quick_pick_open()) {
         if (cancel) complete(*this, cancel);
         return;
@@ -1217,10 +1214,10 @@ void Studio::open_picker(std::string_view title, std::vector<StudioPickItem> ite
 }
 
 void StudioAgent::pick_image() {
-    if (attaching_) throw std::invalid_argument("Wait for the image to attach");
+    if (attaching_) throw std::invalid_argument(std::string(localize("Wait for the image to attach")));
     const auto conversation = draft_conversation();
     auto& studio = static_cast<Studio&>(studio_);
-    studio.ask_ui(path_question(studio, "Path to a PNG or JPEG image (up to 8 MiB)", {}),
+    studio.ask_ui(path_question(localize("Path to a PNG or JPEG image (up to 8 MiB)"), {}),
         [this, &studio, conversation](const OperatorParams& answers) {
             const auto file = absolute_path(typed_path(std::get<std::string>(answers.at("path"))));
             studio.jobs.submit<std::string>([file](JobProgress&) { return read_agent_image(file); },
@@ -1230,7 +1227,7 @@ void StudioAgent::pick_image() {
                     if (!result.value) return refuse(studio, sentence(std::move(result.error)));
                     if (studio.session.agent()->snapshot().conversation != conversation ||
                             pane_->conversation() != conversation)
-                        return refuse(studio, "Conversation changed. Choose the image again.");
+                        return refuse(studio, message("Conversation changed. Choose the image again."));
                     pane_->attach_image(std::move(*result.value));
                 });
             attaching_ = true;
@@ -1404,6 +1401,7 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
         states.push_back(state);
     }
     workbench.update(frame, states);
+    settings_pane.present(frame);
     [[maybe_unused]] const bool style_changed = follow_theme(*this);
     for (const auto& request : workbench.take_accessibility_requests()) route_accessibility(request);
     // The window title follows the document title, which the command center shows too.
@@ -1418,7 +1416,7 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     const auto& editor = geometry.editor;
     float toolbar = 0;
     if (layout_ui.zen || !layout_ui.toolbar_visible) workbench.set_toolbar_visible(false);
-    else toolbar = workbench.place_toolbar(editor.x, editor.y, editor.width, {}, "More Actions", true);
+    else toolbar = workbench.place_toolbar(editor.x, editor.y, editor.width, {}, localize("More Actions"), true);
     view_bounds = {editor.x, editor.y + toolbar, editor.width, std::max(0.f, editor.height - toolbar)};
 
     // A change of the undo state, such as a later edit or an undo, outdates the alert.
@@ -1428,10 +1426,10 @@ bool Studio::draw_frame(int width, int height, int framebuffer_width, int frameb
     // toolbar shows the states that update() received, before present() synced the keys, so a key that present()
     // changed and an enablement reads asks for the next frame.
     shown = shown_now(*this, std::move(tools));
-    std::string file_job;
-    if (file_operation == FileOperation::Save) file_job = translated(*this, "Saving…");
-    else if (file_operation == FileOperation::Open) file_job = translated(*this, "Opening…");
-    workbench.place_status_bar(geometry.status_bar, chrome_status_bar(*this, file_job));
+    std::string_view job;
+    if (file_operation == FileOperation::Save) job = localize("Saving…");
+    else if (file_operation == FileOperation::Open) job = localize("Opening…");
+    workbench.place_status_bar(geometry.status_bar, chrome_status_bar(*this, job));
     const bool bottom_rail = geometry.activity_position == ActivityBarPosition::Bottom && geometry.activity_bar.height > 0;
     const auto bottom = geometry.status_bar.height > 0 ? geometry.status_bar.y : frame.height;
     place_notifications(*this, bottom_rail ? geometry.activity_bar.y : bottom);
@@ -1619,14 +1617,14 @@ bool Studio::open(const std::filesystem::path& file) {
                 if (result.cancelled) return;
                 const auto name = file_name(target);
                 if (!result.value) {
-                    file_alert = fill(translated(*this, "Could not open {file}: {reason}"),
+                    file_alert = localize("Could not open {file}: {reason}",
                         {{"file", name}, {"reason", sentence(result.error)}});
                     return refuse(*this, file_alert);
                 }
                 // Replacing edits made while the file loaded would discard them without a question.
                 if (undo.state() != state || document.revision() != revision) {
-                    return refuse(*this, fill(translated(*this,
-                        "Could not open {file} because the document changed while it was loading."), {{"file", name}}));
+                    return refuse(*this, localize(
+                        "Could not open {file} because the document changed while it was loading.", {{"file", name}}));
                 }
                 if (!file_alert.empty() && alert == file_alert) alert.clear();
                 file_alert.clear();
@@ -1635,7 +1633,7 @@ bool Studio::open(const std::filesystem::path& file) {
             after_file_job(*this);
         });
     file_operation = FileOperation::Open;
-    access.progress(*this, translated(*this, "Opening…"));
+    access.progress(*this, message("Opening…"));
     return true;
 }
 
@@ -1647,6 +1645,11 @@ bool Studio::save_as(const std::filesystem::path& file) {
 
 std::string Studio::document_title() const {
     auto title = document_name(*this);
+    return undo.modified() ? unsaved_marker + title : title;
+}
+
+std::string Studio::shared_title() const {
+    auto title = path.empty() ? std::string(message("Untitled")) : path.stem().u8string();
     return undo.modified() ? unsaved_marker + title : title;
 }
 
@@ -1683,7 +1686,7 @@ void Studio::detach(Module& module) {
 
 bool Studio::route_accessibility(const AccessibilityRequest& request) {
     if (access.open()) return access.route(request);
-    if (frame.blocked || workbench.quick_pick_open()) return false;
+    if (frame.blocked || workbench.modal_open()) return false;
     if ((assistant.pane() && assistant.pane()->accessibility_request(request)) ||
             (objects && objects->accessibility_request(request))) {
         if (request.action == AccessibleAction::Focus) workbench.clear_focus();
@@ -1702,9 +1705,10 @@ void Studio::open_palette(std::string_view prefix) {
     menu.reset();
     offered = actions.capture_actions(palette_surface, selection_context(*this));
     auto input = studio_search::create(*this, prefix);
-    const auto title = prefix == ">" ? "Search commands" : prefix.empty() ? "Quick Open: search open editors" :
-        prefix == "?" ? "Search Quick Open providers" : prefix == "@" ? "Go to Object" :
-        prefix == "#" ? "Search Workspace" : "Go to Location";
+    const auto title = prefix == ">" ? localize("Search commands") :
+        prefix.empty() ? localize("Quick Open: search open editors") :
+        prefix == "?" ? localize("Search Quick Open providers") : prefix == "@" ? localize("Go to Object") :
+        prefix == "#" ? localize("Search Workspace") : localize("Go to Location");
     workbench.open_quick_pick({title, input->no_matches, QuickPickPresentation::Search, {}, input});
     if (!workbench.quick_pick_open()) {
         offered.clear();

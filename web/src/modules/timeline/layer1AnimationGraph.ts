@@ -9,6 +9,7 @@ import type {
   AnimationTarget,
   AnimationTrack,
 } from "../../session/animationTimeline.ts";
+import { t } from "../../workbench/locale.ts";
 
 type Objects = Record<string, DocumentObjectJson>;
 type Field = DocumentValueJson | undefined;
@@ -45,22 +46,22 @@ function axis(name: string): string {
   return /^[xyz]$/.test(name) ? name.toUpperCase() : name;
 }
 
-export function componentLabel(component: string): string {
+/** The interface's name for a transform or color component, or undefined for any other component. */
+export function componentName(component: string): string | undefined {
   if (component.startsWith("translation.")) {
-    return `Location ${axis(component.slice("translation.".length))}`;
+    return t("Location {axis}", { axis: axis(component.slice("translation.".length)) });
   }
   if (component.startsWith("rotation_degrees.")) {
-    return `Rotation ${axis(component.slice("rotation_degrees.".length))}`;
+    return t("Rotation {axis}", { axis: axis(component.slice("rotation_degrees.".length)) });
   }
   if (component.startsWith("scale.")) {
-    return `Scale ${axis(component.slice("scale.".length))}`;
+    return t("Scale {axis}", { axis: axis(component.slice("scale.".length)) });
   }
   switch (component) {
-    case "r": return "Red";
-    case "g": return "Green";
-    case "b": return "Blue";
-    case "a": return "Alpha";
-    default: return axis(component);
+    case "r": return t("Red");
+    case "g": return t("Green");
+    case "b": return t("Blue");
+    case "a": return t("Alpha");
   }
 }
 
@@ -114,7 +115,7 @@ function readClip(objects: Objects, id: string, legacy: boolean): Clip | undefin
       ? child.properties.component
       : "";
     const title = propertyLabel(property);
-    const label = component ? componentLabel(component) : title;
+    const label = component ? componentName(component) ?? axis(component) : title;
     const caption = `${targetLabel} · ${title}${component ? ` · ${label}` : ""}`;
     const keys: AnimationKey[] = [];
     for (const key of child.children) {

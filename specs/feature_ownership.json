@@ -25,9 +25,14 @@
       "requires": ["appearance_settings()", "ui_text_scale()", "icon_mesh()"]
     },
     "workbench": {
-      "framework": "Register shared manifest contributions and layout commands on desktop and in the browser. Validate view and container placement, manage dock state and editor groups, render the shell, and handle focus and navigation. Group and filter collections with contextual counts.",
-      "host": "Declare mountable destinations, supply view bodies, documents and collection facets, choose defaults and persist workspace preferences.",
+      "framework": "Register shared manifest contributions and layout commands on desktop and in the browser. Validate view and container placement, manage dock state and editor groups, render the shell, and handle focus and navigation. Group and filter collections with contextual counts. Validate user stories, report what triggered each action and follow story progress in memory.",
+      "host": "Declare mountable destinations, supply view bodies, documents and collection facets, choose defaults and persist workspace preferences. Write the user stories, publish the context keys that they check and choose where to show progress.",
       "sdk": {
+        "core/model/include/rmlui_visual/actions.hpp": ["ActionTrigger"],
+        "core/model/include/rmlui_visual/action_stories.hpp": [
+          "ActionStory", "ActionRecorder", "action_story_problems()", "action_story_sentence()"
+        ],
+        "core/extensions/include/rmlui_visual/action_stories_loader.hpp": ["parse_action_stories()"],
         "core/model/include/rmlui_visual/views.hpp": ["ViewPlacement", "ContainerPlacement", "ContainerPolicy", "place_view()", "place_container()"],
         "core/workbench/include/rmlui_visual/workbench.hpp": ["Workbench", "place_view_header()"],
         "core/workbench/include/rmlui_visual/widget_manager.hpp": ["WorkbenchController", "register_layout_actions()"],
@@ -46,12 +51,13 @@
         "web/src/visual/collection.tsx": ["mountCollection", "mountStatusBar"],
         "web/src/visual/collectionFacets.ts": ["createCollectionFacets"],
         "web/src/workbench/ui/HoverTooltip.tsx": ["attachToolHelp"],
+        "web/src/workbench/actionStories.ts": ["parseActionStories", "actionStoryProblems", "actionStorySentence", "createActionRecorder"],
         "web/src/workbench/viewLayout.ts": ["ViewLayout"],
         "web/src/workbench/workbenchStore.ts": ["createWorkbenchStore"],
         "web/src/workbench/components/WorkbenchViewContainer.tsx": ["WorkbenchViewContainer"],
         "web/src/workbench/components/WorkbenchEditorArea.tsx": ["WorkbenchEditorArea"]
       },
-      "publicWeb": ["createWorkbenchController", "mountWorkbench", "mountCollection", "mountStatusBar", "createCollectionFacets", "attachToolHelp"],
+      "publicWeb": ["createWorkbenchController", "mountWorkbench", "mountCollection", "mountStatusBar", "createCollectionFacets", "attachToolHelp", "actionStorySentence"],
       "registration": {
         "loaders": ["load_workbench_manifest_json()", "load_workbench_manifest_file()"],
         "sdk": ["WorkbenchRegistration", "register_workbench()", "register_views()"],
@@ -73,17 +79,23 @@
       "requires": ["ToolbarRole", "ToolbarPresentation", "place_toolbar()", "set_toolbar_visible()", "capture_actions()"]
     },
     "settings": {
-      "framework": "Validate layered preferences, edit settings and shortcuts, and transfer portable profiles.",
-      "host": "Define application preferences and choose storage locations and workspace scope.",
+      "framework": "Define the settings that every host shares, validate and save layered values, present them with the application's own in one Settings panel, edit shortcuts and transfer portable profiles. Translate interface text and switch the display language.",
+      "host": "Declare application settings and act on their values, choose storage locations and workspace scope, and supply translations of application text.",
       "sdk": {
-        "core/model/include/rmlui_visual/settings.hpp": ["SettingDefinition", "SettingScope"],
+        "core/model/include/rmlui_visual/settings.hpp": ["SettingDefinition", "SettingScope", "framework_settings()", "publish_settings()"],
+        "core/model/include/rmlui_visual/locale.hpp": ["select_language()", "current_language()", "language_revision()", "add_messages()", "localize()"],
+        "core/extensions/include/rmlui_visual/settings_store.hpp": ["SettingsStore", "user_settings_file()"],
         "core/extensions/include/rmlui_visual/portable_preferences.hpp": ["PortablePreferences", "editor_settings()", "parse_portable_preferences()", "write_portable_preferences()"],
+        "core/workbench/include/rmlui_visual/settings_pane.hpp": ["SettingsPane"],
+        "core/workbench/include/rmlui_visual/framework_settings.hpp": ["apply_framework_settings()"],
         "core/workbench/include/rmlui_visual/preferences_editor.hpp": ["PreferencesEditor", "dispatch_profiles()"]
       },
       "web": {
         "web/src/workbench/workbenchPreferences.ts": ["createWorkbenchPreferences"],
-        "web/src/workbench/WorkbenchSettings.tsx": ["WorkbenchSettings"]
+        "web/src/workbench/WorkbenchSettings.tsx": ["WorkbenchSettings"],
+        "web/src/workbench/locale.ts": ["t", "message", "language", "capitalize"]
       },
+      "publicWeb": ["t", "message", "language", "capitalize"],
       "requires": ["editor_settings()", "parse_portable_preferences()", "write_portable_preferences()", "PreferencesEditor", "dispatch_profiles()"]
     },
     "viewport": {

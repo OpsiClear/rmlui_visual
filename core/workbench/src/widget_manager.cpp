@@ -1,4 +1,6 @@
 #include <rmlui_visual/design_scale.hpp>
+#include <rmlui_visual/locale.hpp>
+#include <rmlui_visual/ui_config_contract.hpp>
 #include <rmlui_visual/widget_manager.hpp>
 
 #include <algorithm>
@@ -41,6 +43,7 @@ void WorkbenchController::register_container(ContainerDescriptor container) {
         activity_.set_destination({container.id, std::move(container.activity_glyph), std::move(container.badge),
             std::move(container.activity_group)});
     }
+    location_keys_.push_back("viewContainer." + container.id + ".location");
     containers_.push_back(std::move(container));
 }
 
@@ -63,16 +66,16 @@ void WorkbenchController::register_layout_actions(std::string_view layout_menu_s
         return p;
     };
     const auto status_fn = [this, is_blocked](bool checked) -> ActionStatus {
-        if (zen_mode()) return {true, false, checked, "Exit Zen Mode first."};
+        if (zen_mode()) return {true, false, checked, message("Exit Zen Mode first.")};
         const bool blk = is_blocked && is_blocked();
-        return {true, !blk, checked, blk ? "Finish the current dialog first." : ""};
+        return {true, !blk, checked, blk ? message("Finish the current dialog first.") : ""};
     };
 
     const auto choice = [&](const char* suffix, const char* title, int group, int order, auto value,
                             auto setter, auto getter, std::string_view key, auto name) {
         auto id = std::string(id_prefix) + suffix;
         if (actions_.describe(id)) return;
-        actions_.add({std::move(id), title, "View", {}, {}, make_placements(group, order)},
+        actions_.add({std::move(id), title, message("View"), {}, {}, make_placements(group, order)},
             [this, setter, value, key, name] {
                 (layout_.*setter)(value);
                 context_.set_string(key, name(value));
@@ -91,24 +94,24 @@ void WorkbenchController::register_layout_actions(std::string_view layout_menu_s
         choice(id, title, 3, order, position, &ViewLayout::set_panel_position, &ViewLayout::panel_position,
             ctx_panel_position, panel_position_name);
     };
-    panel("panel.position.bottom", "Move Panel to Bottom", PanelPosition::Bottom, 0);
-    panel("panel.position.left", "Move Panel to Left", PanelPosition::Left, 1);
-    panel("panel.position.right", "Move Panel to Right", PanelPosition::Right, 2);
-    panel("panel.position.top", "Move Panel to Top", PanelPosition::Top, 3);
+    panel("panel.position.bottom", message("Move Panel to Bottom"), PanelPosition::Bottom, 0);
+    panel("panel.position.left", message("Move Panel to Left"), PanelPosition::Left, 1);
+    panel("panel.position.right", message("Move Panel to Right"), PanelPosition::Right, 2);
+    panel("panel.position.top", message("Move Panel to Top"), PanelPosition::Top, 3);
 
     const auto align = [&](const char* id, const char* title, PanelAlignment alignment, int order) {
         choice(id, title, 3, order, alignment, &ViewLayout::set_panel_alignment, &ViewLayout::panel_alignment,
             ctx_panel_alignment, panel_alignment_name);
     };
-    align("panel.align.left", "Align Panel Left", PanelAlignment::Left, 4);
-    align("panel.align.right", "Align Panel Right", PanelAlignment::Right, 5);
-    align("panel.align.full", "Align Panel to Full Width", PanelAlignment::FullWidth, 6);
-    align("panel.align.editor", "Align Panel to Editor Width", PanelAlignment::EditorWidth, 7);
+    align("panel.align.left", message("Align Panel Left"), PanelAlignment::Left, 4);
+    align("panel.align.right", message("Align Panel Right"), PanelAlignment::Right, 5);
+    align("panel.align.full", message("Align Panel to Full Width"), PanelAlignment::FullWidth, 6);
+    align("panel.align.editor", message("Align Panel to Editor Width"), PanelAlignment::EditorWidth, 7);
 
     const auto activity = [&](const char* id, const char* title, ActivityBarPosition position, int order) {
         auto action_id = std::string(id_prefix) + id;
         if (actions_.describe(action_id)) return;
-        actions_.add({std::move(action_id), title, "View", {}, {}, make_placements(4, order)},
+        actions_.add({std::move(action_id), title, message("View"), {}, {}, make_placements(4, order)},
             [this, position] {
                 layout_state_.set_activity_bar_position(layout_, position);
                 context_.set_string(ctx_activity_bar_position, activity_bar_position_name(position));
@@ -117,17 +120,17 @@ void WorkbenchController::register_layout_actions(std::string_view layout_menu_s
                 return status_fn(layout_.activity_bar_position() == position);
             });
     };
-    activity("activityBar.side", "Activity Bar on Side", ActivityBarPosition::Side, 0);
-    activity("activityBar.top", "Activity Bar on Top", ActivityBarPosition::Top, 1);
-    activity("activityBar.bottom", "Activity Bar on Bottom", ActivityBarPosition::Bottom, 2);
-    activity("activityBar.hidden", "Hide Activity Bar", ActivityBarPosition::Hidden, 3);
+    activity("activityBar.side", message("Activity Bar on Side"), ActivityBarPosition::Side, 0);
+    activity("activityBar.top", message("Activity Bar on Top"), ActivityBarPosition::Top, 1);
+    activity("activityBar.bottom", message("Activity Bar on Bottom"), ActivityBarPosition::Bottom, 2);
+    activity("activityBar.hidden", message("Hide Activity Bar"), ActivityBarPosition::Hidden, 3);
 
     const auto sidebar = [&](const char* id, const char* title, SideBarPosition position, int order) {
         choice(id, title, 5, order, position, &ViewLayout::set_sidebar_position, &ViewLayout::sidebar_position,
             ctx_sidebar_position, sidebar_position_name);
     };
-    sidebar("sideBar.position.left", "Primary Side Bar on Left", SideBarPosition::Left, 0);
-    sidebar("sideBar.position.right", "Primary Side Bar on Right", SideBarPosition::Right, 1);
+    sidebar("sideBar.position.left", message("Primary Side Bar on Left"), SideBarPosition::Left, 0);
+    sidebar("sideBar.position.right", message("Primary Side Bar on Right"), SideBarPosition::Right, 1);
 }
 
 PaneRegionPart& WorkbenchController::region(ViewArea area) {
@@ -222,9 +225,10 @@ bool WorkbenchController::focus_stack_view(Workbench& workbench, std::string_vie
 }
 
 void WorkbenchController::sync_context_keys(const Workbench* workbench, std::string_view focused_view,
-        std::size_t editor_group_count, bool editor_has_document, bool modal_open) {
-    last_editor_group_count_ = editor_group_count;
-    last_editor_has_document_ = editor_has_document;
+        std::optional<std::size_t> editor_group_count, std::optional<bool> editor_has_document, bool modal_open) {
+    if (editor_group_count) host_editor_group_count_ = editor_group_count;
+    if (editor_has_document) host_editor_has_document_ = editor_has_document;
+    const auto groups = host_editor_group_count_.value_or(editors_.grid().leaf_count());
     const bool suppressed = chrome_suppressed();
     const bool primary = !suppressed && !tracker_.occupancy(ViewArea::PrimarySideBar).constrained;
     const bool secondary = !suppressed && !tracker_.occupancy(ViewArea::SecondarySideBar).constrained;
@@ -232,6 +236,13 @@ void WorkbenchController::sync_context_keys(const Workbench* workbench, std::str
     context_.set(ctx_auxiliary_visible, secondary && !layout_.selected(ViewArea::SecondarySideBar).empty());
     context_.set(ctx_panel_visible, !suppressed && !layout_.selected(ViewArea::Panel).empty());
     context_.set(ctx_panel_maximized, layout_.extent(ViewArea::Panel).maximized);
+    context_.set(ctx_zen_mode, zen_mode());
+    for (std::size_t i = 0; i < containers_.size(); ++i) {
+        const auto& id = containers_[i].id;
+        const auto area = layout_.container_available(id) ? layout_.container_area(id) : std::nullopt;
+        context_.set_string(location_keys_[i],
+            area ? contract::view_areas[static_cast<std::size_t>(*area)] : std::string_view{});
+    }
     context_.set_string(ctx_panel_position, panel_position_name(layout_.panel_position()));
     context_.set_string(ctx_panel_alignment, panel_alignment_name(layout_.panel_alignment()));
     context_.set_string(ctx_activity_bar_position, activity_bar_position_name(layout_.activity_bar_position()));
@@ -240,11 +251,11 @@ void WorkbenchController::sync_context_keys(const Workbench* workbench, std::str
     context_.set_string(ctx_active_auxiliary, secondary ? layout_.selected_container(ViewArea::SecondarySideBar) : "");
     context_.set_string(ctx_active_panel, suppressed ? "" : layout_.selected_container(ViewArea::Panel));
     context_.set_string(ctx_focused_view, focused_view);
-    context_.set(ctx_editor_group_count, static_cast<double>(editor_group_count));
-    context_.set(ctx_multiple_editor_groups, editor_group_count > 1);
-    context_.set(ctx_editor_has_document, editor_has_document);
+    context_.set(ctx_editor_group_count, static_cast<double>(groups));
+    context_.set(ctx_multiple_editor_groups, groups > 1);
+    context_.set(ctx_editor_has_document, host_editor_has_document_.value_or(!editors_.active().empty()));
     context_.set(ctx_in_quick_open, workbench ? workbench->quick_pick_open() : false);
-    context_.set(ctx_modal_open, modal_open);
+    context_.set(ctx_modal_open, modal_open || (workbench && workbench->modal_open() && !workbench->quick_pick_open()));
 }
 
 void WorkbenchController::notify_visibility() {
@@ -292,15 +303,17 @@ WorkbenchLayout WorkbenchController::present(Workbench& workbench, const Frame& 
     auto geometry = last_layout_;
     const auto sashes = workbench.snap_docks(geometry, layout_);
     tracker_.present_sidebars(geometry.primary_sidebar.width > 0, geometry.secondary_sidebar.width > 0);
-    sync_context_keys(&workbench, focused_view(workbench),
-        last_editor_group_count_, last_editor_has_document_, frame.blocked);
+    sync_context_keys(&workbench, focused_view(workbench), {}, {}, frame.blocked);
     region(ViewArea::PrimarySideBar).set_bar_presentation(external_bar, plan.show_inline_bar);
     // The header translator can include live view context. Destinations keep their registered container names.
-    if (container_badges_.empty()) {
+    const bool translated = std::any_of(plan.items.begin(), plan.items.end(),
+        [](const auto& item) { return localize(item.title) != item.title; });
+    if (container_badges_.empty() && !translated) {
         workbench.set_activity(plan.items);
     } else {
         auto activities = plan.items;
         for (auto& item : activities) {
+            item.title = localize(item.title);
             const auto badge_it = container_badges_.find(item.id);
             if (badge_it != container_badges_.end()) {
                 item.badge = badge_it->second.text;
@@ -480,7 +493,7 @@ void WorkbenchController::dispatch(Workbench& workbench) {
         const auto contributed = extensions_ ? extensions_->activity_destinations() : std::vector<ActivityDestination>{};
         const auto activity_items = activity_.present(contributed);
         for (const auto& command : commands) {
-            if (actions_.invoke(command)) continue;
+            if (actions_.invoke(command, {}, ActionTrigger::Click)) continue;
             const bool is_activity = std::any_of(activity_items.begin(), activity_items.end(),
                 [&](const auto& item) { return item.id == command; });
             if (is_activity) {
@@ -496,7 +509,13 @@ void WorkbenchController::dispatch(Workbench& workbench) {
         for (const auto& command : workbench.take_view_commands(part.mount())) {
             if (dock_blocked()) continue;
             const std::string view(layout_.selected(part.area())), container(layout_.container(view));
-            if (part.header().invoke(command) && !view.empty() && layout_.container(view) != container)
+            std::string_view destination;
+            if (part.inline_bar_visible())
+                for (const auto& item : part.header().items())
+                    if (item.id == command && item.enabled) destination = item.container_tab();
+            bool ran = false;
+            report_activity(destination, [&] { ran = part.header().invoke(command); });
+            if (ran && !view.empty() && layout_.container(view) != container)
                 request_focus(view);
         }
     }
@@ -518,7 +537,7 @@ void WorkbenchController::dispatch(Workbench& workbench) {
         const auto at = views_.find(event.id);
         if (at == views_.end() || at->second.registration != event.registration) continue;
         if (dock_blocked() && at->second.descriptor.default_area != ViewArea::Editor) continue;
-        if (event.interaction.ctrl && (workbench.quick_pick_open() || workbench.collection_bounds(event.id).width <= 0 ||
+        if (event.interaction.ctrl && (workbench.modal_open() || workbench.collection_bounds(event.id).width <= 0 ||
                 (at->second.descriptor.collection && !at->second.last_visible))) continue;
         at->second.descriptor.on_interaction(event.interaction);
     }
@@ -534,16 +553,19 @@ void WorkbenchController::set_container_badge(std::string_view container_id, std
 }
 
 void WorkbenchController::activate_activity(std::string_view id, const std::vector<ActivityDestination>& contributed) {
-    constexpr auto primary = ViewArea::PrimarySideBar;
-    const bool selected = id == layout_.selected_container(primary);
-    // Clicking a selected but displaced destination reveals it, not a collapse.
-    if (selected && tracker_.occupancy(primary).constrained) {
-        request_focus(layout_.selected(primary));
-        return;
-    }
-    const auto view = activity_.activate(id, contributed);
-    if (!view.empty()) request_focus(view);
-    else if (selected && layout_.collapsed(primary)) layout_state_.set_sidebar_preference(SideBarPreference::Neither);
+    report_activity(id, [&] {
+        constexpr auto primary = ViewArea::PrimarySideBar;
+        const bool selected = id == layout_.selected_container(primary);
+        // Clicking a selected but displaced destination reveals it, not a collapse.
+        if (selected && tracker_.occupancy(primary).constrained) {
+            request_focus(layout_.selected(primary));
+            return;
+        }
+        const auto view = activity_.activate(id, contributed);
+        if (!view.empty()) request_focus(view);
+        else if (selected && layout_.collapsed(primary))
+            layout_state_.set_sidebar_preference(SideBarPreference::Neither);
+    });
 }
 
 bool WorkbenchController::can_dock_container(std::string_view id, ViewArea area) const {
@@ -589,19 +611,18 @@ bool WorkbenchController::toggle_area(ViewArea area) {
 }
 
 ActionStatus WorkbenchController::area_status(ViewArea area, bool blocked) const {
-    if (zen_mode()) return {true, false, false, "Exit Zen Mode first."};
+    if (zen_mode()) return {true, false, false, message("Exit Zen Mode first.")};
     const bool suppressed = chrome_suppressed();
     if (!layout_.preferred(area).empty()) {
         return {true, !blocked, !suppressed && !layout_.collapsed(area) && !tracker_.occupancy(area).constrained,
-            blocked ? "Finish the current dialog first." : ""};
+            blocked ? message("Finish the current dialog first.") : ""};
     }
     if (tracker_.has_views(layout_, area)) {
-        return {true, !blocked, false, blocked ? "Finish the current dialog first." : ""};
+        return {true, !blocked, false, blocked ? message("Finish the current dialog first.") : ""};
     }
-    const char* name = (area == ViewArea::Panel)
-        ? "Panel"
-        : (area == ViewArea::PrimarySideBar ? "Primary Side Bar" : "Secondary Side Bar");
-    return {true, false, false, std::string("No views are available in the ") + name + "."};
+    return {true, false, false, area == ViewArea::Panel ? message("No views are available in the Panel.") :
+        area == ViewArea::PrimarySideBar ? message("No views are available in the Primary Side Bar.") :
+            message("No views are available in the Secondary Side Bar.")};
 }
 
 ActivityBarPosition WorkbenchController::toggle_activity_bar_visibility() {
@@ -639,7 +660,7 @@ void WorkbenchController::flush_pending_focus(Workbench& workbench) {
         pending_focus_view_.clear();
         return;
     }
-    if (workbench.quick_pick_open()) return;
+    if (workbench.modal_open()) return;
     const auto view = std::exchange(pending_focus_view_, {});
     if (layout_.has_view(view) && tracker_.occupancy(layout_.area(view)).constrained) return;
     const auto origin = workbench.focus_origin();
@@ -705,7 +726,7 @@ std::optional<std::uint64_t> WorkbenchController::available_view_registration(st
 
 bool WorkbenchController::cycle_focus(Workbench& workbench, int step,
         const std::function<bool(WorkbenchRegion)>& host_focus) {
-    if (!step || workbench.quick_pick_open()) return false;
+    if (!step || workbench.modal_open()) return false;
     return cycle_workbench_focus(focus_region(workbench), step, [&](WorkbenchRegion target_region) {
         if (host_focus && host_focus(target_region)) return true;
         if (target_region == WorkbenchRegion::ActivityBar) return workbench.focus_section(Section::Activity);

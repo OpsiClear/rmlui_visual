@@ -4,6 +4,7 @@ import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { accessibleIconName } from "../../icons/iconNames.ts";
 import { shouldShowEditorTabBar } from "../editorGroups.ts";
 import { EditorSash, splitTracks } from "../editorWindowsSplit.tsx";
+import { t } from "../locale.ts";
 import type { EditorGroupLeaf, EditorSplitNode } from "../types.ts";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import { createEditorDrag, type EditorDropCue } from "./editorDrag.ts";
@@ -78,7 +79,7 @@ function EditorGroup(props: EditorTreeProps & { group: EditorGroupLeaf }) {
     const tab = selectedTab();
     if (!tab || tab.pinned || tab.preview || tab.split || store.editorTabModified(tab)) return;
     if (tab.viewId && store.actionsAt(`editor.${tab.viewId}.close`, { view: tab.viewId }).length) return;
-    return accessibleIconName(tab.title, tab.id);
+    return accessibleIconName(store.editorTabLabel(tab), tab.id);
   });
   // Capture focus before Show removes the strip, e.g. on saving the last dirty tab.
   const hadTabFocus = createMemo(() => {
@@ -110,6 +111,8 @@ function EditorGroup(props: EditorTreeProps & { group: EditorGroupLeaf }) {
     return action?.status.enabled && action.definition;
   };
   const cue = () => props.cue?.target.groupId === groupId() ? props.cue : undefined;
+  // An inline condition would compile to a memo that can outlive a split group.
+  const lockLabel = () => props.group.locked ? t("Locked") : undefined;
   createEffect(() => onCleanup(props.registerBody(groupId(), mount)));
 
   return (
@@ -121,8 +124,8 @@ function EditorGroup(props: EditorTreeProps & { group: EditorGroupLeaf }) {
         "is-dimmed": !active() && store.preferences.values().dimInactive,
         locked: props.group.locked,
       }}
-      aria-label={active() ? "Active editor group" : "Editor group"}
-      aria-description={props.group.locked ? "Locked" : undefined}
+      aria-label={active() ? t("Active editor group") : t("Editor group")}
+      aria-description={lockLabel()}
       onPointerDown={(event) => {
         if (!(event.target as Element).closest(".workbench-editor-tab")) store.setActiveEditorGroup(groupId());
       }}
@@ -138,26 +141,26 @@ function EditorGroup(props: EditorTreeProps & { group: EditorGroupLeaf }) {
         />
       </Show>
       <Show when={props.group.breadcrumbs.length || crumbs().length}>
-        <nav class="workbench-breadcrumbs" aria-label="Breadcrumbs">
+        <nav class="workbench-breadcrumbs" aria-label={t("Breadcrumbs")}>
           <Index each={crumbs()}>
             {(action, index) => {
               const label = createMemo(() => {
                 const { id, title } = action().definition;
                 const tab = selectedTab();
                 const labels = tab?.breadcrumbLabels;
-                if (labels && Object.hasOwn(labels, id)) return labels[id] || title;
-                if (tab?.retained && !active()) return title;
+                if (labels && Object.hasOwn(labels, id)) return labels[id] || t(title);
+                if (tab?.retained && !active()) return t(title);
                 const collections = store.collections();
-                return Object.hasOwn(collections, id) && collections[id].label || title;
+                return Object.hasOwn(collections, id) && collections[id].label || t(title);
               });
               return <>
                 <Show when={index > 0}><WorkbenchIcon name="chevron_right" /></Show>
                 <button
                   type="button"
                   class="workbench-breadcrumb-action"
-                  title={action().status.disabledReason || label()}
+                  title={action().status.disabledReason ? t(action().status.disabledReason!) : label()}
                   disabled={!action().status.enabled}
-                  onClick={() => store.invokeAction(action().definition.id, { view: view() })}
+                  onClick={() => store.invokeAction(action().definition.id, { view: view() }, "click")}
                 >
                   {label()}
                 </button>
@@ -197,7 +200,7 @@ function EditorGroup(props: EditorTreeProps & { group: EditorGroupLeaf }) {
             <div class="workbench-editor-start">
               <button type="button" onClick={() => controls.toggleWindow(id())}>
                 <WorkbenchIcon name="open_in_new" />
-                Return Editor to Main Window
+                {t("Return Editor to Main Window")}
               </button>
             </div>
           )}
@@ -206,11 +209,11 @@ function EditorGroup(props: EditorTreeProps & { group: EditorGroupLeaf }) {
           <div class="workbench-editor-start">
             <button
               type="button"
-              aria-label="Command Palette"
-              onClick={() => store.invokeAction("workbench.action.showCommands")}
+              aria-label={t("Command Palette")}
+              onClick={() => store.invokeAction("workbench.action.showCommands", {}, "click")}
             >
               <WorkbenchIcon name="terminal" />
-              Command Palette
+              {t("Command Palette")}
               <Show when={store.preferences.shortcut("workbench.action.showCommands")}>
                 {(label) => <kbd class="workbench-keybinding-chip">{label()}</kbd>}
               </Show>
@@ -219,12 +222,12 @@ function EditorGroup(props: EditorTreeProps & { group: EditorGroupLeaf }) {
               {(action) => (
                 <button
                   type="button"
-                  aria-label={action().title}
+                  aria-label={t(action().title)}
                   aria-keyshortcuts={action().shortcut?.replace("Ctrl+", "Control+")}
-                  onClick={() => store.invokeAction(action().id)}
+                  onClick={() => store.invokeAction(action().id, {}, "click")}
                 >
                   <WorkbenchIcon name="history" />
-                  {action().title}
+                  {t(action().title)}
                   <Show when={action().shortcut}>
                     {(label) => <kbd class="workbench-keybinding-chip">{label()}</kbd>}
                   </Show>
@@ -234,7 +237,7 @@ function EditorGroup(props: EditorTreeProps & { group: EditorGroupLeaf }) {
             <Show when={store.editorLeaves().some((group) => group.tabs.length)}>
               <button type="button" onClick={() => store.quickOpen()}>
                 <WorkbenchIcon name="search" />
-                Show Open Editors
+                {t("Show Open Editors")}
               </button>
             </Show>
           </div>
@@ -313,7 +316,7 @@ export function WorkbenchEditorArea(props: EditorAreaProps) {
       />
       <Show when={drag.detaching()}>
         <Portal mount={area?.ownerDocument.body ?? document.body}>
-          <div class="workbench-window-drop" role="status">Release to open in a new window · Escape to cancel</div>
+          <div class="workbench-window-drop" role="status">{t("Release to open in a new window · Escape to cancel")}</div>
         </Portal>
       </Show>
       <EditorSurfaces />

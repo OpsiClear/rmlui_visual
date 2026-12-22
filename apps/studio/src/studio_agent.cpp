@@ -24,7 +24,7 @@ using Json = nlohmann::json;
 ViewportView* active_view(StudioHost& studio) {
     auto* view = studio.viewport.find_view(studio.controller.editors().active());
     if (!view || !view->shown() || !view->texture() || view->texture_width() <= 1 || view->texture_height() <= 1 ||
-            studio.frame.blocked || studio.workbench.quick_pick_open() || studio.reader_open() ||
+            studio.frame.blocked || studio.workbench.modal_open() || studio.reader_open() ||
             studio.file_operation == FileOperation::Open || glfwGetWindowAttrib(studio.window, GLFW_ICONIFIED))
         return nullptr;
     return view;
@@ -80,11 +80,11 @@ void StudioAgent::enable() {
 
     // A closed but available container would leave a disabled tab next to Properties. Keep its membership private
     // so hiding that tab never hides another view dragged into it.
-    studio_.controller.register_container({agent_view, "Assistant", {}, ViewArea::SecondarySideBar,
+    studio_.controller.register_container({agent_view, message("Assistant"), {}, ViewArea::SecondarySideBar,
         {false, true}, false, false});
     ViewPaneDescriptor descriptor;
     descriptor.id = agent_view;
-    descriptor.title = "Assistant";
+    descriptor.title = message("Assistant");
     descriptor.default_area = ViewArea::SecondarySideBar;
     descriptor.open_by_default = false;
     descriptor.fixed_container = true;
@@ -123,7 +123,8 @@ void StudioAgent::toggle() {
 // Another client can switch conversations between the last presentation and the next native input event.
 const std::string& StudioAgent::draft_conversation() const {
     const auto& current = studio_.session.agent()->snapshot().conversation;
-    if (pane_->conversation() != current) throw std::invalid_argument("Conversation changed. Review your draft");
+    if (pane_->conversation() != current)
+        throw std::invalid_argument(std::string(localize("Conversation changed. Review your draft")));
     return current;
 }
 
@@ -132,7 +133,7 @@ void StudioAgent::place(const Rect& bounds) {
         pane_ = std::make_unique<AgentPane>(*studio_.context.content, [this](const AgentCommand& command) {
             if (command.op == "send") {
                 draft_conversation();
-                if (attaching_) throw std::invalid_argument("Wait for the image to attach");
+                if (attaching_) throw std::invalid_argument(std::string(localize("Wait for the image to attach")));
             }
             studio_.session.agent()->dispatch(command);
         }, [this] { pick_image(); });

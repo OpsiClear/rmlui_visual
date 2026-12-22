@@ -5,8 +5,10 @@
 #include "mounted_pane.hpp"
 #include "opengl_backend.hpp"
 #include "quick_pick_view.hpp"
+#include "rml_document.hpp"
 #include "text_font_engine.hpp"
 #include "title_bar_frame.hpp"
+#include "view_elements.hpp"
 
 #include <rmlui_visual/icons.hpp>
 #include <rmlui_visual/workbench_views_stylesheet.hpp>
@@ -21,6 +23,28 @@
 #include <utility>
 
 namespace rmlui_visual {
+
+void append_view_button(std::string& markup, std::string_view action, std::string_view label,
+        bool primary, std::string_view key, std::string_view extra_class) {
+    if (key.empty() || key.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") != key.npos)
+        throw std::invalid_argument("Invalid button data key");
+    const auto caption = escaped(label);
+    markup += "<button class=\"rv-view-button";
+    if (primary) markup += " primary";
+    if (!extra_class.empty()) {
+        markup += ' ';
+        markup += escaped(extra_class);
+    }
+    markup += "\" data-";
+    markup += key;
+    markup += "=\"";
+    markup += escaped(action);
+    markup += "\" aria-label=\"";
+    markup += caption;
+    markup += "\"><span class=\"action-label\">";
+    markup += caption;
+    markup += "</span></button>";
+}
 
 Workbench::Impl::Impl(GLFWwindow* window, Options configuration)
     : options(std::move(configuration)), window(window), system(window, options.log), accessibility(window),
@@ -140,6 +164,7 @@ Rml::ElementDocument& Workbench::Impl::pane_document() {
         style_panes(*body);
         if (frame.contrast) apply_contrast(*body, frame.contrast);
         body->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
+        pane_tooltip = view_elements::append(*body, "div", "rv-pane-tooltip");
         pane_context = layer;
         return *body;
     } catch (...) {
@@ -154,12 +179,48 @@ Rml::Context* Workbench::Impl::visible_panes() const {
     return nullptr;
 }
 
+MountedPane* Workbench::Impl::modal_pane() const {
+    for (auto* pane : mounted_panes)
+        if (pane->visible && pane->modal()) return pane;
+    return nullptr;
+}
+
+void Workbench::Impl::cover_panes() {
+    auto* focus = pane_context->GetFocusElement();
+    covered_focus = focus && focus->GetOwnerDocument() != focus ? focus->GetObserverPtr() :
+        Rml::ObserverPtr<Rml::Element>{};
+}
+
+void Workbench::Impl::uncover_panes() {
+    pane_tooltip->SetProperty("display", "none");
+    sync_navigation();
+    sync_list_focus();
+    auto* target = covered_focus.get();
+    covered_focus.reset();
+    if (target && !focused) target->Focus(keyboard_navigation);
+}
+
+void Workbench::Impl::release_chrome() {
+    cancel_drag();
+    if (sash_controller.active() || !sash_controller.hovered_id().empty()) {
+        sash_controller.clear_active();
+        sync_sash_classes(true);
+    }
+    for (auto& [mount, collection] : collections) collection.release_pointer();
+    status.release_pointer();
+    hover = nullptr;
+    tooltip->SetProperty("display", "none");
+    sync_navigation();
+    sync_list_focus();
+}
+
 void Workbench::Impl::remove_pane(MountedPane* pane) {
     if (pane_keyboard_handed_to == pane) pane_keyboard_handed_to = nullptr;
     mounted_panes.erase(std::find(mounted_panes.begin(), mounted_panes.end(), pane));
     if (mounted_panes.empty()) {
         Rml::RemoveContext(pane_context_name);
         pane_context = nullptr;
+        pane_tooltip = nullptr;
     }
 }
 
@@ -610,10 +671,9 @@ void Workbench::update(const Frame& frame, const std::vector<ControlState>& stat
         p.toolbar_active_label = active_mode;
         p.toolbar_fit_dirty = true;
     }
-    if (p.hover && ((p.options.activity_tooltip_delay_ms > 0 && belongs_to(p.hover, p.rail_element)) ||
-            p.options.tooltip_delay_ms > 0)) {
+    if (auto* control = p.tooltip_control(); control && (p.options.tooltip_delay_ms > 0 ||
+            (p.options.activity_tooltip_delay_ms > 0 && belongs_to(control, p.rail_element))))
         p.update_tooltip(false);
-    }
     p.context->Update();
     if (reveal_activity) p.reveal_activity();
     p.sync_collection_rows();
@@ -622,6 +682,7 @@ void Workbench::update(const Frame& frame, const std::vector<ControlState>& stat
 
 void Workbench::set_color_theme(std::shared_ptr<const ColorTheme> theme) {
     auto& p = *impl_;
+    if (theme == p.color_theme) return;
     p.color_theme = std::move(theme);
     if (p.use_theme(p.frame)) p.context->Update();
 }
@@ -659,7 +720,10 @@ void Workbench::Impl::render(int width, int height, Rml::Context* content) {
     // The native select widget can extend over adjacent chrome, and is hit-tested above it while open.
     const bool dropdown = panes && std::any_of(mounted_panes.begin(), mounted_panes.end(),
         [](const auto* pane) { return pane->dropdown_open(); });
+    const bool above = dropdown || modal_pane();
     if (panes || pane_tooltip_active) update_tooltip(dropdown || picker_open(), true);
+    // The host places its regions after update(), so a rebuild can have just removed the tooltip's control.
+    if (!pane_tooltip_active && !tooltip_control() && tooltip->IsVisible()) tooltip->SetProperty("display", "none");
     // A class or property set after the frame's last update, such as select_collection_rows() sets, is drawn now.
     context->Update();
     render_frame(*backend, width, height, [&] {
@@ -667,9 +731,9 @@ void Workbench::Impl::render(int width, int height, Rml::Context* content) {
             backend->clear();
             if (!frame.blocked) content->Render();
         }
-        if (panes && !dropdown) panes->Render();
+        if (panes && !above) panes->Render();
         context->Render();
-        if (dropdown) panes->Render();
+        if (above) panes->Render();
         if (content && frame.blocked) content->Render();
     });
 }

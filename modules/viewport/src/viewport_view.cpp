@@ -1,6 +1,7 @@
 #include <rmlui_visual/viewport.hpp>
 #include <rmlui_visual/dawn_backend.hpp>
 #include <rmlui_visual/gpu_device.hpp>
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/media_widgets.hpp>
 #include <rmlui_visual/rml_panes.hpp>
 
@@ -56,17 +57,22 @@ struct Command {
 
 constexpr int palette_offsets[] = {0, 5, 8};
 constexpr Command commands[] = {
-    {Command::Mode, "viewport.select", "Select", 0, 0, "pointer hide gizmo", "Escape", Rml::Input::KI_ESCAPE},
-    {Command::Mode, "viewport.translate", "Translate", 0, 1, "move gizmo", "W", Rml::Input::KI_W, ViewportTool::Translate},
-    {Command::Mode, "viewport.rotate", "Rotate", 0, 2, "gizmo", "E", Rml::Input::KI_E, ViewportTool::Rotate},
-    {Command::Mode, "viewport.scale", "Scale", 0, 3, "resize gizmo", "R", Rml::Input::KI_R, ViewportTool::Scale},
-    {Command::Box, "viewport.boxSelect", "Box Select", 0, 4, "marquee rectangle", "B", Rml::Input::KI_B},
-    {Command::Grid, "viewport.grid", "Grid", 1, 0},
-    {Command::Axes, "viewport.axes", "Axes", 1, 1},
-    {Command::Origin, "viewport.orbitOrigin", "Edit Orbit Origin", 1, 2, "camera target"},
-    {Command::Reset, "viewport.resetView", "Reset View", 2, 0, "camera"},
+    {Command::Mode, "viewport.select", message("Select"), 0, 0, message("pointer hide gizmo"),
+        "Escape", Rml::Input::KI_ESCAPE},
+    {Command::Mode, "viewport.translate", message("Translate"), 0, 1, message("move gizmo"),
+        "W", Rml::Input::KI_W, ViewportTool::Translate},
+    {Command::Mode, "viewport.rotate", message("Rotate"), 0, 2, message("gizmo"),
+        "E", Rml::Input::KI_E, ViewportTool::Rotate},
+    {Command::Mode, "viewport.scale", message("Scale"), 0, 3, message("resize gizmo"),
+        "R", Rml::Input::KI_R, ViewportTool::Scale},
+    {Command::Box, "viewport.boxSelect", message("Box Select"), 0, 4, message("marquee rectangle"),
+        "B", Rml::Input::KI_B},
+    {Command::Grid, "viewport.grid", message("Grid"), 1, 0},
+    {Command::Axes, "viewport.axes", message("Axes"), 1, 1},
+    {Command::Origin, "viewport.orbitOrigin", message("Edit Orbit Origin"), 1, 2, message("camera target")},
+    {Command::Reset, "viewport.resetView", message("Reset View"), 2, 0, message("camera")},
     // The host's image export, when available, sits between Reset and Statistics.
-    {Command::Stats, "viewport.stats", "Rendering Statistics", 2, 2, "stats fps"},
+    {Command::Stats, "viewport.stats", message("Rendering Statistics"), 2, 2, message("stats fps")},
 };
 
 // Fills its pane, draws the view's texture and forwards its own input events to the view, which clears both
@@ -634,7 +640,7 @@ void ViewportModule::register_actions(ActionRegistry& actions) {
         const auto* translate = context_->translate;
         return translate && *translate ? (*translate)(title) : std::string(title);
     };
-    const auto category = text("Viewport");
+    const auto category = text(message("Viewport"));
     for (const auto& command : commands) {
         const auto role = command.kind == Command::Mode ? ToolbarRole::Choice :
             command.kind == Command::Reset ? ToolbarRole::Command : ToolbarRole::Toggle;
