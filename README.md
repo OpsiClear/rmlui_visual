@@ -36,6 +36,41 @@ diagnostics. In `--check` mode the theme check reads
 build/Release/rmlui_visual_example font.ttf --theme path/to/extension --theme-id my-theme
 ```
 
+### HumanXX imaging workstation
+
+With the example targets enabled, build `rmlui_visual_humanxx` explicitly. It connects to a local **HumanXX Studio** server; it does not load the simulation engine into the workbench. Start the server from a HumanXX checkout and keep it running. In a separate terminal in this checkout:
+
+```sh
+cmake -S . -B build
+cmake --build build --config Release --target rmlui_visual_humanxx
+build/apps/humanxx/Release/rmlui_visual_humanxx --port 8765
+```
+
+Omit `Release/` for single-configuration generators. The port selects a **shared, live subject**. Opening the workstation doesn't replace it. Confirming a region or case change replaces it for every client. Use a separate Studio port for experiments.
+
+| Goal | Action |
+|---|---|
+| Locate a structure | **1 Explore** — select a layer, drag to orbit and scroll to zoom. Click a structure, then **Scan here** to centre an axial scan on it. |
+| Acquire a section | **2 Scan** — select a modality and plane. Step through slices with the arrows; `R` fits the view. |
+| Check contrast or protocol differences | **3 Compare** — keep the reference fixed and change the live acquisition. **Match reference** restores its position after navigation. |
+| Identify a signal | **4 Inspect** — click the live image for a tissue and measurement readout. |
+
+The window is a regular workbench layout. **Subject** (case, region, and contrast or layers) is the primary side bar and **Details** (protocol and reading) the secondary one. The images are editors: Compare opens **Reference** to the left of **Live**, and closing its tab returns to Scan. Choose a mode on the toolbar or with its number. The status bar shows the connection, the last acquisition and a suggested next step.
+
+- Drag the borders to resize the side bars and images. `Ctrl+B` and `Ctrl+Alt+B`, or the buttons in the title bar, hide and show the side bars. **View > Reset Layout** restores the arrangement.
+- `Ctrl+Shift+P` lists every command and `Ctrl+,` opens the settings, such as the color theme and the interface scale. `Alt` moves the keyboard to the menus and `F6` to the next region.
+- `Esc` clears the point or withdraws a replacement that waits for confirmation. `F5` acquires the image again.
+
+Two modes work a hidden window and then exit. `--screenshot` alone saves the window with its first image. `--check` drives the toolbar, menus, side bars, editors and images against the server without replacing the subject, and with `--screenshot` also saves Compare. Neither reads or changes your settings. `--width` and `--height` set the size, 980×650 or larger.
+
+```sh
+build/apps/humanxx/Release/rmlui_visual_humanxx --port 8765 --screenshot scan.png
+build/apps/humanxx/Release/rmlui_visual_humanxx --port 8765 --check --screenshot compare.png
+build/apps/humanxx/Release/rmlui_visual_humanxx --port 8765 --check --width 980 --height 650
+```
+
+The data are simulations, not diagnostic images.
+
 ## Embed in an application
 
 Build and install the library from its own checkout. Use the same

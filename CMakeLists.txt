@@ -337,6 +337,7 @@ if(RMLUI_VISUAL_INSTALL)
 endif()
 
 if(RMLUI_VISUAL_BUILD_EXAMPLE)
+  add_subdirectory(apps/humanxx)
   add_executable(rmlui_visual_example examples/workbench.cpp)
   target_link_libraries(rmlui_visual_example PRIVATE rmlui_visual::workbench rmlui_visual::canvas RmlUi::Core glfw
     OpenGL::GL)
