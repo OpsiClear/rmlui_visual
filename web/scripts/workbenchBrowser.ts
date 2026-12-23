@@ -35,6 +35,9 @@ export async function viewport(
     mobile: false,
   });
   await painted();
+  // Unlike a real display, emulation changes the scale without an event, and the text would keep its old widths.
+  dispatchEvent(new Event("resize"));
+  await painted();
 }
 
 async function media(name: string, value?: string) {
