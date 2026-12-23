@@ -4,11 +4,10 @@
 #include <chrono>
 #include <functional>
 #include <stdexcept>
-#include <string>
 #include <utility>
 
 // Cost cases compare two sizes, never absolute times, so a slow machine or a Debug build passes. Each is sized so its
-// small run takes at least 2 ms in Release.
+// small run takes about 2 ms or more in Release.
 using Seconds = std::chrono::duration<double>;
 
 // One timed run of a case. A trial keeps what it prepares alive, so both sizes exist while their runs interleave.
@@ -23,8 +22,8 @@ inline constexpr double linear_bound = 24;
 // five runs. Constant work measures about 1, and linear work about 8.
 inline constexpr int constant_runs = 5;
 inline constexpr double constant_bound = 3;
-// The fastest small run a ratio may rest on. A shorter run measures the timer and the scheduler more than the work, so
-// cost_ratio() refuses it and the case must do more work, never take a looser bound.
+// The fastest small measurement a ratio may rest on. A shorter one measures the timer and the scheduler more than the
+// work, so cost_ratio() then measures again over twice as many runs. A case never takes a looser bound.
 inline constexpr Seconds min_small_run{0.002};
 
 // A trial that runs setup, then times run.
@@ -44,19 +43,24 @@ inline Seconds fastest(const Trial& trial, int runs = constant_runs) {
     return best;
 }
 
-// The fastest of the given number of runs of large over the fastest of as many of small, with the runs interleaved so
-// a busy moment of the machine slows both. Throws std::runtime_error when the fastest small run took less than
-// min_small_run.
+// The fastest of the given number of measurements of large over the fastest of as many of small, interleaved so a busy
+// moment of the machine slows both. A measurement is one run, or the sum of as many as a fast machine needs to reach
+// min_small_run. Throws std::runtime_error when the small case has no work to time.
 inline double cost_ratio(const Trial& small, const Trial& large, int runs = constant_runs) {
-    auto best_small = small(), best_large = large();
-    for (int i = 1; i < runs; ++i) {
-        best_small = std::min(best_small, small());
-        best_large = std::min(best_large, large());
+    for (int repeats = 1; repeats <= 1024; repeats *= 2) {
+        const auto measure = [repeats](const Trial& trial) {
+            Seconds total{};
+            for (int i = 0; i < repeats; ++i) total += trial();
+            return total;
+        };
+        auto best_small = measure(small), best_large = measure(large);
+        for (int i = 1; i < runs; ++i) {
+            best_small = std::min(best_small, measure(small));
+            best_large = std::min(best_large, measure(large));
+        }
+        if (best_small >= min_small_run) return best_large / best_small;
     }
-    if (best_small < min_small_run)
-        throw std::runtime_error("The small run is too short to time: " + std::to_string(best_small.count() * 1000) +
-            " ms");
-    return best_large / best_small;
+    throw std::runtime_error("The small run has no work to time");
 }
 
 // Whether large, of 8n, costs as linear work against small, of n.

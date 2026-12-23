@@ -957,14 +957,8 @@ void fields_cost_what_the_selection_holds() {
     };
     constexpr int n = 2000, refreshes = 5000;
     auto small = std::make_unique<Setup>(n), large = std::make_unique<Setup>(8 * n);
-    auto fastest_small = Seconds::max();
-    const bool constant = constant_cost([&] {
-        const auto taken = small->run(refreshes);
-        fastest_small = std::min(fastest_small, taken);
-        return taken;
-    }, [&] { return large->run(refreshes); });
-    check(fastest_small.count() >= 0.002, "the small run is too short to time");
-    check(constant, "a refresh grows with the document");
+    check(constant_cost([&] { return small->run(refreshes); }, [&] { return large->run(refreshes); }),
+        "a refresh grows with the document");
 }
 
 // Properties refreshes after every time change while the time plays, so with many objects selected a refresh reads

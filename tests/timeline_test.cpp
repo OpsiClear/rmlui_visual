@@ -843,15 +843,7 @@ void following_costs_the_change_not_the_document() {
                 sized.f.document.apply(Change().set("cube-1", "name", std::string(i % 2 ? "A" : "B")));
         });
     };
-    auto fastest_small = Seconds::max();
-    const auto small_edits = edit(small);
-    const bool constant = constant_cost([&] {
-        const auto taken = small_edits();
-        fastest_small = std::min(fastest_small, taken);
-        return taken;
-    }, edit(large));
-    check(fastest_small.count() >= 0.002, "the small run is too short to time");
-    check(constant, "following the sequences costs the document");
+    check(constant_cost(edit(small), edit(large)), "following the sequences costs the document");
 }
 
 // Properties commits a field to every selected driven cube through its driver's commit operator, in one group.
@@ -939,14 +931,8 @@ void a_group_of_commits_over_one_clip_costs_its_runs() {
     };
     constexpr int cubes = 40;
     Sized small(cubes), large(8 * cubes);
-    auto fastest_small = Seconds::max();
-    const auto ratio = cost_ratio([&] {
-        const auto taken = small.group();
-        fastest_small = std::min(fastest_small, taken);
-        return taken;
-    }, [&] { return large.group(); }, linear_runs);
-    check(fastest_small.count() >= 0.002, "the small run is too short to time");
-    check(ratio < linear_bound, "a group of commits over one clip grows faster than its runs");
+    check(linear_cost([&] { return small.group(); }, [&] { return large.group(); }),
+        "a group of commits over one clip grows faster than its runs");
 }
 
 
@@ -1695,14 +1681,8 @@ void moving_clips_is_one_build() {
     };
     constexpr int clips = 2000;
     Sized small(clips), large(8 * clips);
-    auto fastest_small = Seconds::max();
-    const auto ratio = cost_ratio([&] {
-        const auto taken = small.run();
-        fastest_small = std::min(fastest_small, taken);
-        return taken;
-    }, [&] { return large.run(); }, linear_runs);
-    check(fastest_small.count() >= 0.002, "the small run is too short to time");
-    check(ratio < linear_bound, "moving clips grows faster than the clips");
+    check(linear_cost([&] { return small.run(); }, [&] { return large.run(); }),
+        "moving clips grows faster than the clips");
     const auto moved = small.sign < 0 ? frame(1) : Time{};
     check(std::get<Time>(*small.f.document.get("clip-0", start_property)) == moved &&
         std::get<Time>(*small.f.document.get("clip-1999", start_property)) == frame(3998) + moved,

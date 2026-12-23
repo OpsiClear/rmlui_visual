@@ -4207,14 +4207,8 @@ int main() {
                 return Seconds(elapsed);
             };
             ChannelClip small(500), large(4000);
-            auto fastest_small = Seconds::max();
-            const bool constant = constant_cost([&] {
-                const auto taken = run(small);
-                fastest_small = std::min(fastest_small, taken);
-                return taken;
-            }, [&] { return run(large); });
-            check(fastest_small.count() >= 0.002, "the small run is too short to time");
-            check(constant, "a key edit refills its whole clip");
+            check(constant_cost([&] { return run(small); }, [&] { return run(large); }),
+                    "a key edit refills its whole clip");
         }},
         {"commit_costs_the_objects_own_channels", [] {
             // One object's commit among n and among 8n other animated channels in its clip: a bound of 3.
@@ -4259,9 +4253,9 @@ int main() {
             const auto run = [](GrowingGroup& group) {
                 double sum = 0;
                 const auto start = std::chrono::steady_clock::now();
-                for (int i = 0; i < 20000; ++i) sum += shown(*group.index, Time{i % 2}, "g-cube-0").translation.y;
+                for (int i = 0; i < 10000; ++i) sum += shown(*group.index, Time{i % 2}, "g-cube-0").translation.y;
                 const auto elapsed = std::chrono::steady_clock::now() - start;
-                check(sum == 40000, "the value was not read");
+                check(sum == 20000, "the value was not read");
                 return Seconds(elapsed);
             };
             check(constant_cost([&] { return run(small); }, [&] { return run(large); }),
@@ -4452,15 +4446,7 @@ int main() {
                     check(edits == std::size_t(adds), "a clip was not built");
                 });
             };
-            const auto small = trial(500);
-            auto fastest_small = Seconds::max();
-            const auto ratio = cost_ratio([&] {
-                const auto taken = small();
-                fastest_small = std::min(fastest_small, taken);
-                return taken;
-            }, trial(4000), linear_runs);
-            check(fastest_small.count() >= 0.002, "the small run is too short to time");
-            check(ratio < linear_bound, "adding a clip grows faster than its track's clips");
+            check(linear_cost(trial(500), trial(4000)), "adding a clip grows faster than its track's clips");
         }},
         {"moving_a_tracks_clips_together_is_linear", [] {
             // Every clip of a track of m and of 8m clips without channels moved by half a clip in one edit, as a drag
@@ -4524,14 +4510,8 @@ int main() {
                 }
             };
             Setup small(16), large(128);
-            auto fastest_small = Seconds::max();
-            const auto ratio = cost_ratio([&] {
-                const auto taken = small.run();
-                fastest_small = std::min(fastest_small, taken);
-                return taken;
-            }, [&] { return large.run(); }, constant_runs);
-            check(fastest_small.count() >= 0.002, "the small run is too short to time");
-            check(ratio < constant_bound, "a nearest key reads the keys of every clip");
+            check(constant_cost([&] { return small.run(); }, [&] { return large.run(); }),
+                    "a nearest key reads the keys of every clip");
         }},
         {"moving_a_channels_keys_together_is_linear", [] {
             // Every key of a channel of n and of 8n keys moved by one delta in one edit, as a drag does: a bound of 24.

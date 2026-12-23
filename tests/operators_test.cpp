@@ -1266,7 +1266,7 @@ void merged_drag_cost_is_linear() {
 }
 
 void group_cost_is_linear() {
-    check(linear_cost([] { return grouped_edit(3000); }, [] { return grouped_edit(24000); }),
+    check(linear_cost([] { return grouped_edit(1500); }, [] { return grouped_edit(12000); }),
         "grouped commits copy the whole group on each commit");
 }
 
