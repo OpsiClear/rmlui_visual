@@ -9,4 +9,7 @@ target_include_directories(rmlui_visual_animation PUBLIC
 target_link_libraries(rmlui_visual_animation PUBLIC rmlui_visual::operators)
 if(MSVC)
   target_compile_options(rmlui_visual_animation PRIVATE /utf-8)
+else()
+  # A fused multiply-add rounds once instead of twice, so a curve's value would depend on the processor in its last bits.
+  target_compile_options(rmlui_visual_animation PRIVATE -ffp-contract=off)
 endif()
