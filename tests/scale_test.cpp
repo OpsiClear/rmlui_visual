@@ -122,7 +122,7 @@ int main() {
             });
             // A memo keyed on revisions costs about one computation, and one that compared the selection's members
             // would cost several.
-            check(cost_ratio(one, many) < 4, "a thousand polls cost more than a few computations");
+            check(constant_cost(one, many, 4), "a thousand polls cost more than a few computations");
         }},
         {"a_transform_change_does_not_walk_the_selection", [] {
             // Neither the scene's selection nor the inspector's copy of it is pruned by a change that removes nothing.

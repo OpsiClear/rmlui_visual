@@ -1711,7 +1711,7 @@ void repeated_polls_are_memoized() {
     const auto many = timed(renew, [&] {
         for (int i = 0; i < 1000; ++i) f.actions.status(delete_timeline_items_operator);
     });
-    check(cost_ratio(one, many) < 4, "a thousand polls cost more than a few computations");
+    check(constant_cost(one, many, 4), "a thousand polls cost more than a few computations");
 }
 
 // Polls with parameters are remembered too, one per set of parameters: the menu's three interpolation statuses, asked
@@ -1744,7 +1744,7 @@ void polls_with_parameters_are_memoized() {
     };
     const auto three = timed(renew, [&] { interpolations(1); });
     const auto thousand = timed(renew, [&] { interpolations(1000); });
-    check(cost_ratio(three, thousand) < 4, "a thousand rounds of polls cost more than a few computations");
+    check(constant_cost(three, thousand, 4), "a thousand rounds of polls cost more than a few computations");
 }
 
 
@@ -2467,7 +2467,7 @@ void transport_polls_and_ticks_cost_no_keys() {
     constexpr int keys = 4000;
     Sized small(keys), large(8 * keys);
     const auto run_small = timed([] {}, [&] { small.run(); }), run_large = timed([] {}, [&] { large.run(); });
-    const auto ratio = cost_ratio(run_small, run_large, constant_runs);
+    const auto ratio = constant_ratio(run_small, run_large);
     check_that(ratio < constant_bound, "polls or ticks grow with the keys: " + std::to_string(ratio));
 }
 
@@ -2766,7 +2766,7 @@ void property_row_construction_scales_with_channels() {
         });
     };
     const auto small = trial(512), large = trial(4096);
-    const auto ratio = cost_ratio(small, large, linear_runs);
+    const auto ratio = linear_ratio(small, large);
     check_that(ratio < linear_bound, "property row construction is not linear: " + std::to_string(ratio));
 }
 
@@ -2818,7 +2818,7 @@ void scene_cost_follows_the_keys() {
         check(layer_of(small.scene, far) == "clips.outside", "far clips go to the outside clips layer");
     const auto build_small = timed([] {}, [&] { for (int i = 0; i < builds; ++i) small.build(); });
     const auto build_large = timed([] {}, [&] { for (int i = 0; i < builds; ++i) large.build(); });
-    auto ratio = cost_ratio(build_small, build_large, linear_runs);
+    auto ratio = linear_ratio(build_small, build_large);
     check_that(ratio < linear_bound, "building the scene grows faster than the keys: " + std::to_string(ratio));
 
     // Map the same 32,000 keys in eight independent selections or one. Reusing a single small selection would
@@ -2863,7 +2863,7 @@ void scene_cost_follows_the_keys() {
             return elapsed;
         };
     };
-    ratio = growth * cost_ratio(selection_batch(growth), selection_batch(1), linear_runs);
+    ratio = growth * cost_ratio(selection_batch(growth), selection_batch(1), linear_runs, linear_bound / growth);
     check_that(ratio < linear_bound, "mapping a selection grows faster than the keys: " + std::to_string(ratio));
 }
 
@@ -4252,7 +4252,7 @@ void a_far_key_keeps_hits_cheap() {
     };
     const auto small = timed([&] { show_keys(f, keys); }, hit);
     const auto large = timed([&] { show_keys(f, 8 * keys); }, hit);
-    const auto ratio = cost_ratio(small, large, constant_runs);
+    const auto ratio = constant_ratio(small, large);
     check_that(ratio < constant_bound, "a hit grows with the keys: " + std::to_string(ratio));
 }
 
@@ -4271,7 +4271,7 @@ void unchanged_timeline_placement_costs_no_rows() {
         for (int i = 0; i < 10000; ++i) f.views.present(f.h->workbench(), f.h->workbench_frame(), {});
     };
     const auto small = timed([&] { show(128); }, place), large = timed([&] { show(1024); }, place);
-    const auto ratio = cost_ratio(small, large, constant_runs);
+    const auto ratio = constant_ratio(small, large);
     check_that(ratio < constant_bound, "unchanged placement grows with the rows: " + std::to_string(ratio));
 }
 
@@ -4288,7 +4288,7 @@ void an_idle_tick_costs_no_keys() {
         for (int i = 0; i < ticks; ++i) check(!f.timeline.tick(f.context), "an idle tick asked for a frame");
     };
     const auto small = timed([&] { show(keys); }, idle), large = timed([&] { show(8 * keys); }, idle);
-    const auto ratio = cost_ratio(small, large, constant_runs);
+    const auto ratio = constant_ratio(small, large);
     check_that(ratio < constant_bound, "an idle tick grows with the keys: " + std::to_string(ratio));
 }
 
@@ -4563,7 +4563,7 @@ void ctrl_deselecting_a_large_diamond_is_linear() {
     };
     constexpr int keys = 4000;
     const auto small = timed([&] { select(keys); }, toggle), large = timed([&] { select(8 * keys); }, toggle);
-    const auto ratio = cost_ratio(small, large, linear_runs);
+    const auto ratio = linear_ratio(small, large);
     check_that(ratio < linear_bound, "a Ctrl toggle grows faster than the keys: " + std::to_string(ratio));
     // An accessibility RemoveSelection takes the same path.
     select(keys);
@@ -5191,7 +5191,7 @@ void a_drag_of_many_keys_commits_once() {
             check(stored_time(f.document, "c-" + std::to_string(c) + "-x-" + std::to_string(k), time_property) ==
                 frame(k * 3 + 5), "a key did not move by 5 frames");
     const auto small = timed([&] { press(keys); }, release), large = timed([&] { press(8 * keys); }, release);
-    const auto ratio = cost_ratio(small, large, linear_runs);
+    const auto ratio = linear_ratio(small, large);
     check_that(ratio < linear_bound, "a release grows faster than the keys: " + std::to_string(ratio));
 }
 
@@ -5219,7 +5219,7 @@ void a_marquee_over_many_keys_is_linear() {
     };
     constexpr int keys = 2000;
     const auto small = timed([&] { show(keys); }, toggle), large = timed([&] { show(8 * keys); }, toggle);
-    const auto ratio = cost_ratio(small, large, linear_runs);
+    const auto ratio = linear_ratio(small, large);
     check_that(ratio < linear_bound, "a box grows faster than the keys: " + std::to_string(ratio));
 }
 
@@ -5514,7 +5514,7 @@ void a_preview_costs_the_dragged_keys() {
         moved = moved || (preview && preview->x + preview->width / 2 > from.x + 10 * f.rows().view().scale_x);
     };
     const auto small = timed([&] { press(dragged); }, move), large = timed([&] { press(8 * dragged); }, move);
-    const auto ratio = cost_ratio(small, large, constant_runs);
+    const auto ratio = constant_ratio(small, large);
     release();
     check(moved, "the moves did not move the preview");
     check_that(ratio < constant_bound, "a drag's move grows with the scene: " + std::to_string(ratio));
@@ -5918,7 +5918,7 @@ void value_edits_cost_no_scene() {
         }
     };
     const auto small = timed([&] { show(2000); }, commits), large = timed([&] { show(16000); }, commits);
-    const auto ratio = cost_ratio(small, large, constant_runs);
+    const auto ratio = constant_ratio(small, large);
     check_that(ratio < constant_bound, "a value edit grows with the other keys: " + std::to_string(ratio));
 }
 

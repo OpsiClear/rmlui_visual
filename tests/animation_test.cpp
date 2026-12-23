@@ -4312,9 +4312,8 @@ int main() {
                 check(out.sets > 0, "nothing was evaluated");
                 return Seconds(elapsed);
             };
-            const auto ratio = cost_ratio([&] { return run(channel_clip(false)); },
-                    [&] { return run(channel_clip(true)); }, linear_runs);
-            check(ratio < 32, "evaluation is not linear in the channels");
+            check(linear_cost([&] { return run(channel_clip(false)); }, [&] { return run(channel_clip(true)); }, 32),
+                    "evaluation is not linear in the channels");
         }},
         {"evaluation_cost_ignores_unrelated_objects", [] {
             // The same 100 channels in a document with n and with 8n unrelated objects: a bound of 3.
@@ -4433,20 +4432,33 @@ int main() {
                     "adding a clip grows with the document");
         }},
         {"adding_a_clip_costs_its_tracks_clips", [] {
-            // A clip added to a track of m and of 8m clips, which it walks once for the overlap and once for the name:
-            // a bound of 24.
-            static constexpr int adds = 50;
-            const auto trial = [](int clips) {
-                auto document = std::make_shared<Document>(many_clips(clips));
-                return timed([] {}, [document, clips] {
+            // The same 20 000 clips on eight tracks or on one, with a clip added to each track in turn. Adding walks the
+            // track's clips once for the overlap and once for the name, so both sides walk as many clips and the caches
+            // treat them alike: a bound of 3. A search of the track per clip measures about 6.
+            static constexpr int clips = 20000, rounds = 5;
+            const auto trial = [](int tracks) {
+                auto document = std::make_shared<Document>();
+                auto names = std::make_shared<std::vector<std::string>>();
+                Change change;
+                change.create("sequence-1", sequence_type);
+                for (int t = 0; t < tracks; ++t) {
+                    names->push_back("track-" + std::to_string(t));
+                    change.create_child("sequence-1", names->back(), track_type);
+                    for (int i = 0; i < clips / tracks; ++i)
+                        change.create_child(names->back(), names->back() + "-clip-" + std::to_string(i), clip_type,
+                                clip_at(i * 100, 100));
+                }
+                document->apply(change);
+                return timed([] {}, [document, names] {
                     std::size_t edits = 0;
-                    for (int i = 0; i < adds; ++i)
-                        edits += add_clip(*document, "track-1", Time{clips * 100 + i * 10}, Time{10}).change.edits()
-                                .size();
-                    check(edits == std::size_t(adds), "a clip was not built");
+                    for (int i = 0; i < rounds; ++i)
+                        for (const auto& track : *names)
+                            edits += add_clip(*document, track, Time{clips * 100 + i * 10}, Time{10}).change.edits()
+                                    .size();
+                    check(edits == rounds * names->size(), "a clip was not built");
                 });
             };
-            check(linear_cost(trial(500), trial(4000)), "adding a clip grows faster than its track's clips");
+            check(constant_cost(trial(8), trial(1)), "adding a clip grows faster than its track's clips");
         }},
         {"moving_a_tracks_clips_together_is_linear", [] {
             // Every clip of a track of m and of 8m clips without channels moved by half a clip in one edit, as a drag
