@@ -29,18 +29,23 @@ type WebSocketConstructor = {
   OPEN: number;
 };
 
+type SetTimeoutFn = (
+  callback: () => void,
+  timeout?: number,
+) => ReturnType<typeof setTimeout>;
+
 type WorkerRuntimeDeps = {
   WebSocketImpl: WebSocketConstructor;
   clearTimeoutFn: typeof clearTimeout;
   now: () => number;
   requestAnimationFrameFn: typeof requestAnimationFrame;
-  setTimeoutFn: typeof setTimeout;
+  setTimeoutFn: SetTimeoutFn;
 };
 
 class AsyncOrderLock {
   #acquired = false;
   #disposed = false;
-  #setTimeoutFn: typeof setTimeout;
+  #setTimeoutFn: SetTimeoutFn;
   #clearTimeoutFn: typeof clearTimeout;
   #waiters = new Set<{
     resolve: (acquired: boolean) => void;
@@ -48,7 +53,7 @@ class AsyncOrderLock {
   }>();
 
   constructor(
-    setTimeoutFn: typeof setTimeout = setTimeout,
+    setTimeoutFn: SetTimeoutFn = setTimeout,
     clearTimeoutFn: typeof clearTimeout = clearTimeout,
   ) {
     this.#setTimeoutFn = setTimeoutFn;

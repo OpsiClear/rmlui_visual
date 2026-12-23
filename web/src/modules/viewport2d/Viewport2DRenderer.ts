@@ -76,7 +76,7 @@ interface Request {
   key: TileKey;
   controller: AbortController;
   ready?: TilePixels | null;
-  deadline?: number;
+  deadline?: ReturnType<typeof setTimeout>;
 }
 
 interface PlannedTile {
@@ -102,7 +102,7 @@ interface InitialFit {
   pixelHeight: number;
   dpr: number;
   until: number;
-  timer?: number;
+  timer?: ReturnType<typeof setTimeout>;
 }
 
 interface Slide {
@@ -405,7 +405,10 @@ export class Viewport2DRenderer {
   private readonly blocked = new Set<string>();
   private wanted = new Set<string>();
   private readonly revisions = new Map<string, number>();
-  private readonly retries = new Map<string, { attempt: number; at: number; timer?: number }>();
+  private readonly retries = new Map<
+    string,
+    { attempt: number; at: number; timer?: ReturnType<typeof setTimeout> }
+  >();
   private readonly programs = new Map<Sampling, TileProgram>();
   private readonly vectorProgram: WebGLProgram;
   private markerUniform: WebGLUniformLocation | null | undefined;

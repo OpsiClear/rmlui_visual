@@ -10,7 +10,7 @@ async function withTimeout<T>(
   description: string,
   milliseconds = 10_000,
 ): Promise<T> {
-  let timer: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       operation,

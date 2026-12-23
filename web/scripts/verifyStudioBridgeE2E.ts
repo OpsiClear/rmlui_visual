@@ -1,4 +1,4 @@
-import { decode, encode } from "@msgpack/msgpack";
+import { decode } from "@msgpack/msgpack";
 import { fileURLToPath } from "node:url";
 import {
   batch,
@@ -7,6 +7,7 @@ import {
 } from "npm:solid-js@^1.9.10/dist/solid.js";
 import * as THREE from "three";
 import { parseUiConfig } from "../src/protocol/config/index.ts";
+import { encodeMessagePack } from "../src/protocol/messagePack.ts";
 import { WEBSOCKET_PROTOCOL } from "../src/protocol/version.ts";
 import { createWorkbenchStore } from "../src/workbench/index.ts";
 import {
@@ -34,7 +35,7 @@ async function withTimeout<T>(
   description: string,
   milliseconds = 8_000,
 ): Promise<T> {
-  let timer: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       operation,
@@ -139,7 +140,9 @@ async function openPeer(ws: WebSocket) {
 
   return {
     readBatch,
-    sender: createLayer1Sender((message) => ws.send(encode(message))),
+    sender: createLayer1Sender((message) =>
+      ws.send(encodeMessagePack(message))
+    ),
     close: async () => {
       ws.close(1000);
       const close = await withTimeout(closed, "the WebSocket close handshake");

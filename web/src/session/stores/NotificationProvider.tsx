@@ -151,7 +151,7 @@ export function NotificationProvider(props: ParentProps) {
   const [toasts, setToasts] = createSignal<Notification[]>([]);
   const quiet = () => viewer.workbenchStore.preferences.values().doNotDisturb;
   // A muted entry still has a lifetime, including its host's onClose callback.
-  const live = new Map<string, { timer?: number; remaining?: number; startedAt: number; paused?: boolean; onClose?: () => void }>();
+  const live = new Map<string, { timer?: ReturnType<typeof setTimeout>; remaining?: number; startedAt: number; paused?: boolean; onClose?: () => void }>();
 
   function retire(id: string) {
     const slot = live.get(id);

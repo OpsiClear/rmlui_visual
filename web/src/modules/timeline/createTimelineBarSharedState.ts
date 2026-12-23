@@ -122,11 +122,11 @@ export function createTimelineBarSharedState(
   >(null);
 
   const [ownerDocument, setOwnerDocument] = createSignal(initialDocument);
-  let seekThrottleTimeout: number | null = null;
+  let seekThrottleTimeout: ReturnType<typeof setTimeout> | null = null;
   let pendingSliderSeek: number | null = null;
   let pendingSeekFence: TimelineSeekFence | null = null;
-  let fpsOptimismTimeout: number | null = null;
-  let speedOptimismTimeout: number | null = null;
+  let fpsOptimismTimeout: ReturnType<typeof setTimeout> | null = null;
+  let speedOptimismTimeout: ReturnType<typeof setTimeout> | null = null;
   let isDragging = false;
   let previousValueEditorResetKey: string | null = null;
   let rangeRulerElement: HTMLDivElement | undefined;

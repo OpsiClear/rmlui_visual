@@ -1,4 +1,4 @@
-import { decode, encode } from "@msgpack/msgpack";
+import { decode } from "@msgpack/msgpack";
 import {
   type AgentSnapshot,
   isAgentCommand,
@@ -6,6 +6,7 @@ import {
   isAgentToolMessage,
   type WorkbenchAgentToolMessage,
 } from "../protocol/agent.ts";
+import { encodeMessagePack } from "../protocol/messagePack.ts";
 import { WEBSOCKET_PROTOCOL } from "../protocol/version.ts";
 import { isLayer1ViewMessage } from "../protocol/layer1Messages.ts";
 import { applyLayer1ViewMessage, emptyLayer1ViewState } from "../protocol/layer1ViewState.ts";
@@ -552,7 +553,7 @@ export class RmluiVisualClient {
         (record.id === "doc.setProperty" || record.id === "scene.set_property") &&
         typeof (record.params as Record<string, unknown> | undefined)?.value === "number") ||
       (record.type === "WorkbenchStreamOverrideMessage" && typeof record.value === "number");
-    this.ws.send(encode(payload, { ignoreUndefined: true, ...(forceIntegerToFloat ? { forceIntegerToFloat: true } : {}) }));
+    this.ws.send(encodeMessagePack(payload, { ignoreUndefined: true, ...(forceIntegerToFloat ? { forceIntegerToFloat: true } : {}) }));
   }
 
   nextId(prefix: string): string {

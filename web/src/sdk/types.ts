@@ -52,7 +52,7 @@ export interface OperatorResult {
 export interface WebSocketLike {
   readonly readyState: number;
   binaryType: string;
-  send(data: string | ArrayBuffer | Uint8Array): void;
+  send(data: string | ArrayBuffer | Uint8Array<ArrayBuffer>): void;
   close(code?: number, reason?: string): void;
   addEventListener(type: string, listener: (event: unknown) => void): void;
 }

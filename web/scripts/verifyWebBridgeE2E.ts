@@ -1,4 +1,4 @@
-import { decode, encode } from "@msgpack/msgpack";
+import { decode } from "@msgpack/msgpack";
 import { fileURLToPath } from "node:url";
 import {
   batch,
@@ -6,6 +6,7 @@ import {
   createSignal,
 } from "npm:solid-js@^1.9.10/dist/solid.js";
 import { parseUiConfig } from "../src/protocol/config/index.ts";
+import { encodeMessagePack } from "../src/protocol/messagePack.ts";
 import { WEBSOCKET_PROTOCOL } from "../src/protocol/version.ts";
 import { createWorkbenchStore } from "../src/workbench/index.ts";
 import {
@@ -26,7 +27,7 @@ async function withTimeout<T>(
   description: string,
   milliseconds = 5_000,
 ): Promise<T> {
-  let timer: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       operation,
@@ -200,7 +201,7 @@ async function verifySession(ws: WebSocket, expectedTitle: string) {
           if (message) return message;
         }
       };
-      ws.send(encode({
+      ws.send(encodeMessagePack({
         type: "WorkbenchOperatorInvokeMessage",
         id: "doc.createObject",
         params: { id: "e2e-cube", type: "mesh", parent: "world" },
@@ -219,7 +220,9 @@ async function verifySession(ws: WebSocket, expectedTitle: string) {
       const position = layout.panelPosition() === "Right" ? "Bottom" : "Right";
       layout.setPanelPosition(position);
       const snapshot = layout.serialize();
-      ws.send(encode({ type: "WorkbenchLayoutUpdateMessage", snapshot }));
+      ws.send(
+        encodeMessagePack({ type: "WorkbenchLayoutUpdateMessage", snapshot }),
+      );
       const echo = await withTimeout(
         waitForMessage("LayoutSnapshotMessage"),
         "the layout update echo",

@@ -82,7 +82,7 @@ export function createNodeGraphViewport(
   let pendingTheme = !canvas.isConnected;
   let hover: Hover = null;
   let keyboardFocus = false;
-  let previewTimer: number | undefined;
+  let previewTimer: ReturnType<typeof view.setTimeout> | undefined;
   let afterMotion = false;
   let pointerX = 0, pointerY = 0;
   let drag: {

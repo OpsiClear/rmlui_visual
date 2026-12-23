@@ -622,7 +622,7 @@ Deno.test("getWorkerRuntimeDeps binds timer functions to the worker global", () 
       timerCalls.push(delay);
       timeoutCallbackCount += 1;
       callback();
-      return 7 as ReturnType<typeof setTimeout>;
+      return 7;
     },
   } as unknown as typeof globalThis;
 
@@ -634,7 +634,7 @@ Deno.test("getWorkerRuntimeDeps binds timer functions to the worker global", () 
     frameTimestamp = timestamp;
   });
   runtimeDeps.setTimeoutFn(() => {}, 25);
-  runtimeDeps.clearTimeoutFn(9 as ReturnType<typeof setTimeout>);
+  runtimeDeps.clearTimeoutFn(9);
 
   assertEquals(runtimeDeps.WebSocketImpl, FakeWebSocket);
   assertEquals(runtimeDeps.now(), 42);
