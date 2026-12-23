@@ -1060,6 +1060,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.exit(1, f"Cannot check UI ownership: {error}\n")
     if errors:
         print("\n".join(errors), file=sys.stderr)
+        if args.host is not None:
+            print(
+                "Host applications must build UI through rmlui_visual's public framework APIs; "
+                "see docs/USING_THE_UI_FRAMEWORK.md and specs/feature_ownership.json.",
+                file=sys.stderr,
+            )
         return 1
     print("UI ownership contract passed")
     return 0

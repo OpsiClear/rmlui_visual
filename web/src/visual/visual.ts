@@ -1,3 +1,7 @@
+// Public @rmlui/visual browser UI framework entry point. Host web adapters must
+// build UI through these exports (bundled via web/sdk.mjs) rather than custom
+// shell chrome, 2D graph renderers, or private web/src/ imports. See
+// docs/USING_THE_UI_FRAMEWORK.md and tools/contracts/check_ui_ownership.py --host.
 export {
   type BuiltinColorThemeData,
   VSCODE_BUILTIN_THEMES,

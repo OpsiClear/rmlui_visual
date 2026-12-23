@@ -1,9 +1,49 @@
 # rmlui_visual
 
-`rmlui_visual` is a C++17 RmlUi workbench for desktop applications. Its
-VS Code-inspired layout has a left activity rail, a utility area at the foot
-of the rail, and grouped commands above the main content. Hosts can reserve
-these regions around their own sidebar, editor and tool panels.
+`rmlui_visual` is a cross-platform UI framework for desktop (C++17 / RmlUi) and
+browser (`@rmlui/visual`) applications. Any application using `rmlui_visual`
+must build its UI on the framework's public shell, controls, collections,
+settings, localization, theming, user-story guide, and viewport components
+rather than implementing custom chrome or duplicate widgets.
+
+Its VS Code-inspired layout provides a title bar, menu bar, left activity rail
+with bottom utilities, primary/secondary sidebars, grouped toolbars, editor
+tabs/splits, panel, and status bar. Hosts supply domain data, projections,
+commands, and view content around these framework-owned regions.
+
+## Build apps on the UI framework
+
+The framework owns shell layout, chrome, control states, focus and keyboard
+navigation, accessibility semantics, design tokens/themes/icons, settings and
+portable profiles, display-language switching, user-story recording/guidance,
+collections, dialogs, and standard viewports. The host owns its domain data,
+commands, availability rules, layout defaults, and business logic.
+
+- **Desktop (C++17 / RmlUi):** load a shared manifest with
+  `load_workbench_manifest_file()` / `load_workbench_manifest_json()`
+  (`<rmlui_visual/workbench_manifest.hpp>`), bind with
+  `WorkbenchRegistration`, `Workbench`, and `WorkbenchController`
+  (`<rmlui_visual/workbench.hpp>`), mount content panes with `RmlPanes`, and
+  place `Workbench::theme_stylesheet()` first in every host RML document.
+- **Browser (`@rmlui/visual`):** write a thin adapter importing only from
+  `@rmlui/visual` and relative `.json` files, mount with `mountWorkbench()` /
+  `createWorkbenchController()`, and bundle with `buildWorkbench()` from
+  `web/sdk.mjs`.
+
+Host applications must not include private headers, import `web/src/`, fork
+framework types or chrome, override framework-owned tab/navigation/tool-state
+styles or theme roles, redefine reserved settings, or hand-edit generated
+`workbench.js` / `workbench.css` bundles.
+
+See [Using the UI framework](docs/USING_THE_UI_FRAMEWORK.md) for the complete
+primitive table and checklist, and
+[feature ownership contract](specs/feature_ownership.json) for the canonical
+boundary specification. Enforce it against any consuming app with:
+
+```sh
+python tools/contracts/check_ui_ownership.py --host /path/to/app \
+  --host-source <cpp_dir> --web-adapter <entry.tsx> --web-bundle <out_dir>
+```
 
 ## Build and try the example
 
@@ -85,6 +125,7 @@ cmake --install build/sdk --config Release --prefix /path/to/sdk
 The installed package includes the static libraries, public headers,
 matching bundled GLFW, RmlUi, HarfBuzz, SheenBidi and FreeType, and their notices. Its default
 workbench document and styles are embedded. The resource directory supplies
+`README.md`, `USING_THE_UI_FRAMEWORK.md`, `feature_ownership.json`,
 the Notes source, its extension manifests, and IBM Plex Sans Regular and Semibold with
 its SIL Open Font License.
 

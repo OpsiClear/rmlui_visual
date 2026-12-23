@@ -27,7 +27,8 @@ rmlui_visual_install_target(timeline_model)
 install(DIRECTORY core/timeline_model/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 rmlui_visual_install_target(node_graph_model)
 install(DIRECTORY core/node_graph_model/include/rmlui_visual DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
-install(FILES README.md DESTINATION "${rmlui_visual_resource_dir}")
+install(FILES README.md docs/USING_THE_UI_FRAMEWORK.md specs/feature_ownership.json
+  DESTINATION "${rmlui_visual_resource_dir}")
 
 if(RMLUI_VISUAL_BUILD_WORKBENCH OR RMLUI_VISUAL_BUILD_WEB_BRIDGE)
   rmlui_visual_install_target(extensions)

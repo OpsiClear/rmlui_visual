@@ -1,4 +1,6 @@
+import contextlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -899,6 +901,16 @@ class UiOwnershipTests(unittest.TestCase):
         self.assertTrue(any("missing production host" in error for error in MODULE.check(self.framework, empty)))
         put(empty, "cpp/gui.cpp", '// #include <rmlui_visual/workbench.hpp>')
         self.assertTrue(any("no public" in error for error in MODULE.check(self.framework, empty)))
+
+    def test_host_cli_failure_prints_framework_guidance(self):
+        empty = self.framework.parent / "empty_host"
+        put(empty, "cpp/gui.cpp", "int main() { return 0; }")
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            rc = MODULE.main(["--host", str(empty)])
+        self.assertEqual(rc, 1)
+        self.assertIn("docs/USING_THE_UI_FRAMEWORK.md", stderr.getvalue())
+        self.assertIn("specs/feature_ownership.json", stderr.getvalue())
 
 
 if __name__ == "__main__":

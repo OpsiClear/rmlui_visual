@@ -1,5 +1,11 @@
 #pragma once
 
+// Public desktop UI framework entry point. Applications using rmlui_visual must
+// build their UI on the framework's shell, controls, collections, settings,
+// localization, design tokens and viewports rather than custom chrome or forked
+// widgets. See docs/USING_THE_UI_FRAMEWORK.md, specs/feature_ownership.json and
+// tools/contracts/check_ui_ownership.py --host.
+
 #include <array>
 #include <cstddef>
 #include <cstdint>

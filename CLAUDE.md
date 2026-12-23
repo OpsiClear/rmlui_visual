@@ -2,6 +2,15 @@
 
 `rmlui_visual` is a C++17 workbench and headless session engine (`core/`, `modules/`, `apps/`, with C++20 in the Dawn targets), paired with a SolidJS Layer 1 web frontend and JS/TS SDK (`web/`), and a Python nanobind + remote SDK (`bindings/python/`). Preserve public C++ APIs and Layer 1 protocol compatibility for downstream hosts.
 
+## Host applications must use the UI framework
+
+Any application using `rmlui_visual` must build its UI on the public framework APIs rather than custom chrome, duplicate widgets, standalone settings screens, hand-rolled dialogs, separate localization layers, theme overrides, or custom graph/2D/3D renderers. See [`docs/USING_THE_UI_FRAMEWORK.md`](docs/USING_THE_UI_FRAMEWORK.md) and [`specs/feature_ownership.json`](specs/feature_ownership.json) (both installed to `${rmlui_visual_RESOURCE_DIR}`).
+
+- **Desktop entry points:** `load_workbench_manifest_file()` / `load_workbench_manifest_json()`, `WorkbenchRegistration`, `Workbench`, `WorkbenchController`, `RmlPanes`, and `Workbench::theme_stylesheet()` first in every host RML document.
+- **Browser entry points:** import only from `@rmlui/visual` and relative `.json` inputs, mount via `mountWorkbench()` / `createWorkbenchController()`, and bundle via `buildWorkbench()` in `web/sdk.mjs`.
+- **Forbidden shortcuts:** private headers (`detail/`, `internal/`, `private/`, `core/*/src/`, `modules/*/src/`), `web/src/` imports or private aliases, forked framework types/chrome, overriding framework-owned tab/navigation/tool-state selectors or tab tokens/theme roles, redefining reserved framework settings, or hand-editing generated `workbench.js` / `workbench.css`.
+- **Host verification gates:** `python tools/contracts/check_ui_ownership.py --host <app> [--host-source <cpp_dir>] [--web-adapter <entry.tsx> --web-bundle <out_dir>] [--host-features <profile.json>]` and `python tools/contracts/check_locales.py --host <app>`.
+
 ## Build, test, and automated gates
 
 - Headless Web Bridge build:

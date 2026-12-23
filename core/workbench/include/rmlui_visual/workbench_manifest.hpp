@@ -1,5 +1,9 @@
 #pragma once
 
+// Shared desktop/browser UI framework manifest and registration entry point.
+// Declare containers, views, commands, layout defaults and app settings here
+// rather than hardcoding parallel shell chrome. See docs/USING_THE_UI_FRAMEWORK.md.
+
 #include <rmlui_visual/ui_config.hpp>
 #include <rmlui_visual/widget_manager.hpp>
 

@@ -1,3 +1,6 @@
+# Consuming applications should build their UI on rmlui_visual's public
+# framework components rather than custom chrome or forked widgets. See
+# ${rmlui_visual_RESOURCE_DIR}/USING_THE_UI_FRAMEWORK.md and feature_ownership.json.
 @PACKAGE_INIT@
 
 set_and_check(rmlui_visual_RESOURCE_DIR "@PACKAGE_rmlui_visual_resource_dir@")
