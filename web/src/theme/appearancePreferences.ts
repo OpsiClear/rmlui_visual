@@ -115,7 +115,7 @@ function readTheme(json: string | null | undefined) {
   }
 }
 
-function themeMode(theme: VSCodeTheme | undefined): ThemeMode | null {
+export function themeMode(theme: VSCodeTheme | undefined): ThemeMode | null {
   if (!theme) return null;
   return theme.type === "light" || theme.type === "hcLight" ? "light" : "dark";
 }

@@ -27,13 +27,13 @@ std::filesystem::path user_settings_file(std::string_view application);
 // entries that this store changed, so two windows keep each other's changes.
 class SettingsStore {
 public:
-    using Save = std::function<void(SettingScope scope, std::string_view id)>;
+    using Save = std::function<void(SettingScope scope, const std::vector<std::string>& ids)>;
     using Watch = std::function<void(std::string_view id, const SettingValue& value)>;
 
     // An empty path keeps the values in memory.
     explicit SettingsStore(std::filesystem::path file = {});
-    // For a host with a settings file of its own. `save` runs after each user or workspace change, and throws to report
-    // a failure.
+    // For a host with a settings file of its own. `save` runs once after each user or workspace change, with the
+    // settings that it changed, and throws to report a failure.
     explicit SettingsStore(Save save);
     SettingsStore(const SettingsStore&) = delete;
     SettingsStore& operator=(const SettingsStore&) = delete;
@@ -49,6 +49,12 @@ public:
     // shared_value() are accepted too, such as a theme's preset ID.
     bool set(std::string_view id, const SettingValue& value, SettingScope scope = SettingScope::User);
     bool reset(std::string_view id, SettingScope scope = SettingScope::User);
+    struct Change {
+        std::string id;
+        std::optional<SettingValue> value;  // Nothing resets the setting.
+    };
+    // Several changes as one, with a single save. False means that an unknown setting or invalid value was left out.
+    bool apply(const std::vector<Change>& changes, SettingScope scope = SettingScope::User);
 
     // Selects the values that SettingScope::Workspace refers to, such as those of a folder.
     void set_workspace(std::string name);
@@ -86,8 +92,7 @@ private:
     void remember(SettingScope scope, std::string_view id);
     void adopt(Settings settings);
     void notify(std::string_view id);
-    bool change(std::string_view id, SettingScope scope, std::optional<SettingValue> value);
-    void write(SettingScope scope, std::string_view id);
+    void write(SettingScope scope, const std::vector<std::string>& ids);
     std::string merged(const std::optional<std::string>& current) const;
 };
 

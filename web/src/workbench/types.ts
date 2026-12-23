@@ -51,6 +51,14 @@ export interface ActivityDestination {
   order?: number;
 }
 
+/** Shows and hides one dock. Labels are English keys. */
+export interface LayoutButton {
+  id: string;
+  area: Exclude<ViewArea, "Editor" | "Floating">;
+  label: string;
+  toggle: string;
+}
+
 export interface BreadcrumbItem {
   id: string;
   label: string;
@@ -136,6 +144,8 @@ export interface QuickPickPrompt {
   items: QuickPickItem[];
   onAccept: (id: string) => void;
   onDismiss?: () => void;
+  /** Until something is typed, head each category's rows with its name instead of prefixing their titles. */
+  grouped?: boolean;
 }
 
 export interface ActionPlacement {
@@ -221,6 +231,12 @@ export interface CollectionRow {
   progress?: CollectionProgress;
   badge?: string;
   disabledReason?: string;
+  /** Drawn in place of the color swatch and tinted with `color`, such as "$(check_circle)". */
+  icon?: string;
+  /** What the icon means, for screen readers and the row's tooltip. */
+  iconLabel?: string;
+  /** Starts a new part of the list: a line and a little space above the row, unless it is the first one. */
+  separated?: boolean;
 }
 
 export interface CollectionEmptyAction {

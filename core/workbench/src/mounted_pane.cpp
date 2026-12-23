@@ -35,7 +35,12 @@ void MountedPane::set_visible(bool show) {
     if (show == visible || !root()) return;
     const bool covering = workbench && modal();
     if (covering && show) workbench->impl_->cover_panes();
-    if (!show && workbench) blur();
+    if (!show && workbench) {
+        blur();
+        // No frame updates the context after its last pane hides, so the tooltip under the pointer would stay.
+        auto& context = *root()->GetContext();
+        if (belongs_to(context.GetHoverElement(), root())) context.ProcessMouseLeave();
+    }
     visible = show;
     panes_.set_visible("pane", show);
     if (!covering) return;
@@ -137,6 +142,7 @@ bool MountedPane::input(const QuickPickInput& input) {
 
     if (!input.text.empty() || !input.keys.empty() || point.space) workbench->set_focus_origin(FocusOrigin::Keyboard);
     const bool editing = focused_text() != nullptr;
+    if (!editing && !input.text.empty() && !point.ctrl && !input.alt) type(input.text);
     if (editing && (!point.ctrl || input.alt)) {
         for (const char32_t character : input.text)
             if (character >= U' ' && character != U'\x7f') context.ProcessTextInput(static_cast<Rml::Character>(character));

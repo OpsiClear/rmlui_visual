@@ -93,6 +93,8 @@
 
 .workbench-activity-announcement {
   position: absolute;
+  /* After the workbench it would lie just below the window and make the page scroll. */
+  inset: 0 auto auto 0;
   width: var(--border-width);
   height: var(--border-width);
   overflow: hidden;

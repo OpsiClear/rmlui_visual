@@ -1188,6 +1188,7 @@ void Workbench::Impl::sync_collection_rows() {
 
 void Workbench::Impl::submit_collection_accessibility(CollectionView& view) {
     if (!view.submit_accessibility(collection_requests)) return;
+    dispatch_due = true;
     context->Update();
     focused = true;
     show_keyboard_navigation(true);
@@ -1245,6 +1246,11 @@ std::string_view Workbench::collection_selection(std::string_view mount) const {
 bool Workbench::select_collection_row(std::string_view row, std::string_view mount, bool reveal) {
     const auto at = impl_->collections.find(mount);
     return at != impl_->collections.end() && at->second.select(row, reveal);
+}
+
+bool Workbench::reveal_collection_row(std::string_view row, std::string_view mount) {
+    const auto at = impl_->collections.find(mount);
+    return at != impl_->collections.end() && at->second.scroll_to(row);
 }
 
 std::optional<std::string> Workbench::take_collection_activation(std::string_view mount) {

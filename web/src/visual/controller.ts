@@ -36,6 +36,7 @@ export type {
   ActionStory,
   ActionStoryCatalog,
   ActionStoryHost,
+  ActionStoryMatch,
   ActionStoryProgress,
   ActionStoryStep,
 } from "../workbench/actionStories.ts";
@@ -98,7 +99,7 @@ export interface WorkbenchControllerOptions {
   stories?: unknown;
 }
 
-/** Declared user stories and what this session has done towards them. */
+/** Declared user stories and the progress of the one that the user follows. */
 export interface WorkbenchStories extends ActionRecorder {
   readonly catalog: ActionStoryCatalog;
 }

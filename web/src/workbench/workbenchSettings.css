@@ -30,6 +30,7 @@
   grid-template:
     "title title close" auto
     "search search search" auto
+    "sections count count" auto
     "sections content content" minmax(var(--size-editor-tab), 1fr)
     "status status status" auto / var(--size-menu-min) minmax(0, 1fr) auto;
   height: 100%;
@@ -72,6 +73,33 @@
   pointer-events: none;
 }
 
+.wb-settings-filter {
+  border: var(--border-width) solid transparent;
+}
+
+.wb-settings-filter[aria-pressed="true"] {
+  background-color: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  border-color: var(--vscode-focusBorder);
+}
+
+/* Beside the list of sections, which must not move as results come and go. */
+.wb-settings-count {
+  grid-area: count;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-3);
+  min-width: 0;
+  padding-inline: var(--space-4);
+}
+
+/* As tall as the link, so that the link does not move the rows either. */
+.wb-settings-count > [role="status"]:not(:empty) {
+  display: flex;
+  align-items: center;
+  min-height: var(--size-control);
+}
+
 .wb-settings-sections {
   grid-area: sections;
   display: flex;
@@ -111,9 +139,8 @@
   background-color: var(--vscode-list-hoverBackground);
 }
 
+/* No fill, as in VS Code. The text and the focus ring would lose their contrast on it. */
 .wb-settings-entry[aria-current="true"] {
-  background-color: var(--vscode-list-inactiveSelectionBackground);
-  color: var(--vscode-list-inactiveSelectionForeground, inherit);
   border-inline-start-color: var(--vscode-focusBorder);
   font-weight: 600;
 }
@@ -143,7 +170,7 @@
   scroll-padding: var(--space-3);
 }
 
-.wb-settings-content > :is(.wb-settings-page, .wb-profiles, .wb-user-data, [role="status"]:not(:empty)) {
+.wb-settings-content > :is(.wb-settings-page, .wb-profiles, .wb-user-data) {
   padding-top: var(--space-3);
 }
 
@@ -246,14 +273,14 @@
   border-radius: var(--radius-s);
   background: transparent;
   color: var(--vscode-textLink-foreground);
+  text-align: start;
   font: inherit;
   overflow-wrap: anywhere;
   cursor: pointer;
 }
 
 .wb-setting-reset:hover {
-  color: var(--vscode-textLink-activeForeground);
-  background: var(--vscode-toolbar-hoverBackground);
+  text-decoration: underline;
 }
 
 .wb-setting-items,
@@ -289,9 +316,20 @@
     grid-template:
       "title close" auto
       "search search" auto
+      "count count" auto
       "jump jump" auto
       "content content" minmax(var(--size-editor-tab), 1fr)
       "status status" auto / minmax(0, 1fr) auto;
+  }
+
+  /* The filter stays beside the field, and the scope goes below both. */
+  .wb-settings-search > input {
+    flex-basis: 0;
+    min-width: 0;
+  }
+
+  .wb-settings-search > fieldset {
+    flex-basis: 100%;
   }
 
   .wb-settings-sections {
@@ -390,8 +428,9 @@
   outline: none;
 }
 
-/* The section list clips an outline drawn outside its entries. */
+/* The section list clips an outline drawn outside its entries. Inside, it needs the plain background. */
 .wb-settings-entry:focus-visible {
+  background-color: transparent;
   outline-offset: calc(-1 * var(--border-indicator));
 }
 
@@ -399,6 +438,16 @@
   .wb-settings-entry,
   .wb-setting {
     border-inline-start-color: Canvas;
+  }
+
+  .wb-settings-filter,
+  .wb-settings-search .rvis-theme-choices span {
+    border-color: Canvas;
+  }
+
+  .wb-settings-filter[aria-pressed="true"],
+  .wb-settings-search .rvis-theme-choices input:checked + span {
+    border-color: Highlight;
   }
 
   .wb-settings-entry[aria-current="true"],

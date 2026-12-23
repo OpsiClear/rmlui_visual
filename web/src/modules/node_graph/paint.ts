@@ -99,6 +99,7 @@ function elide(
 export class Paint {
   detail = new GraphDetail(1);
   dimmed = false;
+  // Device pixels in a logical pixel. The interface scale is part of it.
   private dpr = 1;
   // Each placed tick occupies [left, right, centerY] in projected pixels.
   private readonly ticks: number[] = [];

@@ -2,6 +2,7 @@
   "core": [
     "appearance.language",
     "appearance.theme",
+    "appearance.previousTheme",
     "appearance.scale",
     "appearance.textSize",
     "appearance.density",
@@ -22,13 +23,20 @@
     "notifications.doNotDisturb"
   ],
   "settings": {
+    "appearance.previousTheme": {
+      "title": "Previous color theme",
+      "category": "Appearance",
+      "portable": "previousTheme",
+      "default": "",
+      "hidden": true
+    },
     "workbench.compactRail": {
       "title": "Compact Activity Bar",
       "description": "Use a narrower Activity Bar with smaller icons.",
       "category": "Layout",
       "portable": "compactRail",
       "default": false,
-      "keywords": "rail side icons"
+      "keywords": "rail sidebar side bar narrow small slim left toolbar icons"
     },
     "workbench.quickInput": {
       "title": "Quick Input position",
@@ -40,21 +48,23 @@
         { "value": "top", "label": "Top" },
         { "value": "center", "label": "Center" }
       ],
-      "keywords": "quick open command palette picker"
+      "keywords": "quick open command palette picker search box popup dialog location middle"
     },
     "workbench.statusBarVisible": {
       "title": "Show Status Bar",
       "description": "Show the Status Bar at the bottom of the window.",
       "category": "Layout",
       "portable": "statusBarVisible",
-      "default": true
+      "default": true,
+      "keywords": "hide footer bottom statusbar"
     },
     "workbench.centeredLayout": {
       "title": "Centered layout",
       "description": "Keep the editor in a centered column on wide windows.",
       "category": "Layout",
       "portable": "centeredLayout",
-      "default": false
+      "default": false,
+      "keywords": "center centre middle narrow width margin reading ultrawide"
     },
     "workbench.hiddenTools": {
       "title": "Hidden toolbar actions",
@@ -62,7 +72,7 @@
       "category": "Layout",
       "portable": "hiddenTools",
       "default": [],
-      "keywords": "restore show visibility"
+      "keywords": "restore show again unhide bring back missing visibility"
     },
     "workbench.hiddenStatus": {
       "title": "Hidden status items",
@@ -70,7 +80,7 @@
       "category": "Layout",
       "portable": "hiddenStatus",
       "default": [],
-      "keywords": "restore show visibility"
+      "keywords": "restore show again unhide bring back missing visibility"
     },
     "editor.enablePreview": {
       "title": "Enable preview tabs",
@@ -79,7 +89,7 @@
       "portable": "enablePreview",
       "constant": "preview",
       "default": true,
-      "keywords": "temporary reuse single click"
+      "keywords": "temporary reuse single click replace italic"
     },
     "editor.pinnedSizing": {
       "title": "Pinned tab sizing",
@@ -92,21 +102,23 @@
         { "value": "shrink", "label": "Shrink" },
         { "value": "compact", "label": "Compact" }
       ],
-      "keywords": "width size"
+      "keywords": "width size narrow small"
     },
     "editor.pinnedRow": {
       "title": "Separate pinned tab row",
       "description": "Show pinned tabs in their own row above the others.",
       "category": "Editor",
       "portable": "pinnedRow",
-      "default": false
+      "default": false,
+      "keywords": "second line two rows"
     },
     "editor.dimInactive": {
       "title": "Dim inactive editor groups",
       "description": "Fade the editor groups that do not have focus.",
       "category": "Editor",
       "portable": "dimInactive",
-      "default": false
+      "default": false,
+      "keywords": "darken unfocused opacity transparent highlight active split"
     },
     "notifications.doNotDisturb": {
       "title": "Do Not Disturb",
@@ -114,7 +126,7 @@
       "category": "Notifications",
       "portable": "doNotDisturb",
       "default": false,
-      "keywords": "silence mute toast"
+      "keywords": "silence silent mute quiet toast popup messages alerts"
     }
   }
 }

@@ -66,6 +66,10 @@ const reset = (id: string) => row(id)!.querySelector<HTMLButtonElement>(".wb-set
 const rows = () => [...document.querySelectorAll<HTMLElement>(".wb-setting")].map((item) => item.dataset.setting);
 const entries = () => [...document.querySelectorAll<HTMLButtonElement>(".wb-settings-entry")];
 const current = () => document.querySelector<HTMLElement>('.wb-settings-entry[aria-current="true"]')?.textContent;
+const entry = (title: string) => entries().find((item) => item.textContent === title)!;
+const count = () => document.querySelector('.wb-settings-count [role="status"]')!.textContent;
+const resetAll = () => document.querySelector<HTMLButtonElement>(".wb-settings-count button");
+const modifiedFilter = () => document.querySelector<HTMLButtonElement>('[aria-label="Show Modified Settings"]')!;
 const footer = () => document.querySelector(".wb-settings-status")!.textContent!;
 // Comparing elements with assert.equal prints both trees on failure, which takes minutes.
 const focused = (element: Element) => document.activeElement === element;
@@ -216,8 +220,181 @@ Deno.test("each setting type saves at once, keeps input that does not fit, and i
     assert.ok(focused(input("garden.beds.depth")));
     search("@modified @id:garden.map.labels");
     reset("garden.map.labels")!.click();
-    assert.deepEqual(rows(), []);
-    assert.ok(focused(searchInput()));
+    assert.ok(focused(input("garden.map.labels")));
+  } finally {
+    await app.dispose();
+  }
+});
+
+Deno.test("a row that the search found stays while its value passes the default, until the query changes", async () => {
+  const app = mountSettings();
+  const { preferences } = app.store;
+  try {
+    preferences.setSetting("appearance.scale", 1.1);
+    app.open();
+    search("@modified");
+    const scale = select("appearance.scale");
+    scale.focus();
+    for (const value of ["1", "0.9", "1"]) {
+      change(scale, value);
+      assert.equal(preferences.setting("appearance.scale"), Number(value));
+      assert.ok(scale.isConnected && focused(scale));
+      assert.equal(row("appearance.scale")!.classList.contains("wb-setting-modified"), value !== "1");
+      assert.equal(count(), "1 setting found");
+    }
+    // A change from elsewhere joins the result. A new query starts over.
+    preferences.setSetting("garden.contact", "Ada");
+    assert.deepEqual(rows(), ["appearance.scale", "garden.contact"]);
+    search("@modified ");
+    assert.deepEqual(rows(), ["garden.contact"]);
+    // Changing the language translates the words that found its row.
+    search("translation");
+    change(select("appearance.language"), "de");
+    search("sprache");
+    change(select("appearance.language"), "en");
+    assert.deepEqual(rows(), ["appearance.language"]);
+  } finally {
+    await app.dispose();
+  }
+});
+
+Deno.test("the filter shows changed settings, and Reset All with its Undo saves once", () =>
+  withStorage(async (storage) => {
+    const app = mountSettings({ scope: "reset-all-check" });
+    const { preferences } = app.store;
+    const ids = ["appearance.theme", "appearance.scale", "garden.map.grid", "garden.contact"];
+    const chosen = ["nord", 1.2, "lines", "Ada"], defaults = ["", 1, "dots", ""];
+    const values = () => ids.map(preferences.setting);
+    const { setItem } = storage;
+    let writes = 0;
+    try {
+      for (const [index, id] of ids.entries()) preferences.setSetting(id, chosen[index]);
+      Object.defineProperty(storage, "setItem", {
+        configurable: true,
+        value(key: string, value: string) {
+          ++writes;
+          setItem.call(storage, key, value);
+        },
+      });
+      app.open();
+      assert.equal(resetAll(), null);
+      search("map");
+      modifiedFilter().focus();
+      modifiedFilter().click();
+      assert.equal(searchInput().value, "@modified map");
+      assert.deepEqual(rows(), ["garden.map.grid"]);
+      assert.equal(modifiedFilter().getAttribute("aria-pressed"), "true");
+      assert.ok(focused(modifiedFilter()));
+      // Only what the search shows.
+      resetAll()!.click();
+      assert.deepEqual(values(), chosen.with(2, "dots"));
+      resetAll()!.click();
+      assert.deepEqual(values(), chosen);
+      modifiedFilter().click();
+      assert.equal(searchInput().value, "map");
+      assert.equal(resetAll(), null);
+
+      search("@modified");
+      assert.equal(count(), "4 settings found");
+      const all = resetAll()!;
+      assert.equal(all.textContent, "Reset All");
+      all.focus();
+      writes = 0;
+      all.click();
+      assert.equal(writes, 1);
+      assert.deepEqual(values(), defaults);
+      assert.deepEqual(rows(), ids);
+      assert.equal(all.textContent, "Undo");
+      assert.equal(all.getAttribute("aria-label"), "Undo: Reset All");
+      assert.ok(focused(all));
+      all.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+      assert.deepEqual(values(), defaults, "a double click keeps the reset");
+      all.click();
+      assert.equal(writes, 2);
+      assert.deepEqual(values(), chosen);
+      assert.equal(all.textContent, "Reset All");
+      assert.equal(all.getAttribute("aria-label"), null);
+
+      all.click();
+      change(select("garden.map.grid"), "lines");
+      assert.equal(resetAll()!.textContent, "Reset All", "another change ends the offer");
+      resetAll()!.click();
+      search("@modified ");
+      assert.equal(count(), "No matching settings");
+      assert.equal(resetAll(), null, "a new query ends the offer");
+      // Pages without settings lead back to them.
+      button("Profiles");
+      modifiedFilter().click();
+      assert.equal(searchInput().value, "@modified");
+      button("Keyboard Shortcuts");
+      assert.equal(document.querySelector(".wb-settings-filter"), null);
+    } finally {
+      Object.defineProperty(storage, "setItem", { configurable: true, value: setItem });
+      await app.dispose();
+    }
+  }));
+
+Deno.test("Undo stays while another window saves a shortcut, and ends when that window changes a setting", () =>
+  withStorage(async (storage) => {
+    const view = document.defaultView!;
+    const scope = "undo-check";
+    const key = `rmlui_visual.workbench-preferences.v1:${scope}`;
+    const app = mountSettings({ scope });
+    const { preferences } = app.store;
+    function saveElsewhere(change: Record<string, unknown>) {
+      const theirs = JSON.parse(storage.getItem(key)!);
+      Object.assign(theirs.profiles[0], change);
+      storage.setItem(key, JSON.stringify(theirs));
+      view.dispatchEvent(new view.StorageEvent("storage", { key, storageArea: storage }));
+    }
+    try {
+      preferences.setSetting("workbench.hiddenTools", ["draw"]);
+      preferences.setSetting("appearance.scale", 1.2);
+      app.open();
+      search("@modified size");
+      resetAll()!.click();
+      saveElsewhere({ bindings: { "workbench.action.quickOpen": "Alt+P" } });
+      assert.equal(preferences.shortcut("workbench.action.quickOpen"), "Alt+P");
+      assert.equal(resetAll()?.textContent, "Undo");
+      resetAll()!.click();
+      assert.equal(preferences.setting("appearance.scale"), 1.2);
+      assert.equal(preferences.shortcut("workbench.action.quickOpen"), "Alt+P");
+      resetAll()!.click();
+      saveElsewhere({ user: { hiddenTools: ["erase"] } });
+      assert.equal(resetAll(), null);
+    } finally {
+      await app.dispose();
+    }
+  }));
+
+Deno.test("everyday words find a setting, in English and in the language on screen", async () => {
+  const app = mountSettings({ notifications: true });
+  try {
+    app.open();
+    for (const [language, words] of Object.entries({
+      en: {
+        bigger: "appearance.scale", larger: "appearance.textSize", sidebar: "workbench.compactRail",
+        "make text bigger": "appearance.textSize", "make everything bigger": "appearance.scale",
+        darkmode: "appearance.theme", "night mode": "appearance.theme", footer: "workbench.statusBarVisible",
+        "screen reader": "accessibility.signals", epilepsy: "accessibility.reducedMotion", german: "appearance.language",
+        // Whoever cannot read the interface searches in another language.
+        Sprache: "appearance.language", 语言: "appearance.language",
+      },
+      de: {
+        dunkel: "appearance.theme", Kontrast: "appearance.theme", Schriftgröße: "appearance.textSize",
+        größer: "appearance.scale", "Schrift größer machen": "appearance.textSize",
+        Seitenleiste: "workbench.compactRail", Spanisch: "appearance.language", darkmode: "appearance.theme",
+      },
+      ja: { ダーク: "appearance.theme", 大きく: "appearance.scale", ドイツ語: "appearance.language" },
+      "zh-CN": { 深色: "appearance.theme", 字号: "appearance.textSize" },
+      "zh-TW": { 深色: "appearance.theme" },
+    })) {
+      app.store.preferences.setSetting("appearance.language", language);
+      for (const [word, id] of Object.entries(words)) {
+        search(word);
+        assert.ok(rows().includes(id), `${language}: ${word} finds ${rows().join(", ") || "nothing"}`);
+      }
+    }
   } finally {
     await app.dispose();
   }
@@ -352,6 +529,50 @@ Deno.test("the section list moves with the arrow keys, and pages follow the sect
     assert.equal(current(), "Settings Sync");
     assert.equal(app.open("Nowhere"), false);
     assert.equal(current(), "Settings Sync");
+  } finally {
+    await app.dispose();
+  }
+});
+
+Deno.test("Tab and Enter go from a section's entry to its first setting, and Shift+Tab goes back", async () => {
+  const app = mountSettings();
+  try {
+    app.open("Beds");
+    const beds = entry("Beds");
+    for (const key of ["Tab", "Enter"]) {
+      beds.focus();
+      assert.ok(press(key));
+      assert.ok(focused(input("garden.beds.depth")), key);
+      assert.ok(press("Tab", { shiftKey: true }));
+      assert.ok(focused(beds), `Shift+Tab after ${key}`);
+    }
+    beds.click();
+    assert.ok(focused(beds));
+    // Reset comes before the control. Enter must not land on it, and a held Enter must not press anything.
+    app.store.preferences.setSetting("garden.beds.depth", 45);
+    press("Enter");
+    assert.ok(focused(input("garden.beds.depth")));
+    assert.ok(press("Enter", { repeat: true }));
+    assert.ok(!press("Tab", { shiftKey: true }));
+    reset("garden.beds.depth")!.focus();
+    assert.ok(press("Tab", { shiftKey: true }));
+    assert.ok(focused(beds));
+    // A narrow window has a menu instead of the list.
+    const menu = document.querySelector<HTMLSelectElement>(".wb-settings-jump")!;
+    menu.focus();
+    change(menu, [...menu.options].find((option) => option.textContent === "Map")!.value);
+    assert.ok(press("Tab"));
+    assert.ok(focused(select("garden.map.grid")));
+    // A page is a single part, which Tab reaches in the usual order.
+    entry("Profiles").focus();
+    assert.ok(!press("Tab"));
+    assert.ok(press("Enter"));
+    assert.equal(current(), "Profiles");
+    assert.ok(focused(document.querySelector(".wb-profiles select")!));
+    // On a page, the entry of a section goes to that section.
+    entry("Layout").focus();
+    assert.ok(press("Enter"));
+    assert.ok(focused(input("workbench.compactRail")));
   } finally {
     await app.dispose();
   }
@@ -514,6 +735,24 @@ Deno.test("the footer says why changes are not saved, and saved values that do n
       assert.equal(input("garden.beds.depth").value, "10");
     } finally {
       console.warn = warn;
+      await app.dispose();
+    }
+  }));
+
+Deno.test("damaged saved settings are reported, and the next change saves again", () =>
+  withStorage(async (storage) => {
+    const scope = "damaged-settings-check";
+    const key = `rmlui_visual.workbench-preferences.v1:${scope}`;
+    storage.setItem(key, '{"profiles":[{"name":"Default"');
+    const app = mountSettings({ scope });
+    try {
+      app.open();
+      assert.match(footer(), /could not be read, so the defaults apply/);
+      assert.equal(select("garden.map.grid").value, "dots");
+      change(select("garden.map.grid"), "lines");
+      assert.match(footer(), /^Saved in this browser/);
+      assert.equal(JSON.parse(storage.getItem(key)!).profiles[0].settings["garden.map.grid"], "lines");
+    } finally {
       await app.dispose();
     }
   }));

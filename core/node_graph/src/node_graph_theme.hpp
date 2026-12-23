@@ -10,8 +10,10 @@ namespace rmlui_visual {
 struct NodeGraphPalette {
     bool light = false;
     Color canvas_bg{};
-    Color grid_minor{};
-    Color grid_major{};
+    Color grid_dot{};
+    Color grid_major_dot{};
+    Color grid_line{};
+    Color grid_major_line{};
     Color shadow_near{};
     Color shadow_far{};
     Color card_bg{};

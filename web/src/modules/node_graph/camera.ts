@@ -81,11 +81,11 @@ export class GraphNavigation {
     else this.target = goal;
   }
 
-  resize(width: number, height: number, bounds: GraphRect) {
+  resize(width: number, height: number, bounds?: GraphRect) {
     if (this.width === width && this.height === height) return;
     this.width = width;
     this.height = height;
-    if (this.autoFit) this.fit(bounds, true);
+    if (this.autoFit && bounds) this.fit(bounds, true);
   }
 
   restoreCamera(x: number, y: number, zoom: number) {

@@ -77,7 +77,7 @@ private:
     bool read();
     void persist(const PortablePreferences& profiles);
     void save(bool user);
-    void save_setting(SettingScope scope, std::string_view id);
+    void save_settings(SettingScope scope, const std::vector<std::string>& ids);
     void save_or_notice(bool user);
     void activate(const PortablePreferences&, bool persist);
     void restore_workspace(const Layer& layer);

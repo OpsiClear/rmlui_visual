@@ -63,7 +63,7 @@ inline constexpr AppearanceSetting scale = {
 inline constexpr auto text_size_default = 1.0;
 inline constexpr std::array<float, 5> text_size_levels = {0.9f, 1.0f, 1.1f, 1.2f, 1.3f};
 inline constexpr AppearanceSetting text_size = {
-    text_size_setting, "UI Text Size", "Appearance", "100%", text_size_choices, "font size"};
+    text_size_setting, "UI Text Size", "Appearance", "100%", text_size_choices, "font size fontsize letters characters make bigger larger smaller increase readable"};
 
 inline constexpr auto reduced_motion_default = false;
 inline constexpr std::initializer_list<const char*> reduced_motion_choices = {"off", "on"};
@@ -77,9 +77,9 @@ inline constexpr AppearanceSetting signals = {
 
 inline constexpr std::initializer_list<const char*> system_theme_choices = {"dark", "light", "system"};
 inline constexpr std::initializer_list<AppearanceSetting> basic_appearance = {
-    {theme_setting, theme.title, theme.category, theme_default, system_theme_choices, "color colour dark light system"},
+    {theme_setting, theme.title, theme.category, theme_default, system_theme_choices, "color colour dark mode darkmode night light mode lightmode black white bright brightness contrast background palette scheme skin color blind system"},
     {scale_setting, "Interface Scale", scale.category,
-        ScaleRange{scale_default, scale_minimum, scale_maximum}, {}, "size zoom dpi"},
+        ScaleRange{scale_default, scale_minimum, scale_maximum}, {}, "size zoom dpi resolution 4k make bigger larger smaller enlarge increase magnify magnifier scaling"},
     text_size,
 };
 inline constexpr std::initializer_list<AppearanceSetting> workbench_appearance = {

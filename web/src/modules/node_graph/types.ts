@@ -12,6 +12,13 @@ export interface GraphCamera extends GraphPoint {
   zoom: number;
 }
 
+/** A camera and the pane it fills, in logical pixels: CSS pixels divided by the
+ * interface scale. The pane shows width / zoom by height / zoom graph units. */
+export interface GraphView extends GraphCamera {
+  width: number;
+  height: number;
+}
+
 export type GraphGrid = "none" | "dots" | "lines";
 export type GraphColor =
   | "neutral"
@@ -189,6 +196,7 @@ export interface GraphAnchor extends GraphPoint, GraphHit {
 
 export interface NodeGraphSnapshot {
   camera: GraphCamera;
+  /** The painted canvas in CSS pixels, like every coordinate below. */
   width: number;
   height: number;
   animating: boolean;
@@ -209,7 +217,9 @@ export interface NodeGraphSnapshot {
 
 export interface NodeGraphViewportOptions {
   canvas: HTMLCanvasElement;
+  /** Its width and height attributes are its size at an interface scale of 1. */
   minimap?: HTMLCanvasElement;
+  /** Logical pixels, as on the desktop. */
   fitPadding?: number;
   grid?: GraphGrid;
   gridStep?: number;
@@ -219,6 +229,8 @@ export interface NodeGraphViewportOptions {
   onViewportChange?(camera: Readonly<GraphCamera>): void;
 }
 
+/** The interface scale enlarges the whole diagram and is not part of the
+ * camera's zoom. Screen points are CSS pixels from the canvas's corner. */
 export interface NodeGraphViewport {
   setScene(scene: NodeGraphScene): void;
   setPresentation(presentation: GraphPresentation): void;
@@ -226,6 +238,8 @@ export interface NodeGraphViewport {
   /** Read the workbench theme inherited by the canvas. */
   refreshTheme(): void;
   fit(immediate?: boolean): void;
+  /** The current camera and pane, including changes that are not painted yet. */
+  view(): GraphView;
   /** Restore a saved center and zoom immediately, cancelling animation and auto-fit. */
   restoreCamera(camera: GraphCamera): void;
   /** Reset zoom about the graph center. */

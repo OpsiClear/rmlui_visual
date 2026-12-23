@@ -4,8 +4,7 @@ import {
   SIDE_BAR_POSITIONS,
 } from "../../protocol/generated/contracts.ts";
 import type { WorkbenchStore } from "../workbenchStore.ts";
-import type { ActivityBarPosition, SideBarPosition, ToolbarPresentation } from "../types.ts";
-import type { LayoutButton } from "../components/chromeVisibility.ts";
+import type { ActivityBarPosition, LayoutButton, SideBarPosition, ToolbarPresentation } from "../types.ts";
 import { message } from "../locale.ts";
 
 const sideBarTitles: Record<SideBarPosition, string> = {

@@ -92,3 +92,5 @@ diamond
 skip_previous
 skip_next
 repeat
+radio_button_unchecked
+school

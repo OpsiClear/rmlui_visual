@@ -421,9 +421,13 @@ private:
           !workbench_.sash_active() && !options_.controller->stack_resizing()) {
         const auto current = options_.controller->focus_region(workbench_);
         const bool moved = options_.controller->cycle_focus(
-            workbench_, step, [current, step](WorkbenchRegion next) {
-              return current != WorkbenchRegion::None &&
-                     (step > 0 ? next <= current : next >= current);
+            workbench_, step, [&](WorkbenchRegion next) {
+              if (current == WorkbenchRegion::None ||
+                  (step > 0 ? next > current : next < current))
+                return false;
+              // The content gets a turn before the cycle starts again.
+              workbench_.clear_focus();
+              return true;
             });
         if (!moved)
           workbench_.clear_focus();

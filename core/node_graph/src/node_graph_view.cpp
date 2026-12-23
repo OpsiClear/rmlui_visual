@@ -99,6 +99,7 @@ struct NodeGraphView::Impl {
   bool has_last_grid = false;
   CanvasView last_grid_view{};
   CanvasPoint last_grid_size{};
+  float last_grid_ratio = 0.0f;
   CanvasPoint last_view_size{0.0, 0.0};
   GraphGridStyle last_grid_style = GraphGridStyle::Dots;
 
@@ -173,9 +174,10 @@ struct NodeGraphView::Impl {
   void rebuild_grid(bool force = false) {
     const CanvasPoint vs = canvas.view_size();
     const CanvasView &v = canvas.view();
+    const float ratio = pixel_ratio(); // The marks are whole device pixels.
     if (!force && has_last_grid && same_view(v, last_grid_view) &&
         vs.x == last_grid_size.x && vs.y == last_grid_size.y &&
-        options.grid_style == last_grid_style) {
+        ratio == last_grid_ratio && options.grid_style == last_grid_style) {
       return;
     }
     render_grid_layer(canvas, palette, options.grid_style, options.grid_step,
@@ -183,6 +185,7 @@ struct NodeGraphView::Impl {
     has_last_grid = true;
     last_grid_view = v;
     last_grid_size = vs;
+    last_grid_ratio = ratio;
     last_grid_style = options.grid_style;
   }
 

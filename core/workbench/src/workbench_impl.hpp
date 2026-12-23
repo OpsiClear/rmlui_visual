@@ -180,6 +180,8 @@ struct Workbench::Impl final : Rml::EventListener {
 
     std::map<std::string, CollectionView, std::less<>> collections;
     std::vector<AccessibilityRequest> collection_requests;
+    // An accessible request has left something for the host's next dispatch, and no input follows to wake it.
+    bool dispatch_due = false;
     CollectionView& collection_mount(std::string_view mount);
     void sync_collection_rows();
     void submit_collection_accessibility(CollectionView& view);
@@ -190,6 +192,11 @@ struct Workbench::Impl final : Rml::EventListener {
     unsigned picker_generation = 0;
     bool centered_picker = false;
     std::vector<AccessibilityRequest> picker_requests;
+    // The text for announce(), and whether a frame has carried it. Its number makes each one a new control.
+    std::string announcement;
+    std::uint64_t announcement_number = 0;
+    bool announced = false;
+    void describe(AccessibilityFrame& host) const;
     bool picker_open() const;
     void open_picker(QuickPickPrompt prompt, bool keyboard);
     Rect place_choices(const std::vector<CommandContribution>& items, const Rect& limits,
@@ -262,7 +269,9 @@ struct Workbench::Impl final : Rml::EventListener {
     bool restore_button(std::string_view id, bool keyboard, bool reveal_collection = true);
     void act_on_window(Rml::Element* button);
     void ProcessEvent(Rml::Event& event) override;
-    // The keyboard-focused button, or else the control under the pointer. Collection rows show no tooltip.
+    // The row under the pointer, if it has a hint. Rows come and go with their data, so nothing remembers it.
+    Rml::Element* hinted_row() const;
+    // The keyboard-focused button, or else what is under the pointer. A row never shows its hint for keyboard focus.
     Rml::Element* tooltip_control() const;
     void update_tooltip(bool dismiss, bool pane_pass = false);
 };

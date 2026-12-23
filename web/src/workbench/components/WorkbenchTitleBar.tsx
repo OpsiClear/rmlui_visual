@@ -12,10 +12,10 @@ import { Portal } from "solid-js/web";
 import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { message, t } from "../locale.ts";
 import type { WorkbenchStore } from "../workbenchStore.ts";
-import type { ActionPresentation, MenuBarMenu } from "../types.ts";
+import type { ActionPresentation, LayoutButton, MenuBarMenu } from "../types.ts";
 import HoverTooltip, { ToolButton, toolHint } from "../ui/HoverTooltip.tsx";
 import { actionMenuItem, ContextMenu, type ContextMenuItem, MenuItems } from "../views/ContextMenu.tsx";
-import { type ChromeMenu, commandCenterId, createChromeMenu, type LayoutButton, layoutButtons } from "./chromeVisibility.ts";
+import { type ChromeMenu, commandCenterId, createChromeMenu, layoutButtons } from "./chromeVisibility.ts";
 import "./titleBar.css";
 import { accessibleIconName } from "../../icons/iconNames.ts";
 
@@ -524,7 +524,6 @@ export function WorkbenchTitleBar(props: {
                       aria-description={reason()}
                       disabled={!action()?.status.enabled}
                       data-chrome-tool={control.id}
-                      data-dock-toggle={control.area}
                       aria-label={label()}
                       hint={help()}
                       onClick={() => props.store.invokeAction(control.id, {}, "click")}

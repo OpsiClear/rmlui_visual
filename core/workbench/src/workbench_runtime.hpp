@@ -50,7 +50,7 @@ void validate_options(const Options& options);
 std::string read_resource(const std::filesystem::path& path);
 std::string default_markup(const Options& options);
 std::string workbench_style(const std::string& theme_sheet, const std::string& css);
-double relative_luminance(std::uint32_t rgb);
+double relative_luminance(const ThemeColor& color);
 
 struct ActiveTheme {
     ResolvedColors colors;

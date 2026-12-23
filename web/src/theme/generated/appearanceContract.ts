@@ -8,7 +8,7 @@ export const appearanceSettings = Object.freeze({
     category: "General",
     default: "auto",
     choices: Object.freeze(["auto", "en", "es", "fr", "de", "pt-BR", "it", "zh-CN", "zh-TW", "ja", "ko", "ru", "tr", "nl", "pl", "id", "vi"] as const),
-    keywords: "locale translation",
+    keywords: "locale translate translation mandarin idioma langue Sprache lingua \u8bed\u8a00 \u8a9e\u8a00 \u8a00\u8a9e \uc5b8\uc5b4 \u044f\u0437\u044b\u043a dil taal j\u0119zyk bahasa ng\u00f4n ng\u1eef",
   } as const),
   theme: Object.freeze({
     id: "appearance.theme",
@@ -17,7 +17,7 @@ export const appearanceSettings = Object.freeze({
     default: "dark",
     choices: Object.freeze(["dark", "light"] as const),
     presets: Object.freeze(["dark-2026", "light-2026", "high-contrast-dark", "high-contrast-light", "dark-plus", "light-plus", "dark-modern", "light-modern", "visual-studio-dark", "visual-studio-light", "abyss", "kimbie-dark", "monokai", "monokai-dimmed", "quiet-light", "red", "solarized-dark", "solarized-light", "tomorrow-night-blue", "dracula", "one-dark-pro", "github-dark", "nord", "catppuccin-mocha", "gruvbox-dark"] as const),
-    keywords: "color colour dark light system",
+    keywords: "color colour dark mode darkmode night light mode lightmode black white bright brightness contrast background palette scheme skin color blind system",
   } as const),
   density: Object.freeze({
     id: "appearance.density",
@@ -25,6 +25,7 @@ export const appearanceSettings = Object.freeze({
     category: "Appearance",
     default: "default",
     choices: Object.freeze(["default", "compact"] as const),
+    keywords: "padding margin tight dense comfortable roomy height",
   } as const),
   zoom: Object.freeze({
     id: "appearance.scale",
@@ -32,7 +33,7 @@ export const appearanceSettings = Object.freeze({
     category: "Appearance",
     default: 1,
     choices: Object.freeze([0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2] as const),
-    keywords: "size zoom dpi",
+    keywords: "size zoom dpi resolution 4k make bigger larger smaller enlarge increase magnify magnifier scaling",
   } as const),
   textSize: Object.freeze({
     id: "appearance.textSize",
@@ -40,7 +41,7 @@ export const appearanceSettings = Object.freeze({
     category: "Appearance",
     default: 1,
     choices: Object.freeze([0.9, 1, 1.1, 1.2, 1.3] as const),
-    keywords: "font size",
+    keywords: "font size fontsize letters characters make bigger larger smaller increase readable",
   } as const),
   reducedMotion: Object.freeze({
     id: "accessibility.reducedMotion",
@@ -48,6 +49,7 @@ export const appearanceSettings = Object.freeze({
     category: "Accessibility",
     default: false,
     choices: Object.freeze([false, true] as const),
+    keywords: "transition effects blink flash flicker movement epilepsy seizure dizzy",
   } as const),
   signals: Object.freeze({
     id: "accessibility.signals",
@@ -55,5 +57,6 @@ export const appearanceSettings = Object.freeze({
     category: "Accessibility",
     default: false,
     choices: Object.freeze([false, true] as const),
+    keywords: "sound audio beep noise volume alert screen reader blind",
   } as const),
 });

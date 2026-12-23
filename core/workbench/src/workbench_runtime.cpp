@@ -114,13 +114,13 @@ std::string workbench_style(const std::string& theme_sheet, const std::string& c
         contrast_stylesheet + "</style>";
 }
 
-// The WCAG relative luminance of an opaque 0xRRGGBB color.
-double relative_luminance(std::uint32_t rgb) {
-    const auto linear = [](std::uint32_t channel) {
+// The WCAG relative luminance of an opaque color.
+double relative_luminance(const ThemeColor& color) {
+    const auto linear = [](double channel) {
         const double value = channel / 255.0;
         return value <= 0.03928 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
     };
-    return 0.2126 * linear((rgb >> 16) & 0xff) + 0.7152 * linear((rgb >> 8) & 0xff) + 0.0722 * linear(rgb & 0xff);
+    return 0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b);
 }
 
 struct SystemColor {
@@ -160,13 +160,13 @@ ActiveTheme active_theme(const ColorTheme* host, const ColorCustomizations& cust
         return {resolve_colors(vscode_color_registry(), theme, customizations), theme.type, theme.label};
     }
     const auto& palette = *frame.contrast;
-    const auto& theme = builtin_color_theme(relative_luminance(palette.window) < 0.5 ?
+    const auto color = [](std::uint32_t rgb) {
+        return ThemeColor{double((rgb >> 16) & 0xff), double((rgb >> 8) & 0xff), double(rgb & 0xff), 1};
+    };
+    const auto& theme = builtin_color_theme(relative_luminance(color(palette.window)) < 0.5 ?
         BuiltinTheme::HighContrastDark : BuiltinTheme::HighContrastLight);
     auto colors = customizations;
-    for (const auto& [role, id] : system_colors) {
-        const auto rgb = palette.*role;
-        colors[id] = ThemeColor{double((rgb >> 16) & 0xff), double((rgb >> 8) & 0xff), double(rgb & 0xff), 1};
-    }
+    for (const auto& [role, id] : system_colors) colors[id] = color(palette.*role);
     return {resolve_colors(vscode_color_registry(), theme, colors), theme.type, theme.label};
 }
 

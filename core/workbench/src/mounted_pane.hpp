@@ -21,6 +21,8 @@ protected:
     virtual ~MountedPane() = default;
     void attach(Workbench& host);
     virtual void scroll_wheel(float wheel, int modifiers);
+    // Text typed while no text field has the focus.
+    virtual void type(std::u32string_view) {}
     char suppress_input = 0;
 
 public:

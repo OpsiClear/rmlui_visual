@@ -25,7 +25,7 @@
         { "value": "id", "label": "Bahasa Indonesia", "english": "Indonesian" },
         { "value": "vi", "label": "Tiếng Việt", "english": "Vietnamese" }
       ],
-      "keywords": "locale translation"
+      "keywords": "locale translate translation mandarin idioma langue Sprache lingua 语言 語言 言語 언어 язык dil taal język bahasa ngôn ngữ"
     },
     "appearance.theme": {
       "title": "Color theme",
@@ -36,7 +36,7 @@
       "choices": ["dark", "light"],
       "system": "system",
       "highContrast": ["hc-dark", "hc-light"],
-      "keywords": "color colour dark light system",
+      "keywords": "color colour dark mode darkmode night light mode lightmode black white bright brightness contrast background palette scheme skin color blind system",
       "presets": [
         "dark-2026",
         "light-2026",
@@ -74,7 +74,8 @@
       "choices": [
         { "value": "default", "label": "Default" },
         { "value": "compact", "label": "Compact" }
-      ]
+      ],
+      "keywords": "padding margin tight dense comfortable roomy height"
     },
     "appearance.scale": {
       "title": "Interface scale",
@@ -85,7 +86,7 @@
       "default": 1,
       "range": { "minimum": 0.5, "maximum": 3, "step": 0.25 },
       "choices": [0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2],
-      "keywords": "size zoom dpi"
+      "keywords": "size zoom dpi resolution 4k make bigger larger smaller enlarge increase magnify magnifier scaling"
     },
     "appearance.textSize": {
       "title": "UI text size",
@@ -94,15 +95,16 @@
       "portable": "textSize",
       "default": 1,
       "choices": [0.9, 1, 1.1, 1.2, 1.3],
-      "keywords": "font size"
+      "keywords": "font size fontsize letters characters make bigger larger smaller increase readable"
     },
     "accessibility.reducedMotion": {
       "title": "Reduce motion",
-      "description": "Turn off animations and smooth scrolling.",
+      "description": "Turn off animations and smooth scrolling, even if the system allows them.",
       "category": "Accessibility",
       "portable": "reducedMotion",
       "default": false,
-      "choices": [false, true]
+      "choices": [false, true],
+      "keywords": "transition effects blink flash flicker movement epilepsy seizure dizzy"
     },
     "accessibility.signals": {
       "title": "Accessibility signals",
@@ -110,7 +112,8 @@
       "category": "Accessibility",
       "portable": "signals",
       "default": false,
-      "choices": [false, true]
+      "choices": [false, true],
+      "keywords": "sound audio beep noise volume alert screen reader blind"
     }
   }
 }

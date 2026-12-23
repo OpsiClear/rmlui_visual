@@ -272,7 +272,13 @@ Deno.test("gallery JSON round-trips byte arrays and normalizes omitted search", 
         collection: {
           id: "assets",
           label: "Assets",
-          rows: [{ id: "camera", title: "Camera" }],
+          rows: [
+            { id: "camera", title: "Camera" },
+            {
+              id: "lens", title: "Lens", layout: "Wrapped", icon: "$(check_circle)", iconLabel: "Done",
+              separated: true,
+            },
+          ],
           activityBadge: "1",
           rowActivation: true,
           gallery: {
@@ -290,6 +296,8 @@ Deno.test("gallery JSON round-trips byte arrays and normalizes omitted search", 
   assertEquals(gallery.search, []);
   assertEquals(gallery.details, [["", "Camera"], ["Type", "Lens"]]);
   assertEquals(gallery.thumbnails[0].rgba, new Uint8Array(pixels));
+  const { layout, icon, iconLabel, separated } = binding.collection.rows[1];
+  assertEquals([layout, icon, iconLabel, separated], ["Wrapped", "$(check_circle)", "Done", true]);
   const json = JSON.parse(serializeUiConfig(result.config));
   assertEquals(json.views.assets.collection.gallery.thumbnails[0].rgba, pixels);
   assertEquals(parseUiConfig(json).config, result.config);

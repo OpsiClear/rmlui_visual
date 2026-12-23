@@ -63,6 +63,15 @@ struct SettingRow {
     bool visible = true, modified = false, session = false, edited = false, invalid = false;
 };
 
+// The values that Reset All removed. Any later change of a setting ends the offer to bring them back.
+struct ResetValues {
+    std::vector<SettingsStore::Change> values;
+    std::uint64_t revision;
+};
+
+// The word of a query that leaves only modified settings.
+constexpr std::string_view modified_filter = "@modified";
+
 void show(Element* element, bool visible) { element->SetClass("rv-hidden", !visible); }
 
 ElementText* text_node(Element* parent) {
@@ -149,10 +158,10 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
     SettingScope scope = SettingScope::User;
     std::string query;
 
-    Element *shade, *panel, *close_button, *search_box, *clear, *scopes, *user_scope, *workspace_scope;
-    Element *entries, *list, *content, *found, *clear_search, *status;
+    Element *shade, *panel, *close_button, *search_box, *clear, *filter_button, *scopes, *user_scope, *workspace_scope;
+    Element *entries, *list, *content, *found, *reset_all, *clear_search, *status;
     Field* search;
-    ElementText *found_text, *status_text;
+    ElementText *found_text, *reset_all_text, *status_text;
     SelectMenu jump;  // The list of sections in a narrow window.
     view_elements::Captions captions, words;  // Those of the panel, and those of its sections and rows.
 
@@ -161,11 +170,17 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
     std::optional<std::uint64_t> revision;
     std::string default_theme;
     bool contrast = false;
+    std::set<std::string> matched;  // The IDs that the query found so far.
+    std::optional<ResetValues> undo;
     std::size_t current = 0;  // The section in view.
+    // The section that the keyboard entered from the list of sections, and leaves that way with Shift+Tab.
+    std::optional<std::size_t> entered;
     // A jump to a short section near the end cannot bring it to the top. It stays marked until the list moves.
     std::optional<float> jumped;
-    SelectMenu* browsing = nullptr;  // The list that the arrow keys look through, before a choice is made.
+    SelectMenu* browsing = nullptr;  // The list that keys look through, before a choice is made.
+    TypeAhead typed;
     bool syncing = false, offers_scope = false;
+    bool double_click = false;  // Whether the next click on Reset All is the second of two.
     bool relabeled = false;  // Whether a list shows another label than the one that was last measured.
 
     Element* button(Element& parent, const char* css, std::string_view label) {
@@ -195,11 +210,14 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
         search = static_cast<Field*>(append(*search_box, "input", "rv-table-filter"));
         search->SetAttribute("type", "text");
         captions.attribute(search, "aria-label", message("Search settings"));
-        captions.attribute(search, "placeholder", message("Search settings, @modified, @id:…"));
+        captions.attribute(search, "placeholder", message("Search settings"));
         append(*search_box, "div", "rv-table-icon")->SetInnerRML(glyph_markup("$(search)"));
         clear = append(*search_box, "button", "rv-table-clear");
         clear->SetInnerRML(glyph_markup("$(close)"));
         captions.attribute(clear, "aria-label", message("Clear Search"));
+        filter_button = button(tools, "square", message("Show Modified Settings"));
+        filter_button->SetInnerRML(glyph_markup("$(filter_list)"));
+        captions.attribute(filter_button, "data-help", message("Show Modified Settings"));
         scopes = append(tools, "div", "rv-settings-scope");
         scopes->SetAttribute("role", "tablist");
         captions.attribute(scopes, "aria-label", message("Settings scope"));
@@ -212,17 +230,22 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
         user_scope = scope_button(message("User"));
         workspace_scope = scope_button(message("Workspace"));
 
-        jump.create(*append(*panel, "div", "rv-settings-jump"));
-        captions.attribute(jump.menu, "aria-label", message("Settings sections"));
         auto& body = *append(*panel, "div", "rv-settings-body");
         entries = append(body, "div", "rv-settings-sections");
         entries->SetAttribute("role", "listbox");
         captions.attribute(entries, "aria-label", message("Settings sections"));
-        list = append(body, "div", "rv-settings-rows");
-        found = append(*list, "div", "rv-settings-found");
+        // The line above the rows is beside the list of sections, which must not move as results come and go.
+        auto& results = *append(body, "div", "rv-settings-results");
+        found = append(results, "div", "rv-settings-found");
         found_text = text_node(append(*found, "div", "rv-setting-hint"));
         found_text->GetParentNode()->SetAttribute("role", "status");
-        clear_search = append(*found, "button", "rv-view-button");
+        reset_all = append(*found, "button", "flat");
+        reset_all->SetClass("rv-setting-reset", true);
+        reset_all_text = text_node(append(*reset_all, "span", "action-label"));
+        jump.create(*append(results, "div", "rv-settings-jump"));
+        captions.attribute(jump.menu, "aria-label", message("Settings sections"));
+        list = append(*append(results, "div", "rv-settings-view"), "div", "rv-settings-rows");
+        clear_search = append(*append(*list, "div", "rv-settings-empty"), "button", "rv-view-button");
         captions.text(append(*clear_search, "span", "action-label"), message("Clear Search"));
         content = append(*list, "div");
         status = append(*panel, "div", "rv-settings-status");
@@ -231,7 +254,7 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
         show(status, false);
 
         for (const char* type : {"mousedown", "scroll", "keydown", "blur"}) root()->AddEventListener(type, this, true);
-        for (const char* type : {"click", "change"}) root()->AddEventListener(type, this);
+        for (const char* type : {"click", "dblclick", "change"}) root()->AddEventListener(type, this);
         attach(host);
     }
 
@@ -273,6 +296,8 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
 
     bool focus_on(Element* element) {
         if (!element->IsVisible(true) || !element->Focus(true)) return false;
+        // The description is below the control. In a list shorter than the row, the control comes first.
+        if (const auto* row = row_of(element)) row->root->ScrollIntoView(Rml::ScrollAlignment::Nearest);
         element->ScrollIntoView(Rml::ScrollAlignment::Nearest);
         if (element->GetTagName() == "input") static_cast<Field*>(element)->Select();
         return true;
@@ -288,10 +313,12 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
     // Whether the rows still stand for the store's definitions.
     bool rows_match() const {
         const auto& model = store.settings();
-        return rows.size() == model.definitions().size() &&
+        const auto& all = model.definitions();
+        const auto listed = std::count_if(all.begin(), all.end(), [](const auto& item) { return !item.hidden; });
+        return rows.size() == static_cast<std::size_t>(listed) &&
             std::all_of(rows.begin(), rows.end(), [&](const auto& row) {
                 const auto* item = model.find(row->item.id);
-                return item && same_row(*item, row->item);
+                return item && !item->hidden && same_row(*item, row->item);
             });
     }
 
@@ -304,6 +331,7 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
         const bool focused = belongs_to(focus, content) || belongs_to(focus, entries);
         const auto scroll = list->GetScrollTop();
         browsing = nullptr;
+        entered.reset();
         words = {};
         view_elements::clear(*entries);
         view_elements::clear(*content);
@@ -313,6 +341,7 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
         const auto& all = store.settings().definitions();
         std::vector<std::string_view> owners;
         for (const auto& item : all) {
+            if (item.hidden) continue;
             if (std::find(owners.begin(), owners.end(), item.owner) == owners.end()) owners.push_back(item.owner);
             if (std::none_of(sections.begin(), sections.end(), [&](const auto& section) {
                 return section->owner == item.owner && section->category == item.category;
@@ -342,7 +371,7 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
             section.root = append(*content, "div", "rv-settings-section");
             words.text(append(*section.root, "div", "rv-settings-category"), section.category);
             for (const auto& item : all)
-                if (item.owner == section.owner && item.category == section.category) add_row(i, item);
+                if (!item.hidden && item.owner == section.owner && item.category == section.category) add_row(i, item);
         }
         sync();
         filter();
@@ -513,20 +542,32 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
         revision = store.revision();
     }
 
-    // Shows the sections and rows that match the search.
+    bool filters_modified() const {
+        const auto folded = fold_search_text(query);
+        const auto words = search_words(folded);
+        return std::find(words.begin(), words.end(), modified_filter) != words.end();
+    }
+
+    bool offers_undo() const { return undo && undo->revision == store.revision(); }
+
+    // Shows the sections and rows that match the search. A row stays until the query changes, so that adjusting its
+    // value never takes it away.
     void filter() {
+        const bool only_modified = filters_modified();
         std::set<std::string_view> matches;
         for (const auto* item : store.settings().search(query)) matches.insert(item->id);
-        // The model counts a value of either scope as modified, and a row only that of the scope shown.
-        const bool only_modified = fold_search_text(query).find("@modified") != std::string::npos;
         for (const auto& section : sections) section->visible = false;
         std::size_t count = 0;
+        bool resettable = false;
         for (const auto& row : rows) {
-            row->visible = matches.count(row->item.id) != 0 && (row->modified || !only_modified);
+            // The model counts a value of either scope as modified, and a row only that of the scope shown.
+            if (matches.count(row->item.id) && (row->modified || !only_modified)) matched.insert(row->item.id);
+            row->visible = matched.count(row->item.id) != 0;
             show(row->root, row->visible);
             if (!row->visible) continue;
             sections[row->section]->visible = true;
             ++count;
+            resettable |= row->modified;
         }
         SettingGroup* first = nullptr;  // Of the same owner.
         bool any = false;
@@ -549,13 +590,24 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
             localize("{count} settings found", {{"count", std::to_string(count)}});
         set_text(found_text, text);
         show(found, !text.empty());
-        show(clear_search, count == 0);
+        show(clear_search->GetParentNode(), count == 0);
+        const bool undoes = offers_undo();
+        const std::string reset_label(localize("Reset All"));
+        set_text(reset_all_text, undoes ? std::string(localize("Undo")) : reset_label);
+        reset_all->SetAttribute("aria-label",
+            undoes ? localize("Undo: {label}", {{"label", reset_label}}) : reset_label);
+        show(reset_all, undoes || (only_modified && resettable));
+        filter_button->SetClass("selected", only_modified);
+        filter_button->SetAttribute("aria-pressed", only_modified ? "true" : "false");
         search_box->SetClass("filtered", !query.empty());
         mark(current);
     }
 
     void search_for(std::string text) {
         query = std::move(text);
+        matched.clear();
+        undo.reset();
+        entered.reset();
         if (search->GetValue() != query) {
             syncing = true;
             search->SetValue(query);
@@ -565,6 +617,15 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
         jumped.reset();
         list->SetScrollTop(0);
         follow_scroll();
+    }
+
+    // Adds or removes the word that leaves only modified settings, and keeps the rest of the query.
+    void toggle_modified() {
+        std::string rest;
+        for (const auto word : search_words(query))
+            if (fold_search_text(word) != modified_filter) rest.append(rest.empty() ? "" : " ").append(word);
+        if (!filters_modified()) rest.insert(0, std::string(modified_filter) + (rest.empty() ? "" : " "));
+        search_for(std::move(rest));
     }
 
     // Marks a section as the one in view, or else the first one that is shown.
@@ -665,7 +726,27 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
         row.edited = row.invalid = false;
         row.value.reset();
         perform("settings.reset", [&] { store.reset(row.item.id, scope); });
-        if (!focus_on(row.control)) focus_on(search);
+        focus_on(row.control);
+    }
+
+    // Resets the modified settings among the results, or brings back what that removed.
+    void reset_results() {
+        if (offers_undo()) {
+            const auto removed = std::move(std::exchange(undo, std::nullopt)->values);
+            return perform("settings.change", [&] { store.apply(removed, scope); });
+        }
+        std::vector<SettingsStore::Change> resets, values;
+        for (const auto& row : rows) {
+            if (!row->visible || !row->modified) continue;
+            resets.push_back({row->item.id, {}});
+            values.push_back({row->item.id, *store.settings().override_value(scope, row->item.id)});
+            row->edited = row->invalid = false;
+            row->value.reset();
+        }
+        perform("settings.reset", [&] {
+            store.apply(resets, scope);
+            undo = ResetValues{std::move(values), store.revision()};
+        });
     }
 
     void choose(SelectMenu& choice) {
@@ -680,12 +761,20 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
         if (scope == next) return;
         finish_fields();
         scope = next;
+        matched.clear();
+        undo.reset();
         for (const auto& row : rows) {
             row->invalid = false;
             row->value.reset();
         }
         sync();
         filter();
+    }
+
+    std::optional<std::size_t> section_of(const Element* element) const {
+        for (std::size_t i = 0; i < sections.size(); ++i)
+            if (belongs_to(element, sections[i]->entry)) return i;
+        return {};
     }
 
     void activate(Element* target) {
@@ -695,10 +784,11 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
             focus_on(search);
             return;
         }
+        if (belongs_to(target, filter_button)) return toggle_modified();
         if (belongs_to(target, user_scope)) return choose_scope(SettingScope::User);
         if (belongs_to(target, workspace_scope)) return choose_scope(SettingScope::Workspace);
-        for (std::size_t i = 0; i < sections.size(); ++i)
-            if (belongs_to(target, sections[i]->entry)) return reveal(i);
+        if (belongs_to(target, reset_all)) return reset_results();
+        if (const auto section = section_of(target)) return reveal(*section);
         auto* row = row_of(target);
         if (!row) return;
         if (belongs_to(target, row->reset)) return reset(*row);
@@ -717,10 +807,10 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
         const auto add = [&](Element* element) {
             if (element->IsVisible(true) && !element->HasAttribute("disabled")) result.push_back(element);
         };
-        for (auto* element : {static_cast<Element*>(search), clear, user_scope, workspace_scope,
-                static_cast<Element*>(jump.menu)}) add(element);
+        // Tab skips from a section to its rows, so what belongs to all of them comes before the sections.
+        for (auto* element : {static_cast<Element*>(search), clear, filter_button, user_scope, workspace_scope,
+                reset_all, clear_search, static_cast<Element*>(jump.menu)}) add(element);
         if (current < sections.size()) add(sections[current]->entry);
-        add(clear_search);
         for (const auto& row : rows) {
             add(row->reset);
             add(row->control);
@@ -729,21 +819,49 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
         return result;
     }
 
+    // Goes to the first setting of a section. Its Reset button is before it, where a second press must not land.
+    bool enter_section(std::size_t index) {
+        const auto first = std::find_if(rows.begin(), rows.end(),
+            [&](const auto& row) { return row->section == index && row->visible; });
+        if (first == rows.end()) return false;
+        reveal(index);
+        focus_on((*first)->control);
+        entered = index;
+        return true;
+    }
+
     void move_focus(const Element* from, bool backward) {
-        for (const auto& section : sections)
-            if (from == section->entry) from = sections[current]->entry;
+        const auto listed = section_of(from);
+        if (!backward && (listed || from == jump.menu) && enter_section(listed.value_or(current))) return;
+        if (listed) from = sections[current]->entry;
         const auto all = stops();
+        const auto within = [&](const Element* stop) {
+            const auto* row = row_of(stop);
+            return row && row->section == *entered;
+        };
+        if (backward && entered) {
+            const auto first = std::find_if(all.begin(), all.end(), within);
+            if (first != all.end() && *first == from) {
+                auto* entry = sections[*std::exchange(entered, std::nullopt)]->entry;
+                focus_on(jump.menu->IsVisible(true) ? static_cast<Element*>(jump.menu) : entry);
+                return;
+            }
+        }
         const auto at = static_cast<std::size_t>(std::find(all.begin(), all.end(), from) - all.begin());
         const auto next = backward ? (at == 0 || at == all.size() ? all.size() - 1 : at - 1) :
             at + 1 < all.size() ? at + 1 : 0;
-        focus_on(all[at == all.size() && !backward ? 0 : next]);
+        auto* stop = all[at == all.size() && !backward ? 0 : next];
+        if (entered && !within(stop)) entered.reset();
+        focus_on(stop);
     }
 
     bool move_section(const Element* from, int key) {
+        const auto section = section_of(from);
+        if (!section) return false;
         std::vector<std::size_t> shown;
         for (std::size_t i = 0; i < sections.size(); ++i)
             if (sections[i]->visible) shown.push_back(i);
-        const auto at = std::find_if(shown.begin(), shown.end(), [&](auto i) { return sections[i]->entry == from; });
+        const auto at = std::find(shown.begin(), shown.end(), *section);
         if (at == shown.end()) return false;
         auto next = at;
         if (key == Rml::Input::KI_HOME) next = shown.begin();
@@ -762,11 +880,24 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
         return nullptr;
     }
 
+    // Looks through a list, as the arrow keys do. The setting changes once the user accepts.
+    void browse(SelectMenu& choice, int option) {
+        if (option < 0) return;
+        browsing = &choice;
+        choice.menu->ShowSelectBox();
+        choice.menu->SetSelection(option);
+    }
+
+    void type(std::u32string_view text) override {
+        if (auto* choice = menu_of(root()->GetContext()->GetFocusElement())) browse(*choice, choice->find(typed, text));
+    }
+
     void press(Rml::Event& event) {
         auto* target = event.GetTargetElement();
         const int key = event.GetParameter<int>("key_identifier", 0);
         const bool enter = key == Rml::Input::KI_RETURN || key == Rml::Input::KI_NUMPADENTER;
-        const bool acts = enter || key == Rml::Input::KI_SPACE;
+        const bool space = key == Rml::Input::KI_SPACE, acts = enter || space;
+        if (!space) typed.clear();
         if (key == Rml::Input::KI_ESCAPE) {
             event.StopPropagation();
             if (close_menus()) return;
@@ -782,6 +913,13 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
             if (key == Rml::Input::KI_UP || key == Rml::Input::KI_DOWN) {
                 browsing = choice;
                 choice->menu->ShowSelectBox();
+            } else if (key == Rml::Input::KI_HOME || key == Rml::Input::KI_END) {
+                event.StopPropagation();
+                browse(*choice, choice->end(key == Rml::Input::KI_END));
+            } else if (space && typed.active()) {
+                // The space of a name with several words. Its text event can follow, and then changes nothing.
+                event.StopPropagation();
+                type(U" ");
             } else if (acts && choice->menu->IsSelectBoxVisible()) {
                 event.StopPropagation();
                 browsing = nullptr;
@@ -794,6 +932,9 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
             list->SetScrollTop(list->GetScrollTop() + (key == Rml::Input::KI_NEXT ? page : -page));
         } else if (move_section(target, key)) {
             event.StopPropagation();
+        } else if (const auto section = enter ? section_of(target) : std::nullopt) {
+            event.StopPropagation();
+            enter_section(*section);
         } else if (auto* row = row_of(target); row && target == row->field) {
             const bool numeric = std::holds_alternative<double>(row->item.initial);
             const bool up = key == Rml::Input::KI_UP, down = key == Rml::Input::KI_DOWN;
@@ -818,6 +959,9 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
                 return close();
             }
             cancel_browsing();
+            typed.clear();
+            entered.reset();
+            double_click = false;
             break;
         case Rml::EventId::Scroll:
             if (browsing && !browsing->menu->IsSelectBoxVisible()) cancel_browsing();
@@ -835,7 +979,11 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
                 if (row->invalid && parse_value(row->item, row->field->GetValue())) set_invalid(*row, false);
             }
             break;
-        case Rml::EventId::Click: activate(target); break;
+        case Rml::EventId::Dblclick: double_click = belongs_to(target, reset_all); break;
+        case Rml::EventId::Click:
+            // Reset All turns into Undo, which the second click of a double click must not press.
+            if (!std::exchange(double_click, false) || !belongs_to(target, reset_all)) activate(target);
+            break;
         case Rml::EventId::Keydown: press(event); break;
         default: break;
         }
@@ -977,6 +1125,9 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
         field.focusable = true;
         field.value = query;
         if (!query.empty()) act(add(owner + "/clear", owner, label(clear), AccessibleRole::Button, clear));
+        auto& toggle = add(owner + "/modified", owner, label(filter_button), AccessibleRole::Button, filter_button);
+        act(toggle);
+        toggle.checked = filter_button->IsClassSet("selected");
         if (offers_scope) {
             add(owner + "/scope", owner, label(scopes), AccessibleRole::TabList, scopes);
             for (auto* tab : {user_scope, workspace_scope}) {
@@ -986,6 +1137,10 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
                 control.selected = tab->IsClassSet("selected");
             }
         }
+        if (!found_text->GetText().empty())
+            add(owner + "/found", owner, found_text->GetText(), AccessibleRole::Status, found).live = true;
+        if (reset_all->IsVisible(true))
+            act(add(owner + "/reset-all", owner, label(reset_all), AccessibleRole::Button, reset_all));
         if (jump.menu->IsVisible(true)) {
             describe_menu(jump, owner + "/sections", {});
         } else {
@@ -998,8 +1153,6 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
                 control.selected = i == current;
             }
         }
-        if (!found_text->GetText().empty())
-            add(owner + "/found", owner, found_text->GetText(), AccessibleRole::Status, found).live = true;
         if (clear_search->IsVisible(true))
             act(add(owner + "/clear-search", owner, std::string(localize("Clear Search")), AccessibleRole::Button, clear_search));
         for (const auto& entry : rows) {
@@ -1102,6 +1255,8 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
         if (id == "search") return request_field(request, search);
         if (id == "clear") return request_button(request, clear);
         if (id == "clear-search") return request_button(request, clear_search);
+        if (id == "modified") return request_button(request, filter_button, true);
+        if (id == "reset-all") return request_button(request, reset_all);
         if (id == "close") return request_button(request, close_button);
         if (id == "scope/user") return request_button(request, user_scope);
         if (id == "scope/workspace") return request_button(request, workspace_scope);

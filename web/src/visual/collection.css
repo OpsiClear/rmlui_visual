@@ -25,7 +25,8 @@
 }
 
 .rvis-collection .workbench-collection-row {
-  border: var(--border-width) solid transparent;
+  --collection-row-edge: var(--border-width);
+  border: var(--collection-row-edge) solid transparent;
   cursor: pointer;
 }
 

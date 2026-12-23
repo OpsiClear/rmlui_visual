@@ -29,6 +29,9 @@ namespace {
 using Json = nlohmann::json;
 using Operation = WorkbenchPolicyOperation;
 constexpr auto view_menu_surface = "menubar.view";
+constexpr auto help_menu_surface = "menubar.help";
+constexpr auto palette_command = "workbench.action.showCommands";
+constexpr auto palette_shortcut = "Ctrl+Shift+P";
 constexpr auto settings_shortcut = "Ctrl+,";
 
 struct AreaToggle {
@@ -549,11 +552,14 @@ struct WorkbenchRegistration::SettingsHost {
   }
 
   // A command changes what the user sees, so it follows a workspace value.
+  SettingScope scope_of(std::string_view id) const {
+    return store.settings().override_value(SettingScope::Workspace, id)
+               ? SettingScope::Workspace
+               : SettingScope::User;
+  }
+
   void change(std::string_view id, const std::string &value) {
-    store.set(id, value,
-              store.settings().override_value(SettingScope::Workspace, id)
-                  ? SettingScope::Workspace
-                  : SettingScope::User);
+    store.set(id, value, scope_of(id));
     publish();
   }
 
@@ -567,12 +573,29 @@ struct WorkbenchRegistration::SettingsHost {
     return is_light(chosen ? builtin_color_theme(*chosen).type : theme->type);
   }
 
+  // Returns to the last theme of the other mode, or else to that mode's
+  // default. The manifest's own theme leaves the setting unmodified.
   void toggle_light() {
+    const auto &settings = store.settings();
+    const auto scope = scope_of(theme_setting);
     const bool next = !light();
-    // Going back to the manifest's own theme leaves the setting unmodified.
-    change(theme_setting, next == is_light(theme->type) ? ""
+    SettingValue target = next == is_light(theme->type) ? ""
                           : next                        ? "light"
-                                                        : "dark");
+                                                        : "dark";
+    if (const auto *previous =
+            settings.override_value(scope, previous_theme_setting)) {
+      const auto known =
+          find_builtin_color_theme(std::get<std::string>(*previous));
+      if (known && is_light(builtin_color_theme(*known).type) == next)
+        target = *previous;
+    }
+    // Both hosts keep the preset's ID, not the name of this host's choice.
+    const auto used = shared_value(*settings.find(theme_setting),
+                                   settings.value(theme_setting));
+    store.apply({{theme_setting, std::move(target)},
+                 {previous_theme_setting, std::get<std::string>(used)}},
+                scope);
+    publish();
   }
 
   void attach(Workbench &host) {
@@ -950,8 +973,11 @@ WorkbenchRegistration::sync(const WorkbenchController &controller,
 }
 
 void WorkbenchRegistration::update(Workbench &workbench, const Frame &frame,
-                                   const WorkbenchController &controller,
+                                   WorkbenchController &controller,
                                    const ActionRegistry &actions) {
+  // The last frame's input can have closed a dialog. The gear that has the
+  // focus again shows its tooltip now, and an idle host draws no other frame.
+  controller.sync_modal_key(&workbench, frame.blocked);
   workbench.update(frame, sync(controller, actions));
   workbench.set_toolbar_visible(manifest_.ui.workbench.editor_toolbar);
   if (!settings_)
@@ -1079,6 +1105,28 @@ void WorkbenchRegistration::register_workbench(
       view_menu_surface, "palette", [&controller] {
         return controller.context_keys().truthy(ctx_modal_open);
       });
+  const auto &menus = chrome.title_bar.menus;
+  const auto &declared = manifest_.ui.actions;
+  if (std::any_of(
+          menus.begin(), menus.end(),
+          [](const auto &menu) { return menu.surface == help_menu_surface; }) &&
+      std::none_of(declared.begin(), declared.end(), [](const auto &action) {
+        return action.id == palette_command;
+      }))
+    actions.add_contextual(
+        {palette_command,
+         message("Command Palette"),
+         message("View"),
+         palette_shortcut,
+         {},
+         {{help_menu_surface, std::numeric_limits<int>::max()}}},
+        [request = palette_request_](const ActionContext &context) {
+          *request = context;
+        },
+        [&controller](const ActionContext &) {
+          return ActionStatus{
+              true, !controller.context_keys().truthy(ctx_modal_open)};
+        });
 }
 
 void WorkbenchRegistration::bind_settings(WorkbenchController &controller,
@@ -1289,6 +1337,8 @@ bool WorkbenchRegistration::present_popups(Workbench &workbench,
                                            float title_height) {
   if (settings_ && settings_->present_theme_picker(frame, title_height))
     return true;
+  if (const auto context = std::exchange(*palette_request_, std::nullopt))
+    open_palette(workbench, actions, *context);
   if (!popup_)
     return false;
   if (!workbench.quick_pick_open() ||
@@ -1365,7 +1415,10 @@ bool WorkbenchRegistration::present_popups(Workbench &workbench,
       actions.invoke(*target, picked.menu ? ActionTrigger::Menu
                                           : ActionTrigger::Palette);
   }
-  return true;
+  // The palette takes over from its menu item within the frame, so that no
+  // input reaches the views in between.
+  return !*palette_request_ ||
+         present_popups(workbench, actions, frame, title_height);
 }
 
 } // namespace rmlui_visual

@@ -10,6 +10,7 @@
 
 namespace rmlui_visual {
 
+inline constexpr auto previous_theme_setting = "appearance.previousTheme";
 inline constexpr auto compact_rail_setting = "workbench.compactRail";
 inline constexpr auto quick_input_setting = "workbench.quickInput";
 inline constexpr auto status_bar_visible_setting = "workbench.statusBarVisible";
@@ -25,7 +26,7 @@ inline constexpr auto do_not_disturb_setting = "notifications.doNotDisturb";
 namespace contract {
 
 // A percentage is saved as a number, and a list of IDs belongs to a portable profile only.
-enum class SettingType { Toggle, Choice, Percent, Ids };
+enum class SettingType { Toggle, Choice, Percent, Text, Ids };
 
 struct SettingChoice {
     const char* value;
@@ -43,6 +44,7 @@ struct FrameworkSetting {
     bool core;
     const char* initial;
     std::initializer_list<SettingChoice> choices;
+    bool hidden = false;  // Saved and portable, but never a row and never modified.
 };
 
 inline constexpr std::initializer_list<SettingChoice> toggle_labels = {{"off", "Off"}, {"on", "On"}};
@@ -58,75 +60,79 @@ inline constexpr std::initializer_list<SettingChoice> pinned_sizing_labels = {{"
 inline constexpr std::initializer_list<FrameworkSetting> framework_catalog = {
     {language_setting, "Display language",
         "Language of menus, labels and messages.",
-        "General", "locale translation English Spanish French German Portuguese (Brazil) Italian Chinese (Simplified) Chinese (Traditional) Japanese Korean Russian Turkish Dutch Polish Indonesian Vietnamese", "language",
+        "General", "locale translate translation mandarin idioma langue Sprache lingua \350\257\255\350\250\200 \350\252\236\350\250\200 \350\250\200\350\252\236 \354\226\270\354\226\264 \321\217\320\267\321\213\320\272 dil taal j\304\231zyk bahasa ng\303\264n ng\341\273\257 English Spanish French German Portuguese (Brazil) Italian Chinese (Simplified) Chinese (Traditional) Japanese Korean Russian Turkish Dutch Polish Indonesian Vietnamese", "language",
         SettingType::Choice, true, "auto", language_labels},
     {theme_setting, "Color theme",
         "Colors of the workbench and its editors.",
-        "Appearance", "color colour dark light system", "theme",
+        "Appearance", "color colour dark mode darkmode night light mode lightmode black white bright brightness contrast background palette scheme skin color blind system", "theme",
         SettingType::Choice, true, "", theme_labels},
+    {previous_theme_setting, "Previous color theme",
+        "",
+        "Appearance", "", "previousTheme",
+        SettingType::Text, true, "", {}, true},
     {scale_setting, "Interface scale",
         "Size of everything in the window.",
-        "Appearance", "size zoom dpi", "zoom",
+        "Appearance", "size zoom dpi resolution 4k make bigger larger smaller enlarge increase magnify magnifier scaling", "zoom",
         SettingType::Percent, true, "100%", scale_labels},
     {text_size_setting, "UI text size",
         "Size of interface text, on top of the interface scale.",
-        "Appearance", "font size", "textSize",
+        "Appearance", "font size fontsize letters characters make bigger larger smaller increase readable", "textSize",
         SettingType::Percent, true, "100%", text_size_labels},
     {density_setting, "Workbench density",
         "Spacing of rows, tabs and toolbar buttons.",
-        "Appearance", "", "density",
+        "Appearance", "padding margin tight dense comfortable roomy height", "density",
         SettingType::Choice, true, "default", density_labels},
     {reduced_motion_setting, "Reduce motion",
-        "Turn off animations and smooth scrolling.",
-        "Accessibility", "", "reducedMotion",
+        "Turn off animations and smooth scrolling, even if the system allows them.",
+        "Accessibility", "transition effects blink flash flicker movement epilepsy seizure dizzy", "reducedMotion",
         SettingType::Toggle, true, "off", toggle_labels},
     {signals_setting, "Accessibility signals",
         "Play sounds for progress and errors.",
-        "Accessibility", "", "signals",
+        "Accessibility", "sound audio beep noise volume alert screen reader blind", "signals",
         SettingType::Toggle, false, "off", toggle_labels},
     {compact_rail_setting, "Compact Activity Bar",
         "Use a narrower Activity Bar with smaller icons.",
-        "Layout", "rail side icons", "compactRail",
+        "Layout", "rail sidebar side bar narrow small slim left toolbar icons", "compactRail",
         SettingType::Toggle, false, "off", toggle_labels},
     {quick_input_setting, "Quick Input position",
         "Where the Command Palette and other pickers open.",
-        "Layout", "quick open command palette picker", "quickInputPosition",
+        "Layout", "quick open command palette picker search box popup dialog location middle", "quickInputPosition",
         SettingType::Choice, false, "top", quick_input_labels},
     {status_bar_visible_setting, "Show Status Bar",
         "Show the Status Bar at the bottom of the window.",
-        "Layout", "", "statusBarVisible",
+        "Layout", "hide footer bottom statusbar", "statusBarVisible",
         SettingType::Toggle, false, "on", toggle_labels},
     {centered_layout_setting, "Centered layout",
         "Keep the editor in a centered column on wide windows.",
-        "Layout", "", "centeredLayout",
+        "Layout", "center centre middle narrow width margin reading ultrawide", "centeredLayout",
         SettingType::Toggle, false, "off", toggle_labels},
     {hidden_tools_setting, "Hidden toolbar actions",
         "Toolbar buttons that you have hidden.",
-        "Layout", "restore show visibility", "hiddenTools",
+        "Layout", "restore show again unhide bring back missing visibility", "hiddenTools",
         SettingType::Ids, false, "", {}},
     {hidden_status_setting, "Hidden status items",
         "Status Bar items that you have hidden.",
-        "Layout", "restore show visibility", "hiddenStatus",
+        "Layout", "restore show again unhide bring back missing visibility", "hiddenStatus",
         SettingType::Ids, false, "", {}},
     {preview_setting, "Enable preview tabs",
         "Reuse one tab for items that you open with a single click.",
-        "Editor", "temporary reuse single click", "enablePreview",
+        "Editor", "temporary reuse single click replace italic", "enablePreview",
         SettingType::Toggle, false, "on", toggle_labels},
     {pinned_sizing_setting, "Pinned tab sizing",
         "Width of pinned tabs.",
-        "Editor", "width size", "pinnedSizing",
+        "Editor", "width size narrow small", "pinnedSizing",
         SettingType::Choice, false, "normal", pinned_sizing_labels},
     {pinned_row_setting, "Separate pinned tab row",
         "Show pinned tabs in their own row above the others.",
-        "Editor", "", "pinnedRow",
+        "Editor", "second line two rows", "pinnedRow",
         SettingType::Toggle, false, "off", toggle_labels},
     {dim_inactive_setting, "Dim inactive editor groups",
         "Fade the editor groups that do not have focus.",
-        "Editor", "", "dimInactive",
+        "Editor", "darken unfocused opacity transparent highlight active split", "dimInactive",
         SettingType::Toggle, false, "off", toggle_labels},
     {do_not_disturb_setting, "Do Not Disturb",
         "Show new notifications only in the Notification Center.",
-        "Notifications", "silence mute toast", "doNotDisturb",
+        "Notifications", "silence silent mute quiet toast popup messages alerts", "doNotDisturb",
         SettingType::Toggle, false, "off", toggle_labels},
 };
 

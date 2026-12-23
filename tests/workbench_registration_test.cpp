@@ -10,6 +10,8 @@
 #include "check.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -361,7 +363,8 @@ WorkbenchManifest load(const Json &json) {
   return std::move(*loaded.manifest);
 }
 
-// A registration with a store in memory, and what on_change reported.
+// A registration with a store, in memory unless there is a file, and what
+// on_change reported.
 struct SettingsFixture {
   const WorkbenchManifest manifest;
   SettingsStore store;
@@ -372,8 +375,9 @@ struct SettingsFixture {
   ActionRegistry actions;
   WorkbenchController controller{layout, actions, keys};
 
-  explicit SettingsFixture(const Json &json = settings_manifest())
-      : manifest(load(json)) {
+  explicit SettingsFixture(const Json &json = settings_manifest(),
+                           std::filesystem::path file = {})
+      : manifest(load(json)), store(std::move(file)) {
     registration.use_settings(
         store, [this](std::string_view id, const SettingValue &value) {
           changes.emplace_back(id, value);
@@ -389,9 +393,17 @@ struct SettingsFixture {
   bool dispatch(std::string_view id) {
     return registration.dispatch(controller, actions, id);
   }
-  // Whether exactly this change was reported since the last call.
+  // Whether this is the only change since the last call, besides settings that
+  // no panel shows.
   bool reported(std::string_view id, const std::string &value) {
-    const auto seen = std::exchange(changes, {});
+    auto seen = std::exchange(changes, {});
+    seen.erase(std::remove_if(seen.begin(), seen.end(),
+                              [this](const auto &change) {
+                                return store.settings()
+                                    .find(change.first)
+                                    ->hidden;
+                              }),
+               seen.end());
     return seen.size() == 1 && seen[0].first == id &&
            seen[0].second == SettingValue{value};
   }
@@ -517,6 +529,54 @@ void settings_commands_write_the_store() {
         "a host's dialog blocks the panel and the layout");
 }
 
+// A folder, because the store keeps a lock file beside its settings.
+struct TemporaryFolder {
+  const std::filesystem::path path =
+      std::filesystem::temp_directory_path() /
+      ("rmlui_visual_settings_" +
+       std::to_string(
+           std::chrono::steady_clock::now().time_since_epoch().count()));
+  TemporaryFolder() {
+    check(std::filesystem::create_directory(path),
+          "the settings folder could not be created");
+  }
+  ~TemporaryFolder() {
+    std::error_code error;
+    std::filesystem::remove_all(path, error);
+  }
+};
+
+void the_toggle_returns_to_the_chosen_theme() {
+  const TemporaryFolder folder;
+  const auto file = folder.path / "settings.json";
+  {
+    SettingsFixture f{settings_manifest(), file};
+    f.store.set(theme_setting, std::string("abyss"));
+    const auto before = f.store.revision();
+    check(f.dispatch("mode") && f.value(theme_setting) == "light" &&
+              f.store.revision() == before + 1,
+          "without a light theme to return to, the toggle takes the default, "
+          "as one change");
+  }
+  SettingsFixture f{settings_manifest(), file};
+  check(f.value(theme_setting) == "light" && f.dispatch("mode") &&
+            f.value(theme_setting) == "abyss",
+        "after a restart it returns to the chosen dark theme");
+  f.store.set(theme_setting, std::string("quiet-light"));
+  check(f.dispatch("mode") && f.value(theme_setting).empty() &&
+            f.dispatch("mode") && f.value(theme_setting) == "quiet-light",
+        "the theme before a choice in the same mode is no place to return to");
+  f.store.set(previous_theme_setting, std::string("nord"));
+  check(f.dispatch("mode") && f.value(theme_setting).empty(),
+        "nor is a dark theme that only the browser has");
+  f.store.set(theme_setting, std::string("monokai"), SettingScope::Workspace);
+  check(f.dispatch("mode") && f.dispatch("mode") &&
+            f.value(theme_setting) == "monokai" &&
+            !f.store.settings().override_value(SettingScope::User,
+                                               theme_setting),
+        "a workspace remembers its own");
+}
+
 void a_host_without_a_store_keeps_its_commands() {
   const auto manifest = load(settings_manifest());
   WorkbenchRegistration registration{manifest};
@@ -547,7 +607,8 @@ struct SettingsWindow : SettingsFixture {
   Frame frame;
   WorkbenchInsets insets;
 
-  SettingsWindow() {
+  explicit SettingsWindow(const Json &json = settings_manifest())
+      : SettingsFixture(json) {
     std::ifstream input(RMLUI_VISUAL_TEST_FONT, std::ios::binary);
     font.assign(std::istreambuf_iterator<char>(input), {});
     check(!font.empty(), "the test font did not load");
@@ -567,6 +628,7 @@ struct SettingsWindow : SettingsFixture {
     Options options;
     registration.configure(options);
     options.title_bar = TitleBar::Native;
+    options.activity_tooltip_delay_ms = options.tooltip_delay_ms = 400;
     options.fonts = {{font.data(), font.size(), "Settings Test Sans"}};
     workbench.emplace(window.get(), std::move(options));
     store.set(language_setting, std::string("en"));
@@ -582,7 +644,8 @@ struct SettingsWindow : SettingsFixture {
     registration.update(*workbench, frame, controller, actions);
     insets = registration.insets(*workbench, frame);
     controller.present(*workbench, frame, insets);
-    registration.present_popups(*workbench, actions, frame, 0);
+    registration.present_popups(*workbench, actions, frame,
+                                insets.command_height);
     workbench->render(width, height);
   }
   void type(std::u32string_view text) {
@@ -678,6 +741,101 @@ void settings_take_effect_in_the_window() {
   w.actions.observe(nullptr);
 }
 
+void the_gear_forgets_a_closed_panel() {
+  // The rail shows only with a container to choose.
+  auto json = settings_manifest();
+  auto &contributions = json.at("ui").at("contributions");
+  contributions["containers"] = Json::parse(R"([{
+      "id": "beds", "title": "Beds", "activityIcon": "folder",
+      "defaultArea": "PrimarySideBar", "views": ["plan"]}])");
+  contributions["views"] = Json::parse(R"([{
+      "id": "plan", "title": "Plan", "container": "beds",
+      "defaultArea": "PrimarySideBar"}])");
+  SettingsWindow w{json};
+  const auto tooltip = [&] {
+    AccessibilityFrame tree;
+    w.workbench->describe_accessibility(tree);
+    for (const auto &control : tree.controls)
+      if (control.id == "tooltip")
+        return control.name;
+    return std::string();
+  };
+  check(w.workbench->focus_control("prefs"), "the gear takes the focus");
+  w.draw();
+  check(tooltip() == "Settings (Ctrl+,)", "the focus shows its tooltip");
+  check(w.dispatch("prefs"), "the gear opens Settings");
+  w.draw();
+  w.press(QuickPickKey::Dismiss);
+  // An idle host draws no second frame.
+  check(!w.workbench->modal_open() &&
+            w.workbench->focused_control() == "prefs" &&
+            tooltip() == "Settings (Ctrl+,)",
+        "the frame that closes Settings no longer calls the gear unavailable");
+}
+
+constexpr auto palette_command = "workbench.action.showCommands";
+
+Json help_manifest(bool declares_palette = false) {
+  auto json = settings_manifest();
+  auto &ui = json.at("ui");
+  ui.at("workbench")["titleBar"] = Json::parse(
+      R"({"menus": [{"id": "help", "title": "Help", "surface": "menubar.help"}]})");
+  auto &actions = ui.at("contributions").at("actions");
+  actions.push_back(Json::parse(R"({"id": "guide", "title": "Getting Started",
+      "placements": [{"surface": "menubar.help", "group": 3}]})"));
+  if (declares_palette)
+    actions.push_back({{"id", palette_command}, {"title", "Find a Command"}});
+  return json;
+}
+
+void the_help_menu_ends_with_the_palette() {
+  SettingsWindow w{help_manifest()};
+  w.actions.add(w.manifest.action("guide"), [] {});
+  std::vector<std::string> items;
+  for (const auto &item : w.actions.actions_at("menubar.help"))
+    items.push_back(item.definition.id);
+  check(items == std::vector<std::string>{"guide", palette_command} &&
+            w.actions.describe(palette_command)->definition.shortcut ==
+                "Ctrl+Shift+P",
+        "the palette and its shortcut follow the application's Help items");
+
+  const auto command = w.actions.actions_at("palette").front().definition.id;
+  const auto listed = [&] {
+    return w.workbench->quick_pick_open() &&
+           w.workbench->quick_pick_bounds(command).height > 0;
+  };
+  check(w.workbench->focus_menu_bar(), "the menu bar takes focus");
+  Input enter{-1, -1};
+  enter.enter = true;
+  w.workbench->input(enter);
+  w.registration.dispatch_title(*w.workbench, w.actions);
+  w.draw();
+  check(w.workbench->quick_pick_bounds(palette_command).height > 0 && !listed(),
+        "the Help menu opens");
+  w.workbench->input_quick_pick(
+      {{}, {}, {QuickPickKey::End, QuickPickKey::Accept}});
+  w.draw();
+  check(listed(), "the menu gives way to the palette within one frame");
+  w.workbench->input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+  w.draw();
+  check(!w.workbench->quick_pick_open(), "Escape closes the palette");
+  check(w.actions.invoke(palette_command), "code can run the command as well");
+  w.draw();
+  check(listed(), "the next frame opens the palette");
+
+  w.keys.set(ctx_modal_open, true);
+  check(!w.actions.invoke(palette_command), "a host's dialog blocks it");
+
+  SettingsFixture plain;
+  check(!plain.actions.describe(palette_command),
+        "without a Help menu there is no command");
+  SettingsFixture own{help_manifest(true)};
+  int calls = 0;
+  own.actions.add(own.manifest.action(palette_command), [&] { ++calls; });
+  check(own.dispatch(palette_command) && calls == 1,
+        "an application that declares the command binds it itself");
+}
+
 void the_panel_reports_declared_interactions() {
   for (const bool declared : {true, false}) {
     SettingsWindow w;
@@ -751,9 +909,12 @@ int main(int argc, char **argv) {
           {"settings definitions", settings_start_from_the_manifest},
           {"settings rail button", the_rail_shows_one_utility},
           {"settings commands", settings_commands_write_the_store},
+          {"settings theme toggle", the_toggle_returns_to_the_chosen_theme},
           {"settings without a store",
            a_host_without_a_store_keeps_its_commands},
           {"settings in effect", settings_take_effect_in_the_window},
+          {"settings gear tooltip", the_gear_forgets_a_closed_panel},
           {"settings stories", the_panel_reports_declared_interactions},
+          {"Help menu palette", the_help_menu_ends_with_the_palette},
       });
 }

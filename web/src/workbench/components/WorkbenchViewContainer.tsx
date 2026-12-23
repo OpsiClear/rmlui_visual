@@ -7,6 +7,7 @@ import { ToolButton } from "../ui/HoverTooltip.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import { createDockDrag } from "./dockDrag.ts";
 import { nextTab, tabId, watchTabRow } from "./tabNavigation.ts";
+import { focusContainer, focusInside, rememberControl } from "./viewFocus.ts";
 import { createViewMenu, menuGesture, type ViewMenu, type ViewMenuItem } from "./viewMenu.tsx";
 import { ViewStack } from "./ViewStack.tsx";
 import { activityBarMounted, activityTitle } from "./WorkbenchActivityBar.tsx";
@@ -321,7 +322,9 @@ export function SideBarTabs(props: { tabs: AreaTabs; onReset?: () => void; child
       if (containers.length > 1) for (const item of containers) {
         choices.push({
           id: `container:${item}`, label: activityTitle(store, item), toolbar, checked: item === id,
-          run: () => store.revealContainer(area, item),
+          run() {
+            if (store.revealContainer(area, item)) focusContainer(store, item);
+          },
         });
       }
     }
@@ -444,8 +447,11 @@ export function WorkbenchViewContainer(props: {
   createEffect(() => {
     const id = selected();
     if (!id || stacked()) return;
-    onCleanup(store.bindViewFocus(id, () => {
-      if (expanded()) return (nested() ? content : panel).focus();
+    onCleanup(store.bindViewFocus(id, (inside) => {
+      if (expanded()) {
+        if (!inside || !focusInside(store, id, content)) (nested() ? content : panel).focus();
+        return;
+      }
       const target = nested() ? tabId(views.panelId, id)
         : outer?.heading() ? `${outer.panelId}-title` : outer ? tabId(outer.panelId, outer.selected()) : "";
       (panel.ownerDocument.getElementById(target) ?? panel).focus();
@@ -465,6 +471,7 @@ export function WorkbenchViewContainer(props: {
           const target = event.target as Element;
           if (!stacked() && event.currentTarget.contains(target) && !target.closest('[role="tablist"]')) {
             store.setFocusedView(selected());
+            if (target !== content && content.contains(target)) rememberControl(store, selected(), target);
           }
         }}
         onFocusOut={(event) => {

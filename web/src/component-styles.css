@@ -513,6 +513,14 @@ input[type="number"] {
 }
 
 .rvis-dialog-content {
+  /* The theme's colors, corrected where text or a focus ring is not legible on this surface. */
+  --vscode-descriptionForeground: var(--workbench-contrast-dialog-label);
+  --vscode-textLink-foreground: var(--workbench-contrast-dialog-link);
+  --vscode-errorForeground: var(--workbench-contrast-dialog-error);
+  --vscode-focusBorder: var(--workbench-contrast-dialog-focus);
+  --workbench-contrast-property-focus: var(--workbench-contrast-dialog-focus);
+  --vscode-input-foreground: var(--workbench-contrast-dialog-field);
+  --vscode-button-foreground: var(--workbench-contrast-dialog-button);
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -608,10 +616,6 @@ input[type="number"] {
   color: var(--vscode-textLink-foreground);
 }
 
-.rvis-dialog-hint a:hover {
-  color: var(--vscode-textLink-activeForeground);
-}
-
 @keyframes rvis-modal-fade-in {
   from {
     opacity: 0;
@@ -653,6 +657,11 @@ input[type="number"] {
 .rvis-button-base:hover:not(:disabled),
 .rvis-theme-import input:not(:disabled):hover::file-selector-button {
   background-color: var(--vscode-button-hoverBackground);
+}
+
+.rvis-dialog-content .rvis-button-base:hover:not(:disabled) {
+  --vscode-button-foreground: var(--workbench-contrast-dialog-button-hover);
+  --vscode-button-secondaryForeground: var(--workbench-contrast-dialog-secondary-hover);
 }
 
 .rvis-button-secondary {
@@ -840,7 +849,7 @@ label.rvis-setting-check:has(> input[type="checkbox"]) {
 }
 
 .rvis-theme-choices label:hover span {
-  background: var(--vscode-toolbar-hoverBackground);
+  background: var(--vscode-list-hoverBackground);
 }
 
 .rvis-theme-choices input:checked + span {

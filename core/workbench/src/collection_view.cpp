@@ -37,6 +37,11 @@ std::string with_badge(std::string text, const std::string &badge) {
   return text;
 }
 
+// The icon is drawn, so its meaning belongs to the name that is read.
+std::string accessible_name(const CollectionRow &row) {
+  return row.icon_label.empty() ? row.title : row.title + ", " + row.icon_label;
+}
+
 // A parent-first projection is acyclic by construction. For other provider
 // orders, mark each ancestor with the walk that first reached it.
 void validate_parent_chains(
@@ -128,7 +133,8 @@ float CollectionView::row_at(float position) const {
   const auto index = static_cast<std::size_t>(row - row_metrics_.begin());
   if (row == row_metrics_.end())
     return float(index);
-  return float(index) + (position - row_top(index)) / row->height;
+  const float top = row_top(index);
+  return float(index) + (position - top) / (row->bottom - top);
 }
 
 float CollectionView::scroll_rows() const {
@@ -252,7 +258,7 @@ void CollectionView::present(std::shared_ptr<const CollectionSnapshot> snapshot,
                                   "collection and a named action");
     std::unordered_map<std::string_view, std::size_t> ids;
     ids.reserve(snapshot->rows.size());
-    bool multiline = false, wraps = false, parents_first = true;
+    bool uneven = false, wraps = false, parents_first = true;
     for (const auto &row : snapshot->rows) {
       if (snapshot->tree && parents_first && !row.parent.empty() &&
           !ids.count(row.parent))
@@ -260,7 +266,9 @@ void CollectionView::present(std::shared_ptr<const CollectionSnapshot> snapshot,
       if (row.id.empty() || !ids.emplace(row.id, ids.size()).second)
         throw std::invalid_argument(
             "Collection row IDs must be nonempty and unique");
-      multiline |= row.layout != CollectionRowLayout::Inline;
+      if (!row.icon.empty() && !glyph_is_icon(row.icon))
+        throw std::invalid_argument("Unknown collection row icon: " + row.icon);
+      uneven |= row.layout != CollectionRowLayout::Inline || row.separated;
       wraps |= row.layout == CollectionRowLayout::Wrapped;
     }
     if (!parents_first)
@@ -362,7 +370,7 @@ void CollectionView::present(std::shared_ptr<const CollectionSnapshot> snapshot,
       }
       cursor_ = snapshot_->rows[*cursor_index_].id;
     }
-    row_metrics_.resize(multiline ? snapshot_->rows.size() : 0);
+    row_metrics_.resize(uneven ? snapshot_->rows.size() : 0);
     wraps_ = wraps;
     rebuild();
   }
@@ -473,6 +481,11 @@ bool CollectionView::position(float ratio) {
   detail_fit_width_ = -1.f;
   for (std::size_t i = 0; i < row_metrics_.size(); ++i) {
     const auto &row = snapshot_->rows[i];
+    row_metrics_[i].gap =
+        i && row.separated
+            ? std::round(scale * (2 * design_metric(*root_, "--space-2") +
+                                  design_metric(*root_, "--border-width")))
+            : 0.f;
     row_metrics_[i].height =
         row.layout == CollectionRowLayout::Stacked ||
                 (row.layout == CollectionRowLayout::Wrapped &&
@@ -487,7 +500,7 @@ bool CollectionView::position(float ratio) {
 void CollectionView::position_rows() {
   float bottom = 0;
   for (auto &row : row_metrics_) {
-    bottom += row.height;
+    bottom += row.gap + row.height;
     row.bottom = bottom;
   }
   set_px(content_, "height", row_top(snapshot_->rows.size()));
@@ -513,7 +526,8 @@ bool CollectionView::measure_wrapped_rows() {
 }
 
 void CollectionView::position_row(std::size_t index, Rml::Element *row) {
-  set_px(row, "top", row_top(index));
+  set_px(row, "top",
+         row_top(index) + (row_metrics_.empty() ? 0.f : row_metrics_[index].gap));
   if (snapshot_->rows[index].layout != CollectionRowLayout::Wrapped)
     set_px(row, "height",
            row_metrics_.empty() ? row_height_ : row_metrics_[index].height);
@@ -531,12 +545,17 @@ void CollectionView::mount_row(std::size_t index) {
   if (row.layout == CollectionRowLayout::Wrapped)
     element->SetClass("wrapped", true);
   element->SetAttribute("role", snapshot_->tree ? "treeitem" : "option");
-  element->SetAttribute(
-      "aria-label",
-      with_badge(row.detail.empty() ? row.title : row.title + ", " + row.detail,
-                 row.badge));
-  if (!row.disabled_reason.empty())
+  auto name = accessible_name(row);
+  if (!row.detail.empty())
+    name += ", " + row.detail;
+  element->SetAttribute("aria-label", with_badge(std::move(name), row.badge));
+  auto hint = row.icon_label;
+  if (!row.disabled_reason.empty()) {
     element->SetAttribute("aria-disabled", "true");
+    hint += (hint.empty() ? "" : " · ") + row.disabled_reason;
+  }
+  if (!hint.empty())
+    element->SetAttribute("data-help", hint);
   if (snapshot_->tree) {
     element->SetAttribute("aria-level", std::to_string(row.depth + 1));
     if (row.expanded)
@@ -562,17 +581,22 @@ void CollectionView::mount_row(std::size_t index) {
       markup +=
           glyph_markup(*row.expanded ? "$(expand_more)" : "$(chevron_right)");
     markup += "</span>";
+  }
+  if (row.color || !row.icon.empty()) {
+    std::string style;
     if (row.color) {
-      // The swatch's color is the host's data, so it is the row's only inline
-      // color.
+      // The color is the host's data, so it is the row's only inline color.
       char color[8];
       std::snprintf(color, sizeof(color), "#%06x",
                     static_cast<unsigned>(*row.color & 0xffffff));
-      markup += "<span class=\"collection-icon\" aria-hidden=\"true\"><span "
-                "class=\"collection-swatch\" "
-                "style=\"background-color:" +
-                std::string(color) + "\"></span></span>";
+      style = row.icon.empty() ? " style=\"background-color:" : " style=\"color:";
+      style.append(color).append("\"");
     }
+    markup += "<span class=\"collection-icon\" aria-hidden=\"true\"";
+    markup += row.icon.empty()
+                  ? "><span class=\"collection-swatch\"" + style + "></span>"
+                  : style + ">" + glyph_markup(row.icon);
+    markup += "</span>";
   }
   markup +=
       "<span class=\"collection-label\"><span class=\"collection-title\">" +
@@ -595,6 +619,10 @@ void CollectionView::mount_row(std::size_t index) {
     } else
       markup += "<span class=\"indeterminate\" />";
     markup += "</span>";
+  }
+  if (index && row.separated) {
+    element->SetClass("separated", true);
+    markup += "<span class=\"collection-separator\"></span>";
   }
   element->SetInnerRML(markup);
   position_row(index, element.get());
@@ -780,9 +808,17 @@ bool CollectionView::select(std::string_view id, bool reveal) {
   if (reveal && index) {
     if (!owns(root_->GetContext()->GetFocusElement()))
       remember_cursor(*index);
-    if (sync_rows(index))
-      root_->GetContext()->Update();
+    scroll_to(id);
   }
+  return true;
+}
+
+bool CollectionView::scroll_to(std::string_view id) {
+  const auto index = visible_ && ready() ? row_index(id) : std::nullopt;
+  if (!index)
+    return false;
+  if (sync_rows(index))
+    root_->GetContext()->Update();
   return true;
 }
 
@@ -1116,7 +1152,7 @@ void CollectionView::describe_accessibility(AccessibilityFrame &frame,
   for (const auto &[index, item] : items_) {
     const auto &row = snapshot_->rows[index];
     auto &control = frame.controls.emplace_back(
-        root + "/row/" + row.id, root, row.title,
+        root + "/row/" + row.id, root, accessible_name(row),
         tree ? AccessibleRole::TreeItem : AccessibleRole::ListItem,
         intersect(element_rect(item.element, ratio), clip));
     control.help = with_badge(row.disabled_reason.empty() ? row.detail

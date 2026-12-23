@@ -2,18 +2,24 @@
   "catalog": {
     "interactions": [
       { "id": "row.pick", "title": "Pick a row" },
+      { "id": "baseline.pick", "title": "Choose baseline A" },
+      { "id": "candidate.pick", "title": "Choose candidate B" },
+      { "id": "story.choose", "title": "Choose a user story" },
       { "id": "canvas.drop", "title": "Drop a file on the canvas", "hosts": ["desktop"] }
     ],
     "stories": [
       {
         "id": "review-report",
+        "group": "Reports",
         "role": "analyst",
         "want": "review the report for one row",
         "benefit": "I can explain its total",
-        "given": "The table has rows",
+        "given": "Open a table that has rows",
+        "when": "rows > 0",
+        "keywords": "sum total",
         "hosts": ["desktop", "web"],
         "steps": [
-          { "actions": ["row.pick"], "result": "The row is marked", "changes": ["row"] },
+          { "title": "Pick the row in the table", "actions": ["row.pick"], "result": "The row is marked", "changes": ["row"] },
           { "actions": ["report.refresh"], "triggers": ["click", "shortcut"], "result": "The totals are current", "changes": ["revision"], "optional": true },
           { "actions": ["report.open"], "result": "The report opens", "expect": "page == 'report'" },
           { "actions": ["report.close"], "result": "The table returns", "expect": "page == 'table'", "changes": ["page"] }
@@ -25,8 +31,31 @@
         "want": "hide the panel for a while",
         "benefit": "I have more room",
         "steps": [
-          { "actions": ["panel.toggle"], "result": "The panel hides", "expect": "!panelOpen" },
-          { "actions": ["panel.toggle"], "result": "The panel returns", "expect": "panelOpen" }
+          { "actions": ["panel.toggle"], "result": "The panel hides", "expect": "!panelOpen", "changes": ["panelOpen"] },
+          { "actions": ["panel.toggle"], "result": "The panel returns", "expect": "panelOpen", "changes": ["panelOpen"] }
+        ]
+      },
+      {
+        "id": "compare-rows",
+        "group": "Reports",
+        "role": "auditor",
+        "want": "compare two rows",
+        "benefit": "I can name the difference",
+        "given": "Open a table that has rows",
+        "steps": [
+          { "actions": ["compare.open"], "result": "The comparison opens", "expect": "page == 'compare'" },
+          { "actions": ["baseline.pick"], "result": "A is marked", "expect": "baseline" },
+          { "actions": ["candidate.pick"], "result": "B is marked", "expect": "candidate" },
+          { "actions": ["compare.swap"], "result": "A and B change places", "changes": ["baseline", "candidate"] }
+        ]
+      },
+      {
+        "id": "pick-goal",
+        "role": "newcomer",
+        "want": "follow the steps towards a goal",
+        "benefit": "I learn the controls on the way",
+        "steps": [
+          { "actions": ["story.choose"], "result": "The steps of that goal are shown", "changes": ["goal"] }
         ]
       },
       {
@@ -45,7 +74,8 @@
         "benefit": "the audience can follow it",
         "hosts": ["desktop"],
         "steps": [
-          { "actions": ["window.pin", "canvas.drop"], "result": "The window stays in front", "expect": "pinned" }
+          { "actions": ["window.pin", "canvas.drop"], "result": "The window stays in front", "expect": "pinned" },
+          { "title": "Release the window", "actions": ["window.pin"], "result": "Other windows can cover it", "expect": "!pinned", "changes": ["pinned"], "optional": true }
         ]
       },
       {
@@ -61,8 +91,8 @@
     ]
   },
   "commands": {
-    "desktop": ["report.open", "report.refresh", "report.close", "panel.toggle", "window.pin"],
-    "web": ["report.open", "report.refresh", "report.close", "panel.toggle", "share.link"]
+    "desktop": ["report.open", "report.refresh", "report.close", "panel.toggle", "compare.open", "compare.swap", "window.pin"],
+    "web": ["report.open", "report.refresh", "report.close", "panel.toggle", "compare.open", "compare.swap", "share.link"]
   },
   "sentences": {
     "review-report": "As an analyst, I want to review the report for one row, so that I can explain its total.",
@@ -74,6 +104,12 @@
     { "action": "canvas.drop", "host": "desktop", "stories": ["pin-window"] },
     { "action": "canvas.drop", "host": "web", "stories": [] },
     { "action": "missing", "host": "web", "stories": [] }
+  ],
+  "availability": [
+    { "story": "review-report", "keys": {}, "available": false },
+    { "story": "review-report", "keys": { "rows": 0 }, "available": false },
+    { "story": "review-report", "keys": { "rows": 2 }, "available": true },
+    { "story": "compare-rows", "keys": {}, "available": true }
   ],
   "invalid": [
     { "name": "the document is a list", "document": [], "problems": ["document: must be an object"] },
@@ -108,10 +144,10 @@
           7,
           { "id": 3, "role": " \t", "want": null, "given": "", "steps": {} },
           {
-            "id": "s", "role": "r", "want": "w", "benefit": "b", "hosts": "web",
+            "id": "s", "group": " ", "role": "r", "want": "w", "benefit": "b", "given": "g", "when": true, "keywords": ["k"], "hosts": "web",
             "steps": [
               4,
-              { "actions": "a", "triggers": [], "result": "", "changes": ["k", 2], "optional": "no" },
+              { "title": "", "actions": "a", "triggers": [], "result": "", "changes": ["k", 2], "optional": "no" },
               { "actions": [""], "result": "x", "expect": true }
             ]
           }
@@ -128,8 +164,12 @@
         "stories[1]: benefit must be nonempty text",
         "stories[1]: given must be nonempty text",
         "stories[1]: steps must be a nonempty list",
+        "story s: group must be nonempty text",
+        "story s: when must be nonempty text",
+        "story s: keywords must be nonempty text",
         "story s: hosts must be a nonempty list of text",
         "story s step 1: must be an object",
+        "story s step 2: title must be nonempty text",
         "story s step 2: actions must be a nonempty list of text",
         "story s step 2: triggers must be a nonempty list of text",
         "story s step 2: result must be nonempty text",
@@ -177,14 +217,24 @@
       "problems": ["story s: unknown host \"Desktop\"", "story s step 1: unknown trigger \"tap\""]
     },
     {
-      "name": "invalid when-clause",
+      "name": "invalid when-clauses",
       "document": {
         "stories": [{
-          "id": "s", "role": "r", "want": "w", "benefit": "b",
+          "id": "s", "role": "r", "want": "w", "benefit": "b", "given": "g", "when": "rows >",
           "steps": [{ "actions": ["a"], "result": "x", "expect": "page == " }]
         }]
       },
-      "problems": ["story s step 1: invalid expect clause"]
+      "problems": ["story s: invalid when clause", "story s step 1: invalid expect clause"]
+    },
+    {
+      "name": "a condition without the instruction that meets it",
+      "document": {
+        "stories": [{
+          "id": "s", "role": "r", "want": "w", "benefit": "b", "when": "rows > 0",
+          "steps": [{ "actions": ["a"], "result": "x", "expect": "k" }]
+        }]
+      },
+      "problems": ["story s: when needs given"]
     },
     {
       "name": "no declared effect",
@@ -197,21 +247,17 @@
       "problems": ["story s step 1: needs expect or changes"]
     },
     {
-      "name": "optional ends",
+      "name": "every step is optional",
       "document": {
         "stories": [{
           "id": "s", "role": "r", "want": "w", "benefit": "b",
           "steps": [
             { "actions": ["a"], "result": "x", "expect": "k", "optional": true },
-            { "actions": ["b"], "result": "x", "expect": "k", "optional": true },
-            { "actions": ["c"], "result": "x", "expect": "k", "optional": true }
+            { "actions": ["b"], "result": "x", "expect": "k", "optional": true }
           ]
         }]
       },
-      "problems": [
-        "story s step 1: the first and last steps cannot be optional",
-        "story s step 3: the first and last steps cannot be optional"
-      ]
+      "problems": ["story s: needs a step that is not optional"]
     }
   ],
   "coverage": [
@@ -220,7 +266,7 @@
     {
       "name": "commands without a story and stories without a command",
       "host": "desktop",
-      "commands": ["report.open", "report.refresh", "panel.toggle", "window.pin", "report.print"],
+      "commands": ["report.open", "report.refresh", "panel.toggle", "compare.open", "compare.swap", "window.pin", "report.print"],
       "problems": [
         "story review-report step 4: unknown action \"report.close\" on desktop",
         "command report.print: no story on desktop"
@@ -229,7 +275,7 @@
     {
       "name": "an interaction reuses a command ID",
       "host": "web",
-      "commands": ["report.open", "report.refresh", "report.close", "panel.toggle", "share.link", "row.pick"],
+      "commands": ["report.open", "report.refresh", "report.close", "panel.toggle", "compare.open", "compare.swap", "share.link", "row.pick"],
       "problems": ["interaction row.pick: reuses a command ID"]
     },
     {
@@ -254,200 +300,570 @@
   ],
   "traces": [
     {
-      "name": "a chain completes without its optional step",
+      "name": "nothing counts before a story is followed",
       "host": "desktop",
-      "keys": { "row": "", "page": "table", "revision": 1, "panelOpen": true },
-      "steps": [
-        { "do": "row.pick", "by": "click", "set": { "row": "a" },
-          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "idle", "idle"] } } },
-        { "do": "report.open", "by": "menu", "set": { "page": "report" },
-          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "met", "idle"] } } },
-        { "do": "panel.toggle", "by": "click", "set": { "panelOpen": false } },
-        { "do": "report.close", "by": "shortcut", "set": { "page": "table" } }
-      ],
-      "records": [
-        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "matches": [{ "story": "review-report", "step": 0, "state": "met" }] },
-        { "sequence": 2, "parent": 0, "action": "report.open", "trigger": "menu", "matches": [{ "story": "review-report", "step": 2, "state": "met" }] },
-        { "sequence": 3, "parent": 0, "action": "panel.toggle", "trigger": "click", "matches": [{ "story": "hide-panel", "step": 0, "state": "met" }] },
-        { "sequence": 4, "parent": 0, "action": "report.close", "trigger": "shortcut", "matches": [{ "story": "review-report", "step": 3, "state": "met" }] }
-      ],
-      "progress": [
-        { "story": "review-report", "state": "completed", "steps": ["met", "idle", "met", "met"] },
-        { "story": "hide-panel", "state": "active", "steps": ["met", "idle"] },
-        { "story": "reload-data", "state": "idle", "steps": ["idle"] },
-        { "story": "pin-window", "state": "idle", "steps": ["idle"] }
-      ]
-    },
-    {
-      "name": "an optional step counts only with a declared trigger",
-      "host": "desktop",
-      "keys": { "row": "", "revision": 1 },
-      "steps": [
-        { "do": "row.pick", "by": "gesture", "set": { "row": "a" } },
-        { "do": "report.refresh", "by": "palette", "set": { "revision": 2 },
-          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "idle", "idle"] } } },
-        { "do": "report.refresh", "by": "shortcut", "set": { "revision": 3 },
-          "progress": { "review-report": { "state": "active", "steps": ["met", "met", "idle", "idle"] } } }
-      ],
-      "records": [
-        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "gesture", "matches": [{ "story": "review-report", "step": 0, "state": "met" }] },
-        { "sequence": 2, "parent": 0, "action": "report.refresh", "trigger": "palette", "matches": [] },
-        { "sequence": 3, "parent": 0, "action": "report.refresh", "trigger": "shortcut", "matches": [{ "story": "review-report", "step": 1, "state": "met" }] }
-      ]
-    },
-    {
-      "name": "a later update turns pending into met",
-      "host": "web",
       "keys": { "row": "", "page": "table" },
       "steps": [
-        { "do": "row.pick", "by": "click",
-          "progress": { "review-report": { "state": "active", "steps": ["pending", "idle", "idle", "idle"] } } },
-        { "refresh": true,
-          "progress": { "review-report": { "state": "active", "steps": ["pending", "idle", "idle", "idle"] } } },
-        { "set": { "row": "a" },
-          "progress": { "review-report": { "state": "active", "steps": ["pending", "idle", "idle", "idle"] } } },
-        { "refresh": true,
-          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "idle", "idle"] } } },
-        { "set": { "row": "" } },
-        { "refresh": true,
-          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "idle", "idle"] } } }
+        { "do": "row.pick", "by": "click", "set": { "row": "a" }, "followed": "",
+          "progress": { "review-report": { "state": "idle", "steps": ["idle", "idle", "idle", "idle"], "current": 0 } } },
+        { "follow": "review-report", "followed": "review-report",
+          "progress": { "review-report": { "state": "idle", "steps": ["idle", "idle", "idle", "idle"], "current": 0 } } },
+        { "do": "report.open", "by": "menu", "set": { "page": "report" } }
       ],
       "records": [
-        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "matches": [{ "story": "review-report", "step": 0, "state": "met" }] }
+        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click" },
+        { "sequence": 2, "parent": 0, "action": "report.open", "trigger": "menu", "match": { "story": "review-report", "step": 2, "state": "met" } }
+      ],
+      "progress": [
+        { "story": "review-report", "state": "active", "steps": ["idle", "idle", "met", "idle"], "current": 3 },
+        { "story": "hide-panel", "state": "idle", "steps": ["idle", "idle"], "current": 0 },
+        { "story": "compare-rows", "state": "idle", "steps": ["idle", "idle", "idle", "idle"], "current": 0 },
+        { "story": "pick-goal", "state": "idle", "steps": ["idle"], "current": 0 },
+        { "story": "reload-data", "state": "idle", "steps": ["idle"], "current": 0 },
+        { "story": "pin-window", "state": "idle", "steps": ["idle", "idle"], "current": 0 }
       ]
     },
     {
-      "name": "advancing turns pending into unmet",
-      "host": "desktop",
-      "keys": { "row": "", "page": "home" },
+      "name": "a finished story stays finished, also when it is left and opened again",
+      "host": "web",
+      "keys": { "row": "", "page": "table", "revision": 1, "panelOpen": true },
       "steps": [
-        { "do": "row.pick", "by": "click", "set": { "row": "a" } },
-        { "do": "report.open", "by": "click",
-          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "pending", "idle"] } } },
-        { "do": "window.pin", "by": "click", "set": { "pinned": true },
-          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "pending", "idle"] } } },
-        { "do": "report.close", "by": "click", "set": { "page": "table" },
-          "progress": { "review-report": { "state": "unmet", "steps": ["met", "idle", "unmet", "met"] } } }
+        { "follow": "review-report" },
+        { "do": "row.pick", "by": "click", "set": { "row": "a" },
+          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "idle", "idle"], "current": 1 } } },
+        { "do": "report.open", "by": "menu", "set": { "page": "report" },
+          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "met", "idle"], "current": 3 } } },
+        { "do": "panel.toggle", "by": "click", "set": { "panelOpen": false } },
+        { "do": "report.close", "by": "shortcut", "set": { "page": "table" },
+          "progress": { "review-report": { "state": "completed", "steps": ["met", "idle", "met", "met"] } } },
+        { "do": "row.pick", "by": "click", "set": { "row": "b" },
+          "progress": { "review-report": { "state": "completed", "steps": ["met", "idle", "met", "met"] } } },
+        { "follow": "", "followed": "",
+          "progress": { "review-report": { "state": "completed", "steps": ["met", "idle", "met", "met"] } } },
+        { "do": "row.pick", "by": "click", "set": { "row": "c" } },
+        { "follow": "review-report", "followed": "review-report",
+          "progress": { "review-report": { "state": "completed", "steps": ["met", "idle", "met", "met"] } } }
       ],
       "records": [
-        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "matches": [{ "story": "review-report", "step": 0, "state": "met" }] },
-        { "sequence": 2, "parent": 0, "action": "report.open", "trigger": "click", "matches": [{ "story": "review-report", "step": 2, "state": "unmet" }] },
-        { "sequence": 3, "parent": 0, "action": "window.pin", "trigger": "click", "matches": [{ "story": "pin-window", "step": 0, "state": "met" }] },
-        { "sequence": 4, "parent": 0, "action": "report.close", "trigger": "click", "matches": [{ "story": "review-report", "step": 3, "state": "met" }] }
+        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "met" } },
+        { "sequence": 2, "parent": 0, "action": "report.open", "trigger": "menu", "match": { "story": "review-report", "step": 2, "state": "met" } },
+        { "sequence": 3, "parent": 0, "action": "panel.toggle", "trigger": "click" },
+        { "sequence": 4, "parent": 0, "action": "report.close", "trigger": "shortcut", "match": { "story": "review-report", "step": 3, "state": "met" } },
+        { "sequence": 5, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "met" } },
+        { "sequence": 6, "parent": 0, "action": "row.pick", "trigger": "click" }
       ]
     },
     {
-      "name": "an unmet optional step does not spoil the story",
+      "name": "steps count in any order, and the next one follows the last action",
       "host": "desktop",
       "keys": { "row": "", "page": "table", "revision": 1 },
       "steps": [
-        { "do": "row.pick", "by": "click", "set": { "row": "a" } },
-        { "do": "report.refresh", "by": "click" },
+        { "follow": "review-report" },
         { "do": "report.open", "by": "click", "set": { "page": "report" },
-          "progress": { "review-report": { "state": "active", "steps": ["met", "unmet", "met", "idle"] } } },
+          "progress": { "review-report": { "state": "active", "steps": ["idle", "idle", "met", "idle"], "current": 3 } } },
+        { "do": "row.pick", "by": "click", "set": { "row": "a" },
+          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "met", "idle"], "current": 1 } } },
         { "do": "report.close", "by": "click", "set": { "page": "table" },
-          "progress": { "review-report": { "state": "completed", "steps": ["met", "unmet", "met", "met"] } } }
+          "progress": { "review-report": { "state": "completed", "steps": ["met", "idle", "met", "met"] } } }
       ],
       "records": [
-        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "matches": [{ "story": "review-report", "step": 0, "state": "met" }] },
-        { "sequence": 2, "parent": 0, "action": "report.refresh", "trigger": "click", "matches": [{ "story": "review-report", "step": 1, "state": "unmet" }] },
-        { "sequence": 3, "parent": 0, "action": "report.open", "trigger": "click", "matches": [{ "story": "review-report", "step": 2, "state": "met" }] },
-        { "sequence": 4, "parent": 0, "action": "report.close", "trigger": "click", "matches": [{ "story": "review-report", "step": 3, "state": "met" }] }
+        { "sequence": 1, "parent": 0, "action": "report.open", "trigger": "click", "match": { "story": "review-report", "step": 2, "state": "met" } },
+        { "sequence": 2, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "met" } },
+        { "sequence": 3, "parent": 0, "action": "report.close", "trigger": "click", "match": { "story": "review-report", "step": 3, "state": "met" } }
       ]
     },
     {
-      "name": "a dispatch checks late results before it starts",
+      "name": "after the last step the next one is the first required step still missing",
+      "host": "desktop",
+      "keys": { "row": "", "page": "report", "revision": 1 },
+      "steps": [
+        { "follow": "review-report",
+          "progress": { "review-report": { "state": "active", "steps": ["idle", "idle", "met", "idle"], "current": 0 } } },
+        { "do": "report.close", "by": "click", "set": { "page": "table" },
+          "progress": { "review-report": { "state": "active", "steps": ["idle", "idle", "met", "met"], "current": 0 } } },
+        { "do": "report.refresh", "by": "click", "set": { "revision": 2 },
+          "progress": { "review-report": { "state": "active", "steps": ["idle", "met", "met", "met"], "current": 0 } } },
+        { "do": "row.pick", "by": "click", "set": { "row": "a" },
+          "progress": { "review-report": { "state": "completed", "steps": ["met", "met", "met", "met"] } } }
+      ],
+      "records": [
+        { "sequence": 1, "parent": 0, "action": "report.close", "trigger": "click", "match": { "story": "review-report", "step": 3, "state": "met" } },
+        { "sequence": 2, "parent": 0, "action": "report.refresh", "trigger": "click", "match": { "story": "review-report", "step": 1, "state": "met" } },
+        { "sequence": 3, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "met" } }
+      ]
+    },
+    {
+      "name": "a step counts only with a trigger it accepts",
+      "host": "desktop",
+      "keys": { "row": "", "revision": 1 },
+      "steps": [
+        { "follow": "review-report" },
+        { "do": "row.pick", "by": "gesture", "set": { "row": "a" } },
+        { "do": "report.refresh", "by": "palette", "set": { "revision": 2 },
+          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "idle", "idle"], "current": 1 } } },
+        { "do": "report.refresh", "by": "shortcut", "set": { "revision": 3 },
+          "progress": { "review-report": { "state": "active", "steps": ["met", "met", "idle", "idle"], "current": 2 } } }
+      ],
+      "records": [
+        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "gesture", "match": { "story": "review-report", "step": 0, "state": "met" } },
+        { "sequence": 2, "parent": 0, "action": "report.refresh", "trigger": "palette" },
+        { "sequence": 3, "parent": 0, "action": "report.refresh", "trigger": "shortcut", "match": { "story": "review-report", "step": 1, "state": "met" } }
+      ]
+    },
+    {
+      "name": "results that already hold are met on opening, and choosing them again counts",
+      "host": "web",
+      "keys": { "page": "table", "baseline": "a", "candidate": "b" },
+      "steps": [
+        { "follow": "compare-rows",
+          "progress": { "compare-rows": { "state": "active", "steps": ["idle", "met", "met", "idle"], "current": 0 } } },
+        { "do": "compare.open", "by": "palette", "set": { "page": "compare" },
+          "progress": { "compare-rows": { "state": "active", "steps": ["met", "met", "met", "idle"], "current": 3 } } },
+        { "do": "baseline.pick", "by": "click",
+          "progress": { "compare-rows": { "state": "active", "steps": ["met", "met", "met", "idle"], "current": 3 } } },
+        { "do": "compare.swap", "by": "click", "set": { "baseline": "b", "candidate": "a" },
+          "progress": { "compare-rows": { "state": "completed", "steps": ["met", "met", "met", "met"] } } }
+      ],
+      "records": [
+        { "sequence": 1, "parent": 0, "action": "compare.open", "trigger": "palette", "match": { "story": "compare-rows", "step": 0, "state": "met" } },
+        { "sequence": 2, "parent": 0, "action": "baseline.pick", "trigger": "click", "match": { "story": "compare-rows", "step": 1, "state": "met" } },
+        { "sequence": 3, "parent": 0, "action": "compare.swap", "trigger": "click", "match": { "story": "compare-rows", "step": 3, "state": "met" } }
+      ]
+    },
+    {
+      "name": "a state is met without an action, on refresh and after any action, and stays met",
+      "host": "desktop",
+      "keys": { "page": "table" },
+      "steps": [
+        { "follow": "compare-rows" },
+        { "set": { "baseline": "a" },
+          "progress": { "compare-rows": { "state": "idle", "steps": ["idle", "idle", "idle", "idle"], "current": 0 } } },
+        { "refresh": true,
+          "progress": { "compare-rows": { "state": "active", "steps": ["idle", "met", "idle", "idle"], "current": 0 } } },
+        { "do": "panel.toggle", "by": "click", "set": { "candidate": "b" },
+          "progress": { "compare-rows": { "state": "active", "steps": ["idle", "met", "met", "idle"], "current": 0 } } },
+        { "set": { "baseline": "", "candidate": "" } },
+        { "refresh": true,
+          "progress": { "compare-rows": { "state": "active", "steps": ["idle", "met", "met", "idle"], "current": 0 } } }
+      ],
+      "records": [
+        { "sequence": 1, "parent": 0, "action": "panel.toggle", "trigger": "click" }
+      ]
+    },
+    {
+      "name": "a state that only a running handler passes through does not count",
+      "host": "desktop",
+      "keys": { "page": "table", "panelOpen": true },
+      "steps": [
+        { "follow": "review-report" },
+        { "do": "panel.toggle", "by": "click", "set": { "page": "report" }, "refresh": true,
+          "nested": [{ "do": "report.close", "by": "click", "set": { "page": "table" } }],
+          "progress": { "review-report": { "state": "idle", "steps": ["idle", "idle", "idle", "idle"], "current": 0 } } }
+      ],
+      "records": [
+        { "sequence": 1, "parent": 0, "action": "panel.toggle", "trigger": "click" },
+        { "sequence": 2, "parent": 1, "action": "report.close", "trigger": "program" }
+      ]
+    },
+    {
+      "name": "a result that arrives later meets the step that waits for it",
+      "host": "web",
+      "keys": { "row": "", "page": "table" },
+      "steps": [
+        { "follow": "review-report" },
+        { "do": "row.pick", "by": "click",
+          "progress": { "review-report": { "state": "active", "steps": ["pending", "idle", "idle", "idle"], "current": 0 } } },
+        { "refresh": true,
+          "progress": { "review-report": { "state": "active", "steps": ["pending", "idle", "idle", "idle"], "current": 0 } } },
+        { "set": { "row": "a" },
+          "progress": { "review-report": { "state": "active", "steps": ["pending", "idle", "idle", "idle"], "current": 0 } } },
+        { "refresh": true,
+          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "idle", "idle"], "current": 1 } } },
+        { "set": { "row": "" } },
+        { "refresh": true,
+          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "idle", "idle"], "current": 1 } } }
+      ],
+      "records": [
+        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "met" } }
+      ]
+    },
+    {
+      "name": "an action outside the story keeps the wait and can bring its result",
+      "host": "desktop",
+      "keys": { "row": "", "panelOpen": true },
+      "steps": [
+        { "follow": "review-report" },
+        { "do": "row.pick", "by": "click" },
+        { "do": "panel.toggle", "by": "click", "set": { "panelOpen": false },
+          "progress": { "review-report": { "state": "active", "steps": ["pending", "idle", "idle", "idle"], "current": 0 } } },
+        { "do": "panel.toggle", "by": "click", "set": { "panelOpen": true, "row": "a" },
+          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "idle", "idle"], "current": 1 } } }
+      ],
+      "records": [
+        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "met" } },
+        { "sequence": 2, "parent": 0, "action": "panel.toggle", "trigger": "click" },
+        { "sequence": 3, "parent": 0, "action": "panel.toggle", "trigger": "click" }
+      ]
+    },
+    {
+      "name": "an action of another step ends the wait",
       "host": "desktop",
       "keys": { "row": "", "page": "table" },
       "steps": [
+        { "follow": "review-report" },
+        { "do": "row.pick", "by": "click" },
+        { "do": "report.open", "by": "click", "set": { "page": "report" },
+          "progress": { "review-report": { "state": "active", "steps": ["idle", "idle", "met", "idle"], "current": 3 } } },
+        { "set": { "row": "a" } },
+        { "refresh": true,
+          "progress": { "review-report": { "state": "active", "steps": ["idle", "idle", "met", "idle"], "current": 3 } } }
+      ],
+      "records": [
+        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "idle" } },
+        { "sequence": 2, "parent": 0, "action": "report.open", "trigger": "click", "match": { "story": "review-report", "step": 2, "state": "met" } }
+      ]
+    },
+    {
+      "name": "a call with a trigger the step does not accept ends no wait",
+      "host": "desktop",
+      "keys": { "revision": 1 },
+      "steps": [
+        { "follow": "review-report" },
+        { "do": "report.refresh", "by": "click" },
+        { "do": "report.refresh", "by": "program",
+          "progress": { "review-report": { "state": "active", "steps": ["idle", "pending", "idle", "idle"], "current": 0 } } },
+        { "do": "report.refresh", "by": "palette", "set": { "revision": 2 },
+          "progress": { "review-report": { "state": "active", "steps": ["idle", "met", "idle", "idle"], "current": 2 } } }
+      ],
+      "records": [
+        { "sequence": 1, "parent": 0, "action": "report.refresh", "trigger": "click", "match": { "story": "review-report", "step": 1, "state": "met" } },
+        { "sequence": 2, "parent": 0, "action": "report.refresh", "trigger": "program" },
+        { "sequence": 3, "parent": 0, "action": "report.refresh", "trigger": "palette" }
+      ]
+    },
+    {
+      "name": "a late result counts before the next action starts",
+      "host": "desktop",
+      "keys": { "row": "", "page": "table" },
+      "steps": [
+        { "follow": "review-report" },
         { "do": "row.pick", "by": "click", "set": { "row": "a" } },
-        { "do": "report.open", "by": "click" },
+        { "do": "report.open", "by": "click",
+          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "pending", "idle"], "current": 1 } } },
         { "set": { "page": "report" } },
         { "do": "report.close", "by": "click", "set": { "page": "table" },
           "progress": { "review-report": { "state": "completed", "steps": ["met", "idle", "met", "met"] } } }
       ],
       "records": [
-        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "matches": [{ "story": "review-report", "step": 0, "state": "met" }] },
-        { "sequence": 2, "parent": 0, "action": "report.open", "trigger": "click", "matches": [{ "story": "review-report", "step": 2, "state": "met" }] },
-        { "sequence": 3, "parent": 0, "action": "report.close", "trigger": "click", "matches": [{ "story": "review-report", "step": 3, "state": "met" }] }
+        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "met" } },
+        { "sequence": 2, "parent": 0, "action": "report.open", "trigger": "click", "match": { "story": "review-report", "step": 2, "state": "met" } },
+        { "sequence": 3, "parent": 0, "action": "report.close", "trigger": "click", "match": { "story": "review-report", "step": 3, "state": "met" } }
       ]
     },
     {
-      "name": "repeating a step checks it again",
+      "name": "repeating an unanswered action moves the wait to the repeat",
       "host": "desktop",
-      "keys": { "row": "", "page": "table" },
+      "keys": { "row": "" },
       "steps": [
+        { "follow": "review-report" },
+        { "do": "row.pick", "by": "click" },
+        { "do": "row.pick", "by": "click",
+          "progress": { "review-report": { "state": "active", "steps": ["pending", "idle", "idle", "idle"], "current": 0 } } },
+        { "set": { "row": "a" } },
+        { "refresh": true,
+          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "idle", "idle"], "current": 1 } } }
+      ],
+      "records": [
+        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "idle" } },
+        { "sequence": 2, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "met" } }
+      ]
+    },
+    {
+      "name": "a finished step waits in the record only",
+      "host": "desktop",
+      "keys": { "row": "", "revision": 1 },
+      "steps": [
+        { "follow": "review-report" },
         { "do": "row.pick", "by": "click", "set": { "row": "a" } },
         { "do": "row.pick", "by": "click", "set": { "row": "a" },
-          "progress": { "review-report": { "state": "active", "steps": ["pending", "idle", "idle", "idle"] } } },
-        { "do": "row.pick", "by": "click", "set": { "row": "b" },
-          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "idle", "idle"] } } }
+          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "idle", "idle"], "current": 1 } } },
+        { "do": "report.refresh", "by": "click",
+          "progress": { "review-report": { "state": "active", "steps": ["met", "pending", "idle", "idle"], "current": 1 } } },
+        { "do": "row.pick", "by": "click",
+          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "idle", "idle"], "current": 1 } } },
+        { "set": { "row": "b" } },
+        { "refresh": true },
+        { "do": "row.pick", "by": "click",
+          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "idle", "idle"], "current": 1 } } }
       ],
       "records": [
-        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "matches": [{ "story": "review-report", "step": 0, "state": "met" }] },
-        { "sequence": 2, "parent": 0, "action": "row.pick", "trigger": "click", "matches": [{ "story": "review-report", "step": 0, "state": "met" }] },
-        { "sequence": 3, "parent": 0, "action": "row.pick", "trigger": "click", "matches": [{ "story": "review-report", "step": 0, "state": "met" }] }
+        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "met" } },
+        { "sequence": 2, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "idle" } },
+        { "sequence": 3, "parent": 0, "action": "report.refresh", "trigger": "click", "match": { "story": "review-report", "step": 1, "state": "idle" } },
+        { "sequence": 4, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "met" } },
+        { "sequence": 5, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "pending" } }
       ]
     },
     {
-      "name": "step one restarts a story",
-      "host": "desktop",
-      "keys": { "row": "", "page": "table" },
-      "steps": [
-        { "do": "row.pick", "by": "click", "set": { "row": "a" } },
-        { "do": "report.open", "by": "click" },
-        { "do": "row.pick", "by": "click", "set": { "row": "b" },
-          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "idle", "idle"] } } }
-      ],
-      "records": [
-        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "matches": [{ "story": "review-report", "step": 0, "state": "met" }] },
-        { "sequence": 2, "parent": 0, "action": "report.open", "trigger": "click", "matches": [{ "story": "review-report", "step": 2, "state": "unmet" }] },
-        { "sequence": 3, "parent": 0, "action": "row.pick", "trigger": "click", "matches": [{ "story": "review-report", "step": 0, "state": "met" }] }
-      ]
-    },
-    {
-      "name": "one action serves two steps and restarts a completed story",
+      "name": "one action named by two steps meets the one whose result holds",
       "host": "web",
       "keys": { "panelOpen": true },
       "steps": [
+        { "follow": "hide-panel",
+          "progress": { "hide-panel": { "state": "idle", "steps": ["idle", "idle"], "current": 0 } } },
         { "do": "panel.toggle", "by": "shortcut", "set": { "panelOpen": false },
-          "progress": { "hide-panel": { "state": "active", "steps": ["met", "idle"] } } },
+          "progress": { "hide-panel": { "state": "active", "steps": ["met", "idle"], "current": 1 } } },
         { "do": "panel.toggle", "by": "shortcut", "set": { "panelOpen": true },
           "progress": { "hide-panel": { "state": "completed", "steps": ["met", "met"] } } },
         { "do": "panel.toggle", "by": "shortcut", "set": { "panelOpen": false },
-          "progress": { "hide-panel": { "state": "active", "steps": ["met", "idle"] } } }
+          "progress": { "hide-panel": { "state": "completed", "steps": ["met", "met"] } } }
       ],
       "records": [
-        { "sequence": 1, "parent": 0, "action": "panel.toggle", "trigger": "shortcut", "matches": [{ "story": "hide-panel", "step": 0, "state": "met" }] },
-        { "sequence": 2, "parent": 0, "action": "panel.toggle", "trigger": "shortcut", "matches": [{ "story": "hide-panel", "step": 1, "state": "met" }] },
-        { "sequence": 3, "parent": 0, "action": "panel.toggle", "trigger": "shortcut", "matches": [{ "story": "hide-panel", "step": 0, "state": "met" }] }
+        { "sequence": 1, "parent": 0, "action": "panel.toggle", "trigger": "shortcut", "match": { "story": "hide-panel", "step": 0, "state": "met" } },
+        { "sequence": 2, "parent": 0, "action": "panel.toggle", "trigger": "shortcut", "match": { "story": "hide-panel", "step": 1, "state": "met" } },
+        { "sequence": 3, "parent": 0, "action": "panel.toggle", "trigger": "shortcut", "match": { "story": "hide-panel", "step": 0, "state": "met" } }
+      ]
+    },
+    {
+      "name": "a toggle that starts the other way round finishes the story too",
+      "host": "desktop",
+      "keys": { "panelOpen": false },
+      "steps": [
+        { "follow": "hide-panel",
+          "progress": { "hide-panel": { "state": "idle", "steps": ["idle", "idle"], "current": 0 } } },
+        { "do": "panel.toggle", "by": "click", "set": { "panelOpen": true },
+          "progress": { "hide-panel": { "state": "active", "steps": ["idle", "met"], "current": 0 } } },
+        { "do": "panel.toggle", "by": "click", "set": { "panelOpen": false },
+          "progress": { "hide-panel": { "state": "completed", "steps": ["met", "met"] } } }
+      ],
+      "records": [
+        { "sequence": 1, "parent": 0, "action": "panel.toggle", "trigger": "click", "match": { "story": "hide-panel", "step": 1, "state": "met" } },
+        { "sequence": 2, "parent": 0, "action": "panel.toggle", "trigger": "click", "match": { "story": "hide-panel", "step": 0, "state": "met" } }
+      ]
+    },
+    {
+      "name": "without a result the first unfinished step waits",
+      "host": "desktop",
+      "keys": { "panelOpen": true },
+      "steps": [
+        { "follow": "hide-panel" },
+        { "do": "panel.toggle", "by": "click",
+          "progress": { "hide-panel": { "state": "active", "steps": ["pending", "idle"], "current": 0 } } },
+        { "set": { "panelOpen": false } },
+        { "refresh": true },
+        { "do": "panel.toggle", "by": "click",
+          "progress": { "hide-panel": { "state": "active", "steps": ["met", "pending"], "current": 1 } } },
+        { "set": { "panelOpen": true } },
+        { "refresh": true,
+          "progress": { "hide-panel": { "state": "completed", "steps": ["met", "met"] } } }
+      ],
+      "records": [
+        { "sequence": 1, "parent": 0, "action": "panel.toggle", "trigger": "click", "match": { "story": "hide-panel", "step": 0, "state": "met" } },
+        { "sequence": 2, "parent": 0, "action": "panel.toggle", "trigger": "click", "match": { "story": "hide-panel", "step": 1, "state": "met" } }
+      ]
+    },
+    {
+      "name": "an unfinished step waits for a late result, although the finished one already holds",
+      "host": "desktop",
+      "keys": { "pinned": false },
+      "steps": [
+        { "follow": "pin-window" },
+        { "do": "window.pin", "by": "click",
+          "progress": { "pin-window": { "state": "active", "steps": ["pending", "idle"], "current": 0 } } },
+        { "set": { "pinned": true } },
+        { "refresh": true,
+          "progress": { "pin-window": { "state": "completed", "steps": ["met", "idle"] } } },
+        { "do": "window.pin", "by": "click",
+          "progress": { "pin-window": { "state": "completed", "steps": ["met", "pending"] } } },
+        { "set": { "pinned": false } },
+        { "refresh": true,
+          "progress": { "pin-window": { "state": "completed", "steps": ["met", "met"] } } }
+      ],
+      "records": [
+        { "sequence": 1, "parent": 0, "action": "window.pin", "trigger": "click", "match": { "story": "pin-window", "step": 0, "state": "met" } },
+        { "sequence": 2, "parent": 0, "action": "window.pin", "trigger": "click", "match": { "story": "pin-window", "step": 1, "state": "met" } }
+      ]
+    },
+    {
+      "name": "an optional last step is not needed, and still counts afterwards",
+      "host": "desktop",
+      "keys": { "pinned": false },
+      "steps": [
+        { "follow": "pin-window" },
+        { "do": "canvas.drop", "by": "gesture", "set": { "pinned": true },
+          "progress": { "pin-window": { "state": "completed", "steps": ["met", "idle"] } } },
+        { "do": "window.pin", "by": "click", "set": { "pinned": false },
+          "progress": { "pin-window": { "state": "completed", "steps": ["met", "met"] } } }
+      ],
+      "records": [
+        { "sequence": 1, "parent": 0, "action": "canvas.drop", "trigger": "gesture", "match": { "story": "pin-window", "step": 0, "state": "met" } },
+        { "sequence": 2, "parent": 0, "action": "window.pin", "trigger": "click", "match": { "story": "pin-window", "step": 1, "state": "met" } }
+      ]
+    },
+    {
+      "name": "starting over forgets one story, and meets again what still holds",
+      "host": "desktop",
+      "keys": { "row": "", "page": "table" },
+      "steps": [
+        { "follow": "review-report" },
+        { "do": "row.pick", "by": "click", "set": { "row": "a" } },
+        { "do": "report.open", "by": "click", "set": { "page": "report" } },
+        { "do": "report.close", "by": "click",
+          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "met", "pending"], "current": 3 } } },
+        { "restart": "review-report", "followed": "review-report",
+          "progress": { "review-report": { "state": "active", "steps": ["idle", "idle", "met", "idle"], "current": 0 } } },
+        { "set": { "page": "table" } },
+        { "refresh": true,
+          "progress": { "review-report": { "state": "active", "steps": ["idle", "idle", "met", "idle"], "current": 0 } } },
+        { "set": { "page": "report" } },
+        { "follow": "hide-panel" },
+        { "restart": "review-report", "followed": "hide-panel",
+          "progress": { "review-report": { "state": "idle", "steps": ["idle", "idle", "idle", "idle"], "current": 0 } } }
+      ],
+      "records": [
+        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "met" } },
+        { "sequence": 2, "parent": 0, "action": "report.open", "trigger": "click", "match": { "story": "review-report", "step": 2, "state": "met" } },
+        { "sequence": 3, "parent": 0, "action": "report.close", "trigger": "click", "match": { "story": "review-report", "step": 3, "state": "idle" } }
+      ]
+    },
+    {
+      "name": "only the followed story advances, and leaving it keeps what is finished",
+      "host": "web",
+      "keys": { "row": "", "panelOpen": true },
+      "steps": [
+        { "follow": "review-report" },
+        { "do": "row.pick", "by": "click" },
+        { "follow": "hide-panel",
+          "progress": { "review-report": { "state": "idle", "steps": ["idle", "idle", "idle", "idle"], "current": 0 } } },
+        { "do": "row.pick", "by": "click", "set": { "row": "a" },
+          "progress": { "review-report": { "state": "idle", "steps": ["idle", "idle", "idle", "idle"], "current": 0 } } },
+        { "do": "panel.toggle", "by": "click", "set": { "panelOpen": false } },
+        { "follow": "review-report",
+          "progress": { "hide-panel": { "state": "active", "steps": ["met", "idle"], "current": 1 } } },
+        { "do": "row.pick", "by": "click", "set": { "row": "b" },
+          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "idle", "idle"], "current": 1 } } },
+        { "follow": "hide-panel",
+          "progress": { "hide-panel": { "state": "active", "steps": ["met", "idle"], "current": 1 } } },
+        { "do": "panel.toggle", "by": "click", "set": { "panelOpen": true },
+          "progress": { "hide-panel": { "state": "completed", "steps": ["met", "met"] } } }
+      ],
+      "records": [
+        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "idle" } },
+        { "sequence": 2, "parent": 0, "action": "row.pick", "trigger": "click" },
+        { "sequence": 3, "parent": 0, "action": "panel.toggle", "trigger": "click", "match": { "story": "hide-panel", "step": 0, "state": "met" } },
+        { "sequence": 4, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "met" } },
+        { "sequence": 5, "parent": 0, "action": "panel.toggle", "trigger": "click", "match": { "story": "hide-panel", "step": 1, "state": "met" } }
+      ]
+    },
+    {
+      "name": "following the same story again keeps its wait",
+      "host": "web",
+      "keys": { "row": "" },
+      "steps": [
+        { "follow": "review-report" },
+        { "do": "row.pick", "by": "click" },
+        { "follow": "review-report",
+          "progress": { "review-report": { "state": "active", "steps": ["pending", "idle", "idle", "idle"], "current": 0 } } },
+        { "set": { "row": "a" } },
+        { "refresh": true,
+          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "idle", "idle"], "current": 1 } } }
+      ],
+      "records": [
+        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "met" } }
+      ]
+    },
+    {
+      "name": "a handler can open a story, which is looked at once the handler has finished",
+      "host": "desktop",
+      "keys": { "page": "table", "panelOpen": true, "row": "" },
+      "steps": [
+        { "do": "story.choose", "by": "click", "set": { "page": "report" }, "follow": "review-report", "followed": "review-report",
+          "progress": { "review-report": { "state": "active", "steps": ["idle", "idle", "met", "idle"], "current": 0 } } },
+        { "do": "row.pick", "by": "click", "set": { "row": "a" },
+          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "met", "idle"], "current": 1 } } },
+        { "do": "panel.toggle", "by": "click", "set": { "panelOpen": false }, "follow": "hide-panel", "followed": "hide-panel",
+          "progress": { "hide-panel": { "state": "idle", "steps": ["idle", "idle"], "current": 0 } } }
+      ],
+      "records": [
+        { "sequence": 1, "parent": 0, "action": "story.choose", "trigger": "click" },
+        { "sequence": 2, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "met" } },
+        { "sequence": 3, "parent": 0, "action": "panel.toggle", "trigger": "click" }
+      ]
+    },
+    {
+      "name": "an action counts for the story it started in, also when it opens another one",
+      "host": "desktop",
+      "keys": { "goal": "", "page": "report" },
+      "steps": [
+        { "follow": "pick-goal" },
+        { "do": "story.choose", "by": "click", "set": { "goal": "report" }, "follow": "review-report", "followed": "review-report",
+          "progress": {
+            "pick-goal": { "state": "completed", "steps": ["met"] },
+            "review-report": { "state": "active", "steps": ["idle", "idle", "met", "idle"], "current": 0 }
+          } },
+        { "do": "story.choose", "by": "click", "follow": "pick-goal", "followed": "pick-goal",
+          "progress": { "pick-goal": { "state": "completed", "steps": ["met"] } } },
+        { "restart": "pick-goal" },
+        { "do": "story.choose", "by": "click", "follow": "hide-panel", "followed": "hide-panel",
+          "progress": { "pick-goal": { "state": "idle", "steps": ["idle"], "current": 0 } } },
+        { "set": { "goal": "panel" } },
+        { "refresh": true,
+          "progress": { "pick-goal": { "state": "idle", "steps": ["idle"], "current": 0 } } }
+      ],
+      "records": [
+        { "sequence": 1, "parent": 0, "action": "story.choose", "trigger": "click", "match": { "story": "pick-goal", "step": 0, "state": "met" } },
+        { "sequence": 2, "parent": 0, "action": "story.choose", "trigger": "click" },
+        { "sequence": 3, "parent": 0, "action": "story.choose", "trigger": "click", "match": { "story": "pick-goal", "step": 0, "state": "idle" } }
+      ]
+    },
+    {
+      "name": "a handler that starts its story over drops its own result",
+      "host": "desktop",
+      "keys": { "row": "", "page": "report" },
+      "steps": [
+        { "follow": "review-report" },
+        { "do": "row.pick", "by": "click", "set": { "row": "a" }, "restart": "review-report", "followed": "review-report",
+          "progress": { "review-report": { "state": "active", "steps": ["idle", "idle", "met", "idle"], "current": 0 } } }
+      ],
+      "records": [
+        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click" }
+      ]
+    },
+    {
+      "name": "a handler that clears the recorder leaves nothing behind",
+      "host": "desktop",
+      "keys": { "row": "", "page": "report" },
+      "steps": [
+        { "follow": "review-report" },
+        { "do": "row.pick", "by": "click", "set": { "row": "a" }, "clear": true, "followed": "",
+          "progress": { "review-report": { "state": "idle", "steps": ["idle", "idle", "idle", "idle"], "current": 0 } } },
+        { "do": "row.pick", "by": "click", "set": { "row": "b" } }
+      ],
+      "records": [
+        { "sequence": 2, "parent": 0, "action": "row.pick", "trigger": "click" }
       ]
     },
     {
       "name": "nested actions name their parent and satisfy no step",
       "host": "desktop",
-      "keys": { "row": "", "page": "table", "panelOpen": true },
+      "keys": { "row": "", "page": "table", "panelOpen": true, "revision": 1 },
       "steps": [
+        { "follow": "review-report" },
         { "do": "row.pick", "by": "click", "set": { "row": "a" } },
         { "do": "report.open", "by": "click", "set": { "page": "report" },
           "nested": [
             { "do": "panel.toggle", "by": "click", "set": { "panelOpen": false },
               "nested": [{ "do": "row.pick", "by": "click", "set": { "row": "b" } }] },
             { "do": "report.refresh", "by": "agent", "set": { "revision": 2 } }
-          ] }
+          ],
+          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "met", "idle"], "current": 3 } } }
       ],
       "records": [
-        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "matches": [{ "story": "review-report", "step": 0, "state": "met" }] },
-        { "sequence": 2, "parent": 0, "action": "report.open", "trigger": "click", "matches": [{ "story": "review-report", "step": 2, "state": "met" }] },
-        { "sequence": 3, "parent": 2, "action": "panel.toggle", "trigger": "program", "matches": [] },
-        { "sequence": 4, "parent": 3, "action": "row.pick", "trigger": "program", "matches": [] },
-        { "sequence": 5, "parent": 2, "action": "report.refresh", "trigger": "program", "matches": [] }
-      ],
-      "progress": [
-        { "story": "review-report", "state": "active", "steps": ["met", "idle", "met", "idle"] },
-        { "story": "hide-panel", "state": "idle", "steps": ["idle", "idle"] },
-        { "story": "reload-data", "state": "idle", "steps": ["idle"] },
-        { "story": "pin-window", "state": "idle", "steps": ["idle"] }
+        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "met" } },
+        { "sequence": 2, "parent": 0, "action": "report.open", "trigger": "click", "match": { "story": "review-report", "step": 2, "state": "met" } },
+        { "sequence": 3, "parent": 2, "action": "panel.toggle", "trigger": "program" },
+        { "sequence": 4, "parent": 3, "action": "row.pick", "trigger": "program" },
+        { "sequence": 5, "parent": 2, "action": "report.refresh", "trigger": "program" }
       ]
     },
     {
@@ -455,15 +871,17 @@
       "host": "desktop",
       "keys": { "row": "", "page": "table" },
       "steps": [
+        { "follow": "review-report" },
         { "do": "row.pick", "by": "click", "set": { "row": "a" }, "throws": true },
         { "do": "report.open", "by": "click", "throws": true,
-          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "pending", "idle"] } } },
-        { "do": "panel.toggle", "by": "click", "set": { "panelOpen": false } }
+          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "pending", "idle"], "current": 1 } } },
+        { "set": { "page": "report" } },
+        { "refresh": true,
+          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "met", "idle"], "current": 3 } } }
       ],
       "records": [
-        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "matches": [{ "story": "review-report", "step": 0, "state": "met" }] },
-        { "sequence": 2, "parent": 0, "action": "report.open", "trigger": "click", "matches": [{ "story": "review-report", "step": 2, "state": "pending" }] },
-        { "sequence": 3, "parent": 0, "action": "panel.toggle", "trigger": "click", "matches": [{ "story": "hide-panel", "step": 0, "state": "met" }] }
+        { "sequence": 1, "parent": 0, "action": "row.pick", "trigger": "click", "match": { "story": "review-report", "step": 0, "state": "met" } },
+        { "sequence": 2, "parent": 0, "action": "report.open", "trigger": "click", "match": { "story": "review-report", "step": 2, "state": "met" } }
       ]
     },
     {
@@ -471,12 +889,13 @@
       "host": "desktop",
       "keys": { "panelOpen": true },
       "steps": [
+        { "follow": "hide-panel" },
         { "do": "panel.toggle", "by": "click", "refused": true,
-          "progress": { "hide-panel": { "state": "idle", "steps": ["idle", "idle"] } } },
+          "progress": { "hide-panel": { "state": "idle", "steps": ["idle", "idle"], "current": 0 } } },
         { "do": "panel.toggle", "by": "click", "set": { "panelOpen": false } }
       ],
       "records": [
-        { "sequence": 1, "parent": 0, "action": "panel.toggle", "trigger": "click", "matches": [{ "story": "hide-panel", "step": 0, "state": "met" }] }
+        { "sequence": 1, "parent": 0, "action": "panel.toggle", "trigger": "click", "match": { "story": "hide-panel", "step": 0, "state": "met" } }
       ]
     },
     {
@@ -484,66 +903,75 @@
       "host": "desktop",
       "keys": { "panelOpen": true, "revision": 1 },
       "steps": [
-        { "do": "panel.toggle", "by": "program", "set": { "panelOpen": false } },
-        { "do": "report.refresh", "by": "program", "set": { "revision": 2 } }
+        { "follow": "hide-panel" },
+        { "do": "panel.toggle", "by": "program", "set": { "panelOpen": false },
+          "progress": { "hide-panel": { "state": "idle", "steps": ["idle", "idle"], "current": 0 } } },
+        { "follow": "reload-data" },
+        { "do": "report.refresh", "by": "program", "set": { "revision": 2 },
+          "progress": { "reload-data": { "state": "completed", "steps": ["met"] } } }
       ],
       "records": [
-        { "sequence": 1, "parent": 0, "action": "panel.toggle", "trigger": "program", "matches": [] },
-        { "sequence": 2, "parent": 0, "action": "report.refresh", "trigger": "program", "matches": [{ "story": "reload-data", "step": 0, "state": "met" }] }
+        { "sequence": 1, "parent": 0, "action": "panel.toggle", "trigger": "program" },
+        { "sequence": 2, "parent": 0, "action": "report.refresh", "trigger": "program", "match": { "story": "reload-data", "step": 0, "state": "met" } }
       ]
     },
     {
-      "name": "a full ring drops the oldest record but keeps progress",
+      "name": "a full ring drops the oldest record but keeps its wait",
       "host": "desktop",
       "capacity": 2,
       "keys": { "row": "", "panelOpen": true },
       "steps": [
+        { "follow": "review-report" },
         { "do": "row.pick", "by": "click" },
         { "do": "panel.toggle", "by": "click", "set": { "panelOpen": false } },
         { "do": "panel.toggle", "by": "click", "set": { "panelOpen": true } },
         { "set": { "row": "a" } },
         { "refresh": true,
-          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "idle", "idle"] } } }
+          "progress": { "review-report": { "state": "active", "steps": ["met", "idle", "idle", "idle"], "current": 1 } } }
       ],
       "dropped": 1,
       "records": [
-        { "sequence": 2, "parent": 0, "action": "panel.toggle", "trigger": "click", "matches": [{ "story": "hide-panel", "step": 0, "state": "met" }] },
-        { "sequence": 3, "parent": 0, "action": "panel.toggle", "trigger": "click", "matches": [{ "story": "hide-panel", "step": 1, "state": "met" }] }
+        { "sequence": 2, "parent": 0, "action": "panel.toggle", "trigger": "click" },
+        { "sequence": 3, "parent": 0, "action": "panel.toggle", "trigger": "click" }
       ]
     },
     {
-      "name": "clearing forgets records and progress",
+      "name": "clearing forgets the records, the progress and what is followed",
       "host": "desktop",
       "capacity": 1,
       "keys": { "row": "", "page": "table" },
       "steps": [
+        { "follow": "review-report" },
         { "do": "row.pick", "by": "click", "set": { "row": "a" } },
         { "do": "report.open", "by": "click" },
-        { "clear": true,
-          "progress": { "review-report": { "state": "idle", "steps": ["idle", "idle", "idle", "idle"] } } },
+        { "clear": true, "followed": "",
+          "progress": { "review-report": { "state": "idle", "steps": ["idle", "idle", "idle", "idle"], "current": 0 } } },
         { "do": "report.open", "by": "click", "set": { "page": "report" },
-          "progress": { "review-report": { "state": "idle", "steps": ["idle", "idle", "idle", "idle"] } } }
+          "progress": { "review-report": { "state": "idle", "steps": ["idle", "idle", "idle", "idle"], "current": 0 } } }
       ],
       "records": [
-        { "sequence": 3, "parent": 0, "action": "report.open", "trigger": "click", "matches": [] }
+        { "sequence": 3, "parent": 0, "action": "report.open", "trigger": "click" }
       ]
     },
     {
-      "name": "stories of the other host are ignored",
+      "name": "stories of the other host are left out",
       "host": "web",
       "keys": {},
       "steps": [
+        { "follow": "share-link" },
         { "do": "canvas.drop", "by": "gesture", "set": { "pinned": true } },
         { "do": "share.link", "by": "menu", "set": { "linkCopied": true } }
       ],
       "records": [
-        { "sequence": 1, "parent": 0, "action": "canvas.drop", "trigger": "gesture", "matches": [] },
-        { "sequence": 2, "parent": 0, "action": "share.link", "trigger": "menu", "matches": [{ "story": "share-link", "step": 0, "state": "met" }] }
+        { "sequence": 1, "parent": 0, "action": "canvas.drop", "trigger": "gesture" },
+        { "sequence": 2, "parent": 0, "action": "share.link", "trigger": "menu", "match": { "story": "share-link", "step": 0, "state": "met" } }
       ],
       "progress": [
-        { "story": "review-report", "state": "idle", "steps": ["idle", "idle", "idle", "idle"] },
-        { "story": "hide-panel", "state": "idle", "steps": ["idle", "idle"] },
-        { "story": "reload-data", "state": "idle", "steps": ["idle"] },
+        { "story": "review-report", "state": "idle", "steps": ["idle", "idle", "idle", "idle"], "current": 0 },
+        { "story": "hide-panel", "state": "idle", "steps": ["idle", "idle"], "current": 0 },
+        { "story": "compare-rows", "state": "idle", "steps": ["idle", "idle", "idle", "idle"], "current": 0 },
+        { "story": "pick-goal", "state": "idle", "steps": ["idle"], "current": 0 },
+        { "story": "reload-data", "state": "idle", "steps": ["idle"], "current": 0 },
         { "story": "share-link", "state": "completed", "steps": ["met"] }
       ]
     }

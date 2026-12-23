@@ -30,7 +30,7 @@ export const frameworkSettings = {
       { value: "id", label: "Bahasa Indonesia" },
       { value: "vi", label: "Tiếng Việt" },
     ],
-    keywords: "locale translation English Spanish French German Portuguese (Brazil) Italian Chinese (Simplified) Chinese (Traditional) Japanese Korean Russian Turkish Dutch Polish Indonesian Vietnamese",
+    keywords: "locale translate translation mandarin idioma langue Sprache lingua 语言 語言 言語 언어 язык dil taal język bahasa ngôn ngữ English Spanish French German Portuguese (Brazil) Italian Chinese (Simplified) Chinese (Traditional) Japanese Korean Russian Turkish Dutch Polish Indonesian Vietnamese",
   },
   theme: {
     id: "appearance.theme",
@@ -66,7 +66,16 @@ export const frameworkSettings = {
       { value: "catppuccin-mocha", label: "Catppuccin Mocha" },
       { value: "gruvbox-dark", label: "Gruvbox Dark" },
     ],
-    keywords: "color colour dark light system",
+    keywords: "color colour dark mode darkmode night light mode lightmode black white bright brightness contrast background palette scheme skin color blind system",
+  },
+  previousTheme: {
+    id: "appearance.previousTheme",
+    title: "Previous color theme",
+    section: "Appearance",
+    kind: "core",
+    /** Saved and portable, but never a row and never modified. */
+    hidden: true,
+    default: "",
   },
   zoom: {
     id: "appearance.scale",
@@ -87,7 +96,7 @@ export const frameworkSettings = {
       { value: 1.75, label: "175%" },
       { value: 2, label: "200%" },
     ],
-    keywords: "size zoom dpi",
+    keywords: "size zoom dpi resolution 4k make bigger larger smaller enlarge increase magnify magnifier scaling",
   },
   textSize: {
     id: "appearance.textSize",
@@ -103,7 +112,7 @@ export const frameworkSettings = {
       { value: 1.2, label: "120%" },
       { value: 1.3, label: "130%" },
     ],
-    keywords: "font size",
+    keywords: "font size fontsize letters characters make bigger larger smaller increase readable",
   },
   density: {
     id: "appearance.density",
@@ -116,14 +125,16 @@ export const frameworkSettings = {
       { value: "default", label: "Default" },
       { value: "compact", label: "Compact" },
     ],
+    keywords: "padding margin tight dense comfortable roomy height",
   },
   reducedMotion: {
     id: "accessibility.reducedMotion",
     title: "Reduce motion",
-    description: "Turn off animations and smooth scrolling.",
+    description: "Turn off animations and smooth scrolling, even if the system allows them.",
     section: "Accessibility",
     kind: "core",
     default: false,
+    keywords: "transition effects blink flash flicker movement epilepsy seizure dizzy",
   },
   signals: {
     id: "accessibility.signals",
@@ -132,6 +143,7 @@ export const frameworkSettings = {
     section: "Accessibility",
     kind: "optional",
     default: false,
+    keywords: "sound audio beep noise volume alert screen reader blind",
   },
   compactRail: {
     id: "workbench.compactRail",
@@ -140,7 +152,7 @@ export const frameworkSettings = {
     section: "Layout",
     kind: "optional",
     default: false,
-    keywords: "rail side icons",
+    keywords: "rail sidebar side bar narrow small slim left toolbar icons",
   },
   quickInputPosition: {
     id: "workbench.quickInput",
@@ -153,7 +165,7 @@ export const frameworkSettings = {
       { value: "top", label: "Top" },
       { value: "center", label: "Center" },
     ],
-    keywords: "quick open command palette picker",
+    keywords: "quick open command palette picker search box popup dialog location middle",
   },
   statusBarVisible: {
     id: "workbench.statusBarVisible",
@@ -162,6 +174,7 @@ export const frameworkSettings = {
     section: "Layout",
     kind: "optional",
     default: true,
+    keywords: "hide footer bottom statusbar",
   },
   centeredLayout: {
     id: "workbench.centeredLayout",
@@ -170,6 +183,7 @@ export const frameworkSettings = {
     section: "Layout",
     kind: "optional",
     default: false,
+    keywords: "center centre middle narrow width margin reading ultrawide",
   },
   hiddenTools: {
     id: "workbench.hiddenTools",
@@ -178,7 +192,7 @@ export const frameworkSettings = {
     section: "Layout",
     kind: "optional",
     default: [],
-    keywords: "restore show visibility",
+    keywords: "restore show again unhide bring back missing visibility",
   },
   hiddenStatus: {
     id: "workbench.hiddenStatus",
@@ -187,7 +201,7 @@ export const frameworkSettings = {
     section: "Layout",
     kind: "optional",
     default: [],
-    keywords: "restore show visibility",
+    keywords: "restore show again unhide bring back missing visibility",
   },
   enablePreview: {
     id: "editor.enablePreview",
@@ -196,7 +210,7 @@ export const frameworkSettings = {
     section: "Editor",
     kind: "optional",
     default: true,
-    keywords: "temporary reuse single click",
+    keywords: "temporary reuse single click replace italic",
   },
   pinnedSizing: {
     id: "editor.pinnedSizing",
@@ -210,7 +224,7 @@ export const frameworkSettings = {
       { value: "shrink", label: "Shrink" },
       { value: "compact", label: "Compact" },
     ],
-    keywords: "width size",
+    keywords: "width size narrow small",
   },
   pinnedRow: {
     id: "editor.pinnedRow",
@@ -219,6 +233,7 @@ export const frameworkSettings = {
     section: "Editor",
     kind: "optional",
     default: false,
+    keywords: "second line two rows",
   },
   dimInactive: {
     id: "editor.dimInactive",
@@ -227,6 +242,7 @@ export const frameworkSettings = {
     section: "Editor",
     kind: "optional",
     default: false,
+    keywords: "darken unfocused opacity transparent highlight active split",
   },
   doNotDisturb: {
     id: "notifications.doNotDisturb",
@@ -235,6 +251,6 @@ export const frameworkSettings = {
     section: "Notifications",
     kind: "optional",
     default: false,
-    keywords: "silence mute toast",
+    keywords: "silence silent mute quiet toast popup messages alerts",
   },
 } as const;

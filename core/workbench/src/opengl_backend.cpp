@@ -6,9 +6,24 @@
 #include <stdexcept>
 
 namespace rmlui_visual {
+namespace {
+
+// RmlUi opens an element's layer with the clipping region of what it drew before, and clears only that part of it.
+// The rest would keep pixels of an earlier frame, which show in a shadow that is larger than the region.
+struct Renderer final : RenderInterface_GL3 {
+    Rml::LayerHandle PushLayer() override {
+        const bool clipped = glIsEnabled(GL_SCISSOR_TEST);
+        glDisable(GL_SCISSOR_TEST);
+        const auto layer = RenderInterface_GL3::PushLayer();
+        if (clipped) glEnable(GL_SCISSOR_TEST);
+        return layer;
+    }
+};
+
+}
 
 struct OpenGlBackend::Impl {
-    RenderInterface_GL3 renderer;
+    Renderer renderer;
 };
 
 OpenGlBackend::OpenGlBackend() {

@@ -59,6 +59,7 @@ export function settingSections(catalog: SettingsCatalog, notifications: boolean
     else sections.set(key, { title: row.section, application, rows: [row] });
   }
   for (const setting of Object.values(frameworkSettings)) {
+    if ("hidden" in setting) continue;
     const offered = setting.kind === "core" || (catalog.framework?.includes(setting.id) ?? true);
     if (offered && (notifications || setting.section !== notificationSettings)) add(setting, false);
   }
@@ -247,7 +248,7 @@ function Row(props: { row: SettingRow; panel: SettingsPanel }) {
   }
   function reset() {
     panel.perform("settings.reset", () => preferences.resetSetting(row.id, panel.scope()));
-    const next = frame.isConnected && frame.querySelector<HTMLElement>(".wb-setting-control :is(input, select)");
+    const next = frame.querySelector<HTMLElement>(".wb-setting-control :is(input, select)");
     if (next) next.focus();
     else panel.focusSearch();
   }

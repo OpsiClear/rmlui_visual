@@ -1,11 +1,15 @@
 #pragma once
 
 #include "icon_markup.hpp"
+#include "type_ahead.hpp"
 #include "view_elements.hpp"
 
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 
+#include <algorithm>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace rmlui_visual::view_elements {
@@ -74,6 +78,30 @@ struct SelectMenu {
             if (selected >= 0) menu->SetAttribute("title", option_label(menu->GetOption(selected)));
         }
         disable(menu, busy || (count < 2 && !inspect_single));
+    }
+
+    // The first option at one end of the list that can be chosen, or -1.
+    int end(bool last) const {
+        const int count = menu->GetNumOptions();
+        for (int i = 0; i < count; ++i) {
+            const int index = last ? count - 1 - i : i;
+            if (!menu->GetOption(index)->HasAttribute("disabled")) return index;
+        }
+        return -1;
+    }
+
+    // The option that the text typed so far names, or -1.
+    int find(TypeAhead& typed, std::u32string_view text) const {
+        std::string label;
+        const auto match = typed.find(text, static_cast<std::size_t>(menu->GetNumOptions()),
+            static_cast<std::size_t>(std::max(0, menu->GetSelection())),
+            [&](std::size_t index) -> std::optional<std::string_view> {
+                auto* option = menu->GetOption(static_cast<int>(index));
+                if (option->HasAttribute("disabled")) return {};
+                label = fold_search_text(option_label(option));
+                return label;
+            });
+        return match ? static_cast<int>(*match) : -1;
     }
 };
 

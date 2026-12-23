@@ -21,6 +21,7 @@ import type {
   PropertyField,
   PropertyPanelPresentation,
 } from "../../workbench/types.ts";
+import { CollectionRowIcon } from "../../workbench/views/CollectionRowIcon.tsx";
 import { actionMenuItem, ContextMenu } from "../../workbench/views/ContextMenu.tsx";
 import { t } from "../../workbench/locale.ts";
 import { CollectionInspector, InspectorAction, InspectorChoice } from "./CollectionInspector.tsx";
@@ -882,6 +883,7 @@ export function CollectionView(props: CollectionProps) {
                 class="workbench-list-row workbench-collection-row"
                 classList={{ selected: isSelected(id) }}
                 data-row-layout={row().layout === "Inline" ? undefined : row().layout}
+                data-separated={row().separated || undefined}
                 role={props.collection.tree ? "treeitem" : "option"}
                 aria-selected={isSelected(id)}
                 aria-label={galleryList() ? row().title : undefined}
@@ -949,16 +951,7 @@ export function CollectionView(props: CollectionProps) {
                     />
                   )}
                 </Show>
-                <Show when={row().color}>
-                  {(color) => (
-                    <span class="workbench-collection-icon" aria-hidden="true">
-                      <span
-                        class="workbench-collection-swatch"
-                        style={{ "background-color": color() }}
-                      />
-                    </span>
-                  )}
-                </Show>
+                <CollectionRowIcon row={row()} />
                 <span class="workbench-collection-label">
                   <span class="workbench-collection-title" title={row().title}>
                     <Show when={galleryList()} fallback={<IconLabel text={row().title} />}>{row().title}</Show>

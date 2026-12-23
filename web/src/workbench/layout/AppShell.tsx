@@ -1,6 +1,7 @@
 import {
   children,
   type Component,
+  createComputed,
   createEffect,
   createMemo,
   type JSX,
@@ -69,6 +70,8 @@ export interface AppShellProps {
   /** Workspace-only Zen retains application commands and the status line. */
   zenScope?: "window" | "workspace";
   onExitZen?: () => void;
+  /** Moves the focus to the content of the active editor. Without it the editor's frame gets the focus. */
+  onFocusEditor?: () => void;
   /** Status bar content */
   statusBar?: JSX.Element;
   /** Additional class name */
@@ -110,13 +113,11 @@ const AppShell: Component<AppShellProps> = (props) => {
   let shell!: HTMLDivElement;
   let workspace!: HTMLDivElement;
   const lastFocus = new WeakMap<HTMLElement, HTMLElement>();
-  let lastControl: HTMLElement | undefined;
   let beforeZen: HTMLElement | undefined;
 
   function rememberFocus(event: FocusEvent) {
     const target = event.target;
     if (!(target instanceof HTMLElement) || !shell.contains(target)) return;
-    lastControl = target;
     if (target.tabIndex < 0 || target.matches('[role="separator"]')) return;
     const scope = target.closest<HTMLElement>(focusScope);
     if (scope) lastFocus.set(scope, target);
@@ -144,6 +145,25 @@ const AppShell: Component<AppShellProps> = (props) => {
       if (focus(control)) return true;
     }
     return false;
+  }
+
+  function focusLost() {
+    const active = document.activeElement;
+    return !active || active === document.body || !!active.closest("[hidden]");
+  }
+
+  /** Go back to where the user was in the active editor, or else to its content. */
+  function focusEditor() {
+    const panel = !props.zenMode && props.panelMaximized &&
+      workspace.querySelector<HTMLElement>(".app-workbench-panel-area");
+    // A maximized panel covers the editors.
+    if (panel && focusRegion(panel)) return;
+    const group = workspace.querySelector<HTMLElement>(".workbench-editor-group.active");
+    const body = group?.querySelector<HTMLElement>(".workbench-editor-body");
+    const last = group && lastFocus.get(group);
+    if (last && body?.contains(last) && !last.closest(unavailable)) last.focus({ preventScroll: true });
+    if (focusLost()) props.onFocusEditor?.();
+    if (focusLost()) body?.focus({ preventScroll: true });
   }
 
   function handleLayoutKeys(event: KeyboardEvent) {
@@ -212,27 +232,6 @@ const AppShell: Component<AppShellProps> = (props) => {
     onCleanup(() => document.removeEventListener("keydown", handleLayoutKeys));
   });
 
-  // Zen hides the existing slots instead of changing the saved layout or
-  // detaching the editor tree. Retain even a focused input in a hidden view.
-  createEffect(on(() => props.zenMode, (zen) => {
-    if (zen) {
-      beforeZen = lastControl;
-      const active = document.activeElement;
-      if (active?.closest(".app-canvas-area") && !active.closest(toolbarRegion)) return;
-    } else {
-      const previous = beforeZen;
-      beforeZen = undefined;
-      if (!previous) return;
-      if (previous.isConnected && !previous.closest(unavailable)) {
-        previous.focus({ preventScroll: true });
-        if (document.activeElement === previous) return;
-      }
-    }
-    workspace.querySelector<HTMLElement>(
-      ".workbench-editor-group.active .workbench-editor-body",
-    )?.focus({ preventScroll: true });
-  }));
-
   // Slot ownership changes only when visibility or content changes. Resizing
   // or moving a region should keep its component instances mounted.
   const windowZen = createMemo(() => props.zenMode && props.zenScope !== "workspace");
@@ -254,6 +253,25 @@ const AppShell: Component<AppShellProps> = (props) => {
     !!props.panelSize && props.panelSize !== "0px"
   );
   const panelContent = children(() => showPanel() ? props.panel : undefined);
+
+  // As in VS Code, the active editor takes over the focus of a part that closes. The part still has it here, before
+  // the DOM changes, and has lost it in the microtask, unless a closing drawer or the caller gave it to something else.
+  createComputed(on([() => props.zenMode, primary, secondary, panelContent], () => {
+    const control = document.activeElement as HTMLElement | null;
+    if (!control || !shell.contains(control)) return;
+    queueMicrotask(() => {
+      if (!focusLost()) return;
+      // Zen only hides the part, and gives the focus back when it ends.
+      if (props.zenMode) beforeZen = control;
+      focusEditor();
+    });
+  }, { defer: true }));
+  createEffect(on(() => props.zenMode, (zen) => {
+    if (zen) return;
+    const previous = beforeZen;
+    beforeZen = undefined;
+    if (previous?.isConnected && !previous.closest(unavailable)) previous.focus({ preventScroll: true });
+  }));
   const workspaceGrid = createMemo(() =>
     props.zenMode
       ? { columns: "minmax(0, 1fr)", rows: "minmax(0, 1fr)", areas: '"canvas"' }

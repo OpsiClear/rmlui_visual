@@ -188,7 +188,7 @@ function QuickPickDialog(props: { store: WorkbenchStore }) {
   function revealSelection() {
     const index = picker()?.selectedIndex;
     if (index != null) {
-      if (providerRows()?.[0]?.index === index) results.scrollTop = 0;
+      if (picker()?.results[0].index === index) results.scrollTop = 0;
       results.querySelector(`[data-option-index="${index}"]`)?.scrollIntoView({
         block: "nearest",
       });
@@ -398,8 +398,13 @@ function QuickPickDialog(props: { store: WorkbenchStore }) {
               const grouped = groups && (current.results[0].item.priority ?? 0) > 0;
               const recent = (result.item.priority ?? 0) > 0;
               const groupId = grouped ? `${id}-group-${recent ? 0 : 1}` : undefined;
+              // Ranking tears the categories apart, so typing puts them back in front of the titles.
+              const byCategory = current.prompt.grouped && !menu();
+              const headed = byCategory && !current.query.trim();
               const separator = groups
                 ? grouped && (!previous || recent !== ((previous.priority ?? 0) > 0))
+                : byCategory
+                ? headed && category && category !== previous?.category
                 : category && previous?.category && category !== previous.category;
               return (
                 <>
@@ -409,7 +414,7 @@ function QuickPickDialog(props: { store: WorkbenchStore }) {
                       class={menu()
                         ? "workbench-menu-separator"
                         : "workbench-quick-pick-separator"}
-                      classList={{ "workbench-quick-pick-priority": !!grouped }}
+                      classList={{ "workbench-quick-pick-heading": !!(grouped || headed) }}
                       role={menu() ? "separator" : "presentation"}
                     >
                       {menu() ? null : groups ? groups[recent ? 0 : 1] : category}
@@ -425,6 +430,7 @@ function QuickPickDialog(props: { store: WorkbenchStore }) {
                     id={`${id}-${result.index}`}
                     data-option-index={result.index}
                     aria-describedby={groupId}
+                    aria-description={headed ? category : undefined}
                     classList={{ selected: selected() }}
                     aria-selected={menu() ? undefined : multi() ? marked() : selected()}
                     aria-checked={menu() ? result.item.checked : !multi() && result.item.checked ? true : undefined}
@@ -456,7 +462,7 @@ function QuickPickDialog(props: { store: WorkbenchStore }) {
                         </span>
                       </Show>
                       <span class="workbench-quick-pick-label">
-                        <Show when={!menu() && result.item.category}>
+                        <Show when={!menu() && !headed && result.item.category}>
                           {(name) => (
                             <span class="workbench-quick-pick-category">
                               <HighlightedText

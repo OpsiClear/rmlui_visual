@@ -251,6 +251,10 @@ if(TARGET rmlui_visual::extensions)
   target_link_libraries(action_stories_test PRIVATE rmlui_visual::extensions nlohmann_json::nlohmann_json)
   add_test(NAME action_stories COMMAND action_stories_test "${CMAKE_CURRENT_SOURCE_DIR}/parity/action_stories.json")
 
+  add_executable(story_guide_test story_guide_test.cpp)
+  target_link_libraries(story_guide_test PRIVATE rmlui_visual::extensions nlohmann_json::nlohmann_json)
+  add_test(NAME story_guide COMMAND story_guide_test "${CMAKE_CURRENT_SOURCE_DIR}/parity/story_guide.json")
+
   add_executable(theme_loader_test theme_loader_test.cpp)
   target_link_libraries(theme_loader_test PRIVATE rmlui_visual::extensions)
   add_test(NAME theme_loader COMMAND theme_loader_test "${CMAKE_CURRENT_SOURCE_DIR}/theme_fixtures")
@@ -318,8 +322,9 @@ if(TARGET rmlui_visual::workbench)
     add_test(NAME interaction_view_parity
       COMMAND "${RMLUI_VISUAL_DENO_EXECUTABLE}" run -A --cached-only scripts/checkInteractionViews.ts
         "$<TARGET_FILE:interaction_view_test>")
+    # Waiting for Chromium to exit can take 30 s by itself on a busy machine.
     set_tests_properties(interaction_view_parity PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/web"
-      ENVIRONMENT "BROWSER_BIN=${RMLUI_VISUAL_TEST_BROWSER}" TIMEOUT 60)
+      ENVIRONMENT "BROWSER_BIN=${RMLUI_VISUAL_TEST_BROWSER}" TIMEOUT 180)
   else()
     add_test(NAME interaction_view COMMAND interaction_view_test)
   endif()

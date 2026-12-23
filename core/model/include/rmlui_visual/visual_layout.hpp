@@ -76,6 +76,34 @@ struct CardPlan {
 // Natural graph scale. Projection never changes a measured world-space rectangle.
 inline constexpr double focus_zoom = 1.0;
 
+// Canvas grid. Marks keep their size on screen at every zoom. Contrast is against the canvas, so each theme
+// shows the same pattern, clearly visible but behind the content. Small marks need more of it than lines.
+inline constexpr double grid_dot = 2.0;
+inline constexpr double grid_major_dot = 3.0;
+inline constexpr int grid_major_every = 5;
+inline constexpr double grid_dot_contrast = 1.3;
+inline constexpr double grid_major_dot_contrast = 1.7;
+inline constexpr double grid_line_contrast = 1.2;
+inline constexpr double grid_major_line_contrast = 1.5;
+
+// World units between marks: the authored step, doubled or halved to stay 16 to 44 px apart on screen.
+inline double grid_pitch(double step, double zoom) {
+    auto pitch = std::max(8.0, step);
+    while (pitch * zoom < 16) pitch *= 2;
+    while (pitch * zoom > 44) pitch /= 2;
+    return pitch;
+}
+
+// Whole device pixels. A mark that straddles two of them loses half its contrast.
+inline double grid_mark(double extent, double density) {
+    return std::max(1.0, std::round(extent * density));
+}
+
+// Where a mark starts, in device pixels from the graph origin. Pitch and mark are in device pixels too.
+inline double grid_edge(double index, double pitch, double mark) {
+    return std::floor(index * pitch - mark / 2 + 0.5);
+}
+
 inline double grid_ceil(double extent) {
     return std::ceil(extent / unit) * unit;
 }

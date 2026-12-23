@@ -176,6 +176,25 @@ def visual_layout(lines, constant, fn):
     lines.append("// Natural graph scale. Projection never changes a measured world-space rectangle.")
     constant("focus_zoom", "1.0")
     lines.append("")
+    lines.append("// Canvas grid. Marks keep their size on screen at every zoom. Contrast is against the canvas, so each theme")
+    lines.append("// shows the same pattern, clearly visible but behind the content. Small marks need more of it than lines.")
+    constant("grid_dot", "2.0")
+    constant("grid_major_dot", "3.0")
+    constant("grid_major_every", "5", "int")
+    constant("grid_dot_contrast", "1.3")
+    constant("grid_major_dot_contrast", "1.7")
+    constant("grid_line_contrast", "1.2")
+    constant("grid_major_line_contrast", "1.5")
+    lines.append("")
+    fn("double", "grid_pitch", "double step, double zoom", "pitch", body="""
+        let pitch = max(8.0, step);
+        while (pitch * zoom < 16) pitch *= 2;
+        while (pitch * zoom > 44) pitch /= 2;
+       """, note="World units between marks: the authored step, doubled or halved to stay 16 to 44 px apart on screen.")
+    fn("double", "grid_mark", "double extent, double density", "max(1.0, round(extent * density))",
+       note="Whole device pixels. A mark that straddles two of them loses half its contrast.")
+    fn("double", "grid_edge", "double index, double pitch, double mark", "floor(index * pitch - mark / 2 + 0.5)",
+       note="Where a mark starts, in device pixels from the graph origin. Pitch and mark are in device pixels too.")
     fn("double", "grid_ceil", "double extent", "ceil(extent / unit) * unit")
     fn("double", "stack", "double first, double second, double spacing = gap",
        "first + second + (first > 0 && second > 0 ? spacing : 0.0)",

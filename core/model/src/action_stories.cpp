@@ -84,12 +84,12 @@ std::vector<const ActionStory*> stories_for_action(const ActionStoryCatalog& cat
 }
 
 std::string_view action_step_state_name(ActionStepState state) {
-    constexpr std::array<std::string_view, 4> names{"idle", "pending", "met", "unmet"};
+    constexpr std::array<std::string_view, 3> names{"idle", "pending", "met"};
     return names[static_cast<std::size_t>(state)];
 }
 
 std::string_view action_story_state_name(ActionStoryState state) {
-    constexpr std::array<std::string_view, 4> names{"idle", "active", "completed", "unmet"};
+    constexpr std::array<std::string_view, 3> names{"idle", "active", "completed"};
     return names[static_cast<std::size_t>(state)];
 }
 
@@ -100,8 +100,11 @@ ActionRecorder::ActionRecorder(ActionStoryCatalog catalog, std::string_view host
     if (!capacity_) throw std::invalid_argument("An action recorder needs a nonzero capacity");
     for (const auto& story : catalog_.stories) {
         if (!on_host(story.hosts, host)) continue;
-        if (story.steps.empty()) throw std::invalid_argument("An action story needs a step: " + story.id);
-        Track track{&story, {}, {}, {}};
+        if (std::all_of(story.steps.begin(), story.steps.end(), [](const auto& step) { return step.optional; }))
+            throw std::invalid_argument("An action story needs a step that is not optional: " + story.id);
+        auto when = WhenClause::parse(story.when);
+        if (!when) throw std::invalid_argument("Invalid when clause in action story: " + story.id);
+        Track track{&story, std::move(*when), {}, {}};
         track.expected.reserve(story.steps.size());
         for (const auto& step : story.steps) {
             auto clause = WhenClause::parse(step.expect);
@@ -110,123 +113,204 @@ ActionRecorder::ActionRecorder(ActionStoryCatalog catalog, std::string_view host
         }
         tracks_.push_back(std::move(track));
         progress_.push_back({story.id, ActionStoryState::Idle,
-            std::vector<ActionStepState>(story.steps.size(), ActionStepState::Idle)});
+            std::vector<ActionStepState>(story.steps.size(), ActionStepState::Idle), {}});
+        update_story(progress_.size() - 1);
     }
 }
 
 void ActionRecorder::before_action(std::string_view id, ActionTrigger trigger) {
     ActionRecord record;
+    record.sequence = ++sequence_;
     record.action = id;
     if (running_.empty()) {
         // A result that arrived since the last check still counts for the step that asked for it.
         refresh();
-        matched_.clear();
         record.trigger = trigger;
-        for (std::size_t i = 0; i < tracks_.size(); ++i) {
-            const auto step = next_step(i, id, trigger);
-            if (!step) continue;
-            begin_step(i, *step);
-            matched_.push_back(i);
-            record.matches.push_back({progress_[i].story, *step, ActionStepState::Pending});
+        if (followed_) {
+            const auto& steps = tracks_[*followed_].story->steps;
+            for (std::size_t i = 0; i < steps.size(); ++i) {
+                if (!performs(steps[i], id, trigger)) continue;
+                auto& attempt = attempts_.emplace_back(Attempt{*followed_, i, {}, record.sequence});
+                for (const auto& key : steps[i].changes) attempt.before.push_back(keys_.get(key));
+            }
         }
+        if (!attempts_.empty()) stop_waiting();
     } else {
         record.parent = running_.back();
     }
-    record.sequence = ++sequence_;
     running_.push_back(record.sequence);
     if (records_.size() == capacity_) {
         records_.pop_front();
         ++dropped_;
     }
     records_.push_back(std::move(record));
-    ++revision_;
 }
 
 void ActionRecorder::after_action() {
     running_.pop_back();
     if (!running_.empty()) return;
-    for (const auto track : matched_) check_result(track);
-    matched_.clear();
+    judge_action();
+    look();
 }
 
 void ActionRecorder::refresh() {
-    if (!running_.empty()) return;
-    const auto keys = keys_.effective_revision();
-    if (checked_keys_ == keys) return;
-    for (std::size_t i = 0; i < tracks_.size(); ++i) {
-        const auto cursor = tracks_[i].cursor;
-        if (cursor && progress_[i].steps[*cursor] == ActionStepState::Pending) check_result(i);
+    // A handler can pass through states that the user never sees.
+    if (running_.empty() && checked_keys_ != keys_.effective_revision()) look();
+}
+
+void ActionRecorder::follow(std::string_view story) {
+    const auto next = story.empty() ? std::optional<std::size_t>{} : track(story);
+    if (followed_ != next) {
+        stop_waiting();
+        followed_ = next;
+        ++progress_revision_;
+        checked_keys_.reset();
     }
-    checked_keys_ = keys;
+    refresh();
+}
+
+const std::string& ActionRecorder::followed() const {
+    static const std::string none;
+    return followed_ ? progress_[*followed_].story : none;
+}
+
+void ActionRecorder::restart(std::string_view story) {
+    const auto index = track(story);
+    if (followed_ == index) stop_waiting();
+    // The running action has nothing left to finish here.
+    if (!attempts_.empty() && attempts_.front().track == index) attempts_.clear();
+    tracks_[index].last.reset();
+    auto& steps = progress_[index].steps;
+    std::fill(steps.begin(), steps.end(), ActionStepState::Idle);
+    update_story(index);
+    ++progress_revision_;
+    checked_keys_.reset();
+    refresh();
 }
 
 void ActionRecorder::clear() {
     records_.clear();
-    matched_.clear();
+    attempts_.clear();
+    waiting_.reset();
+    followed_.reset();
     dropped_ = 0;
-    for (auto& track : tracks_) track.cursor.reset();
-    for (auto& story : progress_) {
-        story.state = ActionStoryState::Idle;
-        std::fill(story.steps.begin(), story.steps.end(), ActionStepState::Idle);
+    for (std::size_t i = 0; i < tracks_.size(); ++i) {
+        tracks_[i].last.reset();
+        std::fill(progress_[i].steps.begin(), progress_[i].steps.end(), ActionStepState::Idle);
+        update_story(i);
     }
-    ++revision_;
+    ++progress_revision_;
 }
 
-std::optional<std::size_t> ActionRecorder::next_step(std::size_t track, std::string_view action,
-        ActionTrigger trigger) const {
-    const auto& steps = tracks_[track].story->steps;
-    const auto& cursor = tracks_[track].cursor;
-    const bool first = performs(steps.front(), action, trigger);
-    // One action can both end a story and start it, as a toggle does. A completed story starts over.
-    if (first && progress_[track].state == ActionStoryState::Completed) return std::size_t{0};
-    for (auto i = cursor ? *cursor + 1 : 0; i < steps.size(); ++i) {
-        if (performs(steps[i], action, trigger)) return i;
-        if (!steps[i].optional) break;
+bool ActionRecorder::available(std::string_view story) const { return tracks_[track(story)].when.evaluate(keys_); }
+
+std::size_t ActionRecorder::track(std::string_view story) const {
+    const auto found = std::find_if(progress_.begin(), progress_.end(),
+        [&](const auto& progress) { return progress.story == story; });
+    if (found == progress_.end()) throw std::invalid_argument("Unknown action story: " + std::string(story));
+    return static_cast<std::size_t>(found - progress_.begin());
+}
+
+bool ActionRecorder::finished(const Attempt& attempt) const {
+    return progress_[attempt.track].steps[attempt.step] == ActionStepState::Met;
+}
+
+bool ActionRecorder::holds(const Attempt& attempt) const {
+    const auto& track = tracks_[attempt.track];
+    if (!track.expected[attempt.step].evaluate(keys_)) return false;
+    const auto& changes = track.story->steps[attempt.step].changes;
+    if (changes.empty()) return true;
+    for (std::size_t i = 0; i < changes.size(); ++i)
+        if (keys_.get(changes[i]) != attempt.before[i]) return true;
+    return false;
+}
+
+void ActionRecorder::judge_action() {
+    if (attempts_.empty()) return;
+    const auto first = [&](bool done, bool held) {
+        return std::find_if(attempts_.begin(), attempts_.end(),
+            [&](const Attempt& attempt) { return finished(attempt) == done && (!held || holds(attempt)); });
+    };
+    // An unfinished step comes first even if it has to wait: the host may publish its keys after the handler, so that
+    // the result of a finished step still seems to hold.
+    auto match = first(false, true);
+    if (match == attempts_.end()) match = first(false, false);
+    if (match == attempts_.end()) match = first(true, true);
+    if (match == attempts_.end()) match = attempts_.begin();
+    if (holds(*match)) {
+        settle(*match, ActionStepState::Met);
+    } else {
+        // The handler may have opened another story, and only the followed one waits.
+        const bool waits = match->track == followed_;
+        settle(*match, waits ? ActionStepState::Pending : ActionStepState::Idle);
+        if (waits) waiting_ = std::move(*match);
     }
-    if (cursor && performs(steps[*cursor], action, trigger)) return cursor;
-    if (cursor && first) return std::size_t{0};
-    return {};
+    attempts_.clear();
 }
 
-void ActionRecorder::begin_step(std::size_t index, std::size_t step) {
-    auto& track = tracks_[index];
-    auto& steps = progress_[index].steps;
-    if (track.cursor && *track.cursor != step && steps[*track.cursor] == ActionStepState::Pending)
-        settle(index, ActionStepState::Unmet);
-    if (track.cursor && step < *track.cursor) std::fill(steps.begin(), steps.end(), ActionStepState::Idle);
-    track.cursor = step;
-    steps[step] = ActionStepState::Pending;
-    track.before.clear();
-    for (const auto& key : track.story->steps[step].changes) track.before.push_back(keys_.get(key));
-    update_story(index);
+void ActionRecorder::stop_waiting() {
+    if (!waiting_) return;
+    settle(*waiting_, ActionStepState::Idle);
+    waiting_.reset();
 }
 
-void ActionRecorder::check_result(std::size_t index) {
-    const auto& track = tracks_[index];
-    const auto& changes = track.story->steps[*track.cursor].changes;
-    if (!track.expected[*track.cursor].evaluate(keys_)) return;
-    bool changed = changes.empty();
-    for (std::size_t i = 0; i < changes.size() && !changed; ++i) changed = keys_.get(changes[i]) != track.before[i];
-    if (changed) settle(index, ActionStepState::Met);
+// Finds what the context keys prove without an action: the result that a step waits for, and every state that holds.
+void ActionRecorder::look() {
+    checked_keys_ = keys_.effective_revision();
+    if (!followed_) return;
+    if (waiting_ && holds(*waiting_)) {
+        settle(*waiting_, ActionStepState::Met);
+        waiting_.reset();
+    }
+    const auto& track = tracks_[*followed_];
+    auto& states = progress_[*followed_].steps;
+    bool changed = false;
+    for (std::size_t i = 0; i < states.size(); ++i) {
+        if (states[i] == ActionStepState::Met || !track.story->steps[i].changes.empty() ||
+                !track.expected[i].evaluate(keys_)) continue;
+        states[i] = ActionStepState::Met;
+        changed = true;
+    }
+    if (!changed) return;
+    update_story(*followed_);
+    ++progress_revision_;
 }
 
-// Only the current step can be pending, so every pending match of the story shares the verdict.
-void ActionRecorder::settle(std::size_t index, ActionStepState state) {
-    auto& story = progress_[index];
-    story.steps[*tracks_[index].cursor] = state;
-    for (auto& record : records_)
-        for (auto& match : record.matches)
-            if (match.state == ActionStepState::Pending && match.story == story.story) match.state = state;
-    update_story(index);
-    ++revision_;
+// The step and the action's record share the verdict, except that a finished step stays finished.
+void ActionRecorder::settle(const Attempt& attempt, ActionStepState verdict) {
+    auto& track = tracks_[attempt.track];
+    auto& step = progress_[attempt.track].steps[attempt.step];
+    if (step != ActionStepState::Met) step = verdict;
+    if (verdict == ActionStepState::Met) track.last = attempt.step;
+    // Sequences have no gaps, but the ring can have dropped the record.
+    if (!records_.empty() && attempt.sequence >= records_.front().sequence)
+        records_[static_cast<std::size_t>(attempt.sequence - records_.front().sequence)].match =
+            ActionStoryMatch{track.story->id, attempt.step, verdict};
+    update_story(attempt.track);
+    ++progress_revision_;
 }
 
 void ActionRecorder::update_story(std::size_t index) {
-    const auto& steps = tracks_[index].story->steps;
-    auto& story = progress_[index];
-    story.state = story.steps.back() == ActionStepState::Met ? ActionStoryState::Completed : ActionStoryState::Active;
-    for (std::size_t i = 0; i < steps.size(); ++i)
-        if (!steps[i].optional && story.steps[i] == ActionStepState::Unmet) story.state = ActionStoryState::Unmet;
+    const auto& track = tracks_[index];
+    const auto& steps = track.story->steps;
+    auto& progress = progress_[index];
+    const auto unfinished = [&](std::size_t from, bool required) -> std::optional<std::size_t> {
+        for (auto i = from; i < steps.size(); ++i)
+            if (progress.steps[i] != ActionStepState::Met && !(required && steps[i].optional)) return i;
+        return {};
+    };
+    const auto required = unfinished(0, true);
+    if (!required) {
+        progress.state = ActionStoryState::Completed;
+        progress.current.reset();
+        return;
+    }
+    const bool idle = std::all_of(progress.steps.begin(), progress.steps.end(),
+        [](ActionStepState step) { return step == ActionStepState::Idle; });
+    progress.state = idle ? ActionStoryState::Idle : ActionStoryState::Active;
+    // Only an action moves the user on. A step that was true from the start does not skip those before it.
+    progress.current = unfinished(track.last ? *track.last + 1 : 0, false);
+    if (!progress.current) progress.current = required;
 }
 
 }

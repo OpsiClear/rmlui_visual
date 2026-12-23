@@ -14,17 +14,23 @@ import {
   card_size,
   folder_tab_height,
   frame_tab,
+  grid_dot_contrast,
+  grid_line_contrast,
+  grid_major_dot_contrast,
+  grid_major_line_contrast,
   group_size,
   lollipop_height,
   metric_width,
   projection,
 } from "../../theme/generated/visualLayout.ts";
+import { VSCODE_BUILTIN_THEMES } from "../../theme/generated/vscodeBuiltinThemes.generated.ts";
+import { colorKeyToCssVar, mergeWithDefaults } from "../../theme/VSCodeTheme.ts";
 import { GraphNavigation, overview, project, unproject } from "./camera.ts";
 import { GraphDetail } from "./detail.ts";
 import { drawLabel } from "./edges.ts";
 import { GraphGeometry, LinkPresentation } from "./geometry.ts";
 import { createNodeGraphViewport } from "./index.ts";
-import { backgroundGuide, drawGroup } from "./layers.ts";
+import { backgroundGuide, drawGroup, gridLayer } from "./layers.ts";
 import { drawNode } from "./nodes.ts";
 import { Paint } from "./paint.ts";
 import { graphPalette } from "./palette.ts";
@@ -1393,6 +1399,243 @@ Deno.test("the overview takes a corner clear of unselected cards and captions, o
     viewport.dispose();
     assert.equal(minimap.style.getPropertyValue("translate"), "");
     await browser.happyDOM.close();
+  }
+});
+
+// The window's --workbench-zoom, as the workbench sets it for its own lengths.
+function scaleInterface(win: Window, scale: number) {
+  win.document.documentElement.style.setProperty(
+    "--workbench-zoom",
+    String(scale),
+  );
+}
+
+for (const scale of [1, 1.5, 2]) {
+  Deno.test(`at an interface scale of ${scale} text, targets, drags and the overview grow with the workbench`, async () => {
+    const browser = new BrowserWindow();
+    const win = browser as unknown as Window & typeof globalThis;
+    scaleInterface(win, scale);
+    const { canvas, ink, frame } = recordedCanvas(win, 960, 720);
+    const { canvas: minimap } = recordedCanvas(win, 144, 90);
+    minimap.getBoundingClientRect = () => {
+      const { width, height } = minimap;
+      return new win.DOMRect(948 - width, 708 - height, width, height);
+    };
+    const clicks: (string | null)[] = [], cameras: number[] = [];
+    const viewport = createNodeGraphViewport({
+      canvas,
+      minimap,
+      grid: "none",
+      onSelect: (hit) => clicks.push(hit?.id ?? null),
+      onViewportChange: (camera) => cameras.push(camera.zoom),
+    });
+    const mouse = (target: HTMLElement, type: string, x: number, y: number) =>
+      target.dispatchEvent(
+        new win.MouseEvent(type, {
+          clientX: x,
+          clientY: y,
+          bubbles: true,
+          button: 0,
+        }),
+      );
+    try {
+      const card = { ...node("card", 100, 100), width: 160, height: 60 };
+      viewport.setScene({
+        width: 4000,
+        height: 1000,
+        nodes: [card, ...[0, 1, 2, 3, 4].map((i) => node(`n${i}`, 2000 + 400 * i, 900))],
+        edges: [],
+      });
+      const camera = { x: 180, y: 130, zoom: 1 };
+      viewport.restoreCamera(camera);
+      ink.runs.length = 0;
+      await frame();
+
+      // The zoom stays the camera's own, and only the size on screen grows.
+      assert.deepEqual(cameras, [1]);
+      assert.deepEqual(viewport.view(), {
+        ...camera,
+        width: 960 / scale,
+        height: 720 / scale,
+      });
+      assert.equal(ink.runs.find((run) => run.text === "card")!.size, title * scale);
+      const snapshot = viewport.snapshot()!;
+      assert.deepEqual(snapshot.camera, camera);
+      assert.equal(snapshot.width, 960);
+      const left = 480 - 80 * scale, top = 360 - 30 * scale;
+      assert.deepEqual(snapshot.nodes[0], {
+        id: "card",
+        label: "card",
+        x: left,
+        y: top,
+        width: 160 * scale,
+        height: 60 * scale,
+      });
+      close(viewport.worldToScreen(card), { x: left, y: top });
+      const point = { x: -123.5, y: 77.25 };
+      close(viewport.screenToWorld(viewport.worldToScreen(point)), point);
+
+      for (const x of [left + 1, left + 160 * scale - 1, left - 1]) {
+        mouse(canvas, "mousedown", x, 360);
+        mouse(canvas, "mouseup", x, 360);
+      }
+      assert.deepEqual(clicks, ["card", "card", null]);
+
+      // A click that slips by three logical pixels is still a click.
+      mouse(canvas, "mousedown", 100, 100);
+      mouse(canvas, "mousemove", 100 + 3 * scale, 100);
+      assert.equal(viewport.view().x, 180);
+      mouse(canvas, "mousemove", 100 + 40 * scale, 100 - 20 * scale);
+      mouse(canvas, "mouseup", 100 + 40 * scale, 100 - 20 * scale);
+      close(viewport.view(), { x: 140, y: 150 });
+
+      const cursor = { x: 200, y: 150 };
+      const held = viewport.screenToWorld(cursor);
+      viewport.zoomBy(1.25, cursor);
+      close(viewport.worldToScreen(held), cursor);
+
+      assert.deepEqual([minimap.width, minimap.height], [144 * scale, 90 * scale]);
+      assert.equal(minimap.hidden, false);
+      mouse(minimap, "click", 948 - 72 * scale, 708 - 45 * scale);
+      do await frame(); while (viewport.snapshot()!.animating);
+      close(viewport.view(), { x: 1900, y: 520 });
+
+      viewport.fit(true);
+      await frame();
+      const boxes = viewport.snapshot()!.nodes;
+      const fitted = Math.min(...boxes.map((box) => box.x));
+      assert.ok(Math.abs(fitted - 48 * scale) < 1e-8, `${fitted}`);
+    } finally {
+      viewport.dispose();
+      assert.deepEqual([minimap.width, minimap.height], [144, 90]);
+      await browser.happyDOM.close();
+    }
+  });
+}
+
+Deno.test("a new interface scale repaints a canvas of the same size and refits only a fitted camera", async () => {
+  const browser = new BrowserWindow();
+  const win = browser as unknown as Window & typeof globalThis;
+  const { canvas, ink, frame } = recordedCanvas(win, 800, 600);
+  const viewport = createNodeGraphViewport({ canvas, grid: "none" });
+  const size = async (scale: number) => {
+    ink.runs.length = 0;
+    scaleInterface(win, scale);
+    await frame();
+    await frame();
+    return ink.runs[0].size;
+  };
+  try {
+    const card = { ...node("card", 0, 0), width: 400, height: 200 };
+    viewport.setScene({ width: 400, height: 200, nodes: [card], edges: [] });
+    viewport.restoreCamera({ x: 50, y: 40, zoom: 1 });
+    assert.equal(await size(1), title);
+    assert.equal(await size(2), 2 * title);
+    assert.deepEqual(viewport.snapshot()!.camera, { x: 50, y: 40, zoom: 1 });
+    viewport.fit(true);
+    assert.equal(viewport.view().zoom, (400 - 96) / 400);
+    await size(1);
+    assert.equal(viewport.snapshot()!.camera.zoom, 1.35);
+  } finally {
+    viewport.dispose();
+    await browser.happyDOM.close();
+  }
+});
+
+function themed(name: keyof typeof VSCODE_BUILTIN_THEMES) {
+  const { colors, type } = VSCODE_BUILTIN_THEMES[name];
+  const values = new Map(
+    Object.entries(mergeWithDefaults(colors, type)).map(
+      ([key, value]) => [colorKeyToCssVar(key), value],
+    ),
+  );
+  return graphPalette(
+    { getPropertyValue: (key: string) => values.get(key) ?? "" } as unknown as CSSStyleDeclaration,
+  );
+}
+
+function contrast(a: string, b: string) {
+  const [x, y] = [a, b].map((color) => {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const v = parseInt(color.slice(i, i + 2), 16) / 255;
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
+  });
+  return Math.max(x, y) / Math.min(x, y);
+}
+
+Deno.test("the canvas pattern is equally visible in dark, light and high contrast themes, behind the content", () => {
+  for (
+    const name of [
+      "dark2026",
+      "light2026",
+      "highContrastDark",
+      "highContrastLight",
+    ] as const
+  ) {
+    const { background, dots, lines, edge } = themed(name);
+    for (
+      const [color, ratio] of [
+        [dots[0], grid_dot_contrast],
+        [dots[1], grid_major_dot_contrast],
+        [lines[0], grid_line_contrast],
+        [lines[1], grid_major_line_contrast],
+      ] as const
+    ) {
+      const actual = contrast(color, background);
+      assert.ok(actual >= ratio && actual < ratio + 0.1, `${name}: ${actual}`);
+      assert.ok(actual < contrast(edge, background));
+    }
+  }
+});
+
+Deno.test("grid marks fill whole device pixels in one size, at any zoom, density or pan", () => {
+  const palette = themed("dark2026"), width = 420, height = 300;
+  for (const style of ["dots", "lines"] as const) {
+    for (const density of [1, 1.25, 1.5, 2, 3]) {
+      for (const zoom of [0.07, 0.7, 1, 1.3, 4]) {
+        const pixels: string[] = [];
+        const ctx = {
+          canvas: { width, height },
+          fillStyle: "",
+          save() {},
+          restore() {},
+          setTransform(...matrix: number[]) {
+            assert.deepEqual(matrix, [1, 0, 0, 1, 0, 0]);
+          },
+          fillRect(x: number, y: number, w: number, h: number) {
+            assert.ok([x, y, w, h].every(Number.isInteger));
+            for (let j = Math.max(0, y); j < Math.min(height, y + h); ++j) {
+              const row = j * width;
+              pixels.fill(this.fillStyle, row + Math.max(0, x), row + Math.min(width, Math.max(0, x + w)));
+            }
+          },
+        };
+        pixels.length = width * height;
+        pixels.fill(palette.background);
+        const p = new Paint(ctx as unknown as CanvasRenderingContext2D, palette);
+        p.begin(zoom, density);
+        gridLayer(p, style, outer_gap, density, -1237, 64);
+        const [minor, major] = palette[style];
+        const sizes = new Map([[minor, new Set<number>()], [major, new Set<number>()]]);
+        const gaps = new Set<number>();
+        for (let y = 0; y < height; ++y) {
+          const row = pixels.slice(y * width, (y + 1) * width);
+          if (!row.includes(palette.background)) continue;
+          for (let x = 0, end = 0; x < width; x = end) {
+            while (end < width && row[end] === row[x]) ++end;
+            if (x && end < width) (sizes.get(row[x]) ?? gaps).add(end - x);
+          }
+        }
+        const label = `${style} at ${density}x, zoom ${zoom}`;
+        const mark = (dp: number) => [Math.max(1, Math.round(dp * density))];
+        const dots = style === "dots";
+        assert.deepEqual([...sizes.get(minor)!], mark(dots ? 2 : 1), label);
+        assert.deepEqual([...sizes.get(major)!], mark(dots ? 3 : 1), label);
+        assert.ok(Math.min(...gaps) >= 13 * density && Math.max(...gaps) <= 5 * 44 * density, label);
+      }
+    }
   }
 });
 

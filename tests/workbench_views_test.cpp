@@ -30,6 +30,7 @@
 #include "workbench_visual.hpp"
 
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -429,8 +430,9 @@ void view_buttons_center_rendered_lines_across_wrapped_rows() {
         const auto size = button->GetBox().GetSize(Rml::BoxArea::Border);
         const auto center = button->GetAbsoluteOffset(Rml::BoxArea::Border) +
                             size * .5f;
+        // Two borders take whole pixels, which adds one at a scale of 1.5.
         check(size.x >= minimum && size.y >= minimum &&
-                  std::abs(size.y - height) < 1 &&
+                  std::abs(size.y - height) <= 1 &&
                   h.context().GetElementAtPoint(center) == button,
               "the caption hits its entire button at the scaled target size");
         auto &label = parity::semantics::visible(*button, ".action-label");
@@ -950,6 +952,104 @@ void menu_typeahead_moves_focus_without_filtering() {
               block.GetOffsetHeight() <= row.GetOffsetHeight(),
           "narrow menu wraps real lines within the item instead of clipping");
   }
+}
+
+void grouped_picker_heads_its_categories() {
+  CanvasHarness h{1, 640, 480};
+  auto &wb = h.workbench();
+  const std::vector<CommandContribution> rows{
+      {"open", "Open a garden", "Getting started", {}, true, {}, {}, "2 steps", 3},
+      {"plant", "Plant a row", "Getting started", {}, true, {}, {}, {}, 2},
+      {"share", "Share the harvest", "Later", {}, true, {}, {}, {}, 1}};
+  const auto place = [&] { wb.place_quick_pick(rows, {0, 0, 640, 480}); };
+  const auto open = [&](bool grouped) {
+    QuickPickPrompt prompt{"Choose a story", "No matching stories"};
+    prompt.grouped = grouped;
+    wb.open_quick_pick(prompt);
+    place();
+  };
+  const auto headed = [&](std::string_view id) {
+    return wb.quick_pick_bounds(id, QuickPickPart::Separator).height > 0;
+  };
+  const auto row = [&](const char *name) {
+    AccessibilityFrame frame;
+    wb.describe_accessibility(frame);
+    return parity::semantics::node(frame, AccessibleRole::ListItem, name);
+  };
+  const auto top = [&](std::string_view id) {
+    return wb.quick_pick_bounds(id).y;
+  };
+
+  open(true);
+  auto *doc = Rml::GetContext("rmlui-visual-quick-pick")->GetDocument(0);
+  check(headed("open") && !headed("plant") && headed("share") &&
+            !doc->QuerySelector(".quick-pick-category"),
+        "each group has one heading, and its rows do not repeat it");
+  check(top("open") < top("plant") && top("plant") < top("share"),
+        "without a query the priorities order the rows");
+  check(row("Open a garden").help == "Getting started · 2 steps" &&
+            row("Plant a row").help == "Getting started",
+        "a screen reader hears the heading with the row");
+
+  wb.input_quick_pick({{}, U"a"});
+  place();
+  check(!headed("open") && !headed("plant") && !headed("share") &&
+            doc->QuerySelector(".quick-pick-category") &&
+            row("Getting started · Plant a row").help.empty(),
+        "ranked results name their group instead");
+  wb.input_quick_pick({{}, {}, {QuickPickKey::Backspace}});
+  place();
+  check(headed("open") && headed("share"), "clearing the query groups again");
+
+  open(false);
+  check(!headed("open") && headed("share") &&
+            row("Getting started · Plant a row").help.empty(),
+        "other pickers separate their categories and keep the prefix");
+}
+
+void announcements_reach_screen_readers() {
+  CanvasHarness h{1, 640, 480};
+  auto &wb = h.workbench();
+  const auto spoken = [&](AccessibilityFrame frame = {}) {
+    wb.describe_accessibility(frame);
+    std::vector<AccessibleControl> found;
+    for (const auto &control : frame.controls)
+      if (control.live && control.id.rfind("announcement/", 0) == 0)
+        found.push_back(control);
+    check(found.size() < 2, "a frame carries one announcement");
+    return found.empty()
+               ? AccessibleControl{"", "", "", AccessibleRole::Text, {}}
+               : found.front();
+  };
+  wb.announce({});
+  check(spoken().id.empty(), "nothing is announced without a text");
+  wb.announce("All notes removed");
+  const auto first = spoken();
+  check(first.name == "All notes removed" && first.parent.empty(),
+        "an announcement is a live control of the window");
+  wb.announce({});
+  check(spoken().id == first.id,
+        "a host can pass on an empty text in every frame");
+
+  AccessibilityFrame dialog;
+  dialog.modal = true;
+  dialog.controls.emplace_back("dialog", "", "Close?", AccessibleRole::Dialog,
+                               Rect{0, 0, 200, 100});
+  check(spoken(dialog).parent == "dialog",
+        "it stays within the host's modal, where alone it is read");
+  wb.open_quick_pick({"Run a command", "No results"});
+  wb.place_quick_pick({{"plant", "Plant a row"}}, {0, 0, 640, 480});
+  check(spoken().id == first.id && !spoken().parent.empty(),
+        "an open picker does not hide it");
+
+  wb.announce("Saved");
+  check(spoken().name == "All notes removed\nSaved",
+        "texts of one frame are read together");
+  wb.publish_accessibility();
+  check(spoken().id.empty(), "nobody who connects later hears old news");
+  wb.announce("All notes removed");
+  check(spoken().name == first.name && spoken().id != first.id,
+        "the same text is announced again");
 }
 
 void activity_focus_follows_input() {
@@ -3627,6 +3727,44 @@ void opengl_clear_preserves_filtered_tooltip_transparency() {
   check(h.log.empty(), "Tooltip GL clear test logged no RmlUi errors");
 }
 
+void closed_picker_leaves_no_pixels_in_a_shadow() {
+  const CollectionSnapshot files{
+      "files", "Files", CollectionState::Ready, {}, {{"one", "One"}}};
+  std::vector<std::string> ids;
+  for (int i = 0; i < 20; ++i)
+    ids.push_back("Command " + std::to_string(i));
+  std::vector<CommandContribution> commands;
+  for (const auto &id : ids)
+    commands.push_back({id, id});
+  OverlayWidgetSpec notice;
+  notice.id = "notice";
+  notice.title = "Saved";
+  const auto pixels = [&](bool after_picker) {
+    CanvasHarness h{1, 640, 480};
+    auto &wb = h.workbench();
+    const auto frame = [&](bool notify) {
+      h.frame([&] {
+        // Its clipping region is still in effect when the notice is drawn.
+        wb.place_collection(files, {0, 0, 160, 480}, "files");
+        if (notify)
+          wb.place_overlay(notice, {0, 0, 640, 480});
+      });
+    };
+    frame(false);
+    if (after_picker) {
+      wb.open_quick_pick({"Run a command", "No matching commands"});
+      wb.place_quick_pick(commands, {180, 0, 440, 480});
+      wb.render_quick_pick(640, 480);
+      wb.input_quick_pick({{}, {}, {QuickPickKey::Dismiss}});
+      wb.take_quick_pick_result();
+    }
+    frame(true);
+    return h.pixels();
+  };
+  check(pixels(true) == pixels(false),
+        "a notice where a picker was looks like any other");
+}
+
 void collection_honors_snapshot_primary_id() {
   CanvasHarness h{1, 640, 480};
   CollectionView view;
@@ -4247,6 +4385,206 @@ void collection_stacks_and_wraps_tree_labels() {
         "a wider panel gives back unused lines without leaving a gap");
 }
 
+void collection_rows_show_icons() {
+  CanvasHarness h{1, 640, 480};
+  auto &wb = h.workbench();
+  constexpr auto mount = "story";
+  constexpr std::uint32_t green = 0x2ea043;
+  CollectionSnapshot snap{
+      mount,
+      "Story",
+      CollectionState::Ready,
+      {},
+      {{"story", "As a grower, I want to plant a row of beans"},
+       {"open", "Open the garden", "It is shown", "story", 1},
+       {"plant", "Plant a row", {}, "story", 1},
+       {"bed", "North bed", {}, "story", 1}}};
+  auto &rows = snap.rows;
+  rows[0].expanded = true;
+  rows[0].icon = "$(school)";
+  rows[0].layout = CollectionRowLayout::Wrapped;
+  rows[1].icon = "$(check_circle)";
+  rows[1].icon_label = "Done";
+  rows[1].color = green;
+  rows[2].icon = "$(radio_button_unchecked)";
+  rows[2].icon_label = "Not done";
+  rows[2].disabled_reason = "Open a garden first.";
+  rows[3].color = green;
+  const auto place = [&](float width = 600) {
+    wb.place_collection(snap, {20, 20, width, 400}, mount);
+  };
+  const auto box = [&](std::string_view row) {
+    return wb.bounds(collection_control_id(mount, row, mount));
+  };
+  const auto elements = [&] {
+    Rml::ElementList found;
+    Rml::GetContext("rmlui-visual-workbench")
+        ->GetDocument("workspace")
+        ->GetElementById(std::string(CollectionView::root_id) + "-" + mount)
+        ->GetElementsByClassName(found, "collection-row");
+    check(found.size() == rows.size(), "every row is mounted");
+    return found;
+  };
+  const auto tooltip = [&] {
+    AccessibilityFrame frame;
+    wb.describe_accessibility(frame);
+    for (const auto &control : frame.controls)
+      if (control.id == "tooltip")
+        return control.name;
+    return std::string();
+  };
+  const auto hover = [&](std::string_view row) {
+    const auto at = box(row);
+    wb.input({at.x + at.width / 2, at.y + at.height / 2});
+    return tooltip();
+  };
+
+  for (const bool tree : {true, false}) {
+    snap.tree = tree;
+    place();
+    const auto drawn = elements();
+    auto &icon =
+        parity::semantics::visible(*drawn[1], ".collection-icon .icon");
+    parity::semantics::visible(*drawn[3], ".collection-icon .collection-swatch");
+    const auto left = [&](std::size_t row) {
+      return parity::semantics::visible(*drawn[row], ".collection-title")
+          .GetAbsoluteLeft();
+    };
+    check(icon.GetAttribute<Rml::String>("name", "") == "check_circle" &&
+              icon.GetComputedValues().color() ==
+                  Rml::Colourb(0x2e, 0xa0, 0x43) &&
+              !drawn[1]->QuerySelector(".collection-swatch") &&
+              left(1) == left(3) && left(1) == left(2),
+          "an icon takes the swatch's place and the row's color");
+
+    AccessibilityFrame frame;
+    wb.describe_accessibility(frame);
+    const auto role = tree ? AccessibleRole::TreeItem : AccessibleRole::ListItem;
+    check(parity::semantics::node(frame, role, "Open the garden, Done").help ==
+                  "It is shown" &&
+              drawn[1]->GetAttribute<Rml::String>("aria-label", "") ==
+                  "Open the garden, Done, It is shown",
+          "the row's name says what its icon means");
+    parity::semantics::node(frame, role, "North bed");
+    check(hover("open") == "Done" &&
+              hover("plant") == "Not done · Open a garden first." &&
+              hover("bed").empty(),
+          "the pointer explains an icon and why a row is unavailable");
+    wb.input({-1, -1});
+    check(wb.focus_control(collection_control_id(mount, "open", mount)) &&
+              tooltip().empty(),
+          "a focused row has no tooltip, as its name already says this");
+  }
+
+  snap.tree = true;
+  place();
+  check(box("story").height == box("bed").height,
+        "a wrapped row with one line is as high as the others");
+  place(240);
+  auto &story = *elements()[0];
+  auto &title = parity::semantics::visible(story, ".collection-title");
+  const float line = title.GetAbsoluteTop() + title.GetLineHeight() / 2;
+  check(title.GetOffsetHeight() > title.GetLineHeight(), "the title wraps");
+  for (const auto *mark : {".collection-disclosure .icon", ".collection-icon"}) {
+    auto &glyph = parity::semantics::visible(story, mark);
+    check(std::abs(glyph.GetAbsoluteTop() + glyph.GetOffsetHeight() / 2 -
+                   line) <= 1,
+          "the marks stay beside the first line of a wrapped title");
+  }
+  auto &branch =
+      parity::semantics::visible(story, ".collection-disclosure .icon");
+  const auto target = design_metric(h.body(), "--size-pointer-target");
+  check(branch.GetOffsetWidth() >= target && branch.GetOffsetHeight() >= target,
+        "the disclosure of a wrapped row keeps its target size");
+  const float x = branch.GetAbsoluteLeft() + target / 2,
+              y = branch.GetAbsoluteTop() + 1;
+  wb.input({x, y, 0, true});
+  wb.input({x, y, 0, false, true});
+  const auto toggle = wb.take_collection_interaction(mount);
+  check(toggle && toggle->action == CollectionAction::ToggleBranch,
+        "the target works up to its edge");
+
+  auto bad = snap;
+  for (const auto *icon : {"$(not_an_icon)", "x"}) {
+    bad.rows[1].icon = icon;
+    std::string problem;
+    try {
+      wb.place_collection(bad, {20, 20, 240, 400}, mount);
+    } catch (const std::invalid_argument &error) {
+      problem = error.what();
+    }
+    check(problem.find(icon) != std::string::npos,
+          "an unknown icon is refused by name");
+  }
+  rows[2].icon = "$(check_circle)";
+  rows[2].icon_label = "Done";
+  place();
+  check(parity::semantics::visible(*elements()[2], ".collection-icon .icon")
+                .GetAttribute<Rml::String>("name", "") == "check_circle",
+        "a row updates when only its icon changes");
+}
+
+void collection_rows_can_start_a_new_part() {
+  CanvasHarness h{1, 640, 480};
+  auto &wb = h.workbench();
+  constexpr auto mount = "facts";
+  CollectionSnapshot snap{mount, "Facts", CollectionState::Ready, {}, {}};
+  for (int i = 0; i < 60; ++i)
+    snap.rows.push_back({std::to_string(i), "Row " + std::to_string(i)});
+  const Rect area{20, 20, 300, 200};
+  const auto place = [&] { wb.place_collection(snap, area, mount); };
+  const auto box = [&](int row) {
+    return wb.bounds(collection_control_id(mount, std::to_string(row), mount));
+  };
+  const auto press = [&](float x, float y) {
+    wb.input({x, y, 0, true});
+    wb.input({x, y, 0, false, true});
+    return wb.take_collection_interaction(mount);
+  };
+  place();
+  const float height = box(0).height;
+  snap.rows[0].separated = snap.rows[3].separated = snap.rows[59].separated =
+      true;
+  for (const bool tree : {false, true}) {
+    snap.tree = tree;
+    place();
+    const auto above = box(2), row = box(3);
+    const float gap = row.y - above.y - above.height;
+    check(box(0).y == area.y && box(1).y == area.y + height && gap > 4 &&
+              gap < 12 && row.height == height &&
+              box(4).y == row.y + row.height,
+          "only a row that is not the first gets space above it");
+    auto *line =
+        Rml::GetContext("rmlui-visual-workbench")
+            ->GetDocument("workspace")
+            ->GetElementById(std::string(CollectionView::root_id) + "-" + mount)
+            ->QuerySelector(".collection-separator");
+    check(line && line->IsVisible(true) &&
+              std::abs(line->GetAbsoluteTop() + .5f -
+                       (above.y + above.height + gap / 2)) <= .5f &&
+              std::abs(line->GetOffsetWidth() - row.width) <= 2,
+          "a line in the middle of the space spans the list");
+    check(!press(row.x + row.width / 2, row.y - gap / 2) &&
+              press(row.x + row.width / 2, row.y + 1)->row == "3",
+          "the space belongs to no row");
+  }
+  AccessibilityFrame frame;
+  wb.describe_accessibility(frame);
+  const auto &named =
+      parity::semantics::node(frame, AccessibleRole::TreeItem, "Row 3");
+  check(named.bounds.y == box(3).y && named.bounds.height == height,
+        "a screen reader gets the bounds of the row itself");
+
+  check(wb.focus_control(collection_control_id(mount, "59", mount)),
+        "a row further down takes focus");
+  const auto last = box(59);
+  check(std::abs(last.y + last.height - area.y - area.height) <= 1 &&
+            last.height == height,
+        "scrolling reaches the end of the last row");
+  wb.focus_control(collection_control_id(mount, "0", mount));
+  check(box(0).y == area.y, "and the start again");
+}
+
 void collection_keeps_nested_focus_and_scoped_disclosures() {
   CanvasHarness h{1, 640, 480};
   CollectionView view;
@@ -4401,6 +4739,11 @@ void collection_scrolls_mixed_height_rows() {
             box("79").y + box("79").height == area.y + area.height,
         "End reaches the full final stacked row after scrolling past wrapped "
         "content");
+  check(view.scroll_to("3") && box("3").y == area.y &&
+            view.selection() == "62" &&
+            view.focused_id(context->GetFocusElement()) == id("79") &&
+            !view.scroll_to("missing") && box("3").y == area.y,
+        "scrolling to a row keeps the selection and the focus");
 }
 
 void layout_state_and_tracker_enforce_reference_invariants() {
@@ -4697,6 +5040,313 @@ void controller_layout_commands_follow_live_visibility() {
             layout.activity_bar_position() == ActivityBarPosition::Bottom,
         "Host editor-only presentation still allows reveal shortcuts and "
         "Activity Bar preferences");
+}
+
+void closing_parts_give_the_keyboard_to_the_editor() {
+  CanvasHarness h{1, 1000, 600};
+  auto &wb = h.workbench();
+  constexpr auto primary = ViewArea::PrimarySideBar, panel = ViewArea::Panel;
+  ViewLayout layout{{}};
+  ActionRegistry actions;
+  ContextKeyService keys;
+  WorkbenchController controller{layout, actions, keys};
+  int focused = 0;
+  ViewPaneDescriptor canvas;
+  canvas.id = canvas.title = "canvas";
+  canvas.default_area = ViewArea::Editor;
+  canvas.on_focus = [&] {
+    ++focused;
+    return true;
+  };
+  controller.register_view(std::move(canvas));
+  ViewPaneDescriptor files;
+  files.id = files.title = "files";
+  files.default_area = primary;
+  files.collection = [rows = std::make_shared<const CollectionSnapshot>(
+                          CollectionSnapshot{"files",
+                                             "Files",
+                                             CollectionState::Ready,
+                                             {},
+                                             {{"one", "One"}}})] {
+    return rows;
+  };
+  controller.register_view(std::move(files));
+  TablePane table(wb, [](auto &&...) {}, {});
+  table.update(mounted_records());
+  ViewPaneDescriptor records;
+  records.id = records.title = "records";
+  records.default_area = panel;
+  records.on_layout = [&](const Rect &box) { table.place(box); };
+  records.on_visibility_changed = [&](bool shown) { table.set_visible(shown); };
+  records.on_focus = [&] {
+    table.focus();
+    return true;
+  };
+  controller.register_view(std::move(records));
+  const auto present = [&] {
+    h.frame([&] {
+      const auto geometry =
+          controller.present(wb, h.workbench_frame(), WorkbenchInsets{});
+      controller.place_editors(wb, geometry.editor);
+    });
+  };
+  // Whether the change makes the editor take the keyboard.
+  const auto handed = [&](auto &&change) {
+    const int before = focused;
+    change();
+    present();
+    present();
+    return focused == before + 1 && !wb.holds_keyboard();
+  };
+  layout.set_collapsed(primary, false);
+  layout.set_collapsed(panel, false);
+  present();
+
+  const auto toggle = [&](ViewArea area) {
+    check(controller.toggle_area(area), "the part opens or closes");
+  };
+  check(wb.focus_collection("files") && handed([&] { toggle(primary); }),
+        "a closing side bar gives the editor the keyboard of its list");
+  check(!handed([&] { toggle(primary); }), "opening a part takes nothing");
+  table.focus();
+  check(wb.holds_keyboard() && !wb.keyboard_active() &&
+            handed([&] { toggle(panel); }),
+        "a closing panel gives the editor the keyboard of a mounted pane");
+  toggle(panel);
+  present();
+
+  const auto zen = [&] {
+    check(controller.zen_mode() ? controller.exit_zen_mode()
+                                : controller.enter_zen_mode(),
+          "Zen Mode starts or ends");
+  };
+  check(wb.focus_collection("files") && handed(zen) && !handed(zen) &&
+            wb.collection_focused("files"),
+        "Zen Mode hands over the keyboard of a list and gives it back");
+  table.focus();
+  check(handed(zen) && !handed(zen) && table.keyboard_active(),
+        "it does so for a mounted pane as well");
+  const auto tools = [&] {
+    wb.place_action_bar("tools", {400, 20, 200, 30}, {{"fit", "Fit"}});
+  };
+  tools();
+  check(wb.focus_control("action-bar:tools:fit") && !handed(zen) &&
+            !handed(zen) && wb.focused_control() == "action-bar:tools:fit",
+        "a control that Zen Mode leaves in place keeps the keyboard");
+
+  check(wb.focus_collection("files") && !handed([&] { toggle(panel); }) &&
+            wb.collection_focused("files"),
+        "a part without the keyboard closes without moving it");
+  wb.clear_focus();
+  check(!handed([&] { toggle(primary); }),
+        "the host's content keeps a keyboard that it has already");
+  toggle(primary);
+  toggle(panel);
+  layout.extent(panel).maximized = true;
+  present();
+  check(wb.focus_collection("files") && !handed([&] { toggle(primary); }) &&
+            table.keyboard_active(),
+        "a maximized panel takes over instead of the editors that it covers");
+  layout.extent(panel).maximized = false;
+  toggle(primary);
+  present();
+
+  const auto dock = [&](ViewArea area) {
+    check(controller.dock_container(layout.container("files"), area),
+          "the view moves");
+  };
+  check(wb.focus_collection("files") && !handed([&] { dock(panel); }) &&
+            wb.collection_focused("files"),
+        "a view that moves keeps the keyboard of its list");
+  dock(primary);
+  present();
+  check(wb.focus_view_header(controller.region(primary).mount()) &&
+            controller.focused_view(wb) == "files" &&
+            !handed([&] { dock(panel); }) &&
+            controller.focused_view(wb) == "files",
+        "and that of its header");
+}
+
+void activity_icons_lead_into_the_view_they_open() {
+  CanvasHarness h{1, 1000, 600};
+  auto &wb = h.workbench();
+  constexpr auto primary = ViewArea::PrimarySideBar;
+  ViewLayout layout{{}};
+  ActionRegistry actions;
+  ContextKeyService keys;
+  WorkbenchController controller{layout, actions, keys};
+  controller.register_layout_actions("menubar.view", "palette");
+  for (const std::string id : {"files", "map", "series", "notes"})
+    controller.register_container(
+        {id, id, "$(folder)", primary, {}, id == "series"});
+  int focused = 0;
+  const auto add = [&](std::string id, std::string container) {
+    ViewPaneDescriptor view;
+    view.id = view.title = id;
+    view.container = container;
+    if (id == "canvas")
+      view.on_focus = [&] {
+        ++focused;
+        return true;
+      };
+    else if (id != "text")
+      view.collection =
+          [rows = std::make_shared<const CollectionSnapshot>(
+               CollectionSnapshot{id,
+                                  id,
+                                  CollectionState::Ready,
+                                  {},
+                                  {{"one", "One"}, {"two", "Two"}}})] {
+            return rows;
+          };
+    controller.register_view(std::move(view));
+  };
+  add("tree", "files");
+  add("canvas", "map");
+  add("runs", "series");
+  add("facts", "series");
+  add("text", "notes");
+  const auto present = [&] {
+    h.frame([&] {
+      const auto geometry =
+          controller.present(wb, h.workbench_frame(), WorkbenchInsets{});
+      controller.place_editors(wb, geometry.editor);
+    });
+  };
+  const auto input = [&](const Input &event) {
+    controller.input(wb, event);
+    controller.dispatch(wb);
+    present();
+  };
+  const auto click = [&](std::string_view control) {
+    const auto box = wb.bounds(control);
+    check(box.width > 0, "the icon is in view");
+    const float x = box.x + box.width / 2, y = box.y + box.height / 2;
+    input({x, y, 0, true});
+    input({x, y, 0, false, true});
+  };
+  const auto move = [&](CollectionNavigation step) {
+    Input key{-1, -1};
+    key.collection_navigation = step;
+    input(key);
+  };
+  const auto enter = [&] {
+    Input key{-1, -1};
+    key.enter = true;
+    input(key);
+  };
+  const auto current = [&](std::string_view view, std::string_view row) {
+    return wb.focused_control() == collection_control_id(view, row, view);
+  };
+  present();
+
+  click("map");
+  check(focused == 1 && !wb.keyboard_active(),
+        "a click leads into the host's own content");
+  click("files");
+  check(current("tree", "one"), "and to the current row of a list");
+  move(CollectionNavigation::Next);
+  click("series");
+  check(current("runs", "one"), "a stacked list comes before its header");
+  click("files");
+  check(current("tree", "two"), "a list keeps its current row");
+
+  click("files");
+  check(layout.collapsed(primary) && wb.focused_control() == "files",
+        "a click that closes the side bar stays on the icon");
+  enter();
+  check(!layout.collapsed(primary) && current("tree", "two"),
+        "Enter leads into the view as well");
+  check(wb.focus_section(Section::Activity), "the icons take the keyboard");
+  move(CollectionNavigation::Next);
+  check(wb.focused_control() == "map" &&
+            layout.selected_container(primary) == "files" && focused == 1,
+        "an arrow key only moves along the icons");
+
+  click("notes");
+  check(wb.view_header_focused(controller.region(primary).mount()),
+        "a view without content of its own leads to its header");
+
+  controller.set_horizontal_activity_bar_mode(
+      HorizontalActivityBarMode::InlineHeader);
+  check(actions.invoke("workbench.activityBar.top"), "the icons move up");
+  present();
+  const auto icon = [&](std::string_view container) {
+    return view_mount_control_id(
+        controller.region(primary).mount(),
+        view_header_id(ViewHeaderAction::Container, container));
+  };
+  click(icon("files"));
+  check(current("tree", "two"), "an icon in the header leads there as well");
+  check(wb.focus_control(icon("files")), "the icon takes the keyboard");
+  move(CollectionNavigation::Next);
+  check(wb.focused_control() == icon("map") && focused == 1,
+        "an arrow key only moves along these icons");
+  enter();
+  check(focused == 2 && !wb.keyboard_active(),
+        "Enter on one leads into its view");
+  layout.set_view_collapsed("runs", true);
+  layout.set_view_collapsed("facts", true);
+  click(icon("series"));
+  check(controller.focused_view(wb) == "runs" && !wb.collection_focused(),
+        "a collapsed view leads to its header");
+}
+
+void f6_reaches_the_content_between_two_rounds() {
+  CanvasHarness h{1, 1000, 600};
+  auto &wb = h.workbench();
+  ViewLayout layout{{}};
+  ActionRegistry actions;
+  ContextKeyService keys;
+  WorkbenchController controller{layout, actions, keys};
+  for (const auto &[id, area] :
+       {std::pair{"canvas", ViewArea::Editor},
+        std::pair{"files", ViewArea::PrimarySideBar},
+        std::pair{"facts", ViewArea::SecondarySideBar},
+        std::pair{"log", ViewArea::Panel}}) {
+    ViewPaneDescriptor view;
+    view.id = view.title = id;
+    view.default_area = area;
+    controller.register_view(std::move(view));
+  }
+  const auto present = [&] {
+    h.frame([&] {
+      const auto geometry =
+          controller.present(wb, h.workbench_frame(), WorkbenchInsets{});
+      controller.place_editors(wb, geometry.editor);
+    });
+  };
+  auto *window = glfwGetCurrentContext();
+  GlfwInputOptions options;
+  options.controller = &controller;
+  GlfwInput router(window, wb, h.context(), std::move(options));
+  const auto key = glfwSetKeyCallback(window, nullptr);
+  glfwSetKeyCallback(window, key);
+  present();
+  using Region = WorkbenchRegion;
+  const std::vector<Region> parts{Region::ActivityBar, Region::PrimarySideBar,
+                                  Region::Editor, Region::SecondarySideBar,
+                                  Region::Panel};
+  for (const int mods : {0, GLFW_MOD_SHIFT}) {
+    // The content comes first and last, so two rounds have it in between.
+    std::vector<Region> expected;
+    for (int round = 0; round < 2; ++round) {
+      if (mods)
+        expected.insert(expected.end(), parts.rbegin(), parts.rend());
+      else
+        expected.insert(expected.end(), parts.begin(), parts.end());
+      expected.push_back(Region::None);
+    }
+    std::vector<Region> visited;
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+      key(window, GLFW_KEY_F6, 0, GLFW_PRESS, mods);
+      key(window, GLFW_KEY_F6, 0, GLFW_RELEASE, mods);
+      present();
+      visited.push_back(controller.focus_region(wb));
+    }
+    check(visited == expected,
+          "F6 visits every part once and then gives the content a turn");
+  }
 }
 
 void controller_unified_regions_inline_bar_and_zen_mode() {
@@ -5122,9 +5772,11 @@ struct SettingsPanel {
 
   CanvasHarness h{1, 1000, 800};
   std::string save_problem;
-  SettingsStore store{[this](SettingScope, std::string_view) {
+  int saves = 0;
+  SettingsStore store{[this](SettingScope, const std::vector<std::string> &) {
     if (!save_problem.empty())
       throw std::runtime_error(save_problem);
+    ++saves;
   }};
   SettingsPane pane{h.workbench(), store};
   Frame frame = h.workbench_frame();
@@ -5207,8 +5859,11 @@ struct SettingsPanel {
     return std::get<double>(store.settings().value(id));
   }
 
-  void press(Key key) {
-    check(pane.input({{}, {}, {key}}), "the open panel takes every key");
+  void press(Key key, bool shift = false) {
+    QuickPickInput event;
+    event.pointer.shift = shift;
+    event.keys = {key};
+    check(pane.input(event), "the open panel takes every key");
     draw();
   }
   void type(std::u32string_view text) {
@@ -5332,6 +5987,19 @@ void settings_panel_saves_and_refuses_typed_values() {
   p.save_problem.clear();
   p.request(Action::SetValue, "garden.author", "Grace");
   check(!p.find("status"), "the next save clears the message");
+}
+
+Rect border_box(Rml::Element &element) {
+  const auto at = element.GetAbsoluteOffset(Rml::BoxArea::Border);
+  const auto size = element.GetBox().GetSize(Rml::BoxArea::Border);
+  return {at.x, at.y, size.x, size.y};
+}
+
+// Whether a box lies inside another, give or take a rounded pixel.
+bool holds(Rect outer, Rect inner) {
+  return inner.x >= outer.x - 1 && inner.y >= outer.y - 1 &&
+         inner.x + inner.width <= outer.x + outer.width + 1 &&
+         inner.y + inner.height <= outer.y + outer.height + 1;
 }
 
 void settings_panel_previews_choices_before_saving() {
@@ -5471,9 +6139,10 @@ void settings_panel_searches_and_resets() {
             p.at("garden.spacing").help.find("Modified") != std::string::npos,
         "@modified lists the changed settings");
   p.click("garden.spacing/reset");
-  check(p.number("garden.spacing") == 28 && !p.find("garden.spacing") &&
-            p.focused("search"),
-        "a reset row leaves the result, and the search takes the focus");
+  check(p.number("garden.spacing") == 28 && p.focused("garden.spacing") &&
+            !p.find("garden.spacing/modified") &&
+            p.at("found").name == "2 settings found",
+        "a reset row stays with the focus until the query changes");
   p.request(Action::SetValue, "search", "");
   p.request(Action::Focus, density_setting);
   p.click(std::string(density_setting) + "/reset");
@@ -5481,6 +6150,247 @@ void settings_panel_searches_and_resets() {
             !p.find(std::string(density_setting) + "/reset") &&
             p.focused(density_setting),
         "the focus moves from the vanished button to its control");
+}
+
+void settings_panel_filters_and_resets_modified_settings() {
+  SettingsPanel p;
+  using Key = SettingsPanel::Key;
+  using Action = SettingsPanel::Action;
+  p.open();
+  p.click("modified");
+  check(p.at("search").value == "@modified" &&
+            p.at("modified").checked == true && p.focused("modified") &&
+            p.at("found").name == "No matching settings" &&
+            !p.find("reset-all"),
+        "the filter button searches for modified settings, of which there are "
+        "none yet");
+  p.press(Key::Accept);
+  check(p.at("search").value.empty() && p.at("modified").checked == false,
+        "it takes the filter back");
+  p.request(Action::SetValue, "search", "beds  @Modified");
+  check(p.at("modified").checked == true, "a typed filter presses it too");
+  p.click("modified");
+  check(p.at("search").value == "beds", "the other words stay");
+
+  p.store.set("garden.spacing", 30.);
+  p.store.set("garden.pattern", "lines");
+  p.store.set(density_setting, "compact");
+  p.store.set(previous_theme_setting, "abyss");
+  p.request(Action::SetValue, "search", "@modified");
+  check(p.at("found").name == "3 settings found" &&
+            !p.find(previous_theme_setting) &&
+            p.at("reset-all").name == "Reset All",
+        "the count leaves out what the panel never shows");
+  p.request(Action::Focus, "garden.spacing");
+  p.press(Key::Down);
+  check(p.number("garden.spacing") == 28 && p.focused("garden.spacing") &&
+            !p.find("garden.spacing/modified"),
+        "a value that passes its default keeps its row and the focus");
+  p.press(Key::Down);
+
+  const auto values = [&] {
+    return std::tuple(p.number("garden.spacing"), p.text("garden.pattern"),
+                      p.text(density_setting));
+  };
+  const auto changed = std::tuple(26., std::string("lines"), std::string("compact"));
+  const auto defaults = std::tuple(28., std::string("dots"), std::string("default"));
+  p.saves = 0;
+  p.click("reset-all");
+  check(values() == defaults && p.saves == 1 &&
+            p.text(previous_theme_setting) == "abyss",
+        "Reset All resets the results in one save, and nothing else");
+  check(p.at("reset-all").name == "Undo: Reset All" && p.focused("reset-all") &&
+            p.find("garden.pattern") && p.at("found").name == "3 settings found",
+        "the rows stay, and the button offers to undo");
+  p.press(Key::Accept);
+  check(values() == changed && p.saves == 2 &&
+            p.at("reset-all").name == "Reset All" && p.focused("reset-all"),
+        "Undo brings every value back in one save");
+
+  auto twice = p.hover("reset-all");
+  for (int i = 0; i < 2; ++i) {
+    twice.pointer.down = true;
+    twice.pointer.up = false;
+    p.pane.input(twice);
+    twice.pointer.down = false;
+    twice.pointer.up = true;
+    p.pane.input(twice);
+  }
+  p.draw();
+  check(values() == defaults && p.at("reset-all").name == "Undo: Reset All",
+        "a double click resets once");
+  p.store.set("garden.author", "Grace");
+  p.draw();
+  check(p.at("reset-all").name == "Reset All" && p.find("garden.author"),
+        "a change elsewhere ends the offer to undo");
+  p.click("reset-all");
+  p.request(Action::SetValue, "search", "beds @modified");
+  check(p.at("found").name == "No matching settings" && !p.find("reset-all"),
+        "so does another query");
+
+  p.store.set("garden.snap", "on");
+  p.draw();
+  const auto top = p.at("garden.snap").bounds.y;
+  p.click("garden.snap/reset");
+  check(!p.find("reset-all") && p.at("garden.snap").bounds.y == top,
+        "a row stays in its place when there is nothing left to reset");
+
+  p.store.set("garden.spacing", 40.);
+  p.store.set("garden.author", "Grace");
+  p.store.set("garden.pattern", "waves");
+  p.store.set("garden.pattern", "lines", SettingScope::Workspace);
+  p.request(Action::SetValue, "search", "@modified row spacing");
+  p.click("reset-all");
+  check(p.number("garden.spacing") == 28 && p.text("garden.author") == "Grace",
+        "Reset All leaves modified settings outside the results alone");
+  p.request(Action::SetValue, "search", "@modified");
+  p.request(Action::Invoke, "scope/workspace");
+  check(p.at("found").name == "1 setting found", "the workspace has one value");
+  const auto pattern = [&](SettingScope scope) {
+    const auto *value =
+        p.store.settings().override_value(scope, "garden.pattern");
+    return value ? std::get<std::string>(*value) : std::string();
+  };
+  p.request(Action::Invoke, "reset-all");
+  check(pattern(SettingScope::Workspace).empty() &&
+            pattern(SettingScope::User) == "waves",
+        "Reset All belongs to the scope shown");
+  p.request(Action::Invoke, "reset-all");
+  check(pattern(SettingScope::Workspace) == "lines", "and so does Undo");
+}
+
+void settings_panel_enters_a_section_by_keyboard() {
+  SettingsPanel p;
+  using Key = SettingsPanel::Key;
+  using Action = SettingsPanel::Action;
+  p.open();
+  const auto entry = [&](std::string_view name) {
+    for (const auto &control : p.tree.controls)
+      if (control.role == AccessibleRole::ListItem && control.name == name)
+        return control.id.substr(control.id.rfind("sections/"));
+    throw std::runtime_error("no section " + std::string(name));
+  };
+  const auto beds = entry("Beds");
+  p.request(Action::Focus, entry("General"));
+  for (int i = 0; i < 6 && !p.focused(beds); ++i)
+    p.press(Key::Down);
+  QuickPickInput space;
+  space.pointer.space = true;
+  p.pane.input(space);
+  p.draw();
+  check(p.focused(beds) && p.at(beds).selected == true,
+        "arrow keys and Space only scroll to a section");
+  p.press(Key::Tab);
+  check(p.focused("garden.snap"), "Tab goes on to its first setting");
+  p.press(Key::Tab);
+  p.press(Key::Tab, true);
+  p.press(Key::Tab, true);
+  check(p.focused(beds), "Shift+Tab leads back to the section");
+
+  p.store.set("garden.snap", "on");
+  p.draw();
+  p.press(Key::Accept);
+  check(p.focused("garden.snap") && p.text("garden.snap") == "on",
+        "Enter does the same, and passes the button that resets it");
+  p.press(Key::Tab, true);
+  check(p.focused("garden.snap/reset"), "which Shift+Tab reaches");
+  p.press(Key::Tab, true);
+  check(p.focused(beds), "before the section");
+
+  p.request(Action::Focus, "garden.slope");
+  p.press(Key::Tab);
+  p.press(Key::Tab, true);
+  check(p.focused("garden.slope"),
+        "between two rows Shift+Tab takes back a Tab across sections");
+
+  p.frame.width = 500;
+  p.draw();
+  const std::string option = beds;
+  p.request(Action::Expand, "sections");
+  check(p.request(Action::Select, option), "a narrow window has a menu instead");
+  p.request(Action::Focus, "sections");
+  p.press(Key::Tab);
+  check(p.focused("garden.snap/reset") || p.focused("garden.snap"),
+        "from which Tab enters the chosen section");
+  p.press(Key::Tab, true);
+  if (!p.focused("sections"))
+    p.press(Key::Tab, true);
+  check(p.focused("sections"), "and Shift+Tab returns to it");
+}
+
+void settings_panel_finds_choices_by_key() {
+  SettingsPanel p;
+  using Key = SettingsPanel::Key;
+  p.open();
+  const std::string theme = theme_setting, language = language_setting;
+  const auto menu = [&](std::string_view label) {
+    Rml::ElementList menus;
+    p.root().GetElementsByTagName(menus, "select");
+    for (auto *element : menus)
+      if (element->GetAttribute<Rml::String>("aria-label", "") == label)
+        return static_cast<Rml::ElementFormControlSelect *>(element);
+    throw std::runtime_error("no list " + std::string(label));
+  };
+  // The option that the keys reached, which must be in view.
+  const auto reached = [&](std::string_view label) {
+    p.draw();
+    auto *option = menu(label)->GetOption(menu(label)->GetSelection());
+    check(holds(border_box(*option->GetParentNode()), border_box(*option)),
+          "the open list scrolls to the option");
+    return option->GetInnerRML();
+  };
+  // A phrase ends after a pause, so its events come without a frame between.
+  const auto type = [&](std::initializer_list<std::u32string_view> events) {
+    for (const auto text : events) {
+      QuickPickInput event;
+      if (text == U" ") {
+        event.pointer.space = true;
+        p.pane.input(event);
+      }
+      event.pointer.space = false;
+      event.text = text;
+      p.pane.input(event);
+    }
+  };
+  const auto &themes = builtin_color_themes();
+  p.click(theme);
+  p.press(Key::End);
+  check(reached("Color theme") == themes.back().label &&
+            p.text(theme_setting).empty(),
+        "End goes to the last choice of an open list and saves nothing");
+  p.press(Key::Home);
+  check(reached("Color theme").find("Default") == 0, "Home goes to the first");
+  type({U"m", U"onokai d"});
+  check(reached("Color theme") == "Monokai Dimmed",
+        "typed letters find a choice");
+  p.press(Key::Home);
+  type({U"s"});
+  const auto first = reached("Color theme");
+  type({U"s"});
+  check(first == "Solarized Dark" &&
+            reached("Color theme") == "Solarized Light",
+        "the same letter again goes to the next one");
+  p.press(Key::Home);
+  type({U"dark", U" ", U"h"});
+  check(reached("Color theme") == "Dark High Contrast" &&
+            p.at(theme).expanded == true && p.text(theme_setting).empty(),
+        "a space within a name does not choose");
+  p.press(Key::Accept);
+  check(p.text(theme_setting) == "hc-dark" && p.at(theme).expanded == false,
+        "Enter chooses what the letters found");
+
+  p.request(AccessibleAction::Focus, language);
+  type({U"deu"});
+  check(reached("Display language") == "Deutsch" &&
+            p.at(language).expanded == true && p.text(language_setting) == "auto",
+        "letters open a closed list");
+  p.press(Key::Dismiss);
+  check(p.at(language).expanded == false && p.at(language).value != "Deutsch",
+        "Escape takes the preview back");
+  p.request(AccessibleAction::Focus, "garden.snap");
+  type({U"d"});
+  check(p.at("search").value.empty() && p.text("garden.snap") == "off",
+        "letters elsewhere do nothing");
 }
 
 void settings_panel_tells_the_scopes_apart() {
@@ -5572,6 +6482,10 @@ void settings_panel_closes_in_steps_and_returns_the_focus() {
   check(!p.pane.is_open() && !wb.modal_open() &&
             wb.focused_control() == "files" && !p.pane.input({}),
         "the last one closes the panel, and the button has the focus again");
+  p.open();
+  p.click("close");
+  check(!p.pane.is_open() && wb.bounds("tooltip").width == 0,
+        "a click on Close leaves no tooltip of that button");
 
   TablePane table(wb, [](auto &&...) {}, {});
   table.place({80, 40, 480, 300});
@@ -5759,13 +6673,6 @@ void settings_panel_follows_the_language() {
   }
 }
 
-// Whether a box lies inside another, give or take a rounded pixel.
-bool holds(Rect outer, Rect inner) {
-  return inner.x >= outer.x - 1 && inner.y >= outer.y - 1 &&
-         inner.x + inner.width <= outer.x + outer.width + 1 &&
-         inner.y + inner.height <= outer.y + outer.height + 1;
-}
-
 // Reports text that sticks out of its own box or out of the panel.
 void check_text_fits(Rml::Element &element, Rect panel) {
   const auto offset = element.GetAbsoluteOffset(Rml::BoxArea::Border);
@@ -5837,29 +6744,35 @@ void settings_panel_fits_every_window() {
                       {panel.x * c.pixels, panel.y * c.pixels,
                        panel.width * c.pixels, panel.height * c.pixels});
 
+      const auto listed = p.store.settings().search("");
       Rml::ElementList rows;
       p.root().GetElementsByClassName(rows, "rv-setting");
-      check(rows.size() == p.store.settings().definitions().size(),
-            "every setting has a row");
+      check(rows.size() == listed.size() &&
+                listed.size() == p.store.settings().definitions().size() - 1,
+            "every setting but the hidden one has a row");
       for (auto *row : rows) {
-        const auto box = [&](const char *selector) {
-          auto &part = *row->QuerySelector(selector);
-          const auto at = part.GetAbsoluteOffset(Rml::BoxArea::Border);
-          const auto size = part.GetBox().GetSize(Rml::BoxArea::Border);
-          return Rect{at.x, at.y, size.x, size.y};
-        };
-        const auto info = box(".rv-setting-info"),
-                   control = box(".rv-setting-control");
+        const auto info = border_box(*row->QuerySelector(".rv-setting-info")),
+                   control =
+                       border_box(*row->QuerySelector(".rv-setting-control"));
         check(control.x >= info.x + info.width - 1 ||
                   control.y >= info.y + info.height - 1,
               "a control stays clear of its title and description");
       }
 
-      // Tab goes through every control, brings it into view and returns.
+      // From the first section, Tab goes through every control, brings it into
+      // view and returns.
+      p.request(Action::SetValue, "search", "");
       p.request(Action::Focus, "search");
+      const auto list = border_box(*p.root().QuerySelector(".rv-settings-rows"));
       std::set<std::string> reached;
       do {
         p.press(Key::Tab);
+        auto *row = Rml::GetContext("rmlui-visual-panes")->GetFocusElement();
+        while (row && !row->IsClassSet("rv-setting"))
+          row = row->GetParentNode();
+        check(!row || border_box(*row).height > list.height ||
+                  holds(list, border_box(*row)),
+              "a focused control shows its description");
         const auto at = std::find_if(
             p.tree.controls.begin(), p.tree.controls.end(),
             [&](const auto &control) { return control.id == p.tree.focused; });
@@ -5868,11 +6781,21 @@ void settings_panel_fits_every_window() {
               "a focused control is in view");
         check(reached.insert(at->id).second, "Tab visits a control once");
       } while (!p.focused("search"));
-      for (const auto &item : p.store.settings().definitions())
-        check(reached.count(p.at(item.id).id), "Tab reaches every setting");
+      for (const auto *item : listed)
+        check(reached.count(p.at(item->id).id), "Tab reaches every setting");
       check(reached.count(p.at("close").id) &&
+                reached.count(p.at("modified").id) &&
                 reached.count(p.at("garden.spacing/reset").id),
             "Tab reaches the buttons");
+
+      const Rect framebuffer{panel.x * c.pixels, panel.y * c.pixels,
+                             panel.width * c.pixels, panel.height * c.pixels};
+      p.request(Action::SetValue, "search", "@modified");
+      check_text_fits(*p.root().QuerySelector(".rv-settings"), framebuffer);
+      check(holds(panel, p.at("reset-all").bounds) &&
+                p.at("reset-all").bounds.height > 0,
+            "the line above the rows has room for Reset All");
+      p.request(Action::SetValue, "search", "");
 
       expect("panel background", p.h.theme_color("editorWidget.background"),
              p.h.pixel(int((panel.x + panel.width / 2) * c.pixels),
@@ -5884,6 +6807,253 @@ void settings_panel_fits_every_window() {
                                std::to_string(c.width) + " x " +
                                std::to_string(c.height) + " at " +
                                std::to_string(c.scale) + ": " + error.what());
+    }
+  }
+}
+
+// Compares every text below an element with what is painted behind it. Text
+// outside the clip was not painted.
+void check_legible(Rml::Element &element, const Rect &clip,
+                   const parity::states::Probe &probe, double opacity = 1) {
+  // An unavailable command is dimmed on purpose. The reason below it is not.
+  if (!element.IsVisible() ||
+      (element.IsClassSet("quick-pick-caption") &&
+       element.GetParentNode()->IsClassSet("unavailable")))
+    return;
+  const auto &style = element.GetComputedValues();
+  opacity *= style.opacity();
+  const auto &tag = element.GetTagName();
+  const bool field = tag == "input" || tag == "select";
+  std::string text = field ? tag : "";
+  for (int i = 0; i < element.GetNumChildren() && !field; ++i) {
+    if (auto *node = dynamic_cast<Rml::ElementText *>(element.GetChild(i)))
+      text += node->GetText();
+    else
+      check_legible(*element.GetChild(i), clip, probe, opacity);
+  }
+  if (text.empty())
+    return;
+  // The corner of a line has no ink. A field's text starts after its padding.
+  const auto at = element.GetAbsoluteOffset(field ? Rml::BoxArea::Border
+                                                  : Rml::BoxArea::Content);
+  const auto size = element.GetBox().GetSize(Rml::BoxArea::Border);
+  const float x = at.x + (field ? 4 : 0),
+              y = at.y + (field ? size.y / 2 : 1);
+  if (x < clip.x || y < clip.y || x >= clip.x + clip.width ||
+      y >= clip.y + clip.height)
+    return;
+  const auto ink = style.color();
+  probe.contrast("\"" + text + "\"", "text",
+                 {ink.red, ink.green, ink.blue, ink.alpha}, probe.pixel(x, y),
+                 opacity);
+}
+
+void settings_panel_is_legible_in_every_theme() {
+  const auto fixture =
+      read_fixture(RMLUI_VISUAL_PARITY_DIR "/workbench_states.json");
+  SettingsPanel p;
+  using Action = SettingsPanel::Action;
+  p.store.set("garden.pattern", "lines", SettingScope::Workspace);
+  p.store.set("garden.spacing", 40.);
+  p.open();
+  // Shows an invalid draft and a problem below the rows too.
+  p.request(Action::SetValue, "garden.slope", "steep");
+  p.save_problem = "The disk is full.";
+  p.request(Action::SetValue, "garden.author", "Linus");
+  p.press(SettingsPanel::Key::Tab);
+  auto &panel = *p.root().QuerySelector(".rv-settings");
+  auto &list = *p.root().QuerySelector(".rv-settings-rows");
+  for (const auto &info : builtin_color_themes()) {
+    p.h.set_theme(info.theme);
+    const parity::states::Probe probe{p.h, fixture, std::string(info.label)};
+    const auto legible = [&] {
+      for (auto *part : {".rv-settings-header", ".rv-settings-search",
+                         ".rv-settings-sections", ".rv-settings-found",
+                         ".rv-settings-status"})
+        check_legible(*panel.QuerySelector(part), border_box(panel), probe);
+      check_legible(list, border_box(list), probe);
+    };
+    for (const char *query : {"", "@modified", "no such setting"}) {
+      p.request(Action::SetValue, "search", query);
+      for (float next = 0; next < list.GetScrollHeight();
+           next += list.GetClientHeight()) {
+        list.SetScrollTop(next);
+        p.draw();
+        legible();
+      }
+    }
+    p.hover("clear-search");
+    legible();
+    p.request(Action::SetValue, "search", "@modified");
+    for (const char *part : {"reset-all", "scope/workspace", "sections/0"}) {
+      if (!p.find(part))
+        continue;
+      p.hover(part);
+      legible();
+    }
+
+    // The ring takes the place of a border. What is around it is painted
+    // already.
+    std::size_t rings = 0;
+    for (const char *kind :
+         {".rv-table-filter", ".rv-table-clear", ".rv-settings-header button",
+          ".rv-settings-search button.square", ".rv-settings-scope button",
+          ".rv-settings-found button", ".rv-settings-entry.selected",
+          ".rv-setting:not(.rv-hidden) .rv-setting-reset",
+          ".rv-setting:not(.rv-hidden) .rv-setting-field"}) {
+      auto *element = panel.QuerySelector(kind);
+      if (!element || !element->Focus(true))
+        throw std::runtime_error(std::string("no focus on ") + kind);
+      element->GetOwnerDocument()->UpdateDocument();
+      const auto ink = element->GetComputedValues().border_top_color();
+      const auto box = border_box(*element);
+      // The clear button is inside the field, whose own border is above it.
+      const float y = element->IsClassSet("rv-table-clear") ? box.y + 3 : box.y - 2;
+      probe.contrast(kind, "focus", {ink.red, ink.green, ink.blue, ink.alpha},
+                     probe.pixel(box.x + box.width / 2, y));
+      ++rings;
+    }
+    check(rings == 9, "every kind of control was compared");
+  }
+}
+
+void quick_pick_is_legible_in_every_theme() {
+  auto fixture = read_fixture(RMLUI_VISUAL_PARITY_DIR "/workbench_states.json");
+  // The GPU rounds the translucent fill of a selected row by up to one step.
+  fixture["minimumContrast"]["text"] = 4.45;
+  CanvasHarness h{1, 900, 600};
+  auto &wb = h.workbench();
+  std::vector<CommandContribution> items{
+      {"plant", "Plant a row", "Beds", "Ctrl+P"},
+      {"water", "Water the beds", "Beds", "Ctrl+W"},
+      {"sell", "Sell the harvest", "Market"}};
+  for (auto &item : items)
+    item.detail = "Every bed";
+  items.back().enabled = false;
+  items.back().disabled_reason = "Nothing is ripe yet";
+  for (const bool grouped : {true, false}) {
+    QuickPickPrompt prompt{"Run a command", "No matching commands"};
+    prompt.grouped = grouped;
+    for (const auto &info : builtin_color_themes()) {
+      h.set_theme(info.theme);
+      const parity::states::Probe probe{h, fixture, std::string(info.label)};
+      wb.open_quick_pick(prompt);
+      const auto draw = [&] {
+        h.frame();
+        wb.place_quick_pick(items, {100, 40, 700, 500});
+        wb.render_quick_pick(900, 600);
+      };
+      draw();
+      auto &surface = *Rml::GetContext("rmlui-visual-quick-pick")
+                           ->GetDocument(0)
+                           ->GetElementById("quick-pick");
+      check_legible(surface, border_box(surface), probe);
+      const auto row = wb.quick_pick_bounds("water");
+      wb.input_quick_pick({{row.x + 5, row.y + 5}, {}, {}});
+      draw();
+      check_legible(surface, border_box(surface), probe);
+      wb.close_quick_pick();
+    }
+  }
+}
+
+// The browser derives the same colors for the same themes.
+void corrected_colors_match_the_web() {
+  const auto token = [](BuiltinTheme id, const std::string &name) {
+    const auto &theme = builtin_color_theme(id);
+    const auto sheet = design_tokens_stylesheet(
+        resolve_colors(vscode_color_registry(), theme), theme.type);
+    const auto key = "--workbench-contrast-" + name + ": ";
+    const auto from = sheet.find(key) + key.size();
+    return sheet.substr(from, sheet.find(';', from) - from);
+  };
+  const std::string raw = "var(--vscode-focusBorder)";
+  expect("a legible color", raw, token(BuiltinTheme::Dark2026, "dialog-focus"));
+  expect("a focus ring", std::string("#546fc0ff"),
+         token(BuiltinTheme::MonokaiDimmed, "dialog-focus"));
+  expect("a light focus ring", std::string("#997e60ff"),
+         token(BuiltinTheme::SolarizedLight, "dialog-focus"));
+  expect("an error", std::string("#c6413aff"),
+         token(BuiltinTheme::LightModern, "dialog-error"));
+  expect("a picker heading", std::string("#686f77ff"),
+         token(BuiltinTheme::LightModern, "quick-pick-heading"));
+  expect("a picker detail", std::string("#6b6b6bff"),
+         token(BuiltinTheme::QuietLight, "quick-pick-detail"));
+  expect("a selected picker row", std::string("#616161ff"),
+         token(BuiltinTheme::SolarizedLight, "quick-pick-selection"));
+  expect("a placeholder", std::string("#565e5dff"),
+         token(BuiltinTheme::SolarizedLight, "placeholder"));
+}
+
+void interface_scale_resizes_the_text_of_every_view() {
+  SettingsPanel p;
+  auto &wb = p.h.workbench();
+  p.h.add_content_sheet(workbench_views_stylesheet);
+  TablePane table(wb, [](auto &&...) {}, {});
+  table.place({80, 40, 480, 300});
+  table.set_visible(true);
+  table.update(mounted_records(), "Records");
+  JobsViewPane jobs(p.h.body(), [](auto &&...) {});
+  jobs.update({"tasks", 1, {{"import", "Import", "Reading", "", .4, true}}});
+  DialogOverlay dialog(p.h.body(), [](auto &&) {});
+  DialogState question;
+  question.id = "close";
+  question.open = true;
+  question.title = "Close the garden?";
+  question.message = "Your last change is not saved.";
+  question.actions = {{"close", "Close", true, false}};
+  dialog.update(question);
+  p.open();
+  wb.open_quick_pick({"Run a command", "No matching commands"});
+
+  constexpr auto chrome = "rmlui-visual-workbench", panes = "rmlui-visual-panes",
+                 picker = "rmlui-visual-quick-pick", content = "canvas-test";
+  const std::pair<const char *, const char *> texts[] = {
+      {panes, ".rv-settings-heading"},
+      {panes, ".rv-settings-search .rv-table-filter"},
+      {panes, ".rv-settings-entry"},
+      {panes, ".rv-settings-category"},
+      {panes, ".rv-setting-title"},
+      {panes, ".rv-setting-hint"},
+      {panes, ".rv-setting-control select"},
+      {panes, ".rv-setting-field"},
+      {panes, ".rv-setting-unit"},
+      {panes, ".rv-table-row .rv-table-cell"},
+      {panes, ".rv-pane-tooltip"},
+      {picker, "#quick-pick-search"},
+      {picker, ".quick-pick-row .quick-pick-label"},
+      {chrome, "#toolbar"},
+      {chrome, "#tooltip"},
+      {content, ".rv-dialog-title"},
+      {content, ".rv-dialog-message"},
+      {content, ".rv-job-heading strong"},
+  };
+  std::vector<std::pair<float, float>> normal;
+  for (const float scale : {1.f, 2.f}) {
+    p.frame.scale = scale;
+    p.h.set_dp_ratio(scale);
+    p.draw();
+    wb.place_quick_pick({{"plant", "Plant a row", "Garden"}},
+                        {200, 40, 600, 400});
+    p.h.context().Update();
+    for (std::size_t i = 0; i < std::size(texts); ++i) {
+      const auto &[context, selector] = texts[i];
+      const auto *element =
+          Rml::GetContext(context)->GetDocument(0)->QuerySelector(selector);
+      if (!element)
+        throw std::runtime_error(std::string("no ") + selector);
+      const auto &style = element->GetComputedValues();
+      const std::pair size{style.font_size(), style.line_height().value};
+      if (scale == 1)
+        normal.push_back(size);
+      else if (std::abs(size.first - 2 * normal[i].first) > .1f ||
+               std::abs(size.second - 2 * normal[i].second) > .1f)
+        throw std::runtime_error(
+            std::string(selector) + " goes from " +
+            std::to_string(normal[i].first) + " to " +
+            std::to_string(size.first) + " px, with lines of " +
+            std::to_string(normal[i].second) + " and " +
+            std::to_string(size.second) + " px");
     }
   }
 }
@@ -6014,6 +7184,11 @@ int main(int argc, char **argv) {
           {"Settings choices", settings_panel_previews_choices_before_saving},
           {"Settings definitions", settings_panel_follows_new_definitions},
           {"Settings search and reset", settings_panel_searches_and_resets},
+          {"Settings modified filter",
+           settings_panel_filters_and_resets_modified_settings},
+          {"Settings section keyboard",
+           settings_panel_enters_a_section_by_keyboard},
+          {"Settings list keys", settings_panel_finds_choices_by_key},
           {"Settings scopes", settings_panel_tells_the_scopes_apart},
           {"Settings Escape and focus return",
            settings_panel_closes_in_steps_and_returns_the_focus},
@@ -6021,6 +7196,10 @@ int main(int argc, char **argv) {
            settings_panel_takes_all_input_of_the_window},
           {"Settings language switch", settings_panel_follows_the_language},
           {"Settings layout", settings_panel_fits_every_window},
+          {"Settings contrast", settings_panel_is_legible_in_every_theme},
+          {"Quick Pick contrast", quick_pick_is_legible_in_every_theme},
+          {"corrected colors", corrected_colors_match_the_web},
+          {"interface scale", interface_scale_resizes_the_text_of_every_view},
           {"framework settings",
            framework_settings_apply_over_the_hosts_defaults},
           {"fonts for every language", installed_fonts_draw_every_language},
@@ -6077,6 +7256,8 @@ int main(int argc, char **argv) {
            jobs_and_dialog_dispatch_commands_and_one_response_per_revision},
           {"context menu", context_menu_stays_in_bounds_and_closes},
           {"menu typeahead", menu_typeahead_moves_focus_without_filtering},
+          {"grouped picker", grouped_picker_heads_its_categories},
+          {"announcements", announcements_reach_screen_readers},
           {"activity focus follows input", activity_focus_follows_input},
           {"labeled activity destinations",
            labeled_activity_tracks_live_destinations},
@@ -6104,6 +7285,7 @@ int main(int argc, char **argv) {
           {"floating action bar with labels", floating_action_bar_with_labels},
           {"opengl clear preserves filtered tooltip transparency",
            opengl_clear_preserves_filtered_tooltip_transparency},
+          {"closed picker pixels", closed_picker_leaves_no_pixels_in_a_shadow},
           {"collection honors snapshot primary_id",
            collection_honors_snapshot_primary_id},
           {"controller hides inactive sidebar collections",
@@ -6120,6 +7302,8 @@ int main(int argc, char **argv) {
            collection_keeps_short_details_and_counts_at_fractional_scales},
           {"collection stacks and wraps tree labels",
            collection_stacks_and_wraps_tree_labels},
+          {"collection row icons", collection_rows_show_icons},
+          {"collection parts", collection_rows_can_start_a_new_part},
           {"collection retains nested focus and scoped disclosures",
            collection_keeps_nested_focus_and_scoped_disclosures},
           {"collection contains long nested badges",
@@ -6132,6 +7316,10 @@ int main(int argc, char **argv) {
            controller_container_commands_respect_provider_policy},
           {"controller layout command visibility",
            controller_layout_commands_follow_live_visibility},
+          {"keyboard of closing parts",
+           closing_parts_give_the_keyboard_to_the_editor},
+          {"Activity Bar focus", activity_icons_lead_into_the_view_they_open},
+          {"F6 rounds", f6_reaches_the_content_between_two_rounds},
           {"controller unified regions inline bar and zen mode",
            controller_unified_regions_inline_bar_and_zen_mode},
           {"collection separates selection from activation",

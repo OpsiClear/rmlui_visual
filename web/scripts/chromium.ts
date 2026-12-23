@@ -196,8 +196,12 @@ export async function withChromium(
       ...args,
     ],
     stdout: "null",
-    stderr: "inherit",
+    // CTest waits until every process has closed its pipe. An inherited one would stay open until Chromium has exited.
+    stderr: "piped",
   }).spawn();
+  (async () => {
+    for await (const chunk of child.stderr) await Deno.stderr.write(chunk);
+  })();
   let exited = false;
   const status = child.status.then((result) => {
     exited = true;
@@ -221,5 +225,7 @@ export async function withChromium(
       // Let it release its profile, but do not hold the check's own error back for long.
       await withTimeout(status, "Chromium to end").catch(() => {});
     }
+    // Nor do its process and output keep Deno running after the check.
+    child.unref();
   }
 }

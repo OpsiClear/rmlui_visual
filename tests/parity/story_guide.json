@@ -1,0 +1,494 @@
+{
+  "catalog": {
+    "interactions": [
+      { "id": "run.pick", "title": "Choose a run" },
+      { "id": "story.choose", "title": "Choose a user story" }
+    ],
+    "stories": [
+      {
+        "id": "compare-runs",
+        "group": "Reports",
+        "role": "engineer",
+        "want": "compare two runs",
+        "benefit": "I can name what got slower",
+        "given": "Open two runs with File > Open…",
+        "when": "runs > 1",
+        "keywords": "diff regression",
+        "steps": [
+          { "actions": ["compare.open"], "result": "The comparison is open", "expect": "page == 'compare'" },
+          { "title": "Choose baseline A in the table", "actions": ["run.pick"], "result": "A is marked", "expect": "baseline" },
+          { "actions": ["compare.swap"], "result": "A and B change places", "changes": ["baseline"], "optional": true },
+          { "actions": ["view.panel"], "result": "The table fills the window", "expect": "!panelOpen", "changes": ["panelOpen"] }
+        ]
+      },
+      {
+        "id": "share-report",
+        "group": "Reports",
+        "role": "reviewer",
+        "want": "send the report to a colleague",
+        "benefit": "we can discuss the same numbers",
+        "given": "Open a report",
+        "steps": [
+          { "title": "Press Ctrl+C in the report", "actions": ["report.copy"], "triggers": ["shortcut"], "result": "The report is copied", "changes": ["copies"] },
+          { "actions": ["report.save"], "result": "The report is saved", "changes": ["saves"] },
+          { "actions": ["report.mail", "report.upload"], "result": "The report is on its way", "changes": ["sent"] },
+          { "title": "Name a run in the message", "actions": ["report.mail", "run.pick"], "result": "The message names the run", "changes": ["named"] }
+        ]
+      },
+      {
+        "id": "pick-goal",
+        "role": "newcomer",
+        "want": "find out what I can do here",
+        "benefit": "I need not know the controls first",
+        "steps": [
+          { "actions": ["story.choose"], "result": "The steps towards that goal are listed", "changes": ["goal"] },
+          { "actions": ["view.panel"], "result": "The panel is out of the way", "expect": "!panelOpen", "optional": true }
+        ]
+      }
+    ]
+  },
+  "commands": [
+    { "id": "compare.open", "title": "Compare Runs", "category": "Go", "placed": true },
+    { "id": "compare.swap", "title": "Swap A and B", "placed": true },
+    { "id": "view.panel", "title": "$(dock_to_bottom) Toggle Panel", "category": "View", "shortcut": "Ctrl+J", "placed": true },
+    { "id": "report.copy", "title": "Copy Report", "category": "File", "shortcut": "Ctrl+C", "placed": true },
+    { "id": "report.save", "title": "Save Report", "category": "File", "placed": false },
+    { "id": "report.mail", "title": "Mail Report", "category": "File", "placed": true },
+    { "id": "report.upload", "title": "Upload Report", "category": "File", "placed": true }
+  ],
+  "scenarios": [
+    {
+      "name": "a story from its first step to the end",
+      "keys": { "page": "table", "runs": 2, "panelOpen": true },
+      "steps": [
+        {
+          "story": "",
+          "rows": [],
+          "items": [
+            { "id": "story:compare-runs", "category": "Reports", "title": "Compare two runs", "detail": "Engineer",
+              "found": ["diff", "Compare Runs", "Choose baseline A in the table", "Choose a run", "Toggle Panel"] },
+            { "id": "story:share-report", "category": "Reports", "title": "Send the report to a colleague", "detail": "Reviewer",
+              "found": ["Press Ctrl+C in the report", "Copy Report", "Mail Report", "Upload Report"] },
+            { "id": "story:pick-goal", "title": "Find out what I can do here", "detail": "Newcomer",
+              "found": ["Choose a user story"] }
+          ]
+        },
+        {
+          "open": "compare-runs",
+          "story": "compare-runs",
+          "focus": "story:step:0",
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": true, "icon": "$(school)", "title": "As an engineer, I want to compare two runs, so that I can name what got slower.", "layout": "Wrapped" },
+            { "id": "story:step:0", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Compare Runs", "detail": "The comparison is open", "layout": "Wrapped" },
+            { "id": "story:run", "parent": "story:step:0", "depth": 2, "icon": "$(play_arrow)", "color": "action", "title": "Go · Compare Runs" },
+            { "id": "story:step:1", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Choose baseline A in the table", "layout": "Wrapped" },
+            { "id": "story:step:2", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Swap A and B", "layout": "Wrapped" },
+            { "id": "story:step:3", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Toggle Panel", "layout": "Wrapped" },
+            { "id": "story:close", "parent": "story", "depth": 1, "icon": "$(close)", "title": "Close story" }
+          ]
+        },
+        { "select": "story:run", "runs": "compare.open" },
+        {
+          "do": "compare.open", "by": "click", "set": { "page": "compare" },
+          "announcement": "Done: Compare Runs. Next: Choose baseline A in the table",
+          "focus": "story:step:1",
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": true, "icon": "$(school)", "title": "As an engineer, I want to compare two runs, so that I can name what got slower.", "detail": "1 of 4 done", "layout": "Wrapped" },
+            { "id": "story:step:0", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Compare Runs", "layout": "Wrapped" },
+            { "id": "story:step:1", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Choose baseline A in the table", "detail": "A is marked", "layout": "Wrapped" },
+            { "id": "story:step:2", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Swap A and B", "layout": "Wrapped" },
+            { "id": "story:step:3", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Toggle Panel", "layout": "Wrapped" },
+            { "id": "story:restart", "parent": "story", "depth": 1, "icon": "$(restart_alt)", "title": "Start over" },
+            { "id": "story:close", "parent": "story", "depth": 1, "icon": "$(close)", "title": "Close story" }
+          ]
+        },
+        {
+          "do": "run.pick", "by": "click", "set": { "baseline": "a" },
+          "announcement": "Done: Choose baseline A in the table. Next: Swap A and B",
+          "focus": "story:step:2",
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": true, "icon": "$(school)", "title": "As an engineer, I want to compare two runs, so that I can name what got slower.", "detail": "2 of 4 done", "layout": "Wrapped" },
+            { "id": "story:step:0", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Compare Runs", "layout": "Wrapped" },
+            { "id": "story:step:1", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Choose baseline A in the table", "layout": "Wrapped" },
+            { "id": "story:step:2", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Swap A and B", "detail": "Optional · A and B change places", "layout": "Wrapped" },
+            { "id": "story:run", "parent": "story:step:2", "depth": 2, "icon": "$(play_arrow)", "color": "action", "title": "Swap A and B" },
+            { "id": "story:step:3", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Toggle Panel", "layout": "Wrapped" },
+            { "id": "story:restart", "parent": "story", "depth": 1, "icon": "$(restart_alt)", "title": "Start over" },
+            { "id": "story:close", "parent": "story", "depth": 1, "icon": "$(close)", "title": "Close story" }
+          ]
+        },
+        {
+          "select": "story",
+          "focus": "story",
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": false, "icon": "$(school)", "title": "Compare two runs", "detail": "2 of 4 done · Next: Swap A and B", "layout": "Wrapped" }
+          ]
+        },
+        { "select": "story", "focus": "story:step:2" },
+        {
+          "select": "story:step:3",
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": true, "icon": "$(school)", "title": "As an engineer, I want to compare two runs, so that I can name what got slower.", "detail": "2 of 4 done", "layout": "Wrapped" },
+            { "id": "story:step:0", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Compare Runs", "layout": "Wrapped" },
+            { "id": "story:step:1", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Choose baseline A in the table", "layout": "Wrapped" },
+            { "id": "story:step:2", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Swap A and B", "layout": "Wrapped" },
+            { "id": "story:step:3", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Toggle Panel", "detail": "The table fills the window", "layout": "Wrapped" },
+            { "id": "story:run", "parent": "story:step:3", "depth": 2, "icon": "$(play_arrow)", "color": "action", "title": "View · Toggle Panel", "detail": "Ctrl+J" },
+            { "id": "story:restart", "parent": "story", "depth": 1, "icon": "$(restart_alt)", "title": "Start over" },
+            { "id": "story:close", "parent": "story", "depth": 1, "icon": "$(close)", "title": "Close story" }
+          ]
+        },
+        {
+          "do": "view.panel", "by": "shortcut", "set": { "panelOpen": false },
+          "announcement": "User story completed",
+          "focus": "story",
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": true, "icon": "$(school)", "title": "As an engineer, I want to compare two runs, so that I can name what got slower.", "detail": "Completed", "layout": "Wrapped" },
+            { "id": "story:step:0", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Compare Runs", "layout": "Wrapped" },
+            { "id": "story:step:1", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Choose baseline A in the table", "layout": "Wrapped" },
+            { "id": "story:step:2", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Swap A and B", "layout": "Wrapped" },
+            { "id": "story:step:3", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Toggle Panel", "layout": "Wrapped" },
+            { "id": "story:restart", "parent": "story", "depth": 1, "icon": "$(restart_alt)", "title": "Start over" },
+            { "id": "story:close", "parent": "story", "depth": 1, "icon": "$(close)", "title": "Close story" }
+          ]
+        },
+        {
+          "select": "story",
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": false, "icon": "$(school)", "title": "Compare two runs", "detail": "Completed", "layout": "Wrapped" }
+          ],
+          "items": [
+            { "id": "story:compare-runs", "category": "Reports", "title": "Compare two runs", "detail": "Engineer · Completed", "checked": true },
+            { "id": "story:share-report", "category": "Reports", "title": "Send the report to a colleague", "detail": "Reviewer" },
+            { "id": "story:pick-goal", "title": "Find out what I can do here", "detail": "Newcomer" }
+          ]
+        },
+        { "do": "compare.swap", "by": "click", "set": { "baseline": "b" } },
+        {
+          "close": true,
+          "story": "",
+          "rows": [],
+          "items": [
+            { "id": "story:compare-runs", "category": "Reports", "title": "Compare two runs", "detail": "Engineer · Completed" },
+            { "id": "story:share-report", "category": "Reports", "title": "Send the report to a colleague", "detail": "Reviewer" },
+            { "id": "story:pick-goal", "title": "Find out what I can do here", "detail": "Newcomer" }
+          ]
+        },
+        {
+          "open": "compare-runs",
+          "focus": "story",
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": true, "icon": "$(school)", "title": "As an engineer, I want to compare two runs, so that I can name what got slower.", "detail": "Completed", "layout": "Wrapped" },
+            { "id": "story:step:0", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Compare Runs", "layout": "Wrapped" },
+            { "id": "story:step:1", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Choose baseline A in the table", "layout": "Wrapped" },
+            { "id": "story:step:2", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Swap A and B", "layout": "Wrapped" },
+            { "id": "story:step:3", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Toggle Panel", "layout": "Wrapped" },
+            { "id": "story:restart", "parent": "story", "depth": 1, "icon": "$(restart_alt)", "title": "Start over" },
+            { "id": "story:close", "parent": "story", "depth": 1, "icon": "$(close)", "title": "Close story" }
+          ]
+        },
+        {
+          "set": { "page": "table", "baseline": "", "runs": 1 },
+          "focus": "story",
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": true, "icon": "$(school)", "title": "As an engineer, I want to compare two runs, so that I can name what got slower.", "detail": "Completed", "layout": "Wrapped" },
+            { "id": "story:step:0", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Compare Runs", "layout": "Wrapped" },
+            { "id": "story:step:1", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Choose baseline A in the table", "layout": "Wrapped" },
+            { "id": "story:step:2", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Swap A and B", "layout": "Wrapped" },
+            { "id": "story:step:3", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Toggle Panel", "layout": "Wrapped" },
+            { "id": "story:restart", "parent": "story", "depth": 1, "icon": "$(restart_alt)", "title": "Start over" },
+            { "id": "story:close", "parent": "story", "depth": 1, "icon": "$(close)", "title": "Close story" }
+          ],
+          "items": [
+            { "id": "story:compare-runs", "category": "Reports", "title": "Compare two runs", "detail": "Engineer · Completed", "checked": true },
+            { "id": "story:share-report", "category": "Reports", "title": "Send the report to a colleague", "detail": "Reviewer" },
+            { "id": "story:pick-goal", "title": "Find out what I can do here", "detail": "Newcomer" }
+          ]
+        },
+        { "set": { "runs": 2 }, "select": "story:step:1", "focus": "story:step:1" },
+        {
+          "select": "story:restart",
+          "story": "compare-runs",
+          "focus": "story:step:0",
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": true, "icon": "$(school)", "title": "As an engineer, I want to compare two runs, so that I can name what got slower.", "layout": "Wrapped" },
+            { "id": "story:step:0", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Compare Runs", "detail": "The comparison is open", "layout": "Wrapped" },
+            { "id": "story:run", "parent": "story:step:0", "depth": 2, "icon": "$(play_arrow)", "color": "action", "title": "Go · Compare Runs" },
+            { "id": "story:step:1", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Choose baseline A in the table", "layout": "Wrapped" },
+            { "id": "story:step:2", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Swap A and B", "layout": "Wrapped" },
+            { "id": "story:step:3", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Toggle Panel", "layout": "Wrapped" },
+            { "id": "story:close", "parent": "story", "depth": 1, "icon": "$(close)", "title": "Close story" }
+          ]
+        },
+        { "select": "story:close", "story": "", "rows": [] }
+      ]
+    },
+    {
+      "name": "a story that cannot start says what to do first",
+      "keys": { "page": "table", "runs": 1, "panelOpen": true },
+      "status": { "compare.open": { "enabled": false, "disabledReason": "Open a second run first." } },
+      "steps": [
+        {
+          "items": [
+            { "id": "story:compare-runs", "category": "Reports", "title": "Compare two runs", "detail": "Before you start: Open two runs with File > Open…" },
+            { "id": "story:share-report", "category": "Reports", "title": "Send the report to a colleague", "detail": "Reviewer" },
+            { "id": "story:pick-goal", "title": "Find out what I can do here", "detail": "Newcomer" }
+          ]
+        },
+        {
+          "open": "compare-runs",
+          "focus": "story:given",
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": true, "icon": "$(school)", "title": "As an engineer, I want to compare two runs, so that I can name what got slower.", "layout": "Wrapped" },
+            { "id": "story:given", "parent": "story", "depth": 1, "icon": "$(info)", "title": "Before you start: Open two runs with File > Open…", "layout": "Wrapped" },
+            { "id": "story:step:0", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Compare Runs", "detail": "The comparison is open · Not available yet: Open a second run first.", "layout": "Wrapped" },
+            { "id": "story:step:1", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Choose baseline A in the table", "layout": "Wrapped" },
+            { "id": "story:step:2", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Swap A and B", "layout": "Wrapped" },
+            { "id": "story:step:3", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Toggle Panel", "layout": "Wrapped" },
+            { "id": "story:close", "parent": "story", "depth": 1, "icon": "$(close)", "title": "Close story" }
+          ]
+        },
+        { "select": "story:run" },
+        { "select": "story:given", "focus": "story:given" },
+        {
+          "select": "story",
+          "focus": "story",
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": false, "icon": "$(school)", "title": "Compare two runs", "detail": "Next: Compare Runs", "layout": "Wrapped" }
+          ]
+        },
+        {
+          "open": "compare-runs", "set": { "runs": 2 }, "status": {},
+          "focus": "story:step:0",
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": true, "icon": "$(school)", "title": "As an engineer, I want to compare two runs, so that I can name what got slower.", "layout": "Wrapped" },
+            { "id": "story:step:0", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Compare Runs", "detail": "The comparison is open", "layout": "Wrapped" },
+            { "id": "story:run", "parent": "story:step:0", "depth": 2, "icon": "$(play_arrow)", "color": "action", "title": "Go · Compare Runs" },
+            { "id": "story:step:1", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Choose baseline A in the table", "layout": "Wrapped" },
+            { "id": "story:step:2", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Swap A and B", "layout": "Wrapped" },
+            { "id": "story:step:3", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Toggle Panel", "layout": "Wrapped" },
+            { "id": "story:close", "parent": "story", "depth": 1, "icon": "$(close)", "title": "Close story" }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "each step says why it cannot be done yet, and offers only what can run",
+      "keys": { "copies": 0, "saves": 0, "sent": 0, "named": 0 },
+      "status": { "report.mail": { "enabled": false, "disabledReason": "Add a mail account first." } },
+      "steps": [
+        {
+          "open": "share-report",
+          "focus": "story:given",
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": true, "icon": "$(school)", "title": "As a reviewer, I want to send the report to a colleague, so that we can discuss the same numbers.", "layout": "Wrapped" },
+            { "id": "story:given", "parent": "story", "depth": 1, "icon": "$(info)", "title": "Before you start: Open a report", "layout": "Wrapped" },
+            { "id": "story:step:0", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Press Ctrl+C in the report", "detail": "The report is copied", "layout": "Wrapped" },
+            { "id": "story:step:1", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Save Report", "layout": "Wrapped" },
+            { "id": "story:step:2", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Mail Report", "layout": "Wrapped" },
+            { "id": "story:step:3", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Name a run in the message", "layout": "Wrapped" },
+            { "id": "story:close", "parent": "story", "depth": 1, "icon": "$(close)", "title": "Close story" }
+          ]
+        },
+        {
+          "do": "report.copy", "by": "shortcut", "set": { "copies": 1 },
+          "announcement": "Done: Press Ctrl+C in the report. Next: Save Report",
+          "focus": "story:step:1",
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": true, "icon": "$(school)", "title": "As a reviewer, I want to send the report to a colleague, so that we can discuss the same numbers.", "detail": "1 of 4 done", "layout": "Wrapped" },
+            { "id": "story:step:0", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Press Ctrl+C in the report", "layout": "Wrapped" },
+            { "id": "story:step:1", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Save Report", "detail": "The report is saved", "layout": "Wrapped" },
+            { "id": "story:step:2", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Mail Report", "layout": "Wrapped" },
+            { "id": "story:step:3", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Name a run in the message", "layout": "Wrapped" },
+            { "id": "story:restart", "parent": "story", "depth": 1, "icon": "$(restart_alt)", "title": "Start over" },
+            { "id": "story:close", "parent": "story", "depth": 1, "icon": "$(close)", "title": "Close story" }
+          ]
+        },
+        {
+          "select": "story:step:2",
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": true, "icon": "$(school)", "title": "As a reviewer, I want to send the report to a colleague, so that we can discuss the same numbers.", "detail": "1 of 4 done", "layout": "Wrapped" },
+            { "id": "story:step:0", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Press Ctrl+C in the report", "layout": "Wrapped" },
+            { "id": "story:step:1", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Save Report", "layout": "Wrapped" },
+            { "id": "story:step:2", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Mail Report", "detail": "The report is on its way", "layout": "Wrapped" },
+            { "id": "story:run", "parent": "story:step:2", "depth": 2, "icon": "$(play_arrow)", "color": "action", "title": "File · Upload Report" },
+            { "id": "story:step:3", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Name a run in the message", "layout": "Wrapped" },
+            { "id": "story:restart", "parent": "story", "depth": 1, "icon": "$(restart_alt)", "title": "Start over" },
+            { "id": "story:close", "parent": "story", "depth": 1, "icon": "$(close)", "title": "Close story" }
+          ]
+        },
+        { "select": "story:run", "runs": "report.upload" },
+        {
+          "status": {
+            "report.mail": { "enabled": false, "disabledReason": "Add a mail account first." },
+            "report.upload": { "enabled": false, "disabledReason": "Sign in first." }
+          },
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": true, "icon": "$(school)", "title": "As a reviewer, I want to send the report to a colleague, so that we can discuss the same numbers.", "detail": "1 of 4 done", "layout": "Wrapped" },
+            { "id": "story:step:0", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Press Ctrl+C in the report", "layout": "Wrapped" },
+            { "id": "story:step:1", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Save Report", "layout": "Wrapped" },
+            { "id": "story:step:2", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Mail Report", "detail": "The report is on its way · Not available yet: Add a mail account first.", "layout": "Wrapped" },
+            { "id": "story:step:3", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Name a run in the message", "layout": "Wrapped" },
+            { "id": "story:restart", "parent": "story", "depth": 1, "icon": "$(restart_alt)", "title": "Start over" },
+            { "id": "story:close", "parent": "story", "depth": 1, "icon": "$(close)", "title": "Close story" }
+          ]
+        },
+        {
+          "select": "story:step:3",
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": true, "icon": "$(school)", "title": "As a reviewer, I want to send the report to a colleague, so that we can discuss the same numbers.", "detail": "1 of 4 done", "layout": "Wrapped" },
+            { "id": "story:step:0", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Press Ctrl+C in the report", "layout": "Wrapped" },
+            { "id": "story:step:1", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Save Report", "layout": "Wrapped" },
+            { "id": "story:step:2", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Mail Report", "layout": "Wrapped" },
+            { "id": "story:step:3", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Name a run in the message", "detail": "The message names the run", "layout": "Wrapped" },
+            { "id": "story:restart", "parent": "story", "depth": 1, "icon": "$(restart_alt)", "title": "Start over" },
+            { "id": "story:close", "parent": "story", "depth": 1, "icon": "$(close)", "title": "Close story" }
+          ]
+        },
+        { "select": "story:step:1" },
+        {
+          "status": { "report.save": { "visible": false } },
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": true, "icon": "$(school)", "title": "As a reviewer, I want to send the report to a colleague, so that we can discuss the same numbers.", "detail": "1 of 4 done", "layout": "Wrapped" },
+            { "id": "story:step:0", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Press Ctrl+C in the report", "layout": "Wrapped" },
+            { "id": "story:step:1", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Save Report", "detail": "The report is saved · Not available yet", "layout": "Wrapped" },
+            { "id": "story:step:2", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Mail Report", "layout": "Wrapped" },
+            { "id": "story:step:3", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Name a run in the message", "layout": "Wrapped" },
+            { "id": "story:restart", "parent": "story", "depth": 1, "icon": "$(restart_alt)", "title": "Start over" },
+            { "id": "story:close", "parent": "story", "depth": 1, "icon": "$(close)", "title": "Close story" }
+          ]
+        },
+        { "select": "story:step:0" },
+        {
+          "status": { "report.copy": { "enabled": false, "disabledReason": "Open a report first." } },
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": true, "icon": "$(school)", "title": "As a reviewer, I want to send the report to a colleague, so that we can discuss the same numbers.", "detail": "1 of 4 done", "layout": "Wrapped" },
+            { "id": "story:step:0", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Press Ctrl+C in the report", "detail": "The report is copied", "layout": "Wrapped" },
+            { "id": "story:step:1", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Save Report", "layout": "Wrapped" },
+            { "id": "story:step:2", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Mail Report", "layout": "Wrapped" },
+            { "id": "story:step:3", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Not done", "title": "Name a run in the message", "layout": "Wrapped" },
+            { "id": "story:restart", "parent": "story", "depth": 1, "icon": "$(restart_alt)", "title": "Start over" },
+            { "id": "story:close", "parent": "story", "depth": 1, "icon": "$(close)", "title": "Close story" }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a picked step stays open until a step is done, and then the pane moves on by itself",
+      "keys": { "page": "table", "runs": 2, "panelOpen": true },
+      "steps": [
+        { "open": "compare-runs", "focus": "story:step:0" },
+        { "select": "story:step:1", "focus": "story:step:1" },
+        { "select": "story:step:1", "focus": "story:step:1" },
+        { "do": "compare.open", "by": "menu", "set": { "page": "compare" }, "focus": "story:step:1",
+          "announcement": "Done: Compare Runs. Next: Choose baseline A in the table" },
+        { "select": "story:step:3", "focus": "story:step:3" },
+        { "do": "run.pick", "by": "click", "set": { "baseline": "a" }, "focus": "story:step:2",
+          "announcement": "Done: Choose baseline A in the table. Next: Swap A and B" },
+        { "select": "story:step:0", "focus": "story:step:0" },
+        {
+          "select": "story",
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": false, "icon": "$(school)", "title": "Compare two runs", "detail": "2 of 4 done · Next: Swap A and B", "layout": "Wrapped" }
+          ]
+        },
+        { "select": "story", "focus": "story:step:0" },
+        { "do": "compare.swap", "by": "click", "set": { "baseline": "b" }, "focus": "story:step:3",
+          "announcement": "Done: Swap A and B. Next: Toggle Panel" },
+        { "do": "view.panel", "by": "click", "focus": "story:step:3" },
+        { "set": { "panelOpen": false }, "focus": "story", "announcement": "User story completed" },
+        { "select": "story:step:2", "focus": "story:step:2" }
+      ]
+    },
+    {
+      "name": "steps that are met by opening or starting over are not announced",
+      "keys": { "page": "compare", "runs": 2, "panelOpen": true, "goal": "" },
+      "steps": [
+        { "do": "story.choose", "by": "click", "open": "compare-runs", "story": "compare-runs", "focus": "story:step:1",
+          "items": [
+            { "id": "story:compare-runs", "category": "Reports", "title": "Compare two runs", "detail": "Engineer · 1 of 4 done", "checked": true },
+            { "id": "story:share-report", "category": "Reports", "title": "Send the report to a colleague", "detail": "Reviewer" },
+            { "id": "story:pick-goal", "title": "Find out what I can do here", "detail": "Newcomer" }
+          ] },
+        { "set": { "baseline": "a" }, "focus": "story:step:2",
+          "announcement": "Done: Choose baseline A in the table. Next: Swap A and B" },
+        { "select": "story:restart", "focus": "story:step:2" },
+        { "set": { "page": "table", "baseline": "" } },
+        { "select": "story:restart", "focus": "story:step:0" },
+        { "do": "compare.open", "by": "click", "set": { "page": "compare", "baseline": "a" }, "focus": "story:step:2",
+          "announcement": "Done: Choose baseline A in the table. Next: Swap A and B" },
+        { "open": "pick-goal", "focus": "story:step:0" },
+        { "do": "story.choose", "by": "click", "set": { "goal": "share" }, "open": "share-report", "story": "share-report" },
+        { "open": "pick-goal", "focus": "story" },
+        { "set": { "panelOpen": false },
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": true, "icon": "$(school)", "title": "As a newcomer, I want to find out what I can do here, so that I need not know the controls first.", "detail": "Completed", "layout": "Wrapped" },
+            { "id": "story:step:0", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Choose a user story", "layout": "Wrapped" },
+            { "id": "story:step:1", "parent": "story", "depth": 1, "icon": "$(check_circle)", "iconLabel": "Done", "color": "done", "title": "Toggle Panel", "layout": "Wrapped" },
+            { "id": "story:restart", "parent": "story", "depth": 1, "icon": "$(restart_alt)", "title": "Start over" },
+            { "id": "story:close", "parent": "story", "depth": 1, "icon": "$(close)", "title": "Close story" }
+          ] }
+      ]
+    },
+    {
+      "name": "everything on screen is translated, and English words still find a story",
+      "language": "de",
+      "messages": {
+        "languages": ["de"],
+        "messages": {
+          "As a {role}, I want to {want}, so that {benefit}.": ["Als {role} möchte ich {want}, damit {benefit}."],
+          "As an {role}, I want to {want}, so that {benefit}.": ["Als {role} möchte ich {want}, damit {benefit}."],
+          "Before you start: {given}": ["Vorher: {given}"],
+          "Not done": ["Offen"],
+          "Done": ["Erledigt"],
+          "Not available yet: {reason}": ["Noch nicht möglich: {reason}"],
+          "Close story": ["Story schließen"],
+          "Done: {step}. Next: {next}": ["Erledigt: {step}. Weiter: {next}"],
+          "engineer": ["Entwicklerin"],
+          "reviewer": ["Gutachter"],
+          "newcomer": ["Neuling"],
+          "Reports": ["Berichte"],
+          "compare two runs": ["zwei Läufe vergleichen"],
+          "I can name what got slower": ["ich weiß, was langsamer wurde"],
+          "send the report to a colleague": ["den Bericht verschicken"],
+          "find out what I can do here": ["sehen, was hier geht"],
+          "diff regression": ["Unterschied Rückschritt"],
+          "Open two runs with File > Open…": ["Zwei Läufe öffnen"],
+          "Choose a run": ["Einen Lauf wählen"],
+          "Choose baseline A in the table": ["A in der Tabelle wählen"],
+          "The comparison is open": ["Der Vergleich ist offen"],
+          "Compare Runs": ["Läufe vergleichen"],
+          "Swap A and B": ["A und B tauschen"],
+          "$(dock_to_bottom) Toggle Panel": ["$(dock_to_bottom) Panel umschalten"],
+          "Open a second run first.": ["Erst einen zweiten Lauf öffnen."]
+        }
+      },
+      "keys": { "page": "table", "runs": 1, "panelOpen": true },
+      "status": { "compare.open": { "enabled": false, "disabledReason": "Open a second run first." } },
+      "steps": [
+        {
+          "open": "compare-runs",
+          "items": [
+            { "id": "story:compare-runs", "category": "Berichte", "title": "Zwei Läufe vergleichen", "detail": "Vorher: Zwei Läufe öffnen", "checked": true,
+              "found": ["compare two runs", "Reports", "diff regression", "Unterschied Rückschritt", "Compare Runs", "Läufe vergleichen", "Choose baseline A in the table", "A in der Tabelle wählen", "Choose a run", "Einen Lauf wählen"] },
+            { "id": "story:share-report", "category": "Berichte", "title": "Den Bericht verschicken", "detail": "Gutachter" },
+            { "id": "story:pick-goal", "title": "Sehen, was hier geht", "detail": "Neuling" }
+          ],
+          "rows": [
+            { "id": "story", "depth": 0, "expanded": true, "icon": "$(school)", "title": "Als Entwicklerin möchte ich zwei Läufe vergleichen, damit ich weiß, was langsamer wurde.", "layout": "Wrapped" },
+            { "id": "story:given", "parent": "story", "depth": 1, "icon": "$(info)", "title": "Vorher: Zwei Läufe öffnen", "layout": "Wrapped" },
+            { "id": "story:step:0", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Offen", "title": "Läufe vergleichen", "detail": "Der Vergleich ist offen · Noch nicht möglich: Erst einen zweiten Lauf öffnen.", "layout": "Wrapped" },
+            { "id": "story:step:1", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Offen", "title": "A in der Tabelle wählen", "layout": "Wrapped" },
+            { "id": "story:step:2", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Offen", "title": "A und B tauschen", "layout": "Wrapped" },
+            { "id": "story:step:3", "parent": "story", "depth": 1, "icon": "$(radio_button_unchecked)", "iconLabel": "Offen", "title": "Panel umschalten", "layout": "Wrapped" },
+            { "id": "story:close", "parent": "story", "depth": 1, "icon": "$(close)", "title": "Story schließen" }
+          ]
+        },
+        {
+          "do": "compare.open", "by": "menu", "status": {}, "set": { "page": "compare" },
+          "announcement": "Erledigt: Läufe vergleichen. Weiter: A in der Tabelle wählen"
+        }
+      ]
+    }
+  ]
+}

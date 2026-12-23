@@ -255,11 +255,16 @@ void WorkbenchController::sync_context_keys(const Workbench* workbench, std::str
     context_.set(ctx_multiple_editor_groups, groups > 1);
     context_.set(ctx_editor_has_document, host_editor_has_document_.value_or(!editors_.active().empty()));
     context_.set(ctx_in_quick_open, workbench ? workbench->quick_pick_open() : false);
+    sync_modal_key(workbench, modal_open);
+}
+
+void WorkbenchController::sync_modal_key(const Workbench* workbench, bool modal_open) {
     context_.set(ctx_modal_open, modal_open || (workbench && workbench->modal_open() && !workbench->quick_pick_open()));
 }
 
-void WorkbenchController::notify_visibility() {
+std::string_view WorkbenchController::notify_visibility(const Workbench& workbench) {
     const bool suppressed = chrome_suppressed();
+    std::string_view silenced;
     for (auto& [id, entry] : views_) {
         if (entry.descriptor.default_area == ViewArea::Editor) continue;
         bool visible = false;
@@ -272,9 +277,12 @@ void WorkbenchController::notify_visibility() {
         }
         if (visible != entry.last_visible) {
             entry.last_visible = visible;
+            const bool had_keyboard = !visible && workbench.holds_keyboard();
             if (entry.descriptor.on_visibility_changed) entry.descriptor.on_visibility_changed(visible);
+            if (had_keyboard && !workbench.holds_keyboard()) silenced = id;
         }
     }
+    return silenced;
 }
 
 WorkbenchLayout WorkbenchController::present(Workbench& workbench, const Frame& frame, WorkbenchInsets insets,
@@ -282,6 +290,19 @@ WorkbenchLayout WorkbenchController::present(Workbench& workbench, const Frame& 
     blocked_ = frame.blocked;
     last_scale_ = frame.scale;
     translate_ = translate;
+    // The workbench still shows the last frame.
+    const bool had_keyboard = workbench.holds_keyboard();
+    const bool enters_zen = zen_mode() && !zen_presented_, leaves_zen = !zen_mode() && zen_presented_;
+    zen_presented_ = zen_mode();
+    if (enters_zen) zen_control_ = workbench.focused_control();
+    bool closing = enters_zen;
+    // A view that a command has moved to another part takes along the keyboard that its header had.
+    for (std::size_t i = 0; i < dock_area_count; ++i) {
+        if (!workbench.view_header_focused(regions_[i].mount()) || !pending_focus_view_.empty()) continue;
+        const auto tab = workbench.focused_view_tab();
+        const auto view = tab.empty() ? std::string_view(presented_views_[i]) : tab;
+        if (layout_.visible(view) && layout_.area(view) != regions_[i].area()) request_focus(view);
+    }
     viewport_ = {0, 0, static_cast<float>(frame.width), static_cast<float>(frame.height)};
     layout_state_.sync_from(layout_);
     const bool suppressed = chrome_suppressed();
@@ -351,9 +372,11 @@ WorkbenchLayout WorkbenchController::present(Workbench& workbench, const Frame& 
                 part.area());
             box = workbench.snap_bounds(workbench_view_body(box, h));
         } else {
+            closing |= workbench.view_header_bounds(part.mount()).width > 0.f;
             workbench.hide_view_header(part.mount());
         }
         body_boxes[i] = box;
+        presented_views_[i] = layout_.selected(part.area());
 
         if (suppressed || (!show_sidebars && part.area() != ViewArea::Panel)) continue;
         auto container = layout_.selected_container(part.area());
@@ -421,7 +444,23 @@ WorkbenchLayout WorkbenchController::present(Workbench& workbench, const Frame& 
     }
     mounted_collections_ = std::move(active_collections);
     if (finish_collections) workbench.finish_collections();
-    notify_visibility();
+    const auto silenced = notify_visibility(workbench);
+    if (closing && had_keyboard && !workbench.holds_keyboard()) {
+        if (enters_zen && zen_control_.empty()) zen_view_ = silenced;
+        // As in VS Code, the active editor takes the keyboard of a part that closes, or the panel that covers it.
+        const auto panel = layout_.selected(ViewArea::Panel);
+        const bool covered = !suppressed && !panel.empty() && layout_.extent(ViewArea::Panel).maximized;
+        if (pending_focus_view_.empty()) request_focus(covered ? panel : editors_.active());
+    } else if (enters_zen) {
+        zen_control_.clear();
+    }
+    if (leaves_zen) {
+        if (zen_control_.empty()) {
+            if (!zen_view_.empty()) request_focus(zen_view_);
+        } else workbench.focus_control(zen_control_, workbench.focus_origin());
+        zen_control_.clear();
+        zen_view_.clear();
+    }
     flush_pending_focus(workbench);
     return geometry;
 }
@@ -515,8 +554,13 @@ void WorkbenchController::dispatch(Workbench& workbench) {
                     if (item.id == command && item.enabled) destination = item.container_tab();
             bool ran = false;
             report_activity(destination, [&] { ran = part.header().invoke(command); });
-            if (ran && !view.empty() && layout_.container(view) != container)
+            if (!ran) continue;
+            if (!view.empty() && layout_.container(view) != container) {
                 request_focus(view);
+            } else if (!destination.empty() && destination != container) {
+                request_focus(layout_.selected(part.area()));
+                pending_content_focus_ = true;
+            }
         }
     }
 
@@ -557,14 +601,14 @@ void WorkbenchController::activate_activity(std::string_view id, const std::vect
         constexpr auto primary = ViewArea::PrimarySideBar;
         const bool selected = id == layout_.selected_container(primary);
         // Clicking a selected but displaced destination reveals it, not a collapse.
-        if (selected && tracker_.occupancy(primary).constrained) {
-            request_focus(layout_.selected(primary));
-            return;
-        }
-        const auto view = activity_.activate(id, contributed);
-        if (!view.empty()) request_focus(view);
-        else if (selected && layout_.collapsed(primary))
+        const auto view = selected && tracker_.occupancy(primary).constrained
+            ? layout_.selected(primary) : activity_.activate(id, contributed);
+        if (!view.empty()) {
+            request_focus(view);
+            pending_content_focus_ = true;
+        } else if (selected && layout_.collapsed(primary)) {
             layout_state_.set_sidebar_preference(SideBarPreference::Neither);
+        }
     });
 }
 
@@ -664,12 +708,15 @@ void WorkbenchController::flush_pending_focus(Workbench& workbench) {
     const auto view = std::exchange(pending_focus_view_, {});
     if (layout_.has_view(view) && tracker_.occupancy(layout_.area(view)).constrained) return;
     const auto origin = workbench.focus_origin();
-    if (focus_stack_view(workbench, view, origin)) return;
+    // An Activity Bar icon leads to what its view shows, such as a list's current row, before any header.
+    const bool content = std::exchange(pending_content_focus_, false) && !layout_.view_collapsed(view);
+    if (content ? workbench.focus_collection(view, origin) : focus_stack_view(workbench, view, origin)) return;
     const auto it = views_.find(view);
     if (it != views_.end() && it->second.descriptor.on_focus && it->second.descriptor.on_focus()) {
         workbench.clear_focus();
         return;
     }
+    if (content && focus_stack_view(workbench, view, origin)) return;
     if (workbench.focus_view_tab(view, origin)) return;
     if (!layout_.has_view(view)) return;
     // A lone view has no tab of its own, so its region's header takes the focus.

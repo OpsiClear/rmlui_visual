@@ -20,13 +20,6 @@ export const layoutButtons = [
   },
 ] as const;
 
-export interface LayoutButton {
-  id: string;
-  area: (typeof layoutButtons)[number]["area"];
-  label: string;
-  toggle: string;
-}
-
 const togglePrefix = "local.toolbar.toggle.";
 const editorPrefix = "editor.toolbar:";
 

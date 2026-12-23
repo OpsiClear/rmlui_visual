@@ -52,14 +52,15 @@
 }
 .app-shell--editor-toolbar .workbench-view-content > .workbench-list[role="tree"] > .workbench-collection-row {
   --collection-selected-weight: 400;
-  border: var(--workbench-border-width, var(--border-width)) solid transparent;
+  --collection-row-edge: var(--workbench-border-width, var(--border-width));
+  border: var(--collection-row-edge) solid transparent;
   @supports (width: round(nearest, 100%, 1%)) {
     --collection-pitch: round(nearest, var(--workbench-row-height, var(--size-row)), var(--chrome-pixel));
     &:not([data-row-layout]) {
       height: var(--collection-pitch);
       line-height: calc(var(--collection-pitch) - 2 * var(--chrome-rule));
     }
-    border-width: var(--chrome-rule);
+    --collection-row-edge: var(--chrome-rule);
   }
   border-radius: var(--radius-l);
 }
@@ -297,6 +298,30 @@
   & .workbench-collection-detail {
     margin-inline-start: 0;
   }
+}
+/* The gap above a separated row is a margin, so the row neither highlights it nor takes its clicks. */
+.workbench-collection-row[data-separated]:not(:first-child) {
+  overflow: visible;
+  margin-block-start: calc(2 * var(--space-2) + var(--border-width));
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset-inline: calc(-1 * var(--collection-row-edge, 0px));
+    inset-block-end: calc(100% + var(--collection-row-edge, 0px) + var(--space-2));
+    border-block-start: var(--border-width) solid var(--vscode-panel-border);
+    pointer-events: none;
+  }
+}
+/* Text that wraps grows downward. The disclosure and the icon stay beside its first line. */
+.workbench-collection-row[data-row-layout="Wrapped"] > :is(.workbench-collection-disclosure, .workbench-collection-icon) {
+  align-self: flex-start;
+}
+.workbench-collection-row[data-row-layout="Wrapped"] > .workbench-collection-disclosure {
+  margin-block: calc((1lh - var(--size-pointer-target)) / 2);
+}
+.workbench-collection-row[data-row-layout="Wrapped"] > .workbench-collection-icon {
+  height: 1lh;
 }
 .workbench-collection-row[data-row-layout="Wrapped"] :is(
   .workbench-collection-title,

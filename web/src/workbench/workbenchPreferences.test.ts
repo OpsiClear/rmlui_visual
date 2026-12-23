@@ -1,7 +1,7 @@
 import { assert, assertEquals, assertThrows } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { Window as BrowserWindow } from "npm:happy-dom@20.8.9";
 import { bindCameraKeyboard, type CameraKeyboardCode } from "../modules/viewport/keyboardControlUtils.ts";
-import { createWorkbenchPreferences } from "./workbenchPreferences.ts";
+import { createWorkbenchPreferences, type WorkbenchPreferences } from "./workbenchPreferences.ts";
 import type { SettingDefinition } from "./workbenchPreferencesData.ts";
 import { createPreferenceSync, type SyncFile } from "./workbenchPreferencesSync.ts";
 import { createWorkbenchStore } from "./workbenchStore.ts";
@@ -438,6 +438,120 @@ Deno.test("a change queued behind another tab's lock keeps the page until both t
     assertEquals(written, before);
     assert(!left);
     assert(leave());
+  } finally {
+    release();
+  }
+});
+
+Deno.test("several resets are one save, and so is their undo, also behind another tab's lock", async () => {
+  const key = "rmlui_visual.workbench-preferences.v1:garden";
+  const saved = new Map<string, string>();
+  let writes = 0;
+  const storage = {
+    getItem: (name: string) => saved.get(name) ?? null,
+    setItem(name: string, value: string) {
+      ++writes;
+      saved.set(name, value);
+    },
+  };
+  const open = (options?: Parameters<typeof createWorkbenchPreferences>[0]) => {
+    const preferences = createWorkbenchPreferences({ storage, ...options });
+    preferences.setCatalog({ title: "Garden", settings: garden });
+    preferences.setWorkspace("garden");
+    return preferences;
+  };
+  const ids = ["appearance.theme", "appearance.scale", "workbench.hiddenTools", "garden.depth", "garden.labels"];
+  const values = (preferences: WorkbenchPreferences) => ids.map(preferences.setting);
+  const chosen = ["nord", 1.2, "draw,erase", 45, false], defaults = ["", 1, "", 30, true];
+  const first = open();
+  first.saveOnce(() => {
+    for (const [index, id] of ids.entries()) {
+      assert(first.setSetting(id, id === "workbench.hiddenTools" ? ["draw", "erase"] : chosen[index]));
+    }
+  });
+  assertEquals(writes, 1);
+  first.setSetting("garden.depth", 60, "session");
+  const undo = first.resetSettings(ids);
+  assertEquals(writes, 2);
+  assertEquals(values(first), defaults);
+  assertEquals(values(open()), defaults);
+  undo();
+  assertEquals(writes, 3);
+  assertEquals(values(open()), chosen);
+  assertEquals(first.setting("garden.depth"), 60);
+  first.setSetting("garden.depth", 50, "workspace");
+  const undoShared = first.resetSettings(["garden.depth"], "workspace");
+  assert(!first.hasWorkspaceValues());
+  assertEquals(first.setting("garden.depth"), 45);
+  undoShared();
+  assertEquals(open().setting("garden.depth"), 50);
+  first.resetSetting("garden.depth", "workspace");
+  // An imported theme has no ID that a reset could note.
+  const second = open();
+  const imported = { mode: null, vscodeThemeJson: '{"colors":{"foreground":"#123456"}}' };
+  second.setProfileAppearance("Default", imported);
+  const undoImported = second.resetSettings(["appearance.theme"]);
+  assertEquals(open().profileAppearance("Default")!.vscodeThemeJson, null);
+  undoImported();
+  assertEquals(open().profileAppearance("Default"), imported);
+  second.setSetting("appearance.theme", "nord");
+
+  for (const undone of [true, false]) {
+    // The other tab holds the lock, has read the storage and has yet to write its own edit.
+    const { promise: paused, resolve: resume } = Promise.withResolvers<void>();
+    const theirs = JSON.parse(saved.get(key)!);
+    let lock = paused.then(() => {
+      theirs.profiles[0].user.pinnedRow = undone;
+      saved.set(key, JSON.stringify(theirs));
+    });
+    const waiting = open({ withLock: (_key, write) => lock = lock.then(write) });
+    writes = 0;
+    const takeBack = waiting.resetSettings(ids);
+    if (undone) takeBack();
+    assertEquals(writes, 0);
+    resume();
+    await lock;
+    assertEquals(writes, 1);
+    const reopened = open();
+    assertEquals(reopened.values().pinnedRow, undone);
+    assertEquals(values(reopened), undone ? chosen : defaults);
+  }
+});
+
+Deno.test("damaged preferences are reported and left alone until the next change replaces them", () => {
+  const key = "rmlui_visual.workbench-preferences.v1:garden";
+  for (const damaged of ['{"profiles":[{"name":"Default","us', "null", "[1]"]) {
+    const saved = new Map([[key, damaged]]);
+    const reopen = workspaceStorage(saved);
+    const preferences = reopen("garden");
+    preferences.setCatalog({ title: "Garden", settings: garden });
+    assertEquals(preferences.storageProblem(), "damaged");
+    assertEquals(preferences.setting("garden.depth"), 30);
+    assertEquals(saved.get(key), damaged);
+    // A window that still has the settings keeps them and saves them all with its next change.
+    preferences.setSetting("garden.depth", 45);
+    assertEquals(preferences.storageProblem(), undefined);
+    saved.set(key, damaged);
+    preferences.set("zoom", 1.2);
+    assertEquals(preferences.storageProblem(), undefined);
+    const reopened = reopen("garden");
+    reopened.setCatalog({ title: "Garden", settings: garden });
+    assertEquals(reopened.storageProblem(), undefined);
+    assertEquals([reopened.setting("garden.depth"), reopened.values().zoom], [45, 1.2]);
+  }
+});
+
+Deno.test("a change that the browser refuses to save does not hold the page", () => {
+  const preferences = createWorkbenchPreferences({
+    storage: { getItem: () => null, setItem() { throw new DOMException("Full", "QuotaExceededError"); } },
+  });
+  preferences.setWorkspace("garden");
+  const page = new EventTarget();
+  const release = preferences.watchStorage(page as Window & typeof globalThis);
+  try {
+    preferences.set("zoom", 1.2);
+    assertEquals(preferences.storageProblem(), "full");
+    assert(page.dispatchEvent(new Event("beforeunload", { cancelable: true })));
   } finally {
     release();
   }

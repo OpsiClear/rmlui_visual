@@ -4,10 +4,14 @@
 #include <RmlUi/Core/Input.h>
 #include <nlohmann/json.hpp>
 
+#include "../core/workbench/src/collection_view.hpp"
 #include "canvas_harness.hpp"
 #include "check.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <fstream>
 #include <string>
 
@@ -180,6 +184,65 @@ Json collection(Workbench& wb, const Json& fixture) {
     return trace;
 }
 
+// What marks the start of each row, and whether a screen reader gets the words for it. The web checks the same rows.
+void marks(Workbench& wb, const Json& fixture) {
+    CollectionSnapshot rows;
+    rows.id = rows.label = "marks";
+    rows.state = CollectionState::Ready;
+    for (const auto& row : fixture.at("rows")) {
+        auto& item = rows.rows.emplace_back();
+        item.id = row.at("id").get<std::string>();
+        item.title = row.at("title").get<std::string>();
+        item.detail = row.value("detail", "");
+        item.icon = row.value("icon", "");
+        item.icon_label = row.value("iconLabel", "");
+        item.separated = row.value("separated", false);
+        if (row.value("layout", "") == "Wrapped") item.layout = CollectionRowLayout::Wrapped;
+        if (row.contains("color"))
+            item.color = static_cast<std::uint32_t>(
+                std::stoul(row.at("color").get<std::string>().substr(1), nullptr, 16));
+    }
+    const auto hex = [](Rml::Colourb color) {
+        char text[8];
+        std::snprintf(text, sizeof(text), "#%02x%02x%02x", color.red, color.green, color.blue);
+        return std::string(text);
+    };
+    for (const bool tree : {false, true}) {
+        rows.tree = tree;
+        wb.place_collection(rows, {100, 100, 320, 180}, rows.id);
+        AccessibilityFrame frame;
+        wb.describe_accessibility(frame);
+        Rml::ElementList drawn;
+        Rml::GetContext("rmlui-visual-workbench")->GetDocument("workspace")
+            ->GetElementById(std::string(CollectionView::root_id) + "-" + rows.id)
+            ->GetElementsByClassName(drawn, "collection-row");
+        check(drawn.size() == rows.rows.size(), "Not every marked row is mounted");
+        Json actual = Json::array();
+        for (std::size_t i = 0; i < drawn.size(); ++i) {
+            const auto& row = rows.rows[i];
+            Json found{{"row", row.id}};
+            if (auto* icon = drawn[i]->QuerySelector(".collection-icon .icon")) {
+                found["icon"] = icon->GetAttribute<Rml::String>("name", "");
+                if (row.color) found["color"] = hex(icon->GetComputedValues().color());
+            }
+            if (auto* swatch = drawn[i]->QuerySelector(".collection-icon .collection-swatch"))
+                found["swatch"] = hex(swatch->GetComputedValues().background_color());
+            const auto spoken = std::any_of(frame.controls.begin(), frame.controls.end(), [&](const auto& control) {
+                return (control.role == AccessibleRole::ListItem || control.role == AccessibleRole::TreeItem) &&
+                    control.name.rfind(row.title, 0) == 0 &&
+                    (control.name + control.help).find(row.icon_label) != std::string::npos;
+            });
+            if (!row.icon_label.empty() && spoken) found["spoken"] = row.icon_label;
+            const auto above = i ? drawn[i - 1]->GetAbsoluteTop() + drawn[i - 1]->GetOffsetHeight() : 0;
+            const auto gap = i ? std::lround(drawn[i]->GetAbsoluteTop() - above) : 0;
+            if (gap) found["gap"] = gap;
+            actual.push_back(std::move(found));
+        }
+        if (actual != fixture.at("expected")) throw std::runtime_error("marks: got " + actual.dump());
+    }
+    wb.hide_collection(rows.id);
+}
+
 Json dialog(CanvasHarness& h, const Json& fixture) {
     const auto& source = fixture.at("state");
     DialogState state;
@@ -234,6 +297,7 @@ int main() {
         Json trace;
         trace["graph"] = graph(harness, cases.at("graph"));
         trace["collection"] = collection(harness.workbench(), cases.at("collection"));
+        marks(harness.workbench(), cases.at("marks"));
         trace["dialog"] = dialog(harness, cases.at("dialog"));
         std::cout << trace << '\n';
         return 0;

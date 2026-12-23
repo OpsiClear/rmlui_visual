@@ -50,6 +50,13 @@ export interface NodeGraphTools {
   dispose(): void;
 }
 
+/** The workbench scales its own lengths instead of zooming the page, so a canvas
+ * has to scale what it paints. */
+function interfaceScale(canvas: HTMLCanvasElement) {
+  const { style } = canvas.ownerDocument.documentElement;
+  return Number(style.getPropertyValue("--workbench-zoom")) || 1;
+}
+
 /** Own the canvas and its input until disposal. The application decides what
  * selection and activation mean and supplies the resulting presentation. */
 export function createNodeGraphViewport(
@@ -59,7 +66,9 @@ export function createNodeGraphViewport(
   const { canvas, minimap } = options;
   const view = canvas.ownerDocument.defaultView ?? globalThis;
   const renderer = new GraphRenderer(canvas, minimap);
+  // Works in logical pixels, as on the desktop: CSS pixels / interface scale.
   const nav = new GraphNavigation(options.fitPadding);
+  let scale = interfaceScale(canvas);
   let geometry: GraphGeometry | undefined;
   let state: GraphPresentation = {};
   let links: LinkPresentation | undefined;
@@ -98,11 +107,24 @@ export function createNodeGraphViewport(
     }
   }
 
+  // Returns whether the pane changed, which also refits a fitted camera.
+  function measure() {
+    const previous = scale;
+    scale = interfaceScale(canvas);
+    const width = canvas.clientWidth / scale, height = canvas.clientHeight / scale;
+    const resized = nav.width !== width || nav.height !== height;
+    if (resized) {
+      dismissTools();
+      nav.resize(width, height, geometry?.bounds);
+    }
+    if (resized || scale !== previous) invalidate();
+    return resized;
+  }
+
   function resize() {
     if (!geometry) return;
     if (pendingTheme && canvas.isConnected) refreshTheme();
-    if (tools && (nav.width !== canvas.clientWidth || nav.height !== canvas.clientHeight)) dismissTools();
-    nav.resize(canvas.clientWidth, canvas.clientHeight, geometry.bounds);
+    measure();
     invalidate();
   }
 
@@ -129,6 +151,7 @@ export function createNodeGraphViewport(
       step,
       time * 0.0015,
       view.devicePixelRatio || 1,
+      scale,
       drag?.moved ? drag.group?.id : undefined,
     );
     painted = geometry;
@@ -175,7 +198,8 @@ export function createNodeGraphViewport(
       bottom = Math.max(bottom, pointerY);
     }
     // A single mark can fill the entire viewport. Keep its pointer/focus exposed.
-    if (bottom - top >= frame.height - outer_gap && right - left >= frame.width - outer_gap) {
+    const margin = outer_gap * scale;
+    if (bottom - top >= frame.height - margin && right - left >= frame.width - margin) {
       top = bottom = pointer ? pointerY : (top + bottom) / 2;
     }
     return new view.DOMRect(left, top, right - left, bottom - top);
@@ -470,7 +494,7 @@ export function createNodeGraphViewport(
     const rect = minimap.getBoundingClientRect();
     const { width, height } = minimap;
     const point = unproject(
-      overview(geometry.bounds, width, height, minimapPadding),
+      overview(geometry.bounds, width, height, minimapPadding * scale),
       width,
       height,
       {
@@ -484,6 +508,14 @@ export function createNodeGraphViewport(
   }, { signal });
   const observer = new view.ResizeObserver(resize);
   observer.observe(canvas);
+  // A canvas that keeps its size gets no resize notice for a new scale.
+  const appearance = new view.MutationObserver(() => {
+    if (interfaceScale(canvas) !== scale) resize();
+  });
+  appearance.observe(canvas.ownerDocument.documentElement, {
+    attributes: true,
+    attributeFilter: ["style"],
+  });
   view.addEventListener("resize", resize, { signal });
   function refreshTheme() {
     // A parked workbench view has no inherited custom properties.
@@ -504,9 +536,7 @@ export function createNodeGraphViewport(
       links = undefined;
       endDrag();
       setHover(null);
-      const resized = nav.width !== canvas.clientWidth ||
-        nav.height !== canvas.clientHeight;
-      if (!resized && nav.autoFit) nav.fit(geometry.bounds, !painted);
+      if (!measure() && nav.autoFit) nav.fit(geometry.bounds, !painted);
       resize();
     },
     setPresentation(presentation) {
@@ -525,6 +555,10 @@ export function createNodeGraphViewport(
       nav.fit(geometry.bounds, immediate);
       invalidate();
     },
+    view() {
+      measure(); // The pane can have changed since the last resize notice.
+      return { ...nav.view, width: nav.width, height: nav.height };
+    },
     restoreCamera({ x, y, zoom }) {
       if (!nav.restoreCamera(x, y, zoom)) return;
       dismissTools();
@@ -539,7 +573,7 @@ export function createNodeGraphViewport(
     },
     zoomBy(factor, at) {
       dismissTools();
-      nav.zoomBy(factor, at);
+      nav.zoomBy(factor, at && { x: at.x / scale, y: at.y / scale });
       invalidate();
     },
     zoomToNode,
@@ -548,8 +582,12 @@ export function createNodeGraphViewport(
       nav.flyTo(point);
       invalidate();
     },
-    worldToScreen: (point) => project(nav.view, nav.width, nav.height, point),
-    screenToWorld: (point) => unproject(nav.view, nav.width, nav.height, point),
+    worldToScreen(point) {
+      const { x, y } = project(nav.view, nav.width, nav.height, point);
+      return { x: x * scale, y: y * scale };
+    },
+    screenToWorld: ({ x, y }) =>
+      unproject(nav.view, nav.width, nav.height, { x: x / scale, y: y / scale }),
     anchor: (id) => geometry?.anchor(id) ?? null,
     groupBounds: (id) => geometry?.groupBounds(id) ?? null,
     clearHover: () => setHover(null),
@@ -560,10 +598,11 @@ export function createNodeGraphViewport(
       dismissTools();
       tools?.dispose();
       observer.disconnect();
+      appearance.disconnect();
       if (frame !== undefined) view.cancelAnimationFrame(frame);
       canvas.style.cursor = cursor;
       if (addTabStop) canvas.removeAttribute("tabindex");
-      renderer.resetMinimap();
+      renderer.dispose();
       if (minimap) minimap.hidden = mapHidden;
     },
   };

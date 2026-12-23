@@ -3,7 +3,14 @@ import type { Window as TestWindow } from "npm:happy-dom@20.8.9";
 import { vscodeThemePresets } from "../theme/index.ts";
 import { locales, selectPseudoLocale } from "../workbench/locale.ts";
 import { defaultProfile } from "../workbench/workbenchPreferences.ts";
-import { attachToolHelp, language, mountWorkbench, VSCODE_BUILTIN_THEMES, type WorkbenchSlots } from "./visual.ts";
+import {
+  attachToolHelp,
+  createStoryGuide,
+  language,
+  mountWorkbench,
+  VSCODE_BUILTIN_THEMES,
+  type WorkbenchSlots,
+} from "./visual.ts";
 import { mountCollection } from "./collection.tsx";
 import type { WorkbenchManifest } from "./controller.ts";
 
@@ -292,6 +299,7 @@ Deno.test("each control reports its own trigger, and layout updates keep the hos
   });
   const { store, stories } = app.controller;
   assert.ok(stories);
+  stories.follow("hide");
   const last = () => {
     const { action, trigger } = stories.records().at(-1)!;
     return [action, trigger];
@@ -578,6 +586,7 @@ Deno.test("activity groups divide the side rail without interrupting activation 
     const details = button('.workbench-activity-views [aria-label="Details"]');
     project.click();
     assert.ok(files.isConnected && !info.isConnected);
+    project.focus();
     assert.ok(press("ArrowDown"));
     app.setBadge("details", "3");
     assert.equal(
@@ -627,6 +636,7 @@ Deno.test("side labels follow placement and keep roving focus, accessible names 
     const project = button('.workbench-activity-item[aria-label="Project"]');
     const details = button('.workbench-activity-item[aria-label="Details"]');
     project.click();
+    project.focus();
     assert.ok(press("End"));
     app.setBadge("details", "123", true);
     assert.equal(document.activeElement, details);
@@ -705,6 +715,7 @@ Deno.test("a hidden activity bar can switch primary containers from a single nam
     )!.click();
     assert.equal(heading()?.textContent, "Project");
     assert.ok(files.isConnected && !info.isConnected);
+    assert.ok(document.activeElement === files, "the chosen container has the focus");
     store.setActivityBarPosition("Side");
     assert.ok(
       root.querySelector(
@@ -837,6 +848,334 @@ Deno.test("Layout menu opens a compact drawer and dismisses before exiting Zen",
     assert.equal(trigger.getAttribute("aria-expanded"), "false");
   } finally {
     tree.dispose();
+    await cleanup();
+  }
+});
+
+Deno.test("a side bar or panel that closes gives its focus to the active editor, and leaves any other focus alone", async () => {
+  const { app, files, info, edit, breadcrumbs, button, cleanup } = mount();
+  const { store } = app.controller;
+  const crumb = document.createElement("button");
+  breadcrumbs.append(crumb);
+  const chord = (key: string, altKey = false) => () => press(key, { ctrlKey: true, altKey });
+  const run = (title: string) => () => {
+    store.invokeAction("workbench.action.showCommands");
+    store.setQuickPickQuery(title);
+    return press("Enter");
+  };
+  const click = (label: string) => () => {
+    const close = button(`[aria-label="${label}"]`);
+    close.focus();
+    close.click();
+    return true;
+  };
+  const zen = chord("z", true);
+  const ways: Record<string, Record<string, () => boolean>> = {
+    PrimarySideBar: {
+      shortcut: chord("b"), palette: run("Toggle files"), button: click("Close Primary Side Bar"), zen,
+    },
+    // Shortcuts stay with the text field in it.
+    SecondarySideBar: { button: click("Close Secondary Side Bar"), zen: run("Enter Zen") },
+    Panel: { shortcut: chord("j"), palette: run("Toggle Panel"), button: click("Close Panel"), zen },
+  };
+  /** Close the area while the focus is on a control, see where it goes, and open the area again. */
+  async function close(area: "PrimarySideBar" | "SecondarySideBar" | "Panel", way: string, from: HTMLElement, to: Element) {
+    from.focus();
+    assert.ok(document.activeElement === from, `focus before closing ${area} by ${way}`);
+    assert.ok(ways[area][way](), `${way} is handled`);
+    assert.ok(!store.areaOpen(area), `${way} closes ${area}`);
+    await Promise.resolve();
+    assert.ok(document.activeElement === to, `focus after closing ${area} by ${way}`);
+    store.setZenMode(false);
+    store.setAreaCollapsed(area, false);
+  }
+  try {
+    for (const way in ways.PrimarySideBar) await close("PrimarySideBar", way, files, edit);
+    assert.ok(document.activeElement === files, "leaving Zen gives the focus back");
+    for (const way in ways.SecondarySideBar) await close("SecondarySideBar", way, info, edit);
+
+    const search = button(".workbench-command-palette");
+    await close("PrimarySideBar", "palette", info, info);
+    await close("PrimarySideBar", "zen", search, search);
+    search.blur();
+    assert.ok(app.controller.dispatch("toggle.files"));
+    await Promise.resolve();
+    assert.ok(document.activeElement === document.body, "a part without the focus gives none away");
+    store.setAreaCollapsed("PrimarySideBar", false);
+
+    crumb.focus();
+    await close("PrimarySideBar", "shortcut", files, crumb);
+    crumb.remove();
+
+    files.focus();
+    assert.ok(app.controller.dispatch("files.panel"));
+    await Promise.resolve();
+    assert.ok(document.activeElement?.closest(".app-workbench-panel-area"), "a view that moves keeps the focus");
+    for (const way in ways.Panel) await close("Panel", way, files, edit);
+  } finally {
+    await cleanup();
+  }
+});
+
+Deno.test("opening a container from the Activity Bar goes on where the user left its view", async () => {
+  let openedBy: string | undefined;
+  const { app, files, info, button, cleanup } = mount(1360, application, {
+    files: document.createElement("div"),
+    onShowingViews: () => openedBy = (document.activeElement as HTMLElement).dataset.workbenchFocus,
+  });
+  const { store } = app.controller;
+  const filter = document.createElement("input");
+  const rows = document.createElement("div");
+  files.replaceChildren(filter, rows);
+  const list = mountCollection(rows, {
+    snapshot: {
+      id: "files", label: "Files", state: "Ready",
+      rows: ["a", "b", "c"].map((id) => ({ id, title: id, depth: 0 })),
+    },
+  });
+  const row = (id: string) => rows.querySelectorAll<HTMLElement>('[role="option"]')["abc".indexOf(id)];
+  const icon = (id: string) => button(`.workbench-activity-item[data-container-id="${id}"]`);
+  const open = (id: string) => {
+    icon(id).click();
+    assert.equal(store.selectedContainer("PrimarySideBar"), id);
+    return document.activeElement;
+  };
+  try {
+    assert.ok(store.dockContainer("details", "PrimarySideBar"));
+    assert.ok(open("project") === filter, "the first control");
+    assert.ok(open("details") === info);
+    filter.focus();
+    assert.ok(open("project") === filter);
+    row("b").focus();
+    assert.ok(open("details") === info);
+    assert.ok(open("project") === row("b"), "the control used last");
+    open("details");
+    list.setSelection(["c"]);
+    assert.ok(open("project") === row("c"), "the list's current row");
+
+    icon("project").click();
+    assert.ok(!store.areaOpen("PrimarySideBar") && document.activeElement === icon("project"));
+    assert.ok(open("project") === row("c"), "also after the side bar was closed");
+    icon("project").focus();
+    assert.ok(press("ArrowDown") && document.activeElement === icon("details"));
+    assert.equal(store.selectedContainer("PrimarySideBar"), "project");
+
+    // Hosts restore the scroll position of a list after a mouse click, and show the current row after a key.
+    icon("details").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    assert.ok(document.activeElement === info && openedBy === "pointer");
+    icon("project").focus();
+    press("Enter");
+    assert.ok(open("project") === row("c") && openedBy === "keyboard");
+
+    assert.ok(app.controller.dispatch("bar.bottom"));
+    assert.ok(icon("details").closest(".workbench-sidebar-header"));
+    assert.ok(open("details") === info && open("project") === row("c"));
+  } finally {
+    list.dispose();
+    await cleanup();
+  }
+});
+
+Deno.test("a grouped picker heads its categories until something is typed, and can ask for words as typed", async () => {
+  const { app, cleanup } = mount();
+  const { store } = app.controller;
+  const headings = () => [...document.querySelectorAll(".workbench-quick-pick-separator")].map((item) => item.textContent);
+  const rows = () => [...document.querySelectorAll('.workbench-quick-pick [role="option"]')];
+  const labels = () => rows().map((row) => row.querySelector(".workbench-quick-pick-label")!.textContent);
+  const prompt = {
+    placeholder: "Choose a goal", empty: "No goals", onAccept() {},
+    items: [
+      { id: "compare", title: "Compare two reports", category: "Reports" },
+      { id: "send", title: "Send a report", category: "Reports" },
+      { id: "hide", title: "Hide the panel", category: "Window" },
+    ],
+  };
+  try {
+    app.showQuickPick({ ...prompt, grouped: true, presentation: "Picker" });
+    assert.deepEqual(headings(), ["Reports", "Window"]);
+    assert.deepEqual(labels(), ["Compare two reports", "Send a report", "Hide the panel"]);
+    assert.deepEqual(rows().map((row) => row.getAttribute("aria-description")), ["Reports", "Reports", "Window"]);
+    store.setQuickPickQuery("report");
+    assert.deepEqual(headings(), []);
+    assert.deepEqual(labels(), ["Reports · Compare two reports", "Reports · Send a report"]);
+    assert.ok(rows().every((row) => !row.hasAttribute("aria-description")));
+    store.setQuickPickQuery("hdpnl");
+    assert.deepEqual(labels(), []);
+    store.setQuickPickQuery(" ");
+    assert.deepEqual(headings(), ["Reports", "Window"]);
+
+    app.showQuickPick(prompt);
+    assert.deepEqual(headings(), ["Window"], "an ordinary picker separates its categories");
+    assert.equal(labels()[0], "Reports · Compare two reports");
+    store.setQuickPickQuery("hdpnl");
+    assert.deepEqual(labels(), ["Window · Hide the panel"]);
+  } finally {
+    await cleanup();
+  }
+});
+
+Deno.test("confirm answers for its button, Cancel, Escape and a takeover, and returns the focus", async () => {
+  const { app, edit, cleanup } = mount();
+  const { store } = app.controller;
+  const ask = (destructive: boolean) =>
+    app.confirm({ title: "Remove notes", message: "All notes will be lost.", action: "Remove All", destructive });
+  const click = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find((item) => item.textContent === label)!.click();
+  let answer = Promise.resolve(true);
+  try {
+    edit.focus();
+    answer = ask(true);
+    await settle();
+    assert.equal(document.querySelector('[role="dialog"] .rvis-dialog-title')!.textContent, "Remove notes");
+    assert.equal(document.activeElement!.textContent, "Cancel", "a destructive action needs a deliberate choice");
+    store.quickOpen();
+    assert.equal(store.quickPick(), null);
+    press("Escape");
+    assert.equal(await answer, false);
+    await settle();
+    assert.ok(!document.querySelector('[role="dialog"]'));
+    assert.ok(document.activeElement === edit);
+
+    answer = ask(false);
+    await settle();
+    assert.equal(document.activeElement!.textContent, "Remove All");
+    press("Enter");
+    assert.equal(await answer, true);
+    await settle();
+    assert.ok(document.activeElement === edit);
+
+    for (const [label, expected] of [["Cancel", false], ["Remove All", true]] as const) {
+      answer = ask(true);
+      await settle();
+      click(label);
+      assert.equal(await answer, expected, label);
+      await settle();
+      assert.ok(document.activeElement === edit);
+    }
+
+    const replaced = ask(false);
+    answer = ask(false);
+    assert.equal(await replaced, false);
+    store.setDialog(null);
+    assert.equal(await answer, false);
+    answer = ask(false);
+  } finally {
+    await cleanup();
+  }
+  assert.equal(await answer, false, "nobody can answer once the workbench is gone");
+});
+
+Deno.test("announce puts a text into the polite live region, also when it repeats", async () => {
+  const { app, root, cleanup } = mount();
+  try {
+    const region = root.querySelector('.workbench-activity-announcement[role="status"][aria-live="polite"]')!;
+    app.announce("Done: Pick a row");
+    assert.equal(region.textContent, "Done: Pick a row");
+    const said = region.firstElementChild;
+    app.announce("Done: Pick a row");
+    assert.equal(region.textContent, "Done: Pick a row");
+    assert.notEqual(region.firstElementChild, said, "a new node is read again");
+  } finally {
+    await cleanup();
+  }
+});
+
+Deno.test("a Help menu keeps the workbench's own help below the host's items", async () => {
+  const { ui } = application;
+  const { app, root, cleanup } = mount(1360, {
+    ...application,
+    ui: {
+      ...ui,
+      workbench: {
+        titleBar: {
+          ...ui.workbench.titleBar,
+          menus: [...ui.workbench.titleBar.menus, { id: "help", title: "Help", surface: "menubar.help" }],
+        },
+      },
+      contributions: {
+        ...ui.contributions,
+        actions: [
+          ...ui.contributions.actions,
+          { id: "guide", title: "User Guide", placements: [{ surface: "menubar.help", group: 4 }] },
+        ],
+      },
+    },
+  });
+  try {
+    const help = [...root.querySelectorAll<HTMLButtonElement>(".workbench-menubar-titles button")]
+      .find((item) => item.textContent === "Help")!;
+    help.click();
+    const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')];
+    assert.deepEqual(items.map((item) => item.getAttribute("aria-label")), [
+      "User Guide", "Command Palette", "Accessibility Help",
+    ]);
+    items[1].click();
+    assert.equal(app.controller.store.quickPick()?.prefix, ">");
+  } finally {
+    await cleanup();
+  }
+});
+
+Deno.test("a story guide asks for a redraw only when its rows change, whatever changed them", async () => {
+  const actions = application.ui.contributions.actions.map(({ id }) => id).filter((id) => id !== "preview");
+  const text = { role: "reader", want: "look at a file", benefit: "I know what is in it" };
+  const { app, cleanup } = mount(1360, application, {
+    stories: {
+      interactions: [{ id: "row.pick", title: "Pick a row" }],
+      stories: [
+        {
+          id: "look", ...text, given: "Open a folder", when: "files > 0",
+          steps: [
+            { actions: ["row.pick"], result: "The row is marked", changes: ["row"] },
+            { actions: ["preview"], result: "The file is shown", changes: ["shown"] },
+          ],
+        },
+        { id: "rest", ...text, steps: [{ actions, result: "The host reacts", changes: ["host.revision"] }] },
+      ],
+    },
+  });
+  const { store, stories } = app.controller;
+  assert.ok(stories);
+  let redraws = 0;
+  const guide = createStoryGuide({
+    stories, store, colors: () => ({ done: "green", action: "blue" }), announce: app.announce, onChange: () => redraws++,
+  });
+  function redrawn() {
+    const changed = redraws > 0;
+    redraws = 0;
+    return changed;
+  }
+  const ids = () => guide.rows().map(({ id }) => id);
+  try {
+    assert.ok(!redrawn());
+    guide.open("look");
+    assert.ok(redrawn());
+    assert.ok(ids().includes("story:given"));
+    store.setContextKey("files", 1);
+    assert.ok(redrawn(), "the story can start now");
+    assert.ok(!ids().includes("story:given"));
+    store.setContextKey("host.revision", 1);
+    assert.ok(!redrawn());
+    guide.select("story:step:1");
+    assert.ok(redrawn());
+    assert.ok(ids().includes("story:run"));
+    app.setCommandStates({ preview: { enabled: false, disabledReason: "Select a file first" } });
+    assert.ok(redrawn());
+    assert.ok(!ids().includes("story:run"));
+    stories.perform("row.pick", "click", () => store.setContextKey("row", "a"));
+    assert.ok(redrawn());
+    assert.equal(document.querySelector(".workbench-activity-announcement")!.textContent,
+      "Done: Pick a row. Next: Preview");
+    selectPseudoLocale((source) => `⟦${source}⟧`);
+    assert.ok(redrawn());
+    guide.dispose();
+    selectPseudoLocale();
+    guide.close();
+    assert.ok(!redrawn());
+  } finally {
+    selectPseudoLocale();
+    guide.dispose();
     await cleanup();
   }
 });
@@ -1011,6 +1350,42 @@ for (const options of [{}, { rowActivation: true }]) {
     }
   });
 }
+
+Deno.test("a one-key shortcut works from a list row, but not from a menu, a text field or a select", async () => {
+  const { app, files, info, breadcrumbs, commands, button, cleanup } = mount(1360, application, {
+    files: document.createElement("div"),
+  });
+  const list = mountCollection(files, {
+    snapshot: { id: "files", label: "Files", state: "Ready", rows: [{ id: "a", title: "Graph", depth: 0 }] },
+    onInteract: ({ action, row }) => commands.push(`${action}:${row.id}`),
+  });
+  const select = document.createElement("select");
+  breadcrumbs.append(select);
+  const row = files.querySelector<HTMLElement>('[role="option"]')!;
+  try {
+    row.focus();
+    assert.ok(press("g"));
+    assert.ok(document.activeElement === row);
+    assert.ok(press(" "));
+    assert.ok(!press("x"), "a key without a command stays with the browser");
+    assert.deepEqual(commands, ["preview", "select:a"]);
+    app.setCommandStates({ preview: { enabled: false } });
+    assert.ok(!press("g"));
+    app.setCommandStates({});
+
+    for (const field of [info, select]) {
+      field.focus();
+      assert.ok(!press("g"));
+    }
+    button(".workbench-menubar-titles button").click();
+    document.querySelector<HTMLElement>('[role="menu"] button')!.focus();
+    press("g");
+    assert.deepEqual(commands, ["preview", "select:a"]);
+  } finally {
+    list.dispose();
+    await cleanup();
+  }
+});
 
 Deno.test("collection snapshot changes activation without enabling unavailable rows", async () => {
   const { files, commands, cleanup } = mount(1360, application, {
@@ -1190,7 +1565,6 @@ Deno.test("collection refresh retains keyboard navigation without taking focus f
     assert.deepEqual(commands, ["select:Renamed"]);
     assert.ok(press("ArrowUp"));
     assert.equal(current().textContent, "File");
-    assert.ok(!press("g"));
     assert.ok(press("Escape"));
     assert.deepEqual(commands, ["select:Renamed", "clear"]);
     tree.update(snapshot);
@@ -1616,6 +1990,7 @@ Deno.test("changes made in the Settings panel reach the stories that declare the
   const actions = settingsApplication.ui.contributions.actions.map(({ id }) => id);
   const text = { role: "artist", want: "set up the canvas", benefit: "it suits my drawing" };
   const rest = { id: "rest", ...text, steps: [{ actions, result: "The host reacts", changes: ["host.revision"] }] };
+  const changes = ["config.sketch.grid"];
   const declared = {
     interactions: [
       { id: "settings.change", title: "Change a setting" }, { id: "settings.reset", title: "Reset a setting" },
@@ -1623,13 +1998,15 @@ Deno.test("changes made in the Settings panel reach the stories that declare the
     stories: [{
       id: "grid", ...text,
       steps: [
-        { actions: ["settings.change"], result: "The grid shows lines", expect: "config.sketch.grid == 'lines'" },
-        { actions: ["settings.reset"], result: "The grid shows dots", expect: "config.sketch.grid == 'dots'" },
+        { actions: ["settings.change"], result: "The grid shows lines", expect: "config.sketch.grid == 'lines'", changes },
+        { actions: ["settings.reset"], result: "The grid shows dots", expect: "config.sketch.grid == 'dots'", changes },
       ],
     }, rest],
   };
   for (const stories of [declared, { stories: [rest] }]) {
     const { app, cleanup } = mount(1360, settingsApplication, { stories });
+    const recorder = app.controller.stories!;
+    if (stories === declared) recorder.follow("grid");
     try {
       assert.ok(app.openSettings());
       choose("sketch.grid", "lines");
@@ -1637,7 +2014,6 @@ Deno.test("changes made in the Settings panel reach the stories that declare the
       settingRow("sketch.grid").querySelector<HTMLButtonElement>(".wb-setting-reset")!.click();
       assert.equal(app.setting("sketch.grid"), "dots");
       assert.ok(app.setSetting("sketch.grid", "lines"));
-      const recorder = app.controller.stories!;
       assert.deepEqual(
         recorder.records().map(({ action, trigger }) => [action, trigger]),
         stories === declared ? [["settings.change", "click"], ["settings.reset", "click"]] : [],
@@ -1711,6 +2087,31 @@ Deno.test("the light/dark command saves a theme, and going back leaves the setti
     assert.ok(!modified("appearance.theme"));
   } finally {
     await cleanup();
+  }
+});
+
+Deno.test("the light/dark command goes back to the last theme of the other mode, also after a reload", async () => {
+  const workspace = "theme-switch-check";
+  /** Open the page, choose a theme and switch once. */
+  async function visit(chosen?: string) {
+    const { app, cleanup } = mount(1360, settingsApplication, { workspace });
+    try {
+      if (chosen) assert.ok(app.setSetting("appearance.theme", chosen));
+      assert.ok(app.controller.dispatch("appearance"));
+      await settle();
+      return app.setting("appearance.theme");
+    } finally {
+      await cleanup();
+    }
+  }
+  try {
+    assert.equal(await visit("nord"), "light-2026");
+    assert.equal(await visit(), "nord");
+    // Now the last theme is a light one, which is no way back from another light theme.
+    assert.equal(await visit("quiet-light"), "");
+    assert.equal(await visit(), "quiet-light");
+  } finally {
+    forget(workspace);
   }
 });
 

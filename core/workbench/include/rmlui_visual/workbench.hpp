@@ -452,6 +452,8 @@ public:
   // selection.
   bool select_collection_row(std::string_view row, std::string_view mount = {},
                              bool reveal = false);
+  // Scrolls to a row and leaves the selection and the focus where they are.
+  bool reveal_collection_row(std::string_view row, std::string_view mount = {});
   // Returns an explicit pointer or keyboard activation for the current
   // snapshot.
   std::optional<std::string>
@@ -515,6 +517,8 @@ public:
   std::string_view focused_control() const;
   void clear_focus();
   bool keyboard_active() const;
+  // keyboard_active(), or the same of a mounted pane, such as a table.
+  bool holds_keyboard() const;
 
   // Host controls use IDs starting with "host/". Host requests run on the
   // UI thread and must recheck the current view and command availability.
@@ -526,6 +530,10 @@ public:
   void describe_accessibility(AccessibilityFrame &host) const;
   void publish_accessibility(AccessibilityFrame host = {});
   std::vector<AccessibilityRequest> take_accessibility_requests();
+  // Has a screen reader say the text when it is next idle, for a change that
+  // focus does not show. The next published frame carries it, also under a
+  // modal. The same text is said again each time, and an empty one is ignored.
+  void announce(std::string text);
 
   bool reload();
   const std::string &error() const;

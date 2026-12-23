@@ -13,8 +13,9 @@ SYMBOLS = (
     "deployed_code", "description", "deselect", "dock_to_bottom", "dock_to_left", "dock_to_right", "download", "error",
     "expand_less",
     "expand_more", "filter_list", "folder_open", "history", "info", "layers", "link", "lock", "minimize", "note_add",
-    "notifications", "palette", "pause", "play_arrow", "repeat", "select_all", "settings", "skip_next", "skip_previous",
-    "splitscreen", "stop", "straighten", "tune", "upload", "view_in_ar", "visibility", "visibility_off", "warning",
+    "notifications", "palette", "pause", "play_arrow", "radio_button_unchecked", "repeat", "school", "select_all",
+    "settings", "skip_next", "skip_previous", "splitscreen", "stop", "straighten", "tune", "upload", "view_in_ar",
+    "visibility", "visibility_off", "warning",
 )
 
 

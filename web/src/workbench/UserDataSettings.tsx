@@ -40,7 +40,8 @@ function summary({ profiles, active }: UserData) {
   let overrides = 0;
   let bindings = 0;
   for (const profile of profiles) {
-    overrides += Object.keys(profile.user).length + Number(!!profile.theme);
+    const shown = Object.keys(profile.user).filter((key) => !("hidden" in settings[key as SettingKey]));
+    overrides += shown.length + Number(!!profile.theme);
     bindings += Object.keys(profile.bindings).length;
   }
   return t("Active: {active} · Profiles: {profiles} · Settings: {settings} · Shortcuts: {shortcuts}", {

@@ -389,10 +389,14 @@ async function exercise(width: number, scale: number, metrics: typeof fixture.st
     expect("rail destinations not repeated as sidebar tabs", 0, panel.querySelectorAll(
       `[role="tab"][aria-label="${navigation}"], [role="tab"][aria-label="Search"]`,
     ).length);
+    if (!panel.contains(document.activeElement)) {
+      fail("opened view focus", "inside the sidebar", describe(document.activeElement));
+    }
     if (panel.closest(".app-side-drawer")) {
-      if (!panel.contains(document.activeElement)) fail("drawer focus", "inside drawer", describe(document.activeElement));
       await key("Escape");
     } else {
+      await key("F6", { shift: true });
+      focused(activity);
       await key("ArrowDown");
       focused(lookup);
       expect("roving focus preserves current sidebar", "true", activity.ariaCurrent);

@@ -97,21 +97,31 @@ function rgbaFromHsla(value: Hsla): ThemeRgba {
   );
 }
 
+function relativeLuminance({ r, g, b }: ThemeRgba): number {
+  const component = (v: number) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * component(r) + 0.7152 * component(g) + 0.0722 * component(b);
+}
+function contrastRatio(a: ThemeRgba, b: ThemeRgba): number {
+  const x = relativeLuminance(a) + 0.05, y = relativeLuminance(b) + 0.05;
+  return Math.max(x, y) / Math.min(x, y);
+}
+/** Exact, unlike the registry's arithmetic: truncated channels misjudge a color at the limit. */
+function blend(from: ThemeRgba, to: ThemeRgba, share: number): ThemeRgba {
+  const at = (channel: "r" | "g" | "b") => from[channel] + share * (to[channel] - from[channel]);
+  return { r: at("r"), g: at("g"), b: at("b"), a: 1 };
+}
+const paintOver = (ink: ThemeRgba, paper: ThemeRgba) => blend(paper, ink, ink.a);
+
 class Color {
   constructor(readonly rgba: ThemeRgba, readonly storedHsla?: Hsla) {}
   hsla(): Hsla {
     return this.storedHsla ?? hslaFromRgba(this.rgba);
   }
   luminance(): number {
-    const component = (v: number) => {
-      const c = v / 255;
-      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-    };
-    return roundFloat(
-      0.2126 * component(this.rgba.r) + 0.7152 * component(this.rgba.g) +
-        0.0722 * component(this.rgba.b),
-      4,
-    );
+    return roundFloat(relativeLuminance(this.rgba), 4);
   }
   lighten(factor: number): Color {
     const v = this.hsla();
@@ -363,22 +373,33 @@ export function resolveThemeVariablesFromResolved(
   }
   // Resolve only the view alias, not the host's color ID. A translucent
   // selection can make an otherwise legible focus border disappear.
-  const color = (id: string) => new Color(shown(id) ?? rgba(0, 0, 0, 0));
+  const color = (id: string) => shown(id) ?? rgba(0, 0, 0, 0);
   const editor = color("editor.background");
   // Resolve surface tints before painting glyphs and masks. A translucent
   // layer can round the two contributions separately instead of their sum.
   function selectionFill(id: string, base: ThemeRgba) {
     if (base.a !== 1) return `var(${cssVar(id)})`;
-    const selection = color(id).rgba;
-    const alpha = Math.round(255 * selection.a) / 255;
-    const blend = (channel: "r" | "g" | "b") =>
-      base[channel] + alpha * (selection[channel] - base[channel]);
-    return formatCssColor({ r: blend("r"), g: blend("g"), b: blend("b"), a: 1 });
+    const selection = color(id);
+    return formatCssColor(blend(base, selection, Math.round(255 * selection.a) / 255));
   }
   const panelColor = color("panel.background");
-  result["--workbench-contrast-table-selection"] = selectionFill("list.activeSelectionBackground", editor.rgba);
-  result["--workbench-contrast-table-inactive-selection"] = selectionFill("list.inactiveSelectionBackground", panelColor.rgba);
-  result["--workbench-contrast-toolbar-selection"] = selectionFill("button.background", panelColor.rgba);
+  result["--workbench-contrast-table-selection"] = selectionFill("list.activeSelectionBackground", editor);
+  result["--workbench-contrast-table-inactive-selection"] =
+    selectionFill("list.inactiveSelectionBackground", panelColor);
+  result["--workbench-contrast-toolbar-selection"] = selectionFill("button.background", panelColor);
+  const white = rgba(255, 255, 255), black = rgba(0, 0, 0);
+  const extreme = (paper: ThemeRgba) => contrastRatio(white, paper) > contrastRatio(black, paper) ? white : black;
+  /** The color itself, or the nearest one toward black or white that is readable. */
+  function readableTone(id: string, paper: ThemeRgba, minimum: number) {
+    const own = paintOver(color(id), paper);
+    if (contrastRatio(own, paper) >= minimum) return `var(${cssVar(id)})`;
+    let ink = own;
+    for (let step = 1; contrastRatio(ink, paper) < minimum; ++step) {
+      const { r, g, b } = blend(own, extreme(paper), step / 20);
+      ink = rgba(Math.round(r), Math.round(g), Math.round(b));
+    }
+    return formatCssColor(ink);
+  }
   function role(
     name: string,
     id: string,
@@ -387,18 +408,18 @@ export function resolveThemeVariablesFromResolved(
     fallback?: string,
     surface = editor,
   ) {
-    const paper = color(fill).opaque(surface);
-    const background = paper.luminance() + 0.05;
-    function readable(candidate: string) {
-      const ink = color(candidate).opaque(paper).luminance() + 0.05;
-      return Math.max(ink, background) >= minimum * Math.min(ink, background);
-    }
+    const paper = paintOver(color(fill), surface);
+    const selected = (fallback ? [id, fallback, "foreground"] : [id])
+      .find((candidate) => contrastRatio(paintOver(color(candidate), paper), paper) >= minimum);
     // An accent has no fixed polarity. Without a theme fallback, use the
     // higher-contrast extreme rather than the window's foreground.
-    const selected = readable(id) ? id : fallback && (readable(fallback) ? fallback : "foreground");
     result[`--workbench-contrast-${name}`] = selected
       ? `var(${cssVar(selected)})`
-      : background * background < 1.05 * 0.05 ? "#ffffffff" : "#000000ff";
+      : fallback ? readableTone(id, paper, minimum) : formatCssColor(extreme(paper));
+  }
+  /** Unlike role(), keeps the hue where it says something: a link, an error, the focus, a muted label. */
+  function tone(name: string, id: string, fill: string, minimum: number, surface = editor) {
+    result[`--workbench-contrast-${name}`] = readableTone(id, paintOver(color(fill), surface), minimum);
   }
   role("input-border", "input.border", "input.background", 3, "descriptionForeground");
   role("placeholder", "input.placeholderForeground", "input.background", 4.5, "descriptionForeground");
@@ -415,7 +436,7 @@ export function resolveThemeVariablesFromResolved(
   role("panel-action-border", "panel.border", "panel.background", 3, "descriptionForeground");
   role("activity-separator", "descriptionForeground", "activityBar.background", 3, "activityBar.foreground");
   role("activity-label", "activityBar.inactiveForeground", "activityBar.background", 4.5, "activityBar.foreground");
-  const panel = panelColor.opaque(editor);
+  const panel = paintOver(panelColor, editor);
   role("timeline-clip", "editor.foreground", "charts.blue", 4.5, undefined, panel);
   role("timeline-clip-muted", "editor.foreground", "disabledForeground", 4.5, undefined, panel);
   role("timeline-clip-selected", "editor.foreground", "list.activeSelectionBackground", 4.5, undefined, panel);
@@ -423,6 +444,19 @@ export function resolveThemeVariablesFromResolved(
   role("menu-muted", "disabledForeground", "menu.background", 4.5, "descriptionForeground");
   role("status-muted", "disabledForeground", "statusBar.background", 4.5, "statusBar.foreground");
   role("selection", "list.focusAndSelectionOutline", "list.activeSelectionBackground", 3, "menu.selectionBorder");
+  const dialog = paintOver(color("editorWidget.background"), editor);
+  tone("dialog-label", "descriptionForeground", "editorWidget.background", 4.5);
+  tone("dialog-link", "textLink.foreground", "editorWidget.background", 4.5);
+  tone("dialog-error", "errorForeground", "editorWidget.background", 4.5);
+  tone("dialog-focus", "focusBorder", "editorWidget.background", 3);
+  tone("dialog-field", "input.foreground", "input.background", 4.5, dialog);
+  tone("dialog-button", "button.foreground", "button.background", 4.5, dialog);
+  tone("dialog-button-hover", "button.foreground", "button.hoverBackground", 4.5, dialog);
+  tone("dialog-secondary-hover", "button.secondaryForeground", "button.secondaryHoverBackground", 4.5, dialog);
+  const picker = paintOver(color("quickInput.background"), editor);
+  tone("quick-pick-detail", "descriptionForeground", "quickInput.background", 4.5);
+  tone("quick-pick-heading", "pickerGroup.foreground", "quickInput.background", 4.5);
+  tone("quick-pick-selection", "quickInputList.focusForeground", "quickInputList.focusBackground", 4.5, picker);
   result["--window-control-hover"] = light ? "#0000001a" : "#ffffff1a";
   result["--window-close-hover"] = "#e81123e6";
   if (hc) {

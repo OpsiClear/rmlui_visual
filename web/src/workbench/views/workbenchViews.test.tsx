@@ -10,6 +10,8 @@ import { createDocumentStore } from "../../protocol/documentStore.ts";
 import { createLayer1BridgeState, createLayer1Sender, createLayer1ViewInteractions } from "../../protocol/layer1Handler.ts";
 import type {
   ActionContext,
+  CollectionRow,
+  CollectionSnapshot,
   DialogResponse,
   DialogState,
   JobCommand,
@@ -41,6 +43,8 @@ import AppShell from "../layout/AppShell.tsx";
 import { ViewLayout } from "../viewLayout.ts";
 import { createWorkbenchStore } from "../workbenchStore.ts";
 import { type CollectionInteraction, CollectionView } from "../../modules/scene/CollectionView.tsx";
+import { mountCollection } from "../../visual/collection.tsx";
+import { IconLabel } from "../../icons/WorkbenchIcon.tsx";
 import { EditorViewContext, moveEditorRoot } from "../editorDocuments.ts";
 import { applyUiConfigToRuntime } from "../../protocol/config/uiConfigLoader.ts";
 import { parseUiConfig } from "../../protocol/config/uiConfigSchema.ts";
@@ -1110,6 +1114,19 @@ Deno.test("DialogModal unlocks only the current attempt and requires an explicit
     cleanup();
     await (window as unknown as TestWindow).happyDOM.waitUntilComplete();
   }
+});
+
+Deno.test("IconLabel keeps its elements while the item is replaced and the text stays, so a click survives", () => {
+  const [item, setItem] = createSignal({ title: "$(play_arrow) Run", enabled: true });
+  const view = mount(() => <IconLabel text={item().title} />);
+  const parts = () => [...view.host.querySelectorAll(".workbench-icon-label > *")];
+  const pressed = parts();
+  assert.equal(pressed.length, 2);
+  setItem({ title: "$(play_arrow) Run", enabled: false });
+  assert.deepEqual(parts().map((part, index) => part === pressed[index]), [true, true]);
+  setItem({ title: "$(play_arrow) Stop", enabled: false });
+  assert.match(view.host.textContent ?? "", /Stop/);
+  view.cleanup();
 });
 
 Deno.test("ContextMenu keyboard navigation skips disabled items and activates the focused item", async () => {
@@ -2343,7 +2360,7 @@ Deno.test("sidebar tabs follow rail selection and keep nested views reachable wh
     assert.equal(host.querySelector('[role="heading"]')?.textContent, "Image");
     assert.equal(host.querySelector('[role="tab"]'), null);
     assert.equal(host.querySelector('[role="region"]')?.textContent, "image");
-    assert.equal(document.activeElement, image);
+    assert.ok(document.activeElement === host.querySelector('[role="region"]'), "a view without a control");
     store.setActivityBarPosition("Hidden");
     const tabs = [...list.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
     assert.deepEqual(tabs.map((tab) => tab.title), ["Project", "Image", "Notes"]);
@@ -3547,6 +3564,54 @@ Deno.test("Tree pages stay navigable without a selection and keep an in-flight f
     assert.equal(tree.scrollTop, 0);
   } finally {
     cleanup();
+  }
+});
+
+Deno.test("a row's icon replaces its color swatch, and says what it means in the row's name and on hover", async () => {
+  const rows: CollectionRow[] = [
+    { id: "step", title: "Open the report", depth: 0, icon: "$(radio_button_unchecked)", iconLabel: "Not done" },
+    { id: "close", title: "Close", depth: 0, icon: "$(close)", color: "red", separated: true },
+    { id: "series", title: "Revenue", depth: 0, color: "blue" },
+    { id: "plain", title: "Plain", depth: 0 },
+  ];
+  const [collection, setCollection] = createSignal<CollectionSnapshot>({
+    id: "marks", label: "Marks", state: "Ready", rows,
+  });
+  const { host: view, cleanup } = mount(() => <CollectionView collection={collection()} onInteract={() => {}} />);
+  const embedded = document.body.appendChild(document.createElement("div"));
+  const list = mountCollection(embedded, { snapshot: collection() });
+  try {
+    for (const host of [view, embedded]) {
+      setCollection((current) => ({ ...current, rows }));
+      list.update(collection());
+      const marks = [...host.querySelectorAll('[role="option"]')]
+        .map((row) => row.querySelector<HTMLElement>(".workbench-collection-icon"));
+      const [step, close, series, plain] = marks;
+      assert.ok(step && close && series);
+      assert.equal(plain, null);
+      assert.deepEqual(["role", "aria-label", "title", "aria-hidden"].map((name) => step.getAttribute(name)),
+        ["img", "Not done", "Not done", null]);
+      assert.ok(step.querySelector('[data-symbol="radio_button_unchecked"]'));
+      assert.equal(close.getAttribute("aria-hidden"), "true");
+      assert.equal(close.style.color, "red");
+      assert.equal(close.querySelector(".workbench-collection-swatch"), null);
+      assert.equal(series.querySelector<HTMLElement>(".workbench-collection-swatch")!.style.backgroundColor, "blue");
+      assert.equal(series.querySelector(".workbench-icon"), null);
+      assert.deepEqual([...host.querySelectorAll("[data-separated]")], [close.parentElement]);
+
+      const done = { ...rows[0], icon: "$(check_circle)", iconLabel: "Done", color: "green" };
+      setCollection((current) => ({ ...current, rows: [done, ...rows.slice(1)] }));
+      list.update(collection());
+      assert.ok(step.isConnected);
+      assert.equal(step.getAttribute("aria-label"), "Done");
+      assert.equal(step.style.color, "green");
+      assert.ok(step.querySelector('[data-symbol="check_circle"]'));
+    }
+  } finally {
+    list.dispose();
+    embedded.remove();
+    cleanup();
+    await (window as unknown as TestWindow).happyDOM.waitUntilComplete();
   }
 });
 

@@ -136,6 +136,7 @@ std::vector<SettingDefinition> framework_settings(const std::vector<std::string>
         item.keywords = spec.keywords;
         item.description = spec.description;
         item.toggle = spec.type == contract::SettingType::Toggle;
+        item.hidden = spec.hidden;
     }
     return definitions;
 }
@@ -238,7 +239,9 @@ const SettingValue& Settings::inherited(SettingScope scope, std::string_view id)
 }
 
 bool Settings::modified(std::string_view id) const {
-    return override_value(SettingScope::User, id) || override_value(SettingScope::Workspace, id);
+    const auto* item = find(id);
+    return item && !item->hidden &&
+        (override_value(SettingScope::User, id) || override_value(SettingScope::Workspace, id));
 }
 
 bool Settings::set(SettingScope scope, std::string_view id, SettingValue value) {
@@ -262,7 +265,7 @@ std::vector<const SettingDefinition*> Settings::search(std::string_view query, s
     const auto folded = fold_search_text(query);
     const auto words = search_words(folded);
     for (const auto& item : definitions_) {
-        if (!category.empty() && item.category != category) continue;
+        if (item.hidden || (!category.empty() && item.category != category)) continue;
         if (!words.empty()) {
             auto label = item.id;
             const auto add = [&](const std::string& text) {

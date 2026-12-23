@@ -153,7 +153,7 @@ class Texts:
 
     def __init__(self) -> None:
         self.required: dict[str, str] = {}  # With the place that uses each first.
-        self.optional: set[str] = set()  # Search keywords, which also work without a translation.
+        self.optional: set[str] = set()  # Another spelling of a required text, which stays English without a row.
         self.uses: dict[str, set[str]] = {}  # The files that use each text of either kind.
         self.errors: list[str] = []
 
@@ -370,7 +370,13 @@ def scan_settings(spec: dict, place: str, texts: Texts) -> None:
             # A language is shown by its own name in every language.
             if isinstance(choice, dict) and "english" not in choice:
                 texts.add(choice["label"], where)
-        texts.add(row.get("keywords"), where, optional=True)
+        texts.add(setting_keywords(row), where)
+
+
+def setting_keywords(row: dict) -> str:
+    """The words that find a setting besides the texts it shows. They include the English names of its languages."""
+    names = (choice.get("english") for choice in row.get("choices", ()) if isinstance(choice, dict))
+    return " ".join(filter(None, (row.get("keywords"), *names)))
 
 
 def command_title(title: str) -> str:
@@ -386,7 +392,8 @@ def scan_manifest(value: object, place: str, texts: Texts) -> None:
     if not isinstance(value, dict):
         return
     for name, item in value.items():
-        if name in {"title", "category", "label", "openLabel", "section", "description", "help", "disabledReason"}:
+        if name in {"title", "category", "label", "openLabel", "section", "description", "help", "disabledReason",
+                    "keywords"}:
             # A "tr:name" label is the ID of an SDK text.
             if not (isinstance(item, str) and item.startswith("tr:")):
                 texts.add(item, place)
@@ -396,8 +403,6 @@ def scan_manifest(value: object, place: str, texts: Texts) -> None:
         elif name == "toolHelp" and isinstance(item, dict):
             for text in item.values():
                 texts.add(text, place)
-        elif name == "keywords":
-            texts.add(item, place, optional=True)
         scan_manifest(item, place, texts)
 
 
@@ -406,10 +411,11 @@ def scan_stories(catalog: dict, place: str, texts: Texts) -> None:
         texts.add(interaction.get("title"), f"{place}: {interaction.get('id')}")
     for story in catalog["stories"]:
         where = f"{place}: {story.get('id')}"
-        for name in ("title", "role", "want", "benefit", "given"):
+        for name in ("group", "role", "want", "benefit", "given", "keywords"):
             texts.add(story.get(name), where)
         for step in story.get("steps", ()):
-            texts.add(step.get("result"), where)
+            for name in ("title", "result"):
+                texts.add(step.get(name), where)
 
 
 def files(root: Path, suffixes: set[str]) -> Iterator[Path]:

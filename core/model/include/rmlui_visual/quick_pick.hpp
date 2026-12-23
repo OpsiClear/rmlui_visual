@@ -90,6 +90,8 @@ struct QuickPickPrompt {
     std::string_view accept_selection{};
     // Optional single-select provider session. Place with an empty command list.
     std::shared_ptr<QuickInput> input{};
+    // Shows each category as a heading above its rows until the user types. Priorities keep a category together.
+    bool grouped = false;
 };
 
 enum class QuickPickKey {

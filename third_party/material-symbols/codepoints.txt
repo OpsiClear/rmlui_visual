@@ -91,3 +91,5 @@ diamond ead5
 skip_previous e045
 skip_next e044
 repeat e040
+radio_button_unchecked e836
+school e80c

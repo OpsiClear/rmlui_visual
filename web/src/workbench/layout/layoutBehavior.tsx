@@ -602,6 +602,44 @@ Deno.test("rail reveals responsive-hidden and closed primary views, not other do
   }
 });
 
+Deno.test("the rail returns to the section used last in a stacked container, and to a closed section's heading", async () => {
+  const store = createWorkbenchStore();
+  store.replaceLayout(new ViewLayout([
+    { id: "tree", defaultArea: "PrimarySideBar" },
+    { id: "outline", defaultArea: "PrimarySideBar" },
+    { id: "find", defaultArea: "PrimarySideBar" },
+  ], [
+    { id: "explorer", defaultArea: "PrimarySideBar", views: ["tree", "outline"], stacked: true },
+    { id: "search", defaultArea: "PrimarySideBar", views: ["find"] },
+  ]));
+  const { host, cleanup } = mount(() => {
+    const tabs = createAreaTabs(store, "PrimarySideBar");
+    return (
+      <>
+        <WorkbenchActivityBar store={store} />
+        <WorkbenchViewContainer tabs={tabs} renderView={(id) => <input aria-label={id} />} />
+      </>
+    );
+  });
+  const open = (id: string) => {
+    host.querySelector<HTMLButtonElement>(`nav [data-container-id="${id}"]`)!.click();
+    return document.activeElement!.getAttribute("aria-label") ?? document.activeElement!.className;
+  };
+  try {
+    assert.equal(open("search"), "find");
+    assert.equal(open("explorer"), "tree");
+    host.querySelector<HTMLInputElement>('input[aria-label="outline"]')!.focus();
+    open("search");
+    assert.equal(open("explorer"), "outline");
+    open("search");
+    store.setViewCollapsed("outline", true);
+    assert.equal(open("explorer"), "workbench-section-header");
+    assert.equal((document.activeElement as HTMLElement).dataset.dockView, "outline");
+  } finally {
+    await cleanup();
+  }
+});
+
 Deno.test("rail navigation reveals clipped destinations and keeps live badges separate from Settings", async () => {
   const store = createWorkbenchStore();
   store.configureLayout([
@@ -1105,6 +1143,7 @@ Deno.test("Zen Mode defers Escape to Quick Input, restores chrome and focus, and
     store.invokeAction("workbench.action.showCommands");
     store.setQuickPickQuery("Toggle Zen Mode");
     press("Enter");
+    await Promise.resolve();
     assert.ok(filter.closest("[hidden]"));
     assert.ok(document.activeElement?.closest(".workbench-editor-group.active"));
     store.invokeAction("local.layout.centered");

@@ -331,8 +331,7 @@ public:
                        float stroke_dp = 1.4f, float radius_dp = 0.0f,
                        bool hit = false, std::string accessible = {},
                        std::optional<Color> sel_fill = std::nullopt,
-                       std::optional<Color> sel_stroke = std::nullopt,
-                       bool pixel_snap = false) {
+                       std::optional<Color> sel_stroke = std::nullopt) {
     CanvasItem item;
     item.id = next_id(hit);
     item.shape =
@@ -340,7 +339,6 @@ public:
     item.points = {{x, y}, {x + std::max(1.0, w), y + std::max(1.0, h)}};
     item.radius_dp = radius_dp;
     item.hit_testable = hit;
-    item.pixel_snap = pixel_snap;
     item.accessible_name = single_line(accessible);
     item.style.fill_rgba = fill;
     item.style.stroke_rgba = stroke;
@@ -350,6 +348,20 @@ public:
     std::string id = item.id;
     out_.push_back(std::move(item));
     return id;
+  }
+
+  // One color on whole device pixels. High contrast themes outline a filled
+  // shape, so a stroke covers the box instead.
+  void add_block(CanvasPoint low, CanvasPoint high, Color color,
+                 double stroke_dp) {
+    CanvasItem item;
+    item.id = next_id();
+    item.points = {low, high};
+    item.hit_testable = false;
+    item.pixel_snap = true;
+    item.style.stroke_rgba = color;
+    item.style.stroke_dp = static_cast<float>(stroke_dp);
+    out_.push_back(std::move(item));
   }
 
   std::string add_poly(std::vector<CanvasPoint> pts, std::optional<Color> fill,
@@ -2400,12 +2412,7 @@ void render_grid_layer(Canvas &canvas, const NodeGraphPalette &pal,
   std::vector<CanvasItem> items;
   if (scale > 1e-4 && view_size.x > 1.0 && view_size.y > 1.0) {
     LayerEmit lb(items, seq, 'd');
-    double step = std::max(8.0, base_step);
-    while (step * scale < 16.0)
-      step *= 2.0;
-    while (step * scale > 44.0)
-      step *= 0.5;
-
+    const double step = design::grid_pitch(base_step, scale);
     const double margin = step * 3.0;
     const double min_x = view_origin.x - margin;
     const double min_y = view_origin.y - margin;
@@ -2420,52 +2427,65 @@ void render_grid_layer(Canvas &canvas, const NodeGraphPalette &pal,
                 0.0f);
 
     if (style != GraphGridStyle::None) {
-      const long long ix0 = static_cast<long long>(std::floor(min_x / step));
-      const long long ix1 = static_cast<long long>(std::ceil(max_x / step));
-      const long long iy0 = static_cast<long long>(std::floor(min_y / step));
-      const long long iy1 = static_cast<long long>(std::ceil(max_y / step));
-
+      const double ratio =
+          canvas.element()->GetContext()->GetDensityIndependentPixelRatio();
+      // Lay the pattern out in device pixels from the graph origin.
+      const double px = scale * ratio, pitch = step * px;
+      const double left = min_x * px, top = min_y * px;
+      const double width = (max_x - min_x) * px, height = (max_y - min_y) * px;
+      const auto block = [&](double x, double y, double w, double h, Color c) {
+        lb.add_block({x / px, y / px}, {(x + w) / px, (y + h) / px}, c,
+                     std::min(w, h) / ratio);
+      };
+      // Where the visible marks start along an axis, counting every so many.
+      const auto marks = [pitch](double origin, double length, double mark,
+                                 int every) {
+        const double stride = pitch * every;
+        const auto last =
+            static_cast<long long>(std::ceil((origin + length) / stride));
+        std::vector<double> edges;
+        for (auto i = static_cast<long long>(std::floor(origin / stride));
+             i <= last; ++i)
+          edges.push_back(design::grid_edge(static_cast<double>(i * every),
+                                            pitch, mark));
+        return edges;
+      };
+      constexpr int major = design::grid_major_every;
       if (style == GraphGridStyle::Lines) {
-        const Color line_minor = alpha_color(
-            pal.grid_minor,
-            static_cast<std::uint8_t>(std::lround(pal.grid_minor[3] * 0.45)));
-        const Color line_major = alpha_color(
-            pal.grid_major,
-            static_cast<std::uint8_t>(std::lround(pal.grid_major[3] * 0.50)));
-        if ((ix1 - ix0) <= 220 && (iy1 - iy0) <= 220) {
-          for (long long ix = ix0; ix <= ix1; ++ix) {
-            const bool major = (ix % 5 == 0);
-            const double gx = static_cast<double>(ix) * step;
-            lb.add_line({{gx, min_y}, {gx, max_y}},
-                        major ? line_major : line_minor, major ? 1.0f : 0.7f);
-          }
-          for (long long iy = iy0; iy <= iy1; ++iy) {
-            const bool major = (iy % 5 == 0);
-            const double gy = static_cast<double>(iy) * step;
-            lb.add_line({{min_x, gy}, {max_x, gy}},
-                        major ? line_major : line_minor, major ? 1.0f : 0.7f);
-          }
+        const double line = design::grid_mark(design::stroke, ratio);
+        for (const int every : {1, major}) {
+          const Color color = every == 1 ? pal.grid_line : pal.grid_major_line;
+          for (const double x : marks(left, width, line, every))
+            block(x, top, line, height, color);
+          for (const double y : marks(top, height, line, every))
+            block(left, y, width, line, color);
         }
       } else {
-        const double dot_r = std::clamp(0.68 / scale, 0.55, 1.8);
-        const double major_r = dot_r * 1.45;
-        std::size_t count = 0;
-        for (long long iy = iy0; iy <= iy1 && count < 2200u; ++iy) {
-          const double gy = static_cast<double>(iy) * step;
-          for (long long ix = ix0; ix <= ix1 && count < 2200u; ++ix) {
-            const double gx = static_cast<double>(ix) * step;
-            const bool major = (ix % 5 == 0 && iy % 5 == 0);
-            const double r = major ? major_r : dot_r;
-            const Color c = major ? pal.grid_major : pal.grid_minor;
-            if (style == GraphGridStyle::Cross && major) {
-              lb.add_line({{gx - r * 2.0, gy}, {gx + r * 2.0, gy}}, c, 1.0f);
-              lb.add_line({{gx, gy - r * 2.0}, {gx, gy + r * 2.0}}, c, 1.0f);
-            } else {
-              lb.add_rect(gx - r, gy - r, r * 2.0, r * 2.0, c, std::nullopt,
-                          0.0f, 1.0f, false, {}, std::nullopt, std::nullopt,
-                          true);
-            }
-            ++count;
+        // Full columns, then the canvas between the rows, leave dots where they
+        // cross. A large canvas has hundreds of either, but tens of thousands
+        // of dots.
+        const double dot = design::grid_mark(design::grid_dot, ratio);
+        for (const double x : marks(left, width, dot, 1))
+          block(x, top, dot, height, pal.grid_dot);
+        const auto rows = marks(top, height, dot, 1);
+        for (std::size_t i = 1; i < rows.size(); ++i) {
+          const double gap = rows[i - 1] + dot;
+          block(left, gap, width, rows[i] - gap, pal.canvas_bg);
+        }
+        const bool cross = style == GraphGridStyle::Cross;
+        const double large = design::grid_mark(design::grid_major_dot, ratio);
+        const double pen = design::grid_mark(design::stroke, ratio);
+        const double arm = std::floor((large - pen) / 2) - large;
+        const double span = 2 * large + pen;
+        const auto majors = marks(top, height, large, major);
+        for (const double x : marks(left, width, large, major)) {
+          for (const double y : majors) {
+            block(x, y, large, large,
+                  cross ? pal.canvas_bg : pal.grid_major_dot);
+            if (!cross)
+              continue;
+            block(x + arm, y + arm + large, span, pen, pal.grid_major_dot);
+            block(x + arm + large, y + arm, pen, span, pal.grid_major_dot);
           }
         }
       }

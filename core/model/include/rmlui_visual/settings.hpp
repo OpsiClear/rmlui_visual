@@ -35,6 +35,7 @@ struct SettingDefinition {
     std::string unit;
     bool toggle = false;  // A checkbox. The choices are "off" and "on".
     std::string owner;  // The application or extension that declares it, and empty for the framework.
+    bool hidden = false;  // Saved and portable, but never listed, found or counted as modified.
 };
 
 // System theme, continuous scale and text size for hosts implementing just these controls.
@@ -66,12 +67,12 @@ public:
     // Session, then workspace, then user, then the definition's initial value.
     const SettingValue& value(std::string_view id) const;
     const SettingValue& inherited(SettingScope, std::string_view id) const;
-    // Whether the user or the workspace has a value of its own.
+    // Whether the user or the workspace has a value of its own. A hidden setting never counts.
     bool modified(std::string_view id) const;
     bool set(SettingScope, std::string_view id, SettingValue);
     bool reset(SettingScope, std::string_view id);
     // Matches the English text and its translation: ID, title, description, category, owner, keywords, choices and the
-    // current value. Also takes @modified, @id:, @category: and @extension.
+    // current value. Also takes @modified, @id:, @category: and @extension. Leaves out hidden settings.
     std::vector<const SettingDefinition*> search(std::string_view query,
         std::string_view category = {}, const Translate& translate = {}) const;
 

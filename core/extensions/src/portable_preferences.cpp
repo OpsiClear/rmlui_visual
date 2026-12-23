@@ -74,6 +74,10 @@ void validate(std::string_view key, const PortableValue& value) {
     case Type::Percent:
         if (const auto* number = std::get_if<double>(&value); number && valid_level(*field, *number)) return;
         break;
+    case Type::Text:
+        if (const auto* text = std::get_if<std::string>(&value);
+            text && text->size() <= 1024 && text->find('\0') == std::string::npos) return;
+        break;
     case Type::Ids:
         if (const auto* ids = std::get_if<PreferenceIds>(&value)) {
             std::set<std::string_view> seen;
@@ -283,7 +287,7 @@ void PortableProfile::capture_setting(const Settings& settings, std::string_view
         const auto level = text ? percent / 100. : std::get<double>(*current);
         if (valid_level(*field, level)) user.insert_or_assign(field->portable, level);
         else user.erase(field->portable);
-    } else if (!text || !offers(*field, *text)) {
+    } else if (!text || (field->type != Type::Text && !offers(*field, *text))) {
         throw std::invalid_argument("Unsupported setting representation for " + std::string(id));
     } else if (field->type == Type::Toggle) user.insert_or_assign(field->portable, *text == "on");
     else user.insert_or_assign(field->portable, *text);

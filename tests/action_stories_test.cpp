@@ -53,18 +53,20 @@ void set_keys(ContextKeyService& keys, const Json& values) {
 Json progress_json(const ActionStoryProgress& story) {
     Json steps = Json::array();
     for (const auto state : story.steps) steps.push_back(action_step_state_name(state));
-    return {{"state", action_story_state_name(story.state)}, {"steps", std::move(steps)}};
+    Json result{{"state", action_story_state_name(story.state)}, {"steps", std::move(steps)}};
+    if (story.current) result["current"] = *story.current;
+    return result;
 }
 
 Json records_json(const ActionRecorder& recorder) {
     Json rows = Json::array();
     for (const auto& record : recorder.records()) {
-        Json matches = Json::array();
-        for (const auto& match : record.matches)
-            matches.push_back({{"story", match.story}, {"step", match.step},
-                {"state", action_step_state_name(match.state)}});
-        rows.push_back({{"sequence", record.sequence}, {"parent", record.parent}, {"action", record.action},
-            {"trigger", action_trigger_name(record.trigger)}, {"matches", std::move(matches)}});
+        Json row{{"sequence", record.sequence}, {"parent", record.parent}, {"action", record.action},
+            {"trigger", action_trigger_name(record.trigger)}};
+        if (const auto& match = record.match)
+            row["match"] = {{"story", match->story}, {"step", match->step},
+                {"state", action_step_state_name(match->state)}};
+        rows.push_back(std::move(row));
     }
     return rows;
 }
@@ -76,9 +78,18 @@ class Replay {
     ActionRecorder recorder_;
     const Json* step_ = nullptr;
 
+    // What a handler does, or what happens between two actions.
+    void apply(const Json& step) {
+        if (step.contains("set")) set_keys(keys_, step.at("set"));
+        if (step.contains("follow")) recorder_.follow(step.at("follow").get<std::string>());
+        if (step.contains("restart")) recorder_.restart(step.at("restart").get<std::string>());
+        if (step.value("clear", false)) recorder_.clear();
+        if (step.value("refresh", false)) recorder_.refresh();
+    }
+
     void handle() {
         const auto& step = *step_;
-        if (step.contains("set")) set_keys(keys_, step.at("set"));
+        apply(step);
         if (step.contains("nested"))
             for (const auto& nested : step.at("nested")) dispatch(nested);
         if (step.value("throws", false)) throw HandlerFailure{};
@@ -120,16 +131,15 @@ public:
         for (const auto& step : trace.at("steps")) {
             const auto where = "step " + std::to_string(++index);
             if (step.contains("do")) dispatch(step);
-            else if (step.contains("set")) set_keys(keys_, step.at("set"));
-            else if (step.contains("refresh")) recorder_.refresh();
-            else recorder_.clear();
+            else apply(step);
+            if (step.contains("followed")) expect(recorder_.followed(), step.at("followed"), where + " followed");
             if (!step.contains("progress")) continue;
             const auto& expected = step.at("progress");
             for (auto it = expected.begin(); it != expected.end(); ++it) {
                 const auto& stories = recorder_.progress();
                 const auto story = std::find_if(stories.begin(), stories.end(),
                     [&](const auto& entry) { return entry.story == it.key(); });
-                check(story != stories.end(), "The recorder does not follow a story of its host");
+                check(story != stories.end(), "The recorder has no progress for a story of its host");
                 expect(progress_json(*story), it.value(), where + " " + it.key());
             }
         }
@@ -157,6 +167,16 @@ void shared_catalog(const Json& fixture) {
         for (const auto* story : stories_for_action(catalog, action, lookup.at("host").get<std::string>()))
             found.push_back(story->id);
         expect(found, lookup.at("stories"), action);
+    }
+}
+
+void shared_availability(const Json& fixture) {
+    for (const auto& test : fixture.at("availability")) {
+        ContextKeyService keys;
+        set_keys(keys, test.at("keys"));
+        const ActionRecorder recorder{parse_action_stories(fixture.at("catalog").dump()), "desktop", keys};
+        const auto story = test.at("story").get<std::string>();
+        expect(recorder.available(story), test.at("available"), story + " with " + test.at("keys").dump());
     }
 }
 
@@ -188,6 +208,7 @@ void handlers_can_replace_themselves() {
     ContextKeyService keys;
     ActionRegistry actions;
     ActionRecorder recorder{one_story({{{"once"}, {}, "Done", "done", {}}}), "desktop", keys};
+    recorder.follow("story");
     actions.observe(&recorder);
     actions.add({"once", "Once"}, [&] {
         actions.remove("once");
@@ -205,14 +226,21 @@ void handlers_can_replace_themselves() {
 void handlers_can_detach_or_clear_the_recorder() {
     ContextKeyService keys;
     ActionRegistry actions;
-    ActionRecorder recorder{one_story({{{"detach", "clear"}, {}, "Done", "done", {}}}), "desktop", keys};
+    ActionRecorder recorder{one_story({{{"detach", "clear"}, {}, "Done", {}, {"done"}}}), "desktop", keys};
     actions.observe(&recorder);
-    keys.set("done", true);
-    actions.add({"clear", "Clear"}, [&] { recorder.clear(); });
-    actions.add({"detach", "Detach"}, [&] { actions.observe(nullptr); });
+    recorder.follow("story");
+    actions.add({"clear", "Clear"}, [&] {
+        keys.set("done", true);
+        recorder.clear();
+    });
+    actions.add({"detach", "Detach"}, [&] {
+        keys.set("done", false);
+        actions.observe(nullptr);
+    });
     check(actions.invoke("clear", {}, ActionTrigger::Menu) && recorder.records().empty() &&
             recorder.progress().front().state == ActionStoryState::Idle,
         "An action that clears the recorder must not write its result afterwards");
+    recorder.follow("story");
     check(actions.invoke("detach", {}, ActionTrigger::Menu) &&
             recorder.progress().front().state == ActionStoryState::Completed,
         "Detaching during an action must still finish that action");
@@ -223,6 +251,7 @@ void handlers_can_detach_or_clear_the_recorder() {
 void both_conditions_must_hold() {
     ContextKeyService keys;
     ActionRecorder recorder{one_story({{{"load"}, {}, "Loaded", "ready", {"name", "size"}}}), "desktop", keys};
+    recorder.follow("story");
     const auto state = [&] { return recorder.progress().front().steps.front(); };
     keys.set("ready", true);
     recorder.perform("load", ActionTrigger::Click, [] {});
@@ -246,6 +275,7 @@ int main(int argc, char** argv) {
     const auto fixture = Json::parse(input);
     std::vector<TestCase> cases{
         {"shared catalog", [&] { shared_catalog(fixture); }},
+        {"shared availability", [&] { shared_availability(fixture); }},
         {"shared rejections", [&] { shared_rejections(fixture); }},
         {"shared coverage", [&] { shared_coverage(fixture); }},
         {"self-removing action", handlers_can_replace_themselves},

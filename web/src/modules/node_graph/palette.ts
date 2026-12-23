@@ -1,4 +1,10 @@
 import { formatCssColor, parseThemeColor } from "../../theme/colorResolver.ts";
+import {
+  grid_dot_contrast,
+  grid_line_contrast,
+  grid_major_dot_contrast,
+  grid_major_line_contrast,
+} from "../../theme/generated/visualLayout.ts";
 import type { GraphColor } from "./types.ts";
 
 function mix(a: string, b: string, amount: number, alpha = 255) {
@@ -32,6 +38,9 @@ export interface GraphPalette {
   light: boolean;
   font: string;
   background: string;
+  /** Canvas pattern: the ordinary marks, then the major ones. */
+  dots: readonly [string, string];
+  lines: readonly [string, string];
   text: string;
   muted: string;
   secondary: string;
@@ -106,9 +115,9 @@ export function graphPalette(style: CSSStyleDeclaration): GraphPalette {
   const limit = (surface: number, ratio: number) => (surface + 0.05) * (light ? 1 / ratio : ratio) - 0.05;
   const graphic = limit(paper, 3), tintedGraphic = limit(tinted, 3);
   const plainText = limit(paper, 4.5), tintedText = limit(tinted, 4.5);
-  function contrast(base: string, target: string, threshold: number) {
-    for (let step = 0; step <= 8; ++step) {
-      const candidate = step === 0 ? base : mix(base, target, step / 8);
+  function contrast(base: string, target: string, threshold: number, steps = 8) {
+    for (let step = 0; step <= steps; ++step) {
+      const candidate = step === 0 ? base : mix(base, target, step / steps);
       const value = luminance(candidate);
       if (light ? value <= threshold : value >= threshold) return candidate;
     }
@@ -128,20 +137,26 @@ export function graphPalette(style: CSSStyleDeclaration): GraphPalette {
     return value;
   }
 
+  const quiet = contrast(muted, text, plainText);
+  // The faintest theme ink that reaches the ratio, so every theme shows the same pattern.
+  const canvas = luminance(background);
+  const pattern = (ratio: number) => contrast(background, quiet, limit(canvas, ratio), 64);
+
   const border = ink(rule);
   const edge = ink(light ? mix(muted, text, 0.18) : mix(rule, muted, 0.78));
   const groups = new Map<GraphColor, SurfaceColors>();
   const bars = new Map<GraphColor, SurfaceColors>([["neutral", { fill: facet, border: edge }]]);
   const surfaces = new Map<GraphColor, string>();
   return {
-    light, background, text, muted, card, alt, border, rule, selected, edge, colors, facet, groupHeader, ink,
+    light, background, text, muted, quiet, card, alt, border, rule, selected, edge, colors, facet, groupHeader, ink,
+    dots: [pattern(grid_dot_contrast), pattern(grid_major_dot_contrast)],
+    lines: [pattern(grid_line_contrast), pattern(grid_major_line_contrast)],
     // Canvas labels use the native Plex masters. The dark chrome's negative
     // grade thins the 14px graph body below a device pixel at 1x.
     font: style.getPropertyValue("--workbench-plex-inset").trim() ||
       style.getPropertyValue("--workbench-inset-family").trim() || style.fontFamily || "system-ui, sans-serif",
     secondary: contrast(mix(text, muted, 0.34), text, tintedText),
     link: contrast(blue, text, tintedText),
-    quiet: contrast(muted, text, plainText),
     hover: ink(mix(border, text, 0.35), "tint"),
     selection: contrast(token("focusBorder", blue), text, plainText),
     shadowNear: light ? "#0f172a18" : "#00000048",

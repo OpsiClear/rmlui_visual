@@ -127,7 +127,11 @@ class WorkbenchController {
     std::map<std::string, std::string, std::less<>> activity_actions_;
     WorkbenchLayout last_layout_{Rect{}};
     std::string pending_focus_view_;
-    bool pending_tab_focus_ = false;
+    bool pending_tab_focus_ = false, pending_content_focus_ = false;
+    std::array<std::string, dock_area_count> presented_views_;  // The selected view of each part in the last frame.
+    // What had the keyboard when Zen Mode hid it: a control of the workbench, or else the view of a mounted pane.
+    std::string zen_control_, zen_view_;
+    bool zen_presented_ = false;
     float last_scale_ = 1.f;
     bool blocked_ = false;
     bool layout_actions_registered_ = false;
@@ -209,7 +213,8 @@ class WorkbenchController {
         observe_action(mapped ? actions_.observer() : nullptr, mapped ? action->second : std::string_view{},
             ActionTrigger::Click, std::forward<Handler>(handler));
     }
-    void notify_visibility();
+    // Returns the view whose mounted pane had the keyboard and is hidden now, if any.
+    std::string_view notify_visibility(const Workbench& workbench);
     bool editor_view(std::string_view id) const;
     void place_tab_menu(Workbench& workbench);
     bool single_editor_tab_hidden() const;
@@ -265,6 +270,8 @@ public:
     void sync_context_keys(const Workbench* workbench = nullptr, std::string_view focused_view = {},
         std::optional<std::size_t> editor_group_count = {}, std::optional<bool> editor_has_document = {},
         bool modal_open = false);
+    // Only modalOpen. Input can open or close a dialog after present(), so sync this before reading a command's status.
+    void sync_modal_key(const Workbench* workbench, bool modal_open);
 
     // A temporary editor-only presentation does not change the portable layout shared with other hosts.
     void set_editor_only(bool enabled) { layout_state_.set_editor_only(enabled); }
@@ -311,7 +318,7 @@ public:
     void request_focus(std::string_view view) {
         if (!view.empty() && layout_.has_view(view)) layout_state_.prefer_sidebar(layout_.area(view));
         pending_focus_view_ = view;
-        pending_tab_focus_ = false;
+        pending_tab_focus_ = pending_content_focus_ = false;
     }
     std::string_view pending_focus() const { return pending_focus_view_; }
     void flush_pending_focus(Workbench& workbench);

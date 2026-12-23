@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "vite";
 import solid from "vite-plugin-solid";
+import cases from "../../tests/parity/interaction_views.json" with { type: "json" };
 import { withChromium } from "./chromium.ts";
 import { findBrowserBinary } from "./findBrowserBinary.ts";
 import { nativeCapture } from "./interactionCapture.ts";
@@ -44,6 +45,9 @@ try {
     deepStrictEqual(graph, native.graph);
     const collection = await cdp.evalValue("interactionViews.collection()");
     deepStrictEqual(collection, native.collection);
+    for (const tree of [false, true]) {
+      deepStrictEqual(await cdp.evalValue(`interactionViews.marks(${tree})`), cases.marks.expected);
+    }
     // Chromium advances its own performance clock and timer queue without a wall-clock sleep.
     await cdp.send("Emulation.setVirtualTimePolicy", { policy: "advance" });
     const dialog = await cdp.evalValue("interactionViews.dialog()");
@@ -52,5 +56,6 @@ try {
   });
   console.log("Graph drags, collection gestures and modal retry parity passed");
 } finally {
-  await Deno.remove(dir, { recursive: true });
+  // Chromium can hold its profile for a while, and an error here would replace the check's own.
+  await Deno.remove(dir, { recursive: true }).catch(() => {});
 }

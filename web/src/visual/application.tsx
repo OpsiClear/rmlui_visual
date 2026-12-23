@@ -6,12 +6,12 @@ import { render } from "solid-js/web";
 import { WorkbenchIcon } from "../icons/WorkbenchIcon.tsx";
 import { loadUiConfigThemeFile, resolveUiConfigTheme } from "../protocol/config/uiConfigLoader.ts";
 import { ACTIVITY_BAR_POSITIONS } from "../protocol/generated/contracts.ts";
-import { presetFor } from "../theme/appearancePreferences.ts";
+import { presetFor, themeMode } from "../theme/appearancePreferences.ts";
 import { ThemeProvider, useTheme } from "../theme/ThemeProvider.tsx";
 import { VSCODE_BUILTIN_THEMES } from "../theme/generated/vscodeBuiltinThemes.generated.ts";
-import { findBuiltinColorTheme } from "../theme/themes/vscode/index.ts";
+import { findBuiltinColorTheme, vscodeThemePresets } from "../theme/themes/vscode/index.ts";
 import type { ThemeContextValue, ThemeMode } from "../theme/types.ts";
-import { layoutButtons, type LayoutButton } from "../workbench/components/chromeVisibility.ts";
+import { layoutButtons } from "../workbench/components/chromeVisibility.ts";
 import { EditorToolbar } from "../workbench/components/EditorToolbar.tsx";
 import Panel from "../workbench/components/Panel.tsx";
 import { WorkbenchActivityBar } from "../workbench/components/WorkbenchActivityBar.tsx";
@@ -30,16 +30,24 @@ import { CustomizeLayout } from "../workbench/layout/CustomizeLayout.tsx";
 import { type LayoutCommandBindings, useLayoutCommands } from "../workbench/layout/layoutCommands.ts";
 import { useShellLayoutState } from "../workbench/layout/useShellLayoutState.ts";
 import { addMessages, type MessageTable, t } from "../workbench/locale.ts";
-import type { QuickPickQuery } from "../workbench/quickPickProviders.ts";
-import type { ActionContext, ActionStatus, QuickPickPrompt } from "../workbench/types.ts";
+import { quickPickActions, type QuickPickQuery } from "../workbench/quickPickProviders.ts";
+import type {
+  ActionContext,
+  ActionStatus,
+  LayoutButton,
+  QuickPickPresentation,
+  QuickPickPrompt,
+} from "../workbench/types.ts";
 import { installWorkbenchText } from "../workbench/typography/dom.ts";
+import { accessibilityCommands } from "../workbench/ui/accessibilityHelp.ts";
 import { dismissHover } from "../workbench/ui/HoverTooltip.tsx";
 import { WorkbenchAccessibility } from "../workbench/ui/WorkbenchAccessibility.tsx";
 import { useWorkbenchAppearance } from "../workbench/workbenchAppearance.ts";
-import { themeSetting } from "../workbench/workbenchPreferences.ts";
-import type { SettingValue } from "../workbench/workbenchPreferencesData.ts";
+import { previousThemeSetting, themeSetting } from "../workbench/workbenchPreferences.ts";
+import { type SettingValue, validProfileTheme } from "../workbench/workbenchPreferencesData.ts";
 import { type SettingsPage, WorkbenchSettings } from "../workbench/WorkbenchSettings.tsx";
 import { ApplicationStatus, ApplicationToolbar } from "./CommandBars.tsx";
+import { type ConfirmOptions, createConfirm } from "./confirm.tsx";
 import {
   createWorkbenchController,
   layoutContextKeys,
@@ -64,7 +72,10 @@ export interface WorkbenchSlots {
   onThemeChange?: (mode: ThemeMode, name: string) => void;
   /** Wrap the built-in color theme picker, for example to report its choice or dismissal. */
   colorThemePrompt?: (prompt: QuickPickPrompt) => QuickPickPrompt;
-  /** Slot IDs currently showing, on mount and when visibility or Zen mode changes. */
+  /**
+   * Slot IDs currently showing, on mount and when visibility or Zen mode changes. The control that opened a view
+   * still has the focus then. After a mouse click it is marked `data-workbench-focus="pointer"`.
+   */
   onShowingViews?: (views: ReadonlySet<string>, zen: boolean) => void;
   /** Save settings in this browser, apart from those of other workspaces. Without it they last until the page closes. */
   workspace?: string;
@@ -109,7 +120,15 @@ export interface MountedWorkbench {
   setViewTitle(viewId: string, title: string): void;
   /** Replace runtime enablement, visibility and check marks without re-registering commands. */
   setCommandStates(states: CommandStates): void;
-  showQuickPick(prompt: Omit<QuickPickPrompt, "presentation"> & { search?: QuickPickQuery }): void;
+  /** `Search`, the default, also matches scattered letters of a title. `Picker` needs every word as typed. */
+  showQuickPick(prompt: Omit<QuickPickPrompt, "presentation"> & {
+    presentation?: QuickPickPresentation;
+    search?: QuickPickQuery;
+  }): void;
+  /** Ask before going on. False on Cancel or Escape, and when another dialog takes over. */
+  confirm(options: ConfirmOptions): Promise<boolean>;
+  /** Have screen readers say a text at their next pause. The focus stays where it is. */
+  announce(text: string): void;
   /** Set the profile's built-in color theme. Unknown IDs leave it unchanged. */
   setBuiltinColorTheme(preset: string): boolean;
   showColorThemePicker(): void;
@@ -186,6 +205,8 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
   let canDock!: () => boolean;
   let theme!: ThemeContextValue;
   let openSettings!: MountedWorkbench["openSettings"];
+  let announce!: MountedWorkbench["announce"];
+  const { confirm, ConfirmDialog } = createConfirm(store);
 
   function setBuiltinColorTheme(preset: string) {
     const data = findBuiltinColorTheme(preset);
@@ -299,12 +320,21 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
   }
 
   function menuActions(surface: string) {
-    const items = store.actionsAt(surface);
+    let items = store.actionsAt(surface);
     // Explicit menus own their ordering. Unplaced local commands remain available
     // through the palette; panel layout choices are contributed by the controller.
-    if (!surfaces.has(surface)) return items;
-    return items.filter(({ definition: { id } }) => contributed.has(id) ||
-      id.startsWith("workbench.action.positionPanel") || id.startsWith("local.layout.align."));
+    if (surfaces.has(surface)) {
+      items = items.filter(({ definition: { id } }) => contributed.has(id) ||
+        id.startsWith("workbench.action.positionPanel") || id.startsWith("local.layout.align."));
+    }
+    if (surface !== "menubar.help") return items;
+    // Help is where people look for these, so a host's own items do not replace them.
+    for (const id of [quickPickActions[">"], accessibilityCommands.help.id]) {
+      const action = store.describeAction(id);
+      if (!action?.status.visible || items.some(({ definition }) => definition.id === id)) continue;
+      items.push({ ...action, group: Infinity });
+    }
+    return items;
   }
 
   function renderView(id: string) {
@@ -393,6 +423,12 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
     const viewport = Object.keys(ui.views ?? {}).find((id) => ui.views?.[id].kind === "viewport3d");
     const editorActions = surfaces.has("editor.title") || surfaces.has("editor.breadcrumb");
 
+    function activeEditor() {
+      const { tabs, activeTabId } = store.activeEditorGroup();
+      const tab = tabs.find((item) => item.id === activeTabId);
+      return tab?.viewId ?? tab?.id;
+    }
+
     function renderEditor(id: string) {
       const body = renderView(id);
       const content = views[id];
@@ -401,11 +437,7 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
           ? content : content.closest<HTMLElement>(".workbench-editor-body");
         target?.focus({ preventScroll: true });
       }));
-      const active = () => {
-        const group = store.activeEditorGroup();
-        const tab = group.tabs.find((item) => item.id === group.activeTabId);
-        return (tab?.viewId ?? tab?.id) === id;
-      };
+      const active = () => activeEditor() === id;
       return (
         <>
           <Show when={slots.breadcrumbs && (slots.breadcrumbsFor === undefined ? active() : slots.breadcrumbsFor === id)}>
@@ -425,10 +457,18 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
     if (themeAction || colorThemeAction) onCleanup(store.onActionInvoke((id) => {
       if (id === colorThemeAction) return showColorThemePicker();
       if (id !== themeAction) return;
+      const { setting, setSetting, saveOnce } = store.preferences;
       const mode = theme.mode() === "dark" ? "light" : "dark";
-      // Going back to the manifest's own theme leaves the setting unmodified.
-      store.preferences.setSetting(themeSetting,
-        mode === theme.defaultTheme().mode ? "" : presetFor({ mode, vscodeThemeJson: null }));
+      const used = setting(themeSetting);
+      const previous = setting(previousThemeSetting);
+      // Without a theme to go back to, the manifest's own one leaves the setting unmodified.
+      const target = validProfileTheme(previous) && themeMode(vscodeThemePresets[previous]) === mode ? previous
+        : mode === theme.defaultTheme().mode ? "" : presetFor({ mode, vscodeThemeJson: null });
+      saveOnce(() => {
+        setSetting(themeSetting, target);
+        // An imported theme has no name to go back to.
+        setSetting(previousThemeSetting, used === "custom" ? "" : used);
+      });
     }));
     createEffect(on([commandStates, theme.mode], ([states, mode]) => {
       store.setRemoteActionStatuses(themeAction
@@ -475,6 +515,7 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
           zenMode={store.zenMode()}
           zenScope="workspace"
           onExitZen={commands.exitZen}
+          onFocusEditor={() => store.focusView(activeEditor() ?? "")}
           topBar={
             <Show when={store.titleBar().visible}>
               <WorkbenchTitleBar
@@ -565,15 +606,18 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
           opener={(open) => { openSettings = open; }}
           widgetShortcut={(id, focused, key) => {
             if (!contributed.has(id) || !root.contains(focused)) return false;
-            // Collections own navigation and activation, but not Escape.
-            if (key === "Escape" && focused.matches(".rvis-collection .workbench-collection-row")) return true;
-            // A toolbar press should not eat the next printable command.
-            return (key === "Escape" || (key.length === 1 && key !== " ")) &&
+            // A button or a list row has its own use for Enter, Space and the arrows, but not for Escape or a letter.
+            if (key !== "Escape" && (key.length !== 1 || key === " ")) return false;
+            return focused.matches(".rvis-collection .workbench-collection-row") ||
               !!focused.closest('button, [role="button"]');
           }}
         />
         <WorkbenchQuickPick store={store} />
-        <WorkbenchAccessibility store={store} history={[]} notifications={[]} />
+        <ConfirmDialog />
+        <WorkbenchAccessibility
+          store={store} history={[]} notifications={[]}
+          announcer={(say) => { announce = say; }}
+        />
       </>
     );
   }
@@ -596,14 +640,14 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
     );
   }, root);
   return {
-    controller, reveal, setBadge, setViewTitle, setCommandStates, dispose,
+    controller, reveal, setBadge, setViewTitle, setCommandStates, dispose, confirm, announce,
     openEditor, closeEditor, isEditorOpen: (id) => !!editorGroup(id),
     setBuiltinColorTheme, showColorThemePicker, openSettings,
     setting: store.preferences.setting,
     setSetting: (id, value, options) =>
       store.preferences.setSetting(id, value, options?.session ? "session" : undefined),
-    showQuickPick({ search, ...prompt }) {
-      store.showQuickPick({ ...prompt, presentation: "Search" }, search);
+    showQuickPick({ search, presentation = "Search", ...prompt }) {
+      store.showQuickPick({ ...prompt, presentation }, search);
     },
   };
 }

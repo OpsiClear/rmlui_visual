@@ -17,7 +17,9 @@ export interface ActionInteraction {
 }
 
 export interface ActionStoryStep {
-  /** Alternatives. Any one of them satisfies the step. */
+  /** What to do, where the first action's own name does not say it. */
+  title?: string;
+  /** Alternatives. Any one of them performs the step. */
   actions: readonly string[];
   /** Every user trigger when the document omits them. */
   triggers: readonly ActionTrigger[];
@@ -29,10 +31,17 @@ export interface ActionStoryStep {
 
 export interface ActionStory {
   id: string;
+  /** Heading in the list of stories. */
+  group?: string;
   role: string;
   want: string;
   benefit: string;
+  /** What to do before the story can start, as an instruction. */
   given?: string;
+  /** When-clause that holds while the story can start. */
+  when?: string;
+  /** More words to find the story by. */
+  keywords?: string;
   hosts: readonly ActionStoryHost[];
   steps: readonly ActionStoryStep[];
 }
@@ -42,13 +51,24 @@ export interface ActionStoryCatalog {
   stories: readonly ActionStory[];
 }
 
-/** `pending` means the declared result has not been seen yet, not that it failed. */
-export type ActionStepState = "idle" | "pending" | "met" | "unmet";
+/** `pending` means the step's action ran and its result has not been seen yet, not that it failed. */
+export type ActionStepState = "idle" | "pending" | "met";
 
 export interface ActionStoryProgress {
   story: string;
-  state: "idle" | "active" | "completed" | "unmet";
+  /** Completed once every step that is not optional is met. */
+  state: "idle" | "active" | "completed";
+  /** A met step stays met until the story is started over. */
   steps: ActionStepState[];
+  /** The step to do next, unless the story is completed. */
+  current?: number;
+}
+
+export interface ActionStoryMatch {
+  story: string;
+  step: number;
+  /** `idle` once the wait for the result has ended without it. */
+  state: ActionStepState;
 }
 
 export interface ActionRecord {
@@ -57,20 +77,30 @@ export interface ActionRecord {
   parent: number;
   action: string;
   trigger: ActionTrigger;
-  matches: { story: string; step: number; state: ActionStepState }[];
+  /** The step it counts for, in the story that was followed when it started. */
+  match?: ActionStoryMatch;
 }
 
 export interface ActionRecorder {
   /** Record an action around `run`. Only its synchronous part is observed. */
   perform<Result>(id: string, trigger: ActionTrigger, run: () => Result): Result;
-  /** Check pending results against the current context keys. */
+  /** Look for results in the current context keys. */
   refresh(): void;
+  /** Follow this story, or none. Only the followed story advances, and the others keep their progress. */
+  follow(story?: string): void;
+  followed(): string | undefined;
+  /** Forget the progress of one story. */
+  restart(story: string): void;
+  /** Whether the story can start now. */
+  available(story: string): boolean;
   progress(): ActionStoryProgress[];
   /** Oldest first. */
   records(): ActionRecord[];
   /** Records lost to the capacity limit. */
   dropped(): number;
+  /** Forget records and progress, and follow nothing. */
   clear(): void;
+  /** Called after each action the user started, and when the followed story or its progress changes. */
   subscribe(listener: () => void): () => void;
 }
 
@@ -103,6 +133,16 @@ export function parseActionStories(document: unknown): ActionStoryCatalog {
     if (isText(value)) return value;
     report(where, key + " must be nonempty text");
     return "";
+  }
+
+  function optionalText(input: Fields, key: string, where: string): string | undefined {
+    return input[key] === undefined ? undefined : text(input, key, where);
+  }
+
+  function clause(input: Fields, key: string, where: string): string | undefined {
+    const source = optionalText(input, key, where);
+    if (source && !parseWhenClause(source)) report(where, `invalid ${key} clause`);
+    return source;
   }
 
   function texts(input: Fields, key: string, where: string): string[] {
@@ -152,35 +192,31 @@ export function parseActionStories(document: unknown): ActionStoryCatalog {
     });
   }
 
-  function readStep(value: unknown, where: string, end: boolean): ActionStoryStep[] {
-    const input = fields(value, where, ["actions", "triggers", "result", "expect", "changes", "optional"]);
+  function readStep(value: unknown, where: string): ActionStoryStep[] {
+    const input = fields(value, where, ["title", "actions", "triggers", "result", "expect", "changes", "optional"]);
     if (!input) return [];
     const { expect, changes, optional } = input;
-    const step: ActionStoryStep = {
+    if (expect === undefined && changes === undefined) report(where, "needs expect or changes");
+    if (optional !== undefined && typeof optional !== "boolean") report(where, "optional must be true or false");
+    return [{
+      title: optionalText(input, "title", where),
       actions: texts(input, "actions", where),
       triggers: choices(input, "triggers", where, "trigger", triggers, userTriggers),
       result: text(input, "result", where),
+      expect: clause(input, "expect", where),
+      changes: changes === undefined ? undefined : texts(input, "changes", where),
       optional: optional === true,
-    };
-    if (expect !== undefined) {
-      step.expect = text(input, "expect", where);
-      if (step.expect && !parseWhenClause(step.expect)) report(where, "invalid expect clause");
-    }
-    if (changes !== undefined) step.changes = texts(input, "changes", where);
-    if (expect === undefined && changes === undefined) report(where, "needs expect or changes");
-    if (optional !== undefined && typeof optional !== "boolean") report(where, "optional must be true or false");
-    if (step.optional && end) report(where, "the first and last steps cannot be optional");
-    return [step];
+    }];
   }
 
   function readSteps({ steps }: Fields, where: string): ActionStoryStep[] {
-    if (Array.isArray(steps) && steps.length) {
-      return steps.flatMap((step, index) =>
-        readStep(step, `${where} step ${index + 1}`, index === 0 || index === steps.length - 1)
-      );
+    if (!Array.isArray(steps) || !steps.length) {
+      report(where, "steps must be a nonempty list");
+      return [];
     }
-    report(where, "steps must be a nonempty list");
-    return [];
+    const read = steps.flatMap((step, index) => readStep(step, `${where} step ${index + 1}`));
+    if (read.length && read.every(({ optional }) => optional)) report(where, "needs a step that is not optional");
+    return read;
   }
 
   const catalog: ActionStoryCatalog = { interactions: [], stories: [] };
@@ -193,16 +229,22 @@ export function parseActionStories(document: unknown): ActionStoryCatalog {
         hosts: choices(entry, "hosts", where, "host", hosts, hosts),
       }));
     }
-    const known = ["id", "role", "want", "benefit", "given", "hosts", "steps"];
-    catalog.stories = items(input, "stories", "story", known, (entry, where) => ({
-      id: text(entry, "id", where),
-      role: text(entry, "role", where),
-      want: text(entry, "want", where),
-      benefit: text(entry, "benefit", where),
-      given: entry.given === undefined ? undefined : text(entry, "given", where),
-      hosts: choices(entry, "hosts", where, "host", hosts, hosts),
-      steps: readSteps(entry, where),
-    }));
+    const known = ["id", "group", "role", "want", "benefit", "given", "when", "keywords", "hosts", "steps"];
+    catalog.stories = items(input, "stories", "story", known, (entry, where) => {
+      if (entry.when !== undefined && entry.given === undefined) report(where, "when needs given");
+      return {
+        id: text(entry, "id", where),
+        group: optionalText(entry, "group", where),
+        role: text(entry, "role", where),
+        want: text(entry, "want", where),
+        benefit: text(entry, "benefit", where),
+        given: optionalText(entry, "given", where),
+        when: clause(entry, "when", where),
+        keywords: optionalText(entry, "keywords", where),
+        hosts: choices(entry, "hosts", where, "host", hosts, hosts),
+        steps: readSteps(entry, where),
+      };
+    });
   }
   if (problems.length) throw new Error(problems.join("\n"));
   return catalog;
@@ -253,38 +295,43 @@ export function storiesForAction(catalog: ActionStoryCatalog, id: string, host: 
 }
 
 type ContextKeys = Readonly<Record<string, unknown>>;
+type Condition = (context: ContextKeys) => boolean;
 
 interface Tracked {
   story: ActionStory;
-  expects: (((context: ContextKeys) => boolean) | undefined)[];
+  when?: Condition;
+  expects: (Condition | undefined)[];
+  /** Steps without `changes`. They are met whenever their result holds. */
+  lasting: number[];
   steps: ActionStepState[];
-  /** The last matched step, or -1. Only this step can be pending. */
-  cursor: number;
-  /** Values of that step's `changes` keys before its latest action. */
-  before?: unknown[];
+  /** The step that an action finished most recently. */
+  last: number;
 }
 
-function storyState({ story, steps, cursor }: Tracked): ActionStoryProgress["state"] {
-  if (cursor < 0) return "idle";
-  if (steps.some((state, index) => state === "unmet" && !story.steps[index].optional)) return "unmet";
-  return steps.at(-1) === "met" ? "completed" : "active";
+/** An action of a story whose result has not been seen, because its handler still runs or the result is late. */
+interface Attempt {
+  entry: Tracked;
+  /** Every step that names the action, or the one that waits. */
+  candidates: number[];
+  before: ContextKeys;
+  record: ActionRecord;
 }
 
-function nextStep(entry: Tracked, id: string, trigger: ActionTrigger): number {
-  const { story: { steps }, cursor } = entry;
-  const matches = (index: number) => steps[index].actions.includes(id) && steps[index].triggers.includes(trigger);
-  // One action can both end a story and start it, as a toggle does. A completed story starts over.
-  if (matches(0) && storyState(entry) === "completed") return 0;
-  // Optional steps can be skipped, up to and including the next required one.
-  for (let index = cursor + 1; index < steps.length; index++) {
-    if (matches(index)) return index;
-    if (!steps[index].optional) break;
-  }
-  if (cursor >= 0 && matches(cursor)) return cursor;
-  return matches(0) ? 0 : -1;
+function storyProgress({ story, steps, last }: Tracked): ActionStoryProgress {
+  const missing = steps.findIndex((state, index) => state !== "met" && !story.steps[index].optional);
+  const progress: ActionStoryProgress = { story: story.id, state: "completed", steps: [...steps] };
+  if (missing < 0) return progress;
+  progress.state = steps.every((state) => state === "idle") ? "idle" : "active";
+  // Only an action moves the user on. A step whose result held anyway may come long before its turn.
+  const next = steps.findIndex((state, index) => index > last && state !== "met");
+  progress.current = next < 0 ? missing : next;
+  return progress;
 }
 
-/** Follow the host's stories as actions run. Keeps IDs only, in memory: no titles, parameters or context values. */
+/**
+ * Follow the user through one story at a time, in memory only. Records and progress keep IDs and states: no titles,
+ * parameters or context values. `context` must return a value that later changes leave alone.
+ */
 export function createActionRecorder(
   catalog: ActionStoryCatalog,
   host: ActionStoryHost,
@@ -293,108 +340,150 @@ export function createActionRecorder(
 ): ActionRecorder {
   const tracked = catalog.stories.filter((story) => story.hosts.includes(host)).map((story): Tracked => ({
     story,
-    expects: story.steps.map(({ expect }) => expect === undefined ? undefined : parseWhenClause(expect)!),
+    when: story.when ? parseWhenClause(story.when)! : undefined,
+    expects: story.steps.map(({ expect }) => expect ? parseWhenClause(expect)! : undefined),
+    lasting: story.steps.flatMap(({ changes }, index) => changes ? [] : [index]),
     steps: story.steps.map(() => "idle"),
-    cursor: -1,
+    last: -1,
   }));
   const listeners = new Set<() => void>();
   const running: number[] = [];
-  let matched: Tracked[] = [];
+  let followed: Tracked | undefined;
+  let attempt: Attempt | undefined;
   let entries: ActionRecord[] = [];
   let lost = 0;
   let sequence = 0;
-  let stale = false;
 
+  function find(id: string): Tracked {
+    const entry = tracked.find(({ story }) => story.id === id);
+    if (!entry) throw new Error(`Unknown story on ${host}: ${id}`);
+    return entry;
+  }
+
+  // The user's action reports once, after its handler and everything the handler called.
   function changed() {
+    if (running.length) return;
     for (const listener of [...listeners]) listener();
   }
 
-  // Repeats of a step share its verdict.
-  function settle(entry: Tracked, state: ActionStepState) {
-    entry.steps[entry.cursor] = state;
-    for (const { matches } of entries) {
-      for (const match of matches) {
-        if (match.story === entry.story.id && match.state === "pending") match.state = state;
-      }
+  function drop() {
+    if (!attempt) return;
+    const { entry: { steps }, candidates: [step], record: { match } } = attempt;
+    if (steps[step] === "pending") steps[step] = "idle";
+    if (match) match.state = "idle";
+    attempt = undefined;
+  }
+
+  function judge(current: Attempt, keys: ContextKeys): boolean {
+    const { entry, candidates, before, record } = current;
+    const { story, steps, expects } = entry;
+    // An unfinished step goes first even if it has to wait. The host may publish its keys after the handler, so the
+    // result of a finished step can still seem to hold.
+    const unfinished = candidates.filter((step) => steps[step] !== "met");
+    const eligible = unfinished.length ? unfinished : candidates;
+    const done = eligible.find((step) => {
+      const { changes } = story.steps[step];
+      return expects[step]?.(keys) !== false && (!changes || changes.some((key) => keys[key] !== before[key]));
+    });
+    if (done !== undefined) {
+      steps[done] = "met";
+      entry.last = done;
+      record.match = { story: story.id, step: done, state: "met" };
+      attempt = undefined;
+      return true;
     }
+    if (record.match) return false;
+    // The handler may have opened another story. Nothing waits in one that is not followed.
+    const [step] = eligible;
+    const waits = entry === followed;
+    record.match = { story: story.id, step, state: waits ? "pending" : "idle" };
+    if (!waits) attempt = undefined;
+    else {
+      current.candidates = [step];
+      if (steps[step] !== "met") steps[step] = "pending";
+    }
+    return false;
   }
 
-  function begin(entry: Tracked, step: number, keys: ContextKeys) {
-    if (step !== entry.cursor && entry.steps[entry.cursor] === "pending") settle(entry, "unmet");
-    if (step < entry.cursor) entry.steps.fill("idle");
-    entry.cursor = step;
-    entry.steps[step] = "pending";
-    entry.before = entry.story.steps[step].changes?.map((key) => keys[key]);
-  }
-
-  function check(candidates: readonly Tracked[]) {
+  // A handler can pass through states the user never sees, so nothing looks while one runs.
+  function look(): boolean {
     let keys: ContextKeys | undefined;
-    let settled = false;
-    for (const entry of candidates) {
-      const { story, steps, cursor, expects, before } = entry;
-      if (steps[cursor] !== "pending") continue;
-      const now = keys ??= context();
-      if (expects[cursor]?.(now) === false) continue;
-      if (before && !story.steps[cursor].changes!.some((key, index) => now[key] !== before[index])) continue;
-      settle(entry, "met");
-      settled = true;
+    let found = !!attempt && judge(attempt, keys = context());
+    if (!followed) return found;
+    const { steps, expects, lasting } = followed;
+    for (const step of lasting) {
+      if (steps[step] === "met" || !expects[step]!(keys ??= context())) continue;
+      steps[step] = "met";
+      found = true;
     }
-    return settled;
+    return found;
   }
 
   function refresh() {
-    // A handler can pass through states the user never sees. Look once it has finished.
-    if (running.length) stale = true;
-    else if (check(tracked)) changed();
+    if (!running.length && look()) changed();
   }
 
   function perform<Result>(action: string, trigger: ActionTrigger, run: () => Result): Result {
     const parent = running.at(-1) ?? 0;
-    const matches: ActionRecord["matches"] = [];
+    const record: ActionRecord = { sequence: ++sequence, parent, action, trigger: parent ? "program" : trigger };
     if (!parent) {
-      // A result that arrived since the last check still counts for the step that asked for it.
-      check(tracked);
-      let keys: ContextKeys | undefined;
-      for (const entry of tracked) {
-        const step = nextStep(entry, action, trigger);
-        if (step < 0) continue;
-        begin(entry, step, keys ??= context());
-        matched.push(entry);
-        matches.push({ story: entry.story.id, step, state: "pending" });
+      // A result that arrived since the last look still counts for the step that asked for it.
+      look();
+      const candidates = followed?.story.steps.flatMap(({ actions, triggers }, index) =>
+        actions.includes(action) && triggers.includes(trigger) ? [index] : []
+      );
+      if (candidates?.length) {
+        drop();
+        attempt = { entry: followed!, candidates, before: context(), record };
       }
     }
-    entries.push({ sequence: ++sequence, parent, action, trigger: parent ? "program" : trigger, matches });
+    entries.push(record);
     if (entries.length > capacity) {
       entries.shift();
       lost++;
     }
-    running.push(sequence);
+    running.push(record.sequence);
     try {
       return run();
     } finally {
       running.pop();
-      if (!parent) {
-        check(stale ? tracked : matched);
-        matched = [];
-        stale = false;
-        changed();
-      }
+      if (!parent) look();
+      changed();
     }
   }
 
   return {
     perform,
     refresh,
-    progress: () => tracked.map((entry) => ({ story: entry.story.id, state: storyState(entry), steps: [...entry.steps] })),
-    records: () => entries.map((entry) => ({ ...entry, matches: entry.matches.map((match) => ({ ...match })) })),
+    follow(id) {
+      const next = id === undefined ? undefined : find(id);
+      // An action still running counts for the story it started in. One that waits does not.
+      if (next !== followed && attempt?.record.match) drop();
+      followed = next;
+      if (!running.length) look();
+      changed();
+    },
+    followed: () => followed?.story.id,
+    restart(id) {
+      const entry = find(id);
+      if (attempt?.entry === entry) drop();
+      entry.steps.fill("idle");
+      entry.last = -1;
+      if (!running.length) look();
+      changed();
+    },
+    available: (id) => find(id).when?.(context()) ?? true,
+    progress: () => tracked.map(storyProgress),
+    records: () => structuredClone(entries),
     dropped: () => lost,
     clear() {
       entries = [];
-      matched = [];
+      followed = undefined;
+      attempt = undefined;
       lost = 0;
       for (const entry of tracked) {
         entry.steps.fill("idle");
-        entry.cursor = -1;
+        entry.last = -1;
       }
       changed();
     },

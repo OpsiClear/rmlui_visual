@@ -101,13 +101,15 @@ void append_view_colors(std::string& css, const ResolvedColors& colors, bool hig
             if (const char* shown = shown_color(id, colors, high_contrast)) it = colors.find(shown);
         return it == colors.end() ? ThemeColor{0, 0, 0, 0} : it->second;
     };
-    const auto over = [](ThemeColor ink, ThemeColor paper) {
-        const auto channel = [&](double x, double y) { return std::trunc(y - ink.a * (y - x)); };
-        return ThemeColor{channel(ink.r, paper.r), channel(ink.g, paper.g), channel(ink.b, paper.b), 1};
+    // Exact, unlike the registry's arithmetic: truncated channels misjudge a color at the limit.
+    const auto blend = [](const ThemeColor& from, const ThemeColor& to, double share) {
+        const auto channel = [share](double x, double y) { return x + share * (y - x); };
+        return ThemeColor{channel(from.r, to.r), channel(from.g, to.g), channel(from.b, to.b), 1};
     };
-    const auto luminance = [](ThemeColor value) {
-        const auto rgb = (std::uint32_t(value.r) << 16) | (std::uint32_t(value.g) << 8) | std::uint32_t(value.b);
-        return std::round(relative_luminance(rgb) * 10000) / 10000;
+    const auto over = [&](const ThemeColor& ink, const ThemeColor& paper) { return blend(paper, ink, ink.a); };
+    const auto contrast = [](const ThemeColor& left, const ThemeColor& right) {
+        const double a = relative_luminance(left) + 0.05, b = relative_luminance(right) + 0.05;
+        return std::max(a, b) / std::min(a, b);
     };
     // The rail is visible through the button in every state. Round the two contributions
     // before painting the ring so RmlUi doesn't truncate the premultiplied border ink.
@@ -123,32 +125,50 @@ void append_view_colors(std::string& css, const ResolvedColors& colors, bool hig
     } else css += "var(--vscode-focusBorder)";
     css += ";\n";
     const auto editor = color("editor.background");
+    const auto declare = [&](const char* name, const std::string& value) {
+        css += "    --workbench-contrast-" + std::string(name) + ": " + value + ";\n";
+    };
+    const auto variable = [](std::string_view id) { return "var(" + color_variable(id) + ")"; };
     // Match the web resolver: tint a flat surface before rasterizing selection text and outlines.
-    const auto selection_fill = [&](const char* name, const char* id, ThemeColor surface) {
-        css += "    --workbench-contrast-" + std::string(name) + ": ";
-        if (surface.a == 1) {
-            const auto ink = color(id);
-            const double alpha = std::round(ink.a * 255) / 255;
-            const auto channel = [alpha](double base, double tint) { return base + alpha * (tint - base); };
-            css += css_color({channel(surface.r, ink.r), channel(surface.g, ink.g), channel(surface.b, ink.b), 1});
-        } else css += "var(" + color_variable(id) + ")";
-        css += ";\n";
+    const auto selection_fill = [&](const char* name, const char* id, const ThemeColor& surface) {
+        const auto ink = color(id);
+        declare(name, surface.a == 1 ? css_color(blend(surface, ink, std::round(ink.a * 255) / 255)) : variable(id));
     };
     selection_fill("table-selection", "list.activeSelectionBackground", editor);
     selection_fill("table-inactive-selection", "list.inactiveSelectionBackground", color("panel.background"));
+    const auto extreme = [&](const ThemeColor& paper) {
+        constexpr ThemeColor white{255, 255, 255, 1}, black{0, 0, 0, 1};
+        return contrast(white, paper) > contrast(black, paper) ? white : black;
+    };
+    // The color itself, or the nearest one toward black or white that is legible.
+    const auto legible = [&](const char* id, const ThemeColor& paper, double minimum) {
+        const auto own = over(color(id), paper);
+        if (contrast(own, paper) >= minimum) return variable(id);
+        auto ink = own;
+        for (int step = 1; contrast(ink, paper) < minimum; ++step) {
+            ink = blend(own, extreme(paper), step / 20.);
+            for (auto* channel : {&ink.r, &ink.g, &ink.b}) *channel = std::round(*channel);
+        }
+        return css_color(ink);
+    };
+    const auto painted = [&](const char* fill, const char* surface) {
+        return over(color(fill), surface ? over(color(surface), editor) : editor);
+    };
     const auto role = [&](const char* name, const char* id, const char* fill, double minimum,
             const char* fallback = nullptr, const char* surface = nullptr) {
-        const auto paper = over(color(fill), surface ? over(color(surface), editor) : editor);
-        const auto background = luminance(paper) + 0.05;
+        const auto paper = painted(fill, surface);
         const auto readable = [&](const char* candidate) {
-            const auto ink = luminance(over(color(candidate), paper)) + 0.05;
-            return std::max(ink, background) >= minimum * std::min(ink, background);
+            return contrast(over(color(candidate), paper), paper) >= minimum;
         };
-        const auto selected = readable(id) ? id : !fallback ? nullptr : readable(fallback) ? fallback : "foreground";
-        css += "    --workbench-contrast-" + std::string(name) + ": ";
-        if (selected) css += "var(" + color_variable(selected) + ")";
-        else css += background * background < 1.05 * 0.05 ? "#ffffffff" : "#000000ff";
-        css += ";\n";
+        const char* selected = readable(id) ? id : !fallback ? nullptr : readable(fallback) ? fallback :
+            readable("foreground") ? "foreground" : nullptr;
+        declare(name, selected ? variable(selected) :
+            fallback ? legible(id, paper, minimum) : css_color(extreme(paper)));
+    };
+    // Unlike role(), keeps the hue where it says something: a link, an error, the focus or a muted label.
+    const auto tone = [&](const char* name, const char* id, const char* fill, double minimum,
+            const char* surface = nullptr) {
+        declare(name, legible(id, painted(fill, surface), minimum));
     };
     role("activity-separator", "descriptionForeground", "activityBar.background", 3, "activityBar.foreground");
     role("activity-label", "activityBar.inactiveForeground", "activityBar.background", 4.5, "activityBar.foreground");
@@ -172,6 +192,16 @@ void append_view_colors(std::string& css, const ResolvedColors& colors, bool hig
     role("menu-muted", "disabledForeground", "menu.background", 4.5, "descriptionForeground");
     role("status-muted", "disabledForeground", "statusBar.background", 4.5, "statusBar.foreground");
     role("selection", "list.focusAndSelectionOutline", "list.activeSelectionBackground", 3, "menu.selectionBorder");
+    constexpr auto dialog = "editorWidget.background", picker = "quickInput.background";
+    tone("dialog-label", "descriptionForeground", dialog, 4.5);
+    tone("dialog-link", "textLink.foreground", dialog, 4.5);
+    tone("dialog-error", "errorForeground", dialog, 4.5);
+    tone("dialog-focus", "focusBorder", dialog, 3);
+    tone("dialog-field", "input.foreground", "input.background", 4.5, dialog);
+    tone("dialog-secondary-hover", "button.secondaryForeground", "button.secondaryHoverBackground", 4.5, dialog);
+    tone("quick-pick-detail", "descriptionForeground", picker, 4.5);
+    tone("quick-pick-heading", "pickerGroup.foreground", picker, 4.5);
+    tone("quick-pick-selection", "quickInputList.focusForeground", "quickInputList.focusBackground", 4.5, picker);
 }
 
 }
@@ -224,6 +254,17 @@ void refresh_design_metrics(Rml::Element& body) {
         body.SetProperty(token.name, token.value);
         if (original) body.SetProperty(token.name, *original);
         else body.RemoveProperty(token.name);
+    }
+    // RmlUi computes these two before it looks for changed variables, so the outermost element of a view that takes one
+    // from var() would keep it, with all that inherits it. A change of an inherited property reaches every element.
+    for (const auto id : {Rml::PropertyId::FontSize, Rml::PropertyId::LineHeight}) {
+        const auto& declared = body.GetLocalStyleProperties();
+        if (const auto own = declared.find(id); own != declared.end()) {
+            body.SetProperty(id, own->second);
+        } else {
+            body.SetProperty(id, Rml::Property(1.f, Rml::Unit::EM));
+            body.RemoveProperty(id);
+        }
     }
 }
 

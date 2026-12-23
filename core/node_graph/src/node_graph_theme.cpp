@@ -1,5 +1,7 @@
 #include "node_graph_theme.hpp"
 
+#include <rmlui_visual/visual_layout.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -47,10 +49,10 @@ double ink_limit(bool light, double paper, double ratio) {
     return (paper + 0.05) * (light ? 1.0 / ratio : ratio) - 0.05;
 }
 
-Color contrast_ink(bool light, Color color, Color target, double limit) {
+Color contrast_ink(bool light, Color color, Color target, double limit, int steps = 8) {
     // Keep the theme hue whenever possible. Alpha is not an emphasis control for essential ink.
-    for (int step = 0; step <= 8; ++step) {
-        const Color ink = step == 0 ? color : mix_color(color, target, step / 8.0);
+    for (int step = 0; step <= steps; ++step) {
+        const Color ink = step == 0 ? color : mix_color(color, target, static_cast<double>(step) / steps);
         const double value = linear_luminance(ink);
         if (light ? value <= limit : value >= limit) return alpha_color(ink, 255);
     }
@@ -176,9 +178,6 @@ NodeGraphPalette make_node_graph_palette(const Workbench* workbench, bool light_
     p.shadow_near = p.light ? alpha_color(Color{15, 23, 42, 255}, 24) : alpha_color(pure_black, 72);
     p.shadow_far = p.light ? alpha_color(Color{15, 23, 42, 255}, 10) : alpha_color(pure_black, 34);
 
-    p.grid_minor = alpha_color(p.text_muted, p.light ? 30 : 18);
-    p.grid_major = alpha_color(p.text_muted, p.light ? 56 : 34);
-
     p.group_bg = p.light ? alpha_color(Color{230, 236, 243, 255}, 178)
                          : alpha_color(Color{22, 26, 34, 255}, 190);
     p.group_header_bg = p.light ? alpha_color(Color{220, 228, 238, 255}, 242)
@@ -207,6 +206,14 @@ NodeGraphPalette make_node_graph_palette(const Workbench* workbench, bool light_
     p.text_secondary = graph_text_color(p, mix_color(p.text_primary, p.text_muted, 0.34));
     p.text_link = graph_text_color(p, p.blue);
     p.text_quiet = contrast_ink(p.light, p.text_muted, p.text_primary, plain_text);
+    // The faintest theme ink that reaches the ratio, so every theme shows the same pattern.
+    const auto pattern = [&p, canvas = linear_luminance(p.canvas_bg)](double ratio) {
+        return contrast_ink(p.light, p.canvas_bg, p.text_quiet, ink_limit(p.light, canvas, ratio), 64);
+    };
+    p.grid_dot = pattern(design::grid_dot_contrast);
+    p.grid_major_dot = pattern(design::grid_major_dot_contrast);
+    p.grid_line = pattern(design::grid_line_contrast);
+    p.grid_major_line = pattern(design::grid_major_line_contrast);
     p.card_border = graph_ink_color(p, p.card_rule);
     p.card_hover_border = graph_ink_color(p, mix_color(p.card_border, p.text_primary, 0.35), true);
     p.card_selected_border = contrast_ink(p.light, focus, p.text_primary, plain_text);

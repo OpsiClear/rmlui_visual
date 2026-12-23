@@ -1,6 +1,5 @@
 import { createEffect, createMemo, createSignal, type JSX, onCleanup, Show } from "solid-js";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
-import { hasOpenKeyboardDialog } from "../../utils/keyboardEventUtils.ts";
 import { isHorizontalPanel, panelResizeBounds } from "../layout/shellLayoutState.ts";
 import { t } from "../locale.ts";
 import { ToolButton, toolHint } from "../ui/HoverTooltip.tsx";
@@ -109,25 +108,8 @@ export function WorkbenchPanelArea(
   }
 
   function closePanel() {
-    const doc = panel.ownerDocument;
-    const shell = panel.contains(doc.activeElement) && panel.closest(".app-shell");
-    if (props.closeAction) {
-      if (!props.store.invokeAction(props.closeAction, {}, "click")) return;
-    } else props.store.setAreaCollapsed("Panel", true);
-    if (
-      !shell || props.store.quickPick() || props.store.dialog()?.open ||
-      hasOpenKeyboardDialog(doc)
-    ) return;
-
-    const toggle = shell.querySelector<HTMLButtonElement>(
-      '.workbench-titlebar button[data-dock-toggle="Panel"]:enabled',
-    );
-    toggle?.focus({ preventScroll: true });
-    if (doc.activeElement !== toggle) {
-      shell.querySelector<HTMLElement>(
-        ".workbench-editor-group.active .workbench-editor-body",
-      )?.focus({ preventScroll: true });
-    }
+    if (props.closeAction) props.store.invokeAction(props.closeAction, {}, "click");
+    else props.store.setAreaCollapsed("Panel", true);
   }
 
   const close = createMemo(() => props.closeAction ? props.store.describeAction(props.closeAction) : undefined);

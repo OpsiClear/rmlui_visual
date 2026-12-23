@@ -1294,7 +1294,7 @@ body:has(.app-top-bar-area:not([hidden]) > .workbench-titlebar:not(.workbench-ti
   border-color: var(--vscode-focusBorder);
 }
 .workbench-quick-pick-input::placeholder {
-  color: var(--vscode-input-placeholderForeground);
+  color: var(--workbench-contrast-placeholder);
 }
 .workbench-quick-pick-hint {
   position: absolute;
@@ -1302,7 +1302,7 @@ body:has(.app-top-bar-area:not([hidden]) > .workbench-titlebar:not(.workbench-ti
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--vscode-input-placeholderForeground);
+  color: var(--workbench-contrast-placeholder);
   pointer-events: none;
 }
 .workbench-quick-pick-help {
@@ -1350,7 +1350,7 @@ body:has(.app-top-bar-area:not([hidden]) > .workbench-titlebar:not(.workbench-ti
 }
 .workbench-quick-pick-row.selected {
   background-color: var(--vscode-quickInputList-focusBackground);
-  color: var(--vscode-quickInputList-focusForeground);
+  color: var(--workbench-contrast-quick-pick-selection);
 }
 .workbench-quick-pick-caption {
   width: 100%;
@@ -1376,13 +1376,16 @@ body:has(.app-top-bar-area:not([hidden]) > .workbench-titlebar:not(.workbench-ti
 }
 .workbench-quick-pick-category,
 .workbench-quick-pick-detail,
-.workbench-quick-pick-empty {
-  color: var(--vscode-descriptionForeground);
+.workbench-quick-pick-empty,
+.workbench-quick-pick-results[role="listbox"] .workbench-quick-pick-row[aria-disabled="false"] .workbench-shortcut {
+  color: var(--workbench-contrast-quick-pick-detail);
 }
 .workbench-quick-pick-detail {
   line-height: var(--line-detail);
 }
-.workbench-quick-pick-row.selected :is(.workbench-quick-pick-category, .workbench-quick-pick-detail) {
+/* The muted color is not legible on the fill of a selected or hovered row. */
+.workbench-quick-pick-results .workbench-quick-pick-row:is(.selected, :hover)[aria-disabled="false"]
+  :is(.workbench-quick-pick-category, .workbench-quick-pick-detail, .workbench-shortcut) {
   color: inherit;
 }
 .workbench-quick-pick-row[aria-disabled="false"] .workbench-quick-pick-match {
@@ -1401,14 +1404,18 @@ body:has(.app-top-bar-area:not([hidden]) > .workbench-titlebar:not(.workbench-ti
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--vscode-pickerGroup-foreground);
+  color: var(--workbench-contrast-quick-pick-heading);
   border-top: var(--border-width) solid var(--vscode-pickerGroup-border);
 }
-.workbench-quick-pick-priority {
+.workbench-quick-pick-heading {
   padding-inline: calc(var(--space-3) + var(--border-width));
 }
-.workbench-quick-pick-priority:first-child {
+.workbench-quick-pick-heading:first-child {
   border-top-color: transparent;
+}
+/* Scroll a heading into view together with its first row. */
+.workbench-quick-pick-separator + .workbench-quick-pick-row {
+  scroll-margin-block-start: var(--size-quick-pick-separator);
 }
 .workbench-quick-pick-empty {
   padding: var(--space-2) var(--space-3);
@@ -1438,7 +1445,7 @@ body:has(.app-top-bar-area:not([hidden]) > .workbench-titlebar:not(.workbench-ti
   margin-top: var(--space-2);
   border-top: var(--border-width) solid var(--vscode-pickerGroup-border);
   font-size: var(--font-caption);
-  color: var(--vscode-descriptionForeground);
+  color: var(--workbench-contrast-quick-pick-detail);
 }
 .workbench-quick-pick-footer > span {
   flex: 1 1 var(--size-command-center-min);

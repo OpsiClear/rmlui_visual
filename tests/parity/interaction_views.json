@@ -69,6 +69,22 @@
       {"key":"Enter", "events":["select:file"]}
     ]
   },
+  "marks": {
+    "rows": [
+      {"id":"done", "title":"Open the report", "detail":"The report is open", "depth":0, "layout":"Wrapped", "color":"#2ea043", "icon":"$(check_circle)", "iconLabel":"Done", "separated":true},
+      {"id":"next", "title":"Pick a row", "depth":0, "icon":"$(radio_button_unchecked)", "iconLabel":"Not done"},
+      {"id":"close", "title":"Close", "depth":0, "icon":"$(close)", "separated":true},
+      {"id":"series", "title":"Revenue", "depth":0, "color":"#4a90d9"},
+      {"id":"plain", "title":"Costs", "depth":0}
+    ],
+    "expected": [
+      {"row":"done", "icon":"check_circle", "color":"#2ea043", "spoken":"Done"},
+      {"row":"next", "icon":"radio_button_unchecked", "spoken":"Not done"},
+      {"row":"close", "icon":"close", "gap":9},
+      {"row":"series", "swatch":"#4a90d9"},
+      {"row":"plain"}
+    ]
+  },
   "dialog": {
     "state": {
       "id":"save", "kind":"prompt", "open":true, "revision":7, "title":"Save", "message":"Name",
@@ -80,7 +96,7 @@
       {"input":"Enter", "locked":true, "responses":1},
       {"input":"click", "locked":true, "responses":1},
       {"wait":4999, "locked":true, "responses":1},
-      {"wait":2, "locked":false, "responses":1},
+      {"wait":20, "locked":false, "responses":1},
       {"input":"Enter", "locked":false, "responses":1},
       {"input":"click", "locked":true, "responses":2},
       {"input":"click", "locked":true, "responses":2}

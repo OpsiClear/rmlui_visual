@@ -268,6 +268,14 @@ bool Workbench::keyboard_active() const {
   return impl_->focused && !impl_->frame.blocked && !modal_open();
 }
 
+bool Workbench::holds_keyboard() const {
+  const auto &panes = impl_->mounted_panes;
+  return keyboard_active() ||
+         std::any_of(panes.begin(), panes.end(), [](const auto *pane) {
+           return pane->keyboard_active();
+         });
+}
+
 FocusOrigin Workbench::focus_origin() const {
   return impl_->keyboard_navigation ? FocusOrigin::Keyboard
                                     : FocusOrigin::Pointer;
@@ -363,9 +371,36 @@ bool Workbench::accessibility_observed() const {
 
 void Workbench::describe_accessibility(AccessibilityFrame &host) const {
   const auto &p = *impl_;
+  p.describe(host);
+  if (p.announcement.empty())
+    return;
+  // Within a modal, only its own controls are read.
+  const auto parent = host.modal && !host.controls.empty()
+                          ? host.controls.front().id
+                          : std::string();
+  host.controls
+      .emplace_back("announcement/" + std::to_string(p.announcement_number),
+                    parent, p.announcement, AccessibleRole::Text, Rect{})
+      .live = true;
+}
+
+void Workbench::announce(std::string text) {
+  if (text.empty())
+    return;
+  auto &p = *impl_;
+  if (p.announced || p.announcement.empty())
+    p.announcement = std::move(text);
+  else
+    p.announcement += "\n" + text;
+  p.announced = false;
+  ++p.announcement_number;
+}
+
+void Workbench::Impl::describe(AccessibilityFrame &host) const {
+  const auto &p = *this;
   if (host.modal)
     return;
-  if (quick_pick_open()) {
+  if (p.picker_open()) {
     host = {};
     host.modal = true;
     p.quick_pick->describe_accessibility(host);
@@ -562,9 +597,13 @@ void Workbench::describe_accessibility(AccessibilityFrame &host) const {
 
 void Workbench::publish_accessibility(AccessibilityFrame host) {
   auto &p = *impl_;
-  if (!p.accessibility.observed())
+  if (!p.accessibility.observed()) {
+    // Old news for a screen reader that connects later.
+    p.announcement.clear();
     return;
+  }
   describe_accessibility(host);
+  p.announced = true;
   p.accessibility.publish(std::move(host), p.frame.width, p.frame.height);
 }
 
@@ -574,6 +613,7 @@ std::vector<AccessibilityRequest> Workbench::take_accessibility_requests() {
     return {};
   std::vector<AccessibilityRequest> host;
   for (auto &request : p.accessibility.take_requests()) {
+    p.dispatch_due = true;
     set_focus_origin(FocusOrigin::Keyboard);
     const std::string_view id = request.id;
     if (auto *modal = p.modal_pane();
@@ -1105,6 +1145,13 @@ void Workbench::Impl::ProcessEvent(Rml::Event &event) {
   }
 }
 
+Rml::Element *Workbench::Impl::hinted_row() const {
+  auto *target = context->GetHoverElement();
+  while (target && !target->IsClassSet("collection-row"))
+    target = target->GetParentNode();
+  return target && target->HasAttribute("data-help") ? target : nullptr;
+}
+
 Rml::Element *Workbench::Impl::tooltip_control() const {
   if (modal_pane())
     return nullptr;
@@ -1113,7 +1160,8 @@ Rml::Element *Workbench::Impl::tooltip_control() const {
   return focus && focus->GetTagName() == "button" &&
                  !focus->IsClassSet("collection-row")
              ? focus
-             : hover;
+         : hover ? hover
+                 : hinted_row();
 }
 
 void Workbench::Impl::update_tooltip(bool dismiss, bool pane_pass) {
@@ -1123,9 +1171,11 @@ void Workbench::Impl::update_tooltip(bool dismiss, bool pane_pass) {
                     ? context->GetFocusElement()
                     : nullptr;
   auto *target = focus && focus->GetTagName() == "button" &&
+                         !focus->IsClassSet("collection-row") &&
                          focus->HasAttribute("aria-label")
                      ? focus
-                     : hover;
+                 : hover || modal ? hover
+                                  : hinted_row();
   // Mounted panes route input in their own context. Only controls that
   // supply a hint participate, never a whole pane or the text it contains.
   if (!target && pane_context && !picker_open() && !drag) {

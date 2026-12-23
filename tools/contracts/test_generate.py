@@ -81,7 +81,7 @@ class ContractGeneratorTests(unittest.TestCase):
         appearance = MODULE.appearance_settings(
             json.loads((MODULE.SPECS_DIR / "appearance.json").read_text(encoding="utf-8")))
         source = (MODULE.SPECS_DIR / "settings.json").read_text(encoding="utf-8")
-        row = "editor.pinnedRow"
+        row, hidden = "editor.pinnedRow", "appearance.previousTheme"
         for name, change in {
             "defined in both specs": lambda spec: spec["settings"].update({"appearance.theme": spec["settings"][row]}),
             "neither core nor optional": lambda spec: spec["optional"].remove(row),
@@ -91,6 +91,9 @@ class ContractGeneratorTests(unittest.TestCase):
             "no description": lambda spec: spec["settings"][row].pop("description"),
             "portable field of another setting": lambda spec: spec["settings"][row].update({"portable": "zoom"}),
             "default outside the choices": lambda spec: spec["settings"]["editor.pinnedSizing"].update({"default": "wide"}),
+            "hidden, but found by words": lambda spec: spec["settings"][hidden].update({"keywords": "theme"}),
+            "hidden without a title": lambda spec: spec["settings"][hidden].pop("title"),
+            "hidden by another value": lambda spec: spec["settings"][hidden].update({"hidden": "yes"}),
         }.items():
             spec = json.loads(source)
             change(spec)

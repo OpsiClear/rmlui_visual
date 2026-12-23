@@ -1,4 +1,5 @@
 /// <reference path="../src/vite-env.d.ts" />
+import "../src/index.css";
 import { render } from "solid-js/web";
 import cases from "../../tests/parity/interaction_views.json" with { type: "json" };
 import { GraphGeometry } from "../src/modules/node_graph/geometry.ts";
@@ -8,7 +9,7 @@ import {
   type NodeGraphScene,
 } from "../src/modules/node_graph/index.ts";
 import { mountCollection, type MountedCollection } from "../src/visual/collection.tsx";
-import type { CollectionSnapshot, DialogState } from "../src/workbench/types.ts";
+import type { CollectionRow, CollectionSnapshot, DialogState } from "../src/workbench/types.ts";
 import { DialogModal } from "../src/workbench/views/DialogModal.tsx";
 import { painted } from "./workbenchBrowser.ts";
 
@@ -145,6 +146,44 @@ export function collection() {
       }
       const selected = host.querySelector<HTMLElement>('[aria-selected="true"]')!;
       return { events: events.splice(0), selected: selected.dataset.row };
+    });
+  } finally {
+    list.dispose();
+    host.remove();
+  }
+}
+
+/**
+ * What marks the start of each row, the words for it in the row's accessible name, and the space above the row that
+ * does not react with it. The same for a tree.
+ */
+export function marks(tree: boolean) {
+  const host = document.body.appendChild(document.createElement("div"));
+  const rows = cases.marks.rows as CollectionRow[];
+  const list = mountCollection(host, {
+    snapshot: { id: "marks", label: "Marks", state: "Ready", tree, rows },
+    rowAttributes: (row) => ({ dataset: { row: row.id } }),
+  });
+  const hex = (color: string) =>
+    "#" + color.match(/\d+/g)!.slice(0, 3).map((channel) => Number(channel).toString(16).padStart(2, "0")).join("");
+  try {
+    return rows.map(({ id }) => {
+      const element = host.querySelector<HTMLElement>(`[data-row="${id}"]`)!;
+      const mark = element.querySelector<HTMLElement>(":scope > .workbench-collection-icon");
+      const swatch = mark?.querySelector<HTMLElement>(".workbench-collection-swatch");
+      const { left, top } = element.getBoundingClientRect();
+      const gap = top - (element.previousElementSibling?.getBoundingClientRect().bottom ?? top);
+      if (gap && document.elementFromPoint(left + 20, top - gap / 2)?.closest("[data-row]")) {
+        throw new Error(`The space above ${id} belongs to a row`);
+      }
+      return {
+        row: id,
+        icon: mark?.querySelector<HTMLElement>("[data-symbol]")?.dataset.symbol,
+        color: mark?.style.color ? hex(getComputedStyle(mark).color) : undefined,
+        swatch: swatch ? hex(getComputedStyle(swatch).backgroundColor) : undefined,
+        spoken: mark?.getAttribute("aria-label") ?? undefined,
+        gap: gap || undefined,
+      };
     });
   } finally {
     list.dispose();

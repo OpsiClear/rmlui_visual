@@ -41,7 +41,7 @@ ActionStoryCatalog make_catalog() {
         }},
         {"scan", "viewer", "find tissue on a slice", "I can read its simulated properties", {}, {}, {
             {{"scan", "focus", "mode", "plane", "navigate", "pan", "zoom"}, {}, "The requested slice is shown",
-                "imageCurrent && !imageVolume", {}},
+                "imageCurrent && !imageVolume", {"imageRevision"}},
             {{"probe"}, {}, "The tissue at the point is reported", "probeLocated && !imageVolume", {"probeRevision"}},
         }},
         {"focus", "viewer", "scan the point I selected", "I can see that tissue in cross-section", {}, {}, {
@@ -172,6 +172,9 @@ void IntentMap::publish(const Display& display) {
 
     if (const auto stats = display.state.find("stats"); stats != display.state.end())
         keys_.set("subjectRevision", stats->value("sceneRevision", 0.0));
+
+    // Each intent has a story of the same name, and the hints come from that one.
+    if (const auto story = intent_name(display.intent); recorder_.followed() != story) recorder_.follow(story);
 }
 
 void IntentMap::guide(Display& display) const {

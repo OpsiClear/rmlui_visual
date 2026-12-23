@@ -40,7 +40,9 @@ export interface IconLabelProps {
 }
 
 export function IconLabel(props: IconLabelProps) {
-  const segments = createMemo(() => parseIconLabel(props.text));
+  // Same text, same elements: a click is lost when its element is replaced between mouse down and up.
+  const text = createMemo(() => props.text);
+  const segments = createMemo(() => parseIconLabel(text()));
   return (
     <span class={`workbench-icon-label ${props.class ?? ""}`}>
       <For each={segments()}>

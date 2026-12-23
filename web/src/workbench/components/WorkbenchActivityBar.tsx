@@ -18,6 +18,7 @@ import type { ViewArea } from "../types.ts";
 import HoverTooltip, { toolHint } from "../ui/HoverTooltip.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import { createDockDrag } from "./dockDrag.ts";
+import { focusContainer } from "./viewFocus.ts";
 
 const primaryArea = "PrimarySideBar";
 const noSeparators: readonly boolean[] = [];
@@ -219,6 +220,8 @@ export function WorkbenchActivityBar(props: {
       const actions = store.activityActions;
       if (actions && Object.hasOwn(actions, id)) store.performAction(actions[id], "click", activate);
       else activate();
+      // As in VS Code, the user goes on in the container that opens. After closing it the focus stays here.
+      if (current()) focusContainer(store, id);
     }
 
     const control = (

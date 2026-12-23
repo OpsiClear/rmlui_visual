@@ -33,9 +33,12 @@ const { quickInputPosition: quickInput, theme, ...shared } = frameworkSettings;
 export const settings = Object.freeze({ ...shared, quickInput });
 export const themeSetting = theme.id;
 export const themeTitle = theme.title;
+/** The theme before the last light/dark switch, which the next one goes back to. */
+export const previousThemeSetting = settings.previousTheme.id;
 
 type Field<S> = S extends { default: boolean } ? boolean
   : S extends { choices: readonly { value: infer Value }[] } ? (Value extends number ? number : Value)
+  : S extends { default: string } ? string
   : string[];
 export type SettingKey = keyof typeof settings;
 export type PreferenceValues = { [K in SettingKey]: Field<(typeof settings)[K]> };
@@ -76,13 +79,14 @@ interface Workspace {
   workspaceSettings: Saved;
 }
 
-export type SaveProblem = "conflict" | "full" | "blocked";
+/** Why the browser's copy is not this window's state. The next change replaces a damaged copy. */
+export type StorageProblem = "conflict" | "full" | "blocked" | "damaged";
 
 interface PendingSave {
   before: Workspace;
   state: Workspace;
   stored: string | null;
-  problem?: SaveProblem;
+  problem?: StorageProblem;
   writing?: Promise<void>;
 }
 
@@ -129,17 +133,29 @@ function savedValues(raw: unknown): Saved {
   return raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Saved : {};
 }
 
-const sameValue = (a: unknown, b: unknown) => a === b || (Array.isArray(a) && JSON.stringify(a) === JSON.stringify(b));
+export const sameValue = (a: unknown, b: unknown) =>
+  a === b || (Array.isArray(a) && JSON.stringify(a) === JSON.stringify(b));
 
-function problemOf(cause: unknown): SaveProblem {
+function problemOf(cause: unknown): StorageProblem {
   return cause instanceof Error && cause.name === "QuotaExceededError" ? "full" : "blocked";
 }
 
-function loadWorkspace(raw?: string | null): Workspace {
+function newWorkspace(): Workspace {
+  return { profiles: [newProfile(defaultProfile)], active: defaultProfile, workspace: {}, workspaceSettings: {} };
+}
+
+/** Undefined for text that no version of the workbench wrote. */
+function loadWorkspace(raw: string | null): Workspace | undefined {
+  if (!raw) return newWorkspace();
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (savedValues(data) !== data) return;
   const profiles = [newProfile(defaultProfile)];
-  if (!raw) return { profiles, active: defaultProfile, workspace: {}, workspaceSettings: {} };
-  const data = JSON.parse(raw);
-  if (Array.isArray(data?.profiles)) {
+  if (Array.isArray(data.profiles)) {
     for (const item of data.profiles) {
       if (typeof item?.name !== "string" || !item.name.trim() || !item.name.isWellFormed()) continue;
       const profile = newProfile(item.name.trim());
@@ -161,9 +177,9 @@ function loadWorkspace(raw?: string | null): Workspace {
   }
   return {
     profiles,
-    active: profiles.find(({ name }) => name === data?.active)?.name ?? defaultProfile,
-    workspace: savedValues(data?.workspace),
-    workspaceSettings: savedValues(data?.workspaceSettings),
+    active: profiles.find(({ name }) => name === data.active)?.name ?? defaultProfile,
+    workspace: savedValues(data.workspace),
+    workspaceSettings: savedValues(data.workspaceSettings),
   };
 }
 
@@ -230,8 +246,7 @@ export interface WorkbenchPreferences {
   saving(): boolean;
   flushStorage(): Promise<void>;
   storageConflict(): boolean;
-  /** Why the latest changes are not saved. */
-  saveProblem(): SaveProblem | undefined;
+  storageProblem(): StorageProblem | undefined;
   resolveStorageConflict(useSaved: boolean): void;
   watchStorage(view: Window): () => void;
   workspaceScope(): string | undefined;
@@ -254,6 +269,10 @@ export interface WorkbenchPreferences {
   /** Save a value where the current one is kept, or hold it for this session. False when it does not fit. */
   setSetting(id: string, value: unknown, scope?: PreferenceScope | "session"): boolean;
   resetSetting(id: string, scope?: PreferenceScope): void;
+  /** Reset several settings in one save. The result puts back exactly what they held, in one save too. */
+  resetSettings(ids: readonly string[], scope?: PreferenceScope): () => void;
+  /** Save every change that `change` makes at once. */
+  saveOnce(change: () => void): void;
   /** IDs of settings whose saved value cannot be used. */
   rejectedSettings(): string[];
   hasWorkspaceValues(): boolean;
@@ -288,21 +307,22 @@ export function createWorkbenchPreferences(options: {
   withLock?: (key: string, write: () => void) => Promise<void>;
 } = {}): WorkbenchPreferences {
   const signal = options.createSignal ?? createSignal;
-  const [workspace, setState] = signal(loadWorkspace());
+  const [workspace, setState] = signal(newWorkspace());
   const [current, setCurrent] = signal(workspace().profiles[0]);
   const [values, setValues] = signal<PreferenceValues>(defaults);
   const [session, setSession] = signal<Saved>({});
   const [catalog, setCatalog] = signal<SettingsCatalog>({ title: "", settings: [] });
   const [saved, setSaved] = signal(true);
   const [saving, setSaving] = signal(false);
-  const [saveProblem, setSaveProblem] = signal<SaveProblem>();
+  const [storageProblem, setStorageProblem] = signal<StorageProblem>();
   const [workspaceScope, setScope] = signal<string>();
   let storageKey: string | undefined;
   let stored: string | null = null;
+  let grouped = false;
   const pending = new Map<string, PendingSave>();
   let themes: ProfileThemes | undefined;
   const storage = () => options.storage ?? globalThis.localStorage;
-  const storageConflict = () => saveProblem() === "conflict";
+  const storageConflict = () => storageProblem() === "conflict";
   const bindings = () => current().bindings;
 
   function layer(framework: boolean, scope: PreferenceScope): Saved {
@@ -351,58 +371,79 @@ export function createWorkbenchPreferences(options: {
   }
 
   function publish(local: Workspace) {
-    const key = storageKey;
     const before = workspace();
     batch(() => {
       present(local);
-      if (!key) return;
-      // Consecutive UI edits join the same draft while the origin-wide lock is queued.
-      const draft: PendingSave = pending.get(key) ?? { before, state: local, stored };
-      draft.state = local;
-      if (draft.writing || draft.problem === "conflict") return;
-      pending.set(key, draft);
+      if (!grouped) save(before);
+    });
+  }
 
-      function failed(problem: SaveProblem) {
-        draft.writing = undefined;
-        draft.problem = problem;
-        if (key === storageKey) batch(() => {
-          setSaving(false);
-          setSaved(false);
-          setSaveProblem(problem);
-        });
-      }
-
-      const write = () => {
-        const area = storage();
-        const raw = area.getItem(key);
-        const next = raw === draft.stored ? draft.state : rebase(draft.before, draft.state, loadWorkspace(raw));
-        if (!next) return failed("conflict");
-        const json = JSON.stringify(next);
-        area.setItem(key, json);
-        pending.delete(key);
-        if (key === storageKey) batch(() => {
-          stored = json;
-          if (next !== draft.state) present(next);
-          setSaving(false);
-          setSaved(true);
-          setSaveProblem(undefined);
-        });
-        // The browser only dispatches storage events to other documents.
-        for (const observer of localObservers) observer(area, key);
-      };
-
+  function saveOnce(change: () => void) {
+    const before = workspace();
+    batch(() => {
+      grouped = true;
       try {
-        const locks = globalThis.document?.defaultView?.navigator.locks;
-        if (options.withLock || locks) {
-          setSaving(true);
-          setSaved(false);
-          const result = options.withLock ? options.withLock(key, write) : locks!.request(key, write);
-          draft.writing = result.catch((cause) => failed(problemOf(cause)));
-        } else write();
-      } catch (cause) {
-        failed(problemOf(cause));
+        change();
+      } finally {
+        grouped = false;
+        if (workspace() !== before) save(before);
       }
     });
+  }
+
+  /** Save the presented state, where `before` is the one that it was changed from. */
+  function save(before: Workspace) {
+    const key = storageKey;
+    if (!key) return;
+    // Consecutive UI edits join the same draft while the origin-wide lock is queued.
+    const draft: PendingSave = pending.get(key) ?? { before, state: workspace(), stored };
+    draft.state = workspace();
+    if (draft.writing || draft.problem === "conflict") return;
+    draft.problem = undefined;
+    pending.set(key, draft);
+
+    function failed(problem: StorageProblem) {
+      draft.writing = undefined;
+      draft.problem = problem;
+      if (key === storageKey) batch(() => {
+        setSaving(false);
+        setSaved(false);
+        setStorageProblem(problem);
+      });
+    }
+
+    const write = () => {
+      const area = storage();
+      const raw = area.getItem(key);
+      // Damaged text has nothing to merge with, so the draft replaces it.
+      const theirs = raw === draft.stored ? undefined : loadWorkspace(raw);
+      const next = theirs ? rebase(draft.before, draft.state, theirs) : draft.state;
+      if (!next) return failed("conflict");
+      const json = JSON.stringify(next);
+      area.setItem(key, json);
+      pending.delete(key);
+      if (key === storageKey) batch(() => {
+        stored = json;
+        if (next !== draft.state) present(next);
+        setSaving(false);
+        setSaved(true);
+        setStorageProblem(undefined);
+      });
+      // The browser only dispatches storage events to other documents.
+      for (const observer of localObservers) observer(area, key);
+    };
+
+    try {
+      const locks = globalThis.document?.defaultView?.navigator.locks;
+      if (options.withLock || locks) {
+        setSaving(true);
+        setSaved(false);
+        const result = options.withLock ? options.withLock(key, write) : locks!.request(key, write);
+        draft.writing = result.catch((cause) => failed(problemOf(cause)));
+      } else write();
+    } catch (cause) {
+      failed(problemOf(cause));
+    }
   }
 
   function refreshStorage(discardLocal = false) {
@@ -415,18 +456,18 @@ export function createWorkbenchPreferences(options: {
       pending.delete(storageKey);
       batch(() => {
         setSaved(true);
-        setSaveProblem(undefined);
-        present(next);
+        setStorageProblem(next ? undefined : "damaged");
+        if (next) present(next);
       });
     } catch {
-      unreadable();
+      blocked();
     }
   }
 
-  function unreadable() {
+  function blocked() {
     batch(() => {
       setSaved(false);
-      setSaveProblem("blocked");
+      setStorageProblem("blocked");
     });
   }
 
@@ -436,13 +477,14 @@ export function createWorkbenchPreferences(options: {
       try {
         if (!area || area === storage()) refreshStorage();
       } catch {
-        unreadable();
+        blocked();
       }
     }
     const changed = (event: StorageEvent) => notified(event.storageArea, event.key);
     function beforeUnload(event: BeforeUnloadEvent) {
       // Writing here would bypass the lock, and another tab that holds it could overwrite the change.
-      if (pending.size) event.preventDefault();
+      // Staying helps only a change that waits for the lock or for a decision, not one that the browser refused.
+      if ([...pending.values()].some(({ problem }) => !problem || problem === "conflict")) event.preventDefault();
     }
     localObservers.add(notified);
     view.addEventListener("storage", changed);
@@ -460,12 +502,12 @@ export function createWorkbenchPreferences(options: {
     const draft = pending.get(storageKey)!;
     try {
       draft.stored = storage().getItem(storageKey);
-      draft.before = loadWorkspace(draft.stored);
+      draft.before = loadWorkspace(draft.stored) ?? draft.before;
     } catch {
-      return unreadable();
+      return blocked();
     }
     draft.problem = undefined;
-    setSaveProblem(undefined);
+    setStorageProblem(undefined);
     publish(workspace());
   }
 
@@ -477,10 +519,10 @@ export function createWorkbenchPreferences(options: {
     stored = entry?.stored ?? null;
     batch(() => {
       setScope(scope || undefined);
-      setSaveProblem(entry?.problem);
+      setStorageProblem(entry?.problem);
       setSaving(!!entry?.writing);
       setSaved(!entry);
-      present(entry?.state ?? loadWorkspace());
+      present(entry?.state ?? newWorkspace());
       refreshStorage();
     });
   }
@@ -564,7 +606,7 @@ export function createWorkbenchPreferences(options: {
     publish({ active: data.active, profiles, workspace: shared, workspaceSettings });
   }
 
-  function editProfile(changes: Partial<Pick<Profile, "bindings" | "user" | "settings">>) {
+  function editProfile(changes: Partial<Omit<Profile, "name">>) {
     const active = current();
     publish({
       ...workspace(),
@@ -685,6 +727,23 @@ export function createWorkbenchPreferences(options: {
     }
   }
 
+  function resetSettings(ids: readonly string[], scope: PreferenceScope = "user") {
+    const held = session();
+    const { theme, appearance } = current();
+    const before = ids.flatMap((id) => {
+      const item = slot(id);
+      return item ? [{ item, value: layer(item.framework, scope)[item.name] }] : [];
+    });
+    saveOnce(() => {
+      for (const id of ids) resetSetting(id, scope);
+    });
+    return () => saveOnce(() => {
+      for (const { item, value } of before) store(item, scope, value);
+      if (ids.includes(themeSetting)) editProfile({ theme, appearance });
+      present(workspace(), held);
+    });
+  }
+
   function themeState(): SettingState {
     const held = session()[themeSetting];
     const { name, theme } = current();
@@ -792,12 +851,12 @@ export function createWorkbenchPreferences(options: {
   }
 
   return {
-    values, saved, saving, storageConflict, saveProblem, resolveStorageConflict, watchStorage, workspaceScope,
-    setWorkspace,
+    values, saved, saving, storageConflict, storageProblem, resolveStorageConflict, watchStorage, workspaceScope,
+    setWorkspace, saveOnce,
     flushStorage: () => (storageKey && pending.get(storageKey)?.writing) || Promise.resolve(),
     profileAppearance, setProfileAppearance, sessionAppearance,
     catalog, setCatalog: (next) => { setCatalog(next); },
-    setting, settingValues, settingState, setSetting, resetSetting, rejectedSettings, hasWorkspaceValues,
+    setting, settingValues, settingState, setSetting, resetSetting, resetSettings, rejectedSettings, hasWorkspaceValues,
     exportUserData, importUserData, bindProfileThemes, set, reset, setEffective, stepZoom, scoped, inherited, has,
     profile: () => workspace().active,
     profiles: () => workspace().profiles.map(({ name }) => name),

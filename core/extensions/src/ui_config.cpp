@@ -31,6 +31,7 @@ inline constexpr const auto& panel_alignments = contract::panel_alignments;
 inline constexpr const auto& view_areas = contract::view_areas;
 inline constexpr const auto& view_kinds = contract::view_kinds;
 inline constexpr const auto& collection_states = contract::collection_states;
+inline constexpr std::array<std::string_view, 3> collection_row_layouts = {"Inline", "Stacked", "Wrapped"};
 inline constexpr const auto& property_kinds = contract::property_kinds;
 inline constexpr const auto& key_states = contract::property_key_states;
 
@@ -344,6 +345,10 @@ CollectionRow read_row(const Json& json, std::vector<std::string>& diagnostics) 
     }
     row.badge = string_or_empty(json, "badge");
     row.disabled_reason = string_or_empty(json, "disabledReason");
+    row.layout = optional_enum(json, "layout", collection_row_layouts, row.layout);
+    row.icon = string_or_empty(json, "icon");
+    row.icon_label = string_or_empty(json, "iconLabel");
+    row.separated = json.value("separated", false);
     return row;
 }
 
@@ -358,6 +363,10 @@ Json write_row(const CollectionRow& row) {
     }
     if (row.progress) json["progress"] = {{"completed", row.progress->completed}, {"total", row.progress->total}};
     if (!row.disabled_reason.empty()) json["disabledReason"] = row.disabled_reason;
+    if (row.layout != CollectionRowLayout::Inline) json["layout"] = enum_name(row.layout, collection_row_layouts);
+    if (!row.icon.empty()) json["icon"] = row.icon;
+    if (!row.icon_label.empty()) json["iconLabel"] = row.icon_label;
+    if (row.separated) json["separated"] = true;
     return json;
 }
 

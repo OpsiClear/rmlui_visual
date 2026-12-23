@@ -47,7 +47,7 @@ function onScreen(rect: GraphRect, view: GraphRect) {
     rect.x <= view.x + view.width + 120 && rect.y <= view.y + view.height + 120;
 }
 
-// The native overview uses pixel-aligned rectangles and a one-pixel inside border.
+// The native overview uses pixel-aligned rectangles with an inside border.
 function minimapRect(
   c: CanvasRenderingContext2D,
   x: number,
@@ -57,6 +57,7 @@ function minimapRect(
   color: string,
   fillAlpha: number,
   borderAlpha = 0,
+  borderWidth = 0,
 ) {
   const left = Math.round(x), top = Math.round(y);
   const w = Math.round(x + width) - left, h = Math.round(y + height) - top;
@@ -64,10 +65,11 @@ function minimapRect(
   c.globalAlpha = fillAlpha / 255;
   c.fillRect(left, top, w, h);
   if (borderAlpha) {
+    const pen = Math.max(1, Math.round(borderWidth));
     c.globalAlpha = borderAlpha / 255;
-    c.lineWidth = 1;
+    c.lineWidth = pen;
     c.strokeStyle = color;
-    c.strokeRect(left + 0.5, top + 0.5, w - 1, h - 1);
+    c.strokeRect(left + pen / 2, top + pen / 2, w - pen, h - pen);
   }
 }
 
@@ -76,13 +78,17 @@ function minimapRect(
 export class GraphRenderer {
   private paint: Paint;
   private readonly mini?: CanvasRenderingContext2D;
+  // The host's attributes: the size of the overview at an interface scale of 1.
+  private readonly miniSize = { width: 0, height: 0 };
   // The host's corner first, then the alternatives, as fractions of the canvas.
   private miniFrames?: GraphRect[];
   private miniFrame?: GraphRect;
   private readonly camera: GraphCamera = { x: 0, y: 0, zoom: 1 };
   private readonly barRaster: GraphCamera = { x: 0, y: 0, zoom: 1 };
+  // Logical pixels, like the camera's zoom. Times the interface scale, CSS pixels.
   private width = 0;
   private height = 0;
+  private uiScale = 1;
   private animating = false;
   private links?: LinkPresentation;
   private readonly labels: number[] = [];
@@ -105,7 +111,10 @@ export class GraphRenderer {
         ),
       ),
     );
-    if (minimap) this.mini = context(minimap);
+    if (minimap) {
+      this.mini = context(minimap);
+      this.miniSize = { width: minimap.width, height: minimap.height };
+    }
   }
 
   refreshTheme() {
@@ -119,10 +128,25 @@ export class GraphRenderer {
     );
   }
 
-  /** Give the overview back to its host position. */
-  resetMinimap() {
+  /** Give the overview back to its host. */
+  dispose() {
+    this.resetMinimap();
+    this.resizeMinimap(1);
+  }
+
+  private resetMinimap() {
     this.mini?.canvas.style.removeProperty("translate");
     this.miniFrames = this.miniFrame = undefined;
+  }
+
+  // Without a size in CSS, the attributes also set the size on the page.
+  private resizeMinimap(uiScale: number) {
+    if (!this.mini) return;
+    const { canvas } = this.mini;
+    const width = Math.round(this.miniSize.width * uiScale);
+    const height = Math.round(this.miniSize.height * uiScale);
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
   }
 
   // The host positions the overview. Measure its footprint once per layout,
@@ -161,6 +185,7 @@ export class GraphRenderer {
     const c = this.mini;
     if (!c) return;
     const { nodes, scene, bounds, groups } = links.geometry;
+    const { uiScale } = this, padding = minimapPadding * uiScale;
     const { width, height } = c.canvas;
     const fits = scene.hideMinimapWhenFit !== false && view.x <= bounds.x &&
       view.y <= bounds.y &&
@@ -168,8 +193,8 @@ export class GraphRenderer {
       view.y + view.height >= bounds.y + bounds.height;
     let hidden = fits || nodes.length < 6 || this.width < 440 ||
       this.height < 260 ||
-      bounds.width <= 1 || bounds.height <= 1 || width <= 2 * minimapPadding ||
-      height <= 2 * minimapPadding;
+      bounds.width <= 1 || bounds.height <= 1 || width <= 2 * padding ||
+      height <= 2 * padding;
     if (!hidden) {
       const frames = this.miniFrames ??= this.minimapFrames(c.canvas, canvas);
       const { zoom, groupHeaders, guideLabels } = this.paint;
@@ -197,8 +222,8 @@ export class GraphRenderer {
         else {
           style.setProperty(
             "translate",
-            `${Math.round((frame.x - home.x) * this.width)}px ${
-              Math.round((frame.y - home.y) * this.height)
+            `${Math.round((frame.x - home.x) * this.width * uiScale)}px ${
+              Math.round((frame.y - home.y) * this.height * uiScale)
             }px`,
           );
         }
@@ -207,12 +232,13 @@ export class GraphRenderer {
     }
     if (c.canvas.hidden !== hidden) c.canvas.hidden = hidden;
     if (hidden) return;
-    const camera = overview(bounds, width, height, minimapPadding);
+    const camera = overview(bounds, width, height, padding);
     const scale = camera.zoom,
       x = width / 2 - camera.x * scale,
       y = height / 2 - camera.y * scale;
     const p = this.paint, { palette } = p;
-    const radius = p.radius(7) * p.zoom, stroke = p.stroke(1.1) * p.zoom;
+    const radius = p.radius(7) * p.zoom * uiScale,
+      stroke = p.stroke(1.1) * p.zoom * uiScale;
     c.clearRect(0, 0, width, height);
     c.save();
     c.beginPath();
@@ -237,11 +263,12 @@ export class GraphRenderer {
         c,
         x + g.x * scale,
         y + g.y * scale,
-        Math.max(2, g.width * scale),
-        Math.max(2, g.height * scale),
+        Math.max(2 * uiScale, g.width * scale),
+        Math.max(2 * uiScale, g.height * scale),
         palette.color(g.color ?? "neutral"),
         34,
         95,
+        0.7 * uiScale,
       );
     }
     for (const n of nodes) {
@@ -250,19 +277,24 @@ export class GraphRenderer {
         c,
         x + n.x * scale,
         y + n.y * scale,
-        Math.max(2.5, n.width * scale),
-        Math.max(2, n.height * scale),
+        Math.max(2.5 * uiScale, n.width * scale),
+        Math.max(2 * uiScale, n.height * scale),
         selected ? palette.selection : palette.color(n.color ?? "blue"),
         selected ? 245 : 190,
       );
     }
-    const left = clamp(x + view.x * scale, 2, width - 6),
-      top = clamp(y + view.y * scale, 2, height - 6);
-    const right = clamp(x + (view.x + view.width) * scale, left + 4, width - 2);
+    const rim = 2 * uiScale;
+    const left = clamp(x + view.x * scale, rim, width - 3 * rim),
+      top = clamp(y + view.y * scale, rim, height - 3 * rim);
+    const right = clamp(
+      x + (view.x + view.width) * scale,
+      left + 2 * rim,
+      width - rim,
+    );
     const bottom = clamp(
       y + (view.y + view.height) * scale,
-      top + 4,
-      height - 2,
+      top + 2 * rim,
+      height - rim,
     );
     minimapRect(
       c,
@@ -273,6 +305,7 @@ export class GraphRenderer {
       palette.colors.accent,
       34,
       215,
+      1.2 * uiScale,
     );
     c.restore();
   }
@@ -284,6 +317,7 @@ export class GraphRenderer {
     step: number,
     phase: number,
     dpr: number,
+    uiScale: number,
     grabbedGroup?: string,
   ) {
     const { width, height, view } = nav;
@@ -307,28 +341,30 @@ export class GraphRenderer {
       width: width / zoom,
       height: height / zoom,
     };
+    // Device pixels in a logical one. Only the page position is in CSS pixels.
+    const density = dpr * uiScale;
     // Snap the absolute device-space origin once for all layers, then express it
     // relative to the canvas clip. Keep navigation and hit testing in world space.
     const frame = canvas.getBoundingClientRect();
-    const left = frame.left * dpr, top = frame.top * dpr, scale = zoom * dpr;
+    const left = frame.left * dpr, top = frame.top * dpr, scale = zoom * density;
     const tx = roundPixel(left - visible.x * scale) - roundPixel(left);
     const ty = roundPixel(top - visible.y * scale) - roundPixel(top);
     // A subpixel interval may paint just one device pixel. Invert the same snapped origin for picking it.
     this.barRaster.x = -tx / scale - visible.x;
     this.barRaster.y = -ty / scale - visible.y;
     this.barRaster.zoom = scale;
-    const w = Math.round(width * dpr), h = Math.round(height * dpr);
+    const w = Math.round(width * density), h = Math.round(height * density);
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
-    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.setTransform(density, 0, 0, density, 0, 0);
     c.fillStyle = palette.background;
     c.fillRect(0, 0, width, height);
     c.save();
     c.setTransform(scale, 0, 0, scale, tx, ty);
-    p.begin(zoom, dpr);
+    p.begin(zoom, density);
     p.hoverId = links.hover;
     p.identityVisible = false;
-    gridLayer(p, visible, grid, step);
+    gridLayer(p, grid, step, density, tx, ty);
     for (let i = 0; i < groups.length; ++i) {
       const g = groups[i];
       if (onScreen(g, visible)) {
@@ -416,10 +452,12 @@ export class GraphRenderer {
     drawnNodes.push(...activeNodes);
     if (
       width !== this.width || height !== this.height ||
-      geometry !== this.links?.geometry
+      uiScale !== this.uiScale || geometry !== this.links?.geometry
     ) this.miniFrames = undefined;
     this.width = width;
     this.height = height;
+    this.uiScale = uiScale;
+    this.resizeMinimap(uiScale);
     this.minimap(links, visible, frame, firstCaption);
     if (diagnostics) {
       const mini = this.mini && !this.mini.canvas.hidden
@@ -479,7 +517,16 @@ export class GraphRenderer {
 
   snapshot(details = false): NodeGraphSnapshot | null {
     if (!this.links) return null;
-    const { camera, width, height, animating, links } = this;
+    const { camera, animating, links } = this;
+    // The same view in CSS pixels, which is what overlays and events use.
+    const width = Math.round(this.width * this.uiScale);
+    const height = Math.round(this.height * this.uiScale);
+    const page = { ...camera, zoom: camera.zoom * this.uiScale };
+    const box = (item: GraphRect) => ({
+      ...project(page, width, height, item),
+      width: item.width * page.zoom,
+      height: item.height * page.zoom,
+    });
     const snapshot: NodeGraphSnapshot = {
       camera: { ...camera },
       width,
@@ -488,27 +535,19 @@ export class GraphRenderer {
       selectedId: links.selected,
       hoverId: links.hover,
       visibleEdgeIds: this.drawnEdges.map(({ edge }) => edge.id),
-      nodes: this.drawnNodes.map((n) => ({
-        id: n.id,
-        label: n.label,
-        ...project(camera, width, height, n),
-        width: n.width * camera.zoom,
-        height: n.height * camera.zoom,
-      })),
+      nodes: this.drawnNodes.map((n) => ({ id: n.id, label: n.label, ...box(n) })),
     };
     if (details) {
       snapshot.groups = links.geometry.groups.map((g) => ({
         id: g.id,
         groupId: g.groupId,
-        ...project(camera, width, height, g),
-        width: g.width * camera.zoom,
-        height: g.height * camera.zoom,
+        ...box(g),
       }));
       snapshot.edges = links.geometry.routes.map(({ edge, points }) => ({
         id: edge.id,
         source: edge.source,
         target: edge.target,
-        points: points.map((p) => project(camera, width, height, p)),
+        points: points.map((p) => project(page, width, height, p)),
       }));
     }
     return snapshot;

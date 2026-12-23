@@ -1,3 +1,4 @@
+#include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/settings.hpp>
 
 #include "check.hpp"
@@ -112,8 +113,8 @@ std::vector<std::string> ids(const std::vector<SettingDefinition>& definitions) 
 }
 
 void framework_rows() {
-    const std::vector<std::string> core{language_setting, theme_setting, scale_setting, text_size_setting,
-        density_setting, reduced_motion_setting};
+    const std::vector<std::string> core{language_setting, theme_setting, previous_theme_setting, scale_setting,
+        text_size_setting, density_setting, reduced_motion_setting};
     check(ids(framework_settings()) == core, "The core settings changed their set or order");
     auto expected = core;
     expected.insert(expected.end(), {compact_rail_setting, pinned_row_setting});
@@ -152,6 +153,39 @@ void layered_values() {
     publish_settings(keys, settings);
     check(keys.get("config.garden.labels") == ContextValue{false} && keys.revision() == revision + 1,
         "An unchanged setting changed its context key");
+}
+
+void hidden_settings() {
+    Settings settings(framework_settings());
+    const auto listed = settings.search("").size();
+    check(settings.find(previous_theme_setting)->hidden && listed == settings.definitions().size() - 1,
+        "A hidden setting was listed");
+    check(settings.set(user, previous_theme_setting, "nord") && settings.value(previous_theme_setting) ==
+        SettingValue{"nord"} && !settings.modified(previous_theme_setting), "A hidden setting counted as modified");
+    settings.set(workspace, previous_theme_setting, "abyss");
+    settings.set(user, density_setting, "compact");
+    check(settings.search("@modified") == std::vector<const SettingDefinition*>{settings.find(density_setting)} &&
+        settings.search("@id:appearance.previousTheme").empty() && settings.search("nord").empty(),
+        "A search found a hidden setting");
+}
+
+void everyday_words() {
+    const Settings settings(framework_settings({compact_rail_setting}));
+    const auto finds = [&](std::string_view query, std::string_view id) {
+        const auto found = settings.search(query);
+        return std::any_of(found.begin(), found.end(), [id](const auto* item) { return item->id == id; });
+    };
+    check(finds("bigger", scale_setting) && finds("larger", text_size_setting) &&
+        finds("make text bigger", text_size_setting) && finds("darkmode", theme_setting) &&
+        finds("sidebar", compact_rail_setting), "An everyday word found nothing");
+    struct English { ~English() { select_language("en"); } } restore;
+    select_language("de");
+    check(finds("dunkel", theme_setting) && finds("Kontrast", theme_setting) && finds("dark", theme_setting) &&
+        finds(u8"Schriftgr\u00f6\u00dfe", text_size_setting), "A German word or its English one found nothing");
+    select_language("ja");
+    check(finds(u8"\u30c0\u30fc\u30af", theme_setting), "A Japanese word found nothing");
+    select_language("zh-CN");
+    check(finds(u8"\u6df1\u8272", theme_setting), "A Chinese word found nothing");
 }
 
 void shared_forms() {
@@ -259,6 +293,25 @@ void portable_schema() {
         invalid(header + R"({"name":"Default","user":{},"bindings":{"edit.undo":"F6"}}]})") &&
         invalid(header + item + R"(],"workspace":{"private":true}})"),
         "A malformed, ambiguous, reserved or host-specific payload was accepted");
+}
+
+void portable_previous_theme() {
+    PortablePreferences saved;
+    saved.current().user["previousTheme"] = "nord";
+    const auto read = parse_portable_preferences(write_portable_preferences(saved));
+    Settings settings(framework_settings()), keys({});
+    check(read.current().apply(settings, keys) == 0 && settings.value(previous_theme_setting) == SettingValue{"nord"},
+        "A theme that only the web has did not reach the settings");
+    PortablePreferences exported;
+    exported.current().capture(settings, keys);
+    check(exported.current().user == saved.current().user, "A round trip changed the previous theme");
+    for (const PortableValue& invalid : {PortableValue(true), PortableValue(std::string(1025, 'x'))}) {
+        saved.current().user["previousTheme"] = invalid;
+        bool refused = false;
+        try { write_portable_preferences(saved); }
+        catch (const std::invalid_argument&) { refused = true; }
+        check(refused, "A previous theme that is no short text was saved");
+    }
 }
 
 void portable_builtin_themes() {
@@ -427,9 +480,9 @@ void store_merges_windows() {
 void store_reports_changes() {
     std::vector<std::pair<SettingScope, std::string>> saves;
     bool fails = false;
-    SettingsStore store(SettingsStore::Save([&](SettingScope scope, std::string_view id) {
+    SettingsStore store(SettingsStore::Save([&](SettingScope scope, const std::vector<std::string>& ids) {
         if (fails) throw std::runtime_error("Disk full");
-        saves.emplace_back(scope, id);
+        for (const auto& id : ids) saves.emplace_back(scope, id);
     }));
     store.define(garden_settings());
     std::vector<std::pair<std::string, SettingValue>> seen;
@@ -466,6 +519,31 @@ void store_reports_changes() {
         "A setting that came back lost its value");
 }
 
+void store_saves_several_changes_once() {
+    std::vector<std::vector<std::string>> saves;
+    SettingsStore store(SettingsStore::Save([&](SettingScope, const std::vector<std::string>& ids) {
+        saves.push_back(ids);
+    }));
+    store.define(garden_settings());
+    check(store.apply({{"garden.grid", "lines"}, {"garden.depth", 5.}}) && saves ==
+        std::vector<std::vector<std::string>>{{"garden.grid", "garden.depth"}}, "Two changes were not one save");
+    std::vector<SettingValue> grids;
+    store.watch([&](std::string_view id, const SettingValue&) {
+        if (id == "garden.grid") grids.push_back(store.settings().value("garden.depth"));
+    });
+    grids.clear();
+    saves.clear();
+    const auto revision = store.revision();
+    check(store.apply({{"garden.grid", {}}, {"garden.labels", {}}, {"garden.depth", {}}}) && saves ==
+        std::vector<std::vector<std::string>>{{"garden.grid", "garden.depth"}} && store.revision() == revision + 1 &&
+        !store.settings().modified("garden.grid") && !store.settings().modified("garden.depth"),
+        "Resetting several settings was not one save of those that changed");
+    check(grids == std::vector<SettingValue>{3.}, "A watcher saw one of the changes without the others");
+    check(!store.apply({{"garden.depth", 99.}, {"garden.unknown", 1.}, {"garden.grid", "lines"}}) &&
+        store.settings().value("garden.grid") == SettingValue{"lines"} && !store.settings().modified("garden.depth"),
+        "An invalid change was accepted, or took the valid one with it");
+}
+
 #endif
 
 }
@@ -477,16 +555,20 @@ int main() {
         {"reserved definitions", reserved_definitions},
         {"framework rows", framework_rows},
         {"layered values", layered_values},
+        {"hidden settings", hidden_settings},
+        {"everyday words", everyday_words},
         {"shared forms", shared_forms},
         {"tolerant restore", tolerant_restore},
 #ifdef PORTABLE_PREFERENCES_FIXTURE
         {"portable profile contract", portable_schema},
+        {"portable previous theme", portable_previous_theme},
         {"portable built-in themes", portable_builtin_themes},
         {"non-destructive sync", portable_conflict},
         {"local profile values", local_profile_values},
         {"store keeps what it does not own", store_keeps_what_it_does_not_own},
         {"store merges windows", store_merges_windows},
         {"store reports changes", store_reports_changes},
+        {"store saves several changes once", store_saves_several_changes_once},
 #endif
     });
 }

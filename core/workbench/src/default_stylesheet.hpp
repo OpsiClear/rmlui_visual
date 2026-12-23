@@ -329,7 +329,7 @@ body:not(.contrast) .workbench-collection.tree:not(.focused) .collection-row.sel
 .workbench-collection.tree .collection-row { padding-left: 0; overflow: visible; }
 .workbench-collection .collection-disclosure { display: flex; align-items: center; justify-content: center;
     flex: 0 0 var(--size-pointer-target); height: var(--size-pointer-target); cursor: pointer; pointer-events: auto; }
-.workbench-collection .collection-disclosure .icon { display: block; }
+.workbench-collection .collection-disclosure .icon, .workbench-collection .collection-icon .icon { display: block; }
 .workbench-collection .collection-icon { display: flex; align-items: center; justify-content: center;
     flex: 0 0 var(--size-icon-s); height: var(--size-icon-s); margin-right: var(--space-icon); }
 .workbench-collection .collection-swatch { display: block; width: var(--size-swatch); height: var(--size-swatch);
@@ -358,8 +358,19 @@ body:not(.contrast) .workbench-collection.tree:not(.focused) .collection-row.sel
 .workbench-collection .collection-row.wrapped { height: auto; min-height: var(--size-row);
     padding-top: var(--space-1); padding-bottom: var(--space-1); }
 .workbench-collection .wrapped .collection-line { height: auto; }
+/* Text that wraps grows downward. The disclosure and the icon stay beside its first line. The disclosure's glyph is as
+   large as its target elsewhere, so that it takes the pointer beyond a short line. */
+.workbench-collection .wrapped .collection-disclosure, .workbench-collection .wrapped .collection-icon {
+    align-self: flex-start; height: var(--line-body); }
+.workbench-collection .wrapped .collection-disclosure .icon { width: var(--size-pointer-target);
+    height: var(--size-pointer-target); line-height: var(--size-pointer-target); pointer-events: auto; }
 .workbench-collection .wrapped .collection-title, .workbench-collection .wrapped .collection-detail {
     white-space: normal; word-break: break-word; overflow: visible; text-overflow: clip; }
+/* A row that starts a new part of the list has a line above it, in the middle of the space that its metrics leave. */
+.workbench-collection .separated { overflow: visible; }
+.workbench-collection .collection-separator { position: absolute; display: block; left: 0; right: 0; bottom: 100%;
+    height: 0; margin-bottom: var(--border-width); padding-bottom: var(--space-2);
+    border-top: var(--border-width) var(--vscode-panel-border); pointer-events: none; }
 /* A progress row draws only VS Code's progress bit along its bottom: VS Code's progress bar has no track. */
 .workbench-collection .collection-progress { position: absolute; display: block; left: var(--space-3); right: var(--space-3);
     bottom: 0; height: var(--border-indicator); pointer-events: none; }

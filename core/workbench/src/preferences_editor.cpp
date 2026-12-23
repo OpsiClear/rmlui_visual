@@ -228,6 +228,7 @@ float PreferencesEditor::present(Workbench& workbench, const Rect& bounds, const
         const auto search = query_ ? std::string_view(*query_) : workbench.quick_pick_query();
         const bool filters = search.find('@') != std::string_view::npos;
         for (const auto& item : model.definitions()) {
+            if (item.hidden) continue;
             auto [detail, effective] = describe(item);
             add(item.id, text(item.title), std::move(detail));
             auto& row = items_.back();

@@ -138,7 +138,7 @@ StudioPreferences::StudioPreferences(std::filesystem::path file)
     : StudioPreferences(std::move(file), ActionRegistry{}) {}
 
 StudioPreferences::StudioPreferences(std::filesystem::path file, const ActionRegistry& actions)
-    : store_([this](Scope scope, std::string_view id) { save_setting(scope, id); }) {
+    : store_([this](Scope scope, const std::vector<std::string>& ids) { save_settings(scope, ids); }) {
     load(std::move(file), actions);
 }
 
@@ -246,8 +246,9 @@ void StudioPreferences::save(bool user_change) {
 }
 
 // Runs after the store changed a value. A failure becomes the store's problem, which the panel shows.
-void StudioPreferences::save_setting(Scope scope, std::string_view id) {
-    if (scope == user) profiles_.current().capture_setting(settings(), id);
+void StudioPreferences::save_settings(Scope scope, const std::vector<std::string>& ids) {
+    if (scope == user)
+        for (const auto& id : ids) profiles_.current().capture_setting(settings(), id);
     else workspaces_[workspace_].settings = settings().serialize(scope);
     save(scope == user);
 }

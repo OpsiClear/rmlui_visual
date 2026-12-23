@@ -266,24 +266,7 @@ const Panel: Component<PanelProps> = (props) => {
               class="workbench-icon-button workbench-sidebar-toggle"
               aria-label={props.toggleLabel ?? (props.expanded ? t("Collapse") : t("Expand"))}
               aria-expanded={props.expanded}
-              onClick={(event) => {
-                const shell = event.currentTarget.closest(".app-shell");
-                const panel = event.currentTarget.closest("aside");
-                const primary = panel?.closest(".app-left-panel-area");
-                const doc = event.currentTarget.ownerDocument;
-                const restore = panel?.contains(doc.activeElement);
-                props.onToggle?.();
-                if (restore && shell && doc.activeElement === doc.body) {
-                  const area = primary ? "PrimarySideBar" : "SecondarySideBar";
-                  const toggle = shell.querySelector<HTMLElement>(`button[data-dock-toggle="${area}"]:enabled`);
-                  toggle?.focus({ preventScroll: true });
-                  if (doc.activeElement === doc.body) {
-                    shell.querySelector<HTMLElement>(
-                      ".workbench-editor-group.active .workbench-editor-body",
-                    )?.focus({ preventScroll: true });
-                  }
-                }
-              }}
+              onClick={() => props.onToggle?.()}
             >
               <Show when={props.expanded} fallback={props.expandIcon}>
                 {props.collapseIcon}

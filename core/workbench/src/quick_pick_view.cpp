@@ -41,12 +41,12 @@ body.contrast #quick-pick.view-menu { decorator: none; border-color: var(--vscod
     border-radius: var(--radius-l); background-color: var(--vscode-input-background);
     color: var(--vscode-input-foreground); cursor: text; tab-index: auto; }
 #quick-pick-search:focus { border-color: var(--vscode-focusBorder); }
-#quick-pick-search:placeholder-shown { color: var(--vscode-input-placeholderForeground); }
+#quick-pick-search:placeholder-shown { color: var(--workbench-contrast-placeholder); }
 #quick-pick.providers #quick-pick-search { flex: 1; min-width: 0; width: auto; }
 #quick-pick-hint, #quick-pick-help { display: none; }
 #quick-pick.providers #quick-pick-hint { position: absolute; left: var(--space-3); right: var(--size-input);
     top: 0; margin-left: var(--font-body); margin-right: var(--space-4); line-height: var(--size-input); white-space: nowrap;
-    overflow: hidden; text-overflow: ellipsis; color: var(--vscode-input-placeholderForeground); pointer-events: none; }
+    overflow: hidden; text-overflow: ellipsis; color: var(--workbench-contrast-placeholder); pointer-events: none; }
 #quick-pick.providers #quick-pick-help { display: block; flex-shrink: 0; box-sizing: border-box;
     width: var(--size-input); height: var(--size-input); padding: var(--space-2) 0;
     text-align: center; line-height: var(--line-body);
@@ -96,13 +96,13 @@ body.contrast #quick-pick.providers.keyboard #quick-pick-help:focus {
 #quick-pick.view-menu .quick-pick-label { padding-right: var(--space-2); }
 #quick-pick .menu-check { display: block; flex-shrink: 0; width: var(--size-icon-s); height: var(--size-icon-s);
     margin-right: var(--space-2); }
-#quick-pick.view-menu .menu-check .icon { display: block; }
+#quick-pick .menu-check .icon { display: block; }
 #quick-pick .menu-separator { display: block; height: var(--size-menu-separator); pointer-events: none; }
 #quick-pick .menu-separator-line { display: block; height: var(--border-width); margin: var(--space-menu-separator) 0;
     background-color: var(--vscode-menu-separatorBackground); }
 #quick-pick .quick-pick-separator { display: block; box-sizing: border-box; height: var(--size-quick-pick-separator);
     padding: 0 var(--space-3); border-top: var(--border-width) var(--vscode-pickerGroup-border);
-    color: var(--vscode-pickerGroup-foreground); font-size: var(--font-caption);
+    color: var(--workbench-contrast-quick-pick-heading); font-size: var(--font-caption);
     line-height: var(--line-quick-pick-separator); white-space: nowrap; overflow: hidden; pointer-events: none; }
 #quick-pick .quick-pick-separator.priority-group { border-left: var(--border-width) transparent; }
 #quick-pick .quick-pick-separator.first-group { border-top-color: transparent; }
@@ -110,7 +110,7 @@ body.contrast #quick-pick.providers.keyboard #quick-pick-help:focus {
 #quick-pick:not(.view-menu) .quick-pick-row.available:not(.selected):hover { background-color: var(--vscode-list-hoverBackground);
     border-color: var(--vscode-list-hoverBackground); }
 #quick-pick .quick-pick-row.selected { background-color: var(--vscode-quickInputList-focusBackground);
-    border-color: var(--vscode-quickInputList-focusBackground); color: var(--vscode-quickInputList-focusForeground); }
+    border-color: var(--vscode-quickInputList-focusBackground); color: var(--workbench-contrast-quick-pick-selection); }
 /* Focus and hover share one menu selection. Composite the keyboard ring over the same translucent fill. */
 #quick-pick.view-menu .quick-pick-row.selected { background-color: transparent; border-color: transparent;
     color: var(--vscode-menu-selectionForeground); --menu-outline: transparent;
@@ -122,7 +122,7 @@ body.contrast #quick-pick.view-menu .quick-pick-row.selected { decorator: none;
 #quick-pick .quick-pick-caption { display: flex; align-items: center; }
 #quick-pick .quick-pick-label { display: block; flex: 1; min-width: 0; padding-right: var(--space-3); }
 #quick-pick .quick-pick-label:last-child { padding-right: 0; }
-#quick-pick .quick-pick-category { color: var(--vscode-descriptionForeground); }
+#quick-pick .quick-pick-category { color: var(--workbench-contrast-quick-pick-detail); }
 /* VS Code bolds a match. With one font weight loaded, a one-border shadow in the match color thickens its strokes, so a
    match stays distinct on the selected row, whose highlight color can equal its label color. */
 #quick-pick .available .quick-pick-match { color: var(--vscode-list-highlightForeground);
@@ -135,21 +135,26 @@ body.contrast #quick-pick.view-menu .quick-pick-row.selected { decorator: none;
 /* RmlUi measures a block's percentage max-width against zero. Cap the flex wrapper and
    give its text a block of its own so it wraps only when the binding really needs it. */
 #quick-pick .quick-pick-shortcut { display: flex; flex-shrink: 0; max-width: 45%; align-items: center;
-    font-size: var(--font-small); line-height: var(--line-tight); color: var(--vscode-descriptionForeground); }
+    font-size: var(--font-small); line-height: var(--line-tight); color: var(--workbench-contrast-quick-pick-detail); }
 #quick-pick .quick-pick-shortcut > span { display: block; flex: 1 1 auto; min-width: 0; text-align: right; }
 #quick-pick .quick-pick-row.unavailable .quick-pick-shortcut { color: var(--workbench-contrast-menu-muted); }
 #quick-pick .quick-pick-reason, #quick-pick .quick-pick-empty { display: block;
-    color: var(--vscode-descriptionForeground); font-size: var(--font-body); }
+    color: var(--workbench-contrast-quick-pick-detail); font-size: var(--font-body); }
 #quick-pick .quick-pick-reason { line-height: var(--line-detail); }
 #quick-pick .quick-pick-empty { padding: var(--space-2) var(--space-3); word-break: break-word; }
+/* The muted color is corrected for the picker's own background, not for the fill of a hovered row. */
+#quick-pick:not(.view-menu) .quick-pick-row.available:not(.selected):hover .quick-pick-category,
+#quick-pick:not(.view-menu) .quick-pick-row.available:not(.selected):hover .quick-pick-reason,
+#quick-pick:not(.view-menu) .quick-pick-row.available:not(.selected):hover .quick-pick-shortcut {
+    color: var(--vscode-quickInput-foreground); }
 /* The selected row's text and marks take its focus foreground, as VS Code's do, so they stay legible on its fill. */
 #quick-pick .quick-pick-row.selected .quick-pick-category, #quick-pick .quick-pick-row.selected .quick-pick-reason,
-#quick-pick .quick-pick-row.selected .quick-pick-shortcut { color: var(--vscode-quickInputList-focusForeground); }
+#quick-pick .quick-pick-row.selected .quick-pick-shortcut { color: var(--workbench-contrast-quick-pick-selection); }
 #quick-pick .quick-pick-row.selected .quick-pick-match { color: var(--vscode-quickInputList-focusHighlightForeground);
     font-effect: shadow(var(--border-width) 0 var(--vscode-quickInputList-focusHighlightForeground)); }
-#quick-pick .quick-pick-row.selected .quick-pick-check { border-color: var(--vscode-quickInputList-focusForeground); }
+#quick-pick .quick-pick-row.selected .quick-pick-check { border-color: var(--workbench-contrast-quick-pick-selection); }
 #quick-pick .quick-pick-row.selected .quick-pick-check.checked {
-    background-color: var(--vscode-quickInputList-focusForeground); }
+    background-color: var(--workbench-contrast-quick-pick-selection); }
 #quick-pick.view-menu .quick-pick-row.selected .quick-pick-category,
 #quick-pick.view-menu .quick-pick-row.selected .quick-pick-reason,
 #quick-pick.view-menu .quick-pick-row.selected .quick-pick-shortcut { color: var(--vscode-menu-selectionForeground); }
@@ -288,7 +293,7 @@ QuickPickView::~QuickPickView() { Rml::RemoveContext(context_name); }
 
 void QuickPickView::open(QuickPickPrompt prompt, std::uint64_t session, bool keyboard) {
     accessibility_id_ = "picker/" + std::to_string(session);
-    menu_prefix_.clear();
+    menu_text_.clear();
     menu_labels_.clear();
     commands_.clear();
     items_.clear();
@@ -355,7 +360,9 @@ void QuickPickView::update_provider() {
 void QuickPickView::update(QuickPickPrompt prompt, const QuickPickHeader& header, std::optional<std::string_view> query) {
     const bool was_multiple = multiple();
     const bool was_menu = menu();
-    dirty_ |= presentation_ != prompt.presentation || empty_ != prompt.empty || selection_action_ != prompt.accept_selection;
+    dirty_ |= presentation_ != prompt.presentation || empty_ != prompt.empty ||
+        selection_action_ != prompt.accept_selection || grouped_ != prompt.grouped;
+    grouped_ = prompt.grouped;
     empty_ = prompt.empty;
     presentation_ = prompt.presentation;
     selection_action_ = prompt.accept_selection;
@@ -439,7 +446,7 @@ void QuickPickView::close() {
     if (auto* focused = context_->GetFocusElement()) focused->Blur();
     document_->Hide();
     open_ = false;
-    menu_prefix_.clear();
+    menu_text_.clear();
     menu_labels_.clear();
     input_.reset();
     result_.reset();
@@ -477,7 +484,7 @@ bool QuickPickView::refresh() {
     }
     menu_labels_.clear();
     if (menu()) {
-        menu_prefix_.clear();
+        menu_text_.clear();
         menu_labels_.reserve(items_.size());
         for (const auto& item : items_) menu_labels_.emplace_back(item.title);
     }
@@ -486,6 +493,7 @@ bool QuickPickView::refresh() {
     std::string contents;
     std::string_view prev_category;
     const auto* groups = priority_groups(input_.get());
+    headed_ = grouped_ && !groups && !menu() && terms.empty();
     bool prioritized = false;
     // A separator is a list child of its own, so rows record where their element sits.
     std::vector<std::pair<int, int>> positions;
@@ -498,7 +506,7 @@ bool QuickPickView::refresh() {
                 prioritized = item.priority > 0;
                 heading = prioritized ? groups->first : groups->second;
             }
-        } else if (!prev_category.empty() && item.category != prev_category) {
+        } else if (item.category != prev_category && (grouped_ && !menu() ? headed_ : !prev_category.empty())) {
             heading = item.category;
         }
         prev_category = item.category;
@@ -508,7 +516,8 @@ bool QuickPickView::refresh() {
             if (menu()) contents += "<div class=\"menu-separator\" role=\"separator\"><div class=\"menu-separator-line\" /></div>";
             else {
                 contents += "<div class=\"quick-pick-separator";
-                if (groups) contents += separator == 0 ? " priority-group first-group" : " priority-group";
+                if (groups) contents += " priority-group";
+                if (separator == 0) contents += " first-group";
                 contents += "\" role=\"separator\">" + escaped(heading) + "</div>";
             }
         }
@@ -554,7 +563,7 @@ bool QuickPickView::refresh() {
             }
             contents += escaped_inline(text.substr(offset), !matches.empty(), false);
         };
-        if (!item.category.empty() && !menu()) {
+        if (!item.category.empty() && !menu() && !headed_) {
             contents += "<span class=\"quick-pick-category\">";
             if (input_) append_matches(item.category);
             else contents += escaped(item.category);
@@ -843,57 +852,26 @@ void QuickPickView::move_page(bool down) {
 bool QuickPickView::type_menu(std::u32string_view text, bool space) {
     const auto selected = model_.selected();
     if (!selected) return false;
-    const auto now = std::chrono::steady_clock::now();
-    if (now - last_menu_text_ >= std::chrono::milliseconds(700)) menu_prefix_.clear();
     // Only a key press can invoke a command. Text can contain spaces, including a second event from that same key.
     if (space && text.empty()) text = U" ";
-    if (space && text == U" " && menu_prefix_.empty()) {
+    if (space && text == U" " && !menu_text_.active()) {
         activate(*selected);
         return false;
     }
-    std::string typed;
-    for (const auto character : text)
-        if (character >= U' ' && character != U'\x7f')
-            typed += Rml::StringUtilities::ToUTF8(static_cast<Rml::Character>(character));
-    if (typed.empty()) return false;
-    auto fragment = fold_search_text(typed);
-    if (fragment == " " && (menu_prefix_.empty() || menu_prefix_.back() == ' ')) return false;
-    last_menu_text_ = now;
-
     const auto& results = model_.results();
-    const auto current = std::find(results.begin(), results.end(), *selected);
-    const auto find = [&](bool refine) -> std::optional<std::size_t> {
-        auto cursor = refine ? current : current + 1;
-        std::optional<std::size_t> word, substring;
-        for (std::size_t i = 0; i < results.size(); ++i) {
-            if (cursor == results.end()) cursor = results.begin();
-            const auto index = *cursor++;
-            if (!commands_[index].enabled) continue;
+    const auto current = std::find(results.begin(), results.end(), *selected) - results.begin();
+    const auto match = menu_text_.find(text, results.size(), static_cast<std::size_t>(current),
+        [&](std::size_t position) -> std::optional<std::string_view> {
+            const auto index = results[position];
+            if (!commands_[index].enabled) return {};
             auto& label = menu_labels_[index];
             if (label.folded.empty()) {
                 label.folded = label.text.find("$(") == std::string_view::npos ?
                     fold_search_text(label.text) : fold_search_text(strip_icons(label.text));
             }
-            const auto at = label.folded.find(menu_prefix_);
-            if (at == 0) return index;
-            if (at == std::string::npos) continue;
-            if (!word && label.folded[at - 1] == ' ') word = index;
-            if (!substring) substring = index;
-        }
-        return word ? word : substring;
-    };
-
-    // Refine from the current row. Repeating an initial or starting a new phrase cycles from the next row.
-    if (!menu_prefix_.empty() && menu_prefix_ != fragment) {
-        menu_prefix_ += fragment;
-        // A combining mark may arrive in a separate character callback from its base.
-        if (static_cast<unsigned char>(fragment.front()) >= 0x80) menu_prefix_ = fold_search_text(menu_prefix_);
-        if (const auto match = find(true)) return model_.select(*match, commands_);
-        if (fragment == " ") return false;
-    }
-    menu_prefix_ = std::move(fragment);
-    const auto match = find(false);
-    return match && model_.select(*match, commands_);
+            return label.folded;
+        });
+    return match && model_.select(results[*match], commands_);
 }
 
 void QuickPickView::input(const QuickPickInput& input) {
@@ -953,7 +931,7 @@ void QuickPickView::input(const QuickPickInput& input) {
     if (menu()) {
         if (!p.ctrl && !input.alt && (p.space || !input.text.empty()))
             repaint |= type_menu(input.text, p.space && input.keys.empty());
-        if (hovered || p.down || !input.keys.empty()) menu_prefix_.clear();
+        if (hovered || p.down || !input.keys.empty()) menu_text_.clear();
     }
     for (const auto key : input.keys) {
         if (key == QuickPickKey::Dismiss) {result_ = QuickPickResult{}; break;}
@@ -1115,8 +1093,9 @@ void QuickPickView::describe_accessibility(AccessibilityFrame& frame) const {
     for (std::size_t i = 0; i < rows_.size(); ++i) {
         const auto index = model_.results()[i];
         const auto& item = commands()[index];
+        const bool prefixed = !item.category.empty() && !menu() && !headed_;
         auto& row = frame.controls.emplace_back(list + "/" + std::string(item.id), parent,
-            item.category.empty() || menu() ? strip_icons(item.title) : std::string(item.category) + " · " + strip_icons(item.title),
+            prefixed ? std::string(item.category) + " · " + strip_icons(item.title) : strip_icons(item.title),
             menu() ? AccessibleRole::MenuItem : multiple() ? AccessibleRole::CheckBox : AccessibleRole::ListItem,
             intersect(element_rect(rows_[i], ratio_), clip));
         row.enabled = item.enabled;
@@ -1130,7 +1109,10 @@ void QuickPickView::describe_accessibility(AccessibilityFrame& frame) const {
         row.help = description(item);
         if (row.help.empty()) row.help = item.shortcut;
         else if (groups && !item.shortcut.empty()) row.help += " · " + std::string(item.shortcut);
-        if (groups && item.priority) row.help = row.help.empty() ? groups->first : groups->first + " · " + row.help;
+        // The heading above the row, for someone who hears only the row.
+        const auto heading = groups && item.priority ? std::string_view(groups->first) :
+            headed_ ? item.category : std::string_view{};
+        if (!heading.empty()) row.help = std::string(heading) + (row.help.empty() ? "" : " · " + row.help);
     }
 }
 
@@ -1178,7 +1160,7 @@ void QuickPickView::accessibility_request(const AccessibilityRequest& request) {
         }
         const auto choose = menu() || !search_visible() ? AccessibleAction::Focus : AccessibleAction::Select;
         if (request.action == choose && model_.select(index, commands())) {
-            if (menu()) menu_prefix_.clear();
+            if (menu()) menu_text_.clear();
             if (auto* focused = context_->GetFocusElement(); focused && focused != search_) focused->Blur();
             highlight();
         }

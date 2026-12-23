@@ -1,4 +1,5 @@
 import {
+  batch,
   createEffect,
   createMemo,
   createRenderEffect,
@@ -30,7 +31,9 @@ import { bindWorkbenchShortcuts, type WidgetShortcut } from "./shortcutDispatche
 import { ShortcutEditor } from "./ShortcutEditor.tsx";
 import WorkbenchDialog from "./ui/WorkbenchDialog.tsx";
 import { UserDataSettings, usePreferenceSync } from "./UserDataSettings.tsx";
-import { defaultProfile, type PreferenceScope, themeSetting, type WorkbenchPreferences } from "./workbenchPreferences.ts";
+import {
+  defaultProfile, type PreferenceScope, sameValue, themeSetting, type WorkbenchPreferences,
+} from "./workbenchPreferences.ts";
 import type { SettingValue } from "./workbenchPreferencesData.ts";
 import type { PreferenceSync } from "./workbenchPreferencesSync.ts";
 import type { WorkbenchStore } from "./workbenchStore.ts";
@@ -51,6 +54,8 @@ const scopes = [
   { value: "user", label: message("User") },
   { value: "workspace", label: message("Workspace") },
 ] as const;
+const modifiedFilter = "@modified";
+const controls = ":is(input, select, button):not([hidden], :disabled)";
 
 function bindThemes(preferences: WorkbenchPreferences, theme: ThemeContextValue) {
   const release = preferences.bindProfileThemes({
@@ -199,9 +204,12 @@ function Status(props: { preferences: WorkbenchPreferences; sync: PreferenceSync
   const { preferences, sync } = props;
   const theme = useTheme();
   const problem = createMemo(() => {
-    const reason = preferences.saveProblem();
+    const reason = preferences.storageProblem();
     if (reason === "conflict") {
       return t("Another window changed these preferences. Choose which version to keep.");
+    }
+    if (reason === "damaged") {
+      return t("The saved settings could not be read, so the defaults apply. Your next change replaces them.");
     }
     if (reason === "full") {
       return t("Changes are not saved because browser storage is full. They apply until you close this page.");
@@ -273,15 +281,35 @@ function Panel(props: {
   const texts = createMemo(() => new Map(
     props.sections.flatMap(({ rows }) => rows).map((row) => [row, settingSearchText(row)]),
   ));
-  const visible = createMemo<ReadonlySet<SettingRow>>(() => {
-    const terms = page() === "settings" ? query().toLowerCase().split(/\s+/).filter(Boolean) : [];
+  const terms = createMemo(() => page() === "settings" ? query().toLowerCase().split(/\s+/).filter(Boolean) : []);
+  // A row found once stays until the query or the scope changes, so adjusting its value cannot take it away.
+  const found = createMemo(on([terms, scope], ([wanted, from]) => createMemo<ReadonlySet<SettingRow>>((kept) => {
     const rows = [...texts()].filter(([row, text]) => {
-      const state = preferences.settingState(row.id, scope());
-      return state && terms.every((term) => term === "@modified" ? state.modified
-        : term.startsWith("@id:") ? row.id.toLowerCase() === term.slice(4) : text.includes(term));
+      const state = preferences.settingState(row.id, from);
+      return state && (kept.has(row) || wanted.every((term) => term === modifiedFilter ? state.modified
+        : term.startsWith("@id:") ? row.id.toLowerCase() === term.slice(4) : text.includes(term)));
     });
     return new Set(rows.map(([row]) => row));
-  });
+  }, new Set<SettingRow>())));
+  const visible = () => found()();
+  const onlyModified = () => terms().includes(modifiedFilter);
+  const modified = createMemo(() => onlyModified()
+    ? [...visible()].map(({ id }) => id).filter((id) => preferences.settingState(id, scope())!.modified) : []);
+  // A new array after each change of the page, the query, the scope, the profile or a value. Reset All can be undone
+  // until then.
+  const situation = createMemo<readonly unknown[]>(() => [
+    page(), query(), scope(), preferences.profile(),
+    ...[...texts().keys()].map(({ id }) => preferences.settingState(id, scope())?.value),
+  ], [], { equals: (a, b) => a.length === b.length && a.every((value, index) => sameValue(value, b[index])) });
+  const [resetDone, setResetDone] = createSignal<{ situation: readonly unknown[]; restore: () => void }>();
+  const undo = () => resetDone()?.situation === situation() ? resetDone()!.restore : undefined;
+  function resetAll() {
+    // At once, or the button would disappear with the last modified setting and come back without the focus.
+    props.perform("settings.reset", () => batch(() => {
+      const restore = preferences.resetSettings(modified(), scope());
+      setResetDone({ situation: situation(), restore });
+    }));
+  }
   const shown = createMemo(() => props.sections.filter(({ rows }) => rows.some((row) => visible().has(row))), [], {
     equals: (a, b) => a.length === b.length && a.every((section, index) => section === b[index]),
   });
@@ -335,6 +363,39 @@ function Panel(props: {
     next?.focus();
     next?.click();
   }
+  let entered: { section: Element; from: HTMLElement } | undefined;
+  /** Tab and Enter go from a section's entry, or from the menu of sections, to its first setting. */
+  function enter(event: KeyboardEvent & { currentTarget: HTMLElement }, key: string) {
+    if (!isPlainKeyboardShortcut(event) || (event.key !== "Tab" && event.key !== "Enter")) return;
+    const settingsPage = Object.hasOwn(pages, key);
+    // A page is alone in the content, so Tab reaches it in the usual order.
+    if (event.key === "Tab" && settingsPage) return;
+    choose(key);
+    const section = settingsPage ? content
+      : [...content.children].find((element) => (element as HTMLElement).dataset.section === key);
+    const first = section?.querySelector<HTMLElement>(`${controls}:not(.wb-setting-reset)`);
+    if (!section || !first) return;
+    event.preventDefault();
+    first.focus();
+    entered = { section, from: event.currentTarget };
+  }
+  /** Shift+Tab goes back the same way. */
+  function leave(event: KeyboardEvent) {
+    if (event.key !== "Tab" || !event.shiftKey || !isPlainKeyboardShortcut(event, true) || !entered?.from.isConnected ||
+      event.target !== entered.section.querySelector(controls)) return;
+    event.preventDefault();
+    entered.from.focus();
+  }
+  function find(text: string) {
+    // Profiles and Settings Sync have nothing to filter. A search there is for a setting.
+    if (page() === "profiles" || page() === "sync") props.go({ page: "settings" });
+    setQuery(text);
+    content.scrollTop = 0;
+  }
+  function toggleModified() {
+    const words = query().split(/\s+/).filter((word) => word && word.toLowerCase() !== modifiedFilter);
+    find((onlyModified() ? words : [modifiedFilter, ...words]).join(" "));
+  }
   function clear() {
     setQuery("");
     search.focus();
@@ -364,6 +425,8 @@ function Panel(props: {
       // The panel handles its keys itself, so none of them needs to reach a listener of the application.
       overlay.addEventListener(name, (event) => {
         if (name === "keydown") escape(event);
+        // Enter can move the focus or turn Reset All into Undo. Holding it must not press what comes next.
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
         event.stopPropagation();
       }, { signal });
       // Other browsers just drop the focus. The page's keys are still for this panel.
@@ -386,6 +449,7 @@ function Panel(props: {
       aria-current={marked() === key ? "true" : undefined}
       tabIndex={(marked() ?? props.pages[0]) === key ? 0 : -1}
       onClick={() => choose(key)}
+      on:keydown={(event) => enter(event, key)}
     >{t(title)}</button>
   );
   return (
@@ -399,16 +463,20 @@ function Panel(props: {
             type="search"
             class="rvis-input-base"
             aria-label={page() === "shortcuts" ? t("Search shortcuts") : t("Search settings")}
-            placeholder={page() === "shortcuts" ? t("Search commands or keys") : t("Search settings, @modified, @id:…")}
+            placeholder={page() === "shortcuts" ? t("Search commands or keys") : t("Search settings")}
             value={query()}
-            onInput={(event) => {
-              const text = event.currentTarget.value;
-              // Profiles and Settings Sync have nothing to filter. A search there is for a setting.
-              if (page() === "profiles" || page() === "sync") props.go({ page: "settings" });
-              setQuery(text);
-              content.scrollTop = 0;
-            }}
+            onInput={(event) => find(event.currentTarget.value)}
           />
+          <Show when={page() !== "shortcuts"}>
+            <button
+              type="button"
+              class="workbench-icon-button wb-settings-filter"
+              aria-label={t("Show Modified Settings")}
+              aria-pressed={onlyModified()}
+              title={t("Show Modified Settings")}
+              onClick={toggleModified}
+            ><WorkbenchIcon name="filter_list" /></button>
+          </Show>
           <Show when={offersScope() && page() === "settings"}>
             <fieldset class="rvis-theme-choices" aria-label={t("Settings scope")}>
               <For each={scopes}>
@@ -426,6 +494,26 @@ function Panel(props: {
                 )}
               </For>
             </fieldset>
+          </Show>
+        </div>
+        <div class="wb-settings-count">
+          <span role="status" class="rvis-setting-hint">
+            {!terms().length ? "" : !visible().size ? t("No matching settings")
+              : visible().size === 1 ? t("1 setting found") : t("{count} settings found", { count: visible().size })}
+          </span>
+          <Show when={undo() || modified().length}>
+            <button
+              type="button"
+              class="wb-setting-reset"
+              aria-label={undo() && t("Undo: {label}", { label: t("Reset All") })}
+              onClick={(event) => {
+                // A double click must not take the reset back.
+                if (event.detail > 1) return;
+                const restore = undo();
+                if (restore) props.perform("settings.change", restore);
+                else resetAll();
+              }}
+            >{undo() ? t("Undo") : t("Reset All")}</button>
           </Show>
         </div>
         <div
@@ -452,18 +540,18 @@ function Panel(props: {
           class="wb-settings-jump rvis-input-base"
           aria-label={t("Settings sections")}
           onChange={(event) => choose(event.currentTarget.value)}
+          on:keydown={(event) => {
+            const key = marked();
+            if (event.key === "Tab" && key) enter(event, key);
+          }}
         >
           <For each={entries()}>
             {({ key, title }) => <option value={key} selected={marked() === key}>{t(title)}</option>}
           </For>
         </select>
-        <div ref={content} class="wb-settings-content" on:scroll={followScroll}>
+        <div ref={content} class="wb-settings-content" on:scroll={followScroll} on:keydown={leave}>
           <Switch>
             <Match when={page() === "settings"}>
-              <div role="status" class="rvis-setting-hint">
-                {!query().trim() ? "" : !visible().size ? t("No matching settings")
-                  : visible().size === 1 ? t("1 setting found") : t("{count} settings found", { count: visible().size })}
-              </div>
               <Show when={!visible().size}>
                 <button type="button" class="rvis-button-base rvis-button-secondary wb-settings-clear" onClick={clear}>
                   {t("Clear Search")}

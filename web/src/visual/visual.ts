@@ -19,12 +19,14 @@ export type {
   RevealOptions,
   WorkbenchSlots,
 } from "./application.tsx";
+export type { ConfirmOptions } from "./confirm.tsx";
 export { createWorkbenchController } from "./controller.ts";
 export type * from "./controller.ts";
 export type { ActionContext } from "../workbench/types.ts";
 export { capitalize, language, message, type MessageTable, t } from "../workbench/locale.ts";
 export type { SettingDefinition, SettingValue } from "../workbench/workbenchPreferencesData.ts";
 export { actionStorySentence } from "../workbench/actionStories.ts";
+export { createStoryGuide, type StoryGuide, type StoryGuideOptions } from "../workbench/storyGuide.ts";
 export { attachToolHelp, type ToolHelp } from "../workbench/ui/HoverTooltip.tsx";
 export { createNodeGraphViewport, type NodeContextAction, type NodeGraphViewportOptions } from "./nodeGraph.tsx";
 export type * from "../modules/node_graph/types.ts";
@@ -49,5 +51,6 @@ export type {
   CollectionRow,
   CollectionSnapshot,
   CollectionState,
+  QuickPickItem,
   StatusBarItem,
 } from "../workbench/types.ts";

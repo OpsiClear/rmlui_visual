@@ -151,43 +151,52 @@ void SettingsStore::watch(Watch watch) {
 }
 
 bool SettingsStore::set(std::string_view id, const SettingValue& value, SettingScope scope) {
-    const auto* item = settings_.find(id);
-    if (!item) return false;
-    auto own = std::visit([&](const auto& given) { return setting_value(*item, ContextValue{given}); }, value);
-    if (!own) return false;
-    if (scope == SettingScope::User && *own == item->initial) own.reset();
-    return change(id, scope, std::move(own));
+    return apply({{std::string(id), value}}, scope);
 }
 
-bool SettingsStore::reset(std::string_view id, SettingScope scope) { return change(id, scope, {}); }
+bool SettingsStore::reset(std::string_view id, SettingScope scope) { return apply({{std::string(id), {}}}, scope); }
 
-bool SettingsStore::change(std::string_view id, SettingScope scope, std::optional<SettingValue> value) {
-    const auto* item = settings_.find(id);
-    if (!item) return false;
-    // The argument may point into a definition that a callback replaces.
-    const auto name = item->id;
-    const auto before = settings_.value(name);
-    bool changed = false;
-    if (value) {
-        const auto* current = settings_.override_value(scope, name);
-        changed = !current || *current != *value;
-        if (changed && !settings_.set(scope, name, std::move(*value))) return false;
-    } else {
-        changed = settings_.reset(scope, name);
+bool SettingsStore::apply(const std::vector<Change>& changes, SettingScope scope) {
+    const bool session = scope == SettingScope::Session;
+    bool valid = true, changed = false;
+    std::vector<std::string> effects, saves;
+    for (const auto& [id, given] : changes) {
+        const auto* item = settings_.find(id);
+        std::optional<SettingValue> value;
+        if (item && given)
+            value = std::visit([&](const auto& form) { return setting_value(*item, ContextValue{form}); }, *given);
+        if (!item || (given && !value)) {
+            valid = false;
+            continue;
+        }
+        if (value && scope == SettingScope::User && *value == item->initial) value.reset();
+        const bool resets = !value;
+        const auto before = settings_.value(id);
+        const auto* current = settings_.override_value(scope, id);
+        bool differs = resets ? current != nullptr : !current || *current != *value;
+        if (resets) {
+            settings_.reset(scope, id);
+        } else if (differs && !settings_.set(scope, id, std::move(*value))) {
+            valid = false;
+            continue;
+        }
+        if (!session) {
+            changed |= settings_.reset(SettingScope::Session, id);
+            // A saved value that was invalid is not in the model, but has to leave the file.
+            differs = differs || (resets && saved(scope).count(id));
+            if (differs) {
+                remember(scope, id);
+                saves.push_back(id);
+            }
+        }
+        changed |= differs;
+        if (settings_.value(id) != before) effects.push_back(id);
     }
-    if (scope == SettingScope::Session) {
-        if (!changed) return true;
-    } else {
-        const bool overridden = settings_.reset(SettingScope::Session, name);
-        // A saved value that was invalid is not in the model, but has to leave the file.
-        if (!changed && !value && saved(scope).count(name)) changed = true;
-        if (!changed && !overridden) return true;
-        if (changed) remember(scope, name);
-    }
+    if (!changed) return valid;
     ++revision_;
-    if (settings_.value(name) != before) notify(name);
-    if (scope != SettingScope::Session && changed) write(scope, name);
-    return true;
+    for (const auto& id : effects) notify(id);
+    if (!saves.empty()) write(scope, saves);
+    return valid;
 }
 
 void SettingsStore::remember(SettingScope scope, std::string_view id) {
@@ -216,12 +225,13 @@ std::string SettingsStore::problem() const {
     return localize(problem_, {{"detail", localize(detail_)}});
 }
 
-void SettingsStore::write(SettingScope scope, std::string_view id) {
+void SettingsStore::write(SettingScope scope, const std::vector<std::string>& ids) {
     try {
         if (save_) {
-            save_(scope, id);
+            save_(scope, ids);
         } else if (!file_.empty()) {
-            unsaved_.emplace(scope == SettingScope::Workspace ? std::optional(workspace_) : std::nullopt, id);
+            for (const auto& id : ids)
+                unsaved_.emplace(scope == SettingScope::Workspace ? std::optional(workspace_) : std::nullopt, id);
             detail::update_preferences(file_, file_limit, [this](const auto& current) { return merged(current); });
             unsaved_.clear();
         }

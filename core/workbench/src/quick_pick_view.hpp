@@ -1,9 +1,9 @@
 #pragma once
 
+#include "type_ahead.hpp"
+
 #include <rmlui_visual/workbench.hpp>
 #include <RmlUi/Core.h>
-
-#include <chrono>
 
 namespace Rml { class ElementFormControlInput; }
 
@@ -39,8 +39,7 @@ class QuickPickView final : private Rml::EventListener {
     std::vector<Rml::Element*> buttons_;
     std::vector<Item> items_;
     std::vector<MenuLabel> menu_labels_;
-    std::string menu_prefix_;
-    std::chrono::steady_clock::time_point last_menu_text_;
+    TypeAhead menu_text_;
     bool type_menu(std::u32string_view text, bool space);
     std::vector<CommandContribution> commands_;
     std::shared_ptr<QuickInput> input_;
@@ -63,6 +62,8 @@ class QuickPickView final : private Rml::EventListener {
     std::optional<std::pair<float, float>> pointer_;
     QuickPickPresentation presentation_ = QuickPickPresentation::Picker;
     bool open_ = false, dirty_ = false;
+    // Whether the prompt groups its rows, and whether headings show the categories now.
+    bool grouped_ = false, headed_ = false;
     bool reduced_motion_ = false;
     bool multiple() const { return !menu() && !selection_action_.empty(); }
     bool search_visible() const { return !menu() && header_.search; }

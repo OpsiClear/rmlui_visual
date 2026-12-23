@@ -13,7 +13,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 #include <limits>
+#include <map>
+#include <set>
 #include <type_traits>
 
 namespace {
@@ -2216,6 +2219,118 @@ void viewport_resize_preserves_world_center_and_paints_canvas_bg() {
   check(h.log.empty(), "Viewport resize test logged no RmlUi errors");
 }
 
+// Read the pattern off the screen, whatever draws it: two inks of the agreed
+// contrast, each in marks of one size, up to the far edges of the canvas.
+void grid_is_even_and_equally_visible_in_every_theme() {
+  using Pixel = std::array<std::uint8_t, 4>;
+  const auto contrast = [](const Pixel &a, const Pixel &b) {
+    const auto luminance = [](const Pixel &c) {
+      double sum = 0;
+      const double weights[] = {0.2126, 0.7152, 0.0722};
+      for (std::size_t i = 0; i < 3; ++i) {
+        const double v = c[i] / 255.0;
+        sum += weights[i] * (v <= 0.04045 ? v / 12.92
+                                          : std::pow((v + 0.055) / 1.055, 2.4));
+      }
+      return sum + 0.05;
+    };
+    const double x = luminance(a), y = luminance(b);
+    return std::max(x, y) / std::min(x, y);
+  };
+  CanvasHarness h(2.0f, 1280, 840);
+  NodeGraphView view(h.body(), "grid");
+  prepare_body(h, view);
+  view.set_scene(GraphScene{});
+  h.frame();
+  view.canvas().set_view({{-31.4, 17.3}, 0.7, 0.7});
+  struct Screen {
+    int width, height;
+    float ratio;
+  };
+  for (const auto theme :
+       {BuiltinTheme::Dark2026, BuiltinTheme::Light2026,
+        BuiltinTheme::HighContrastDark, BuiltinTheme::HighContrastLight}) {
+    h.set_theme(theme);
+    view.set_theme(h.workbench(), false);
+    for (const auto style : {GraphGridStyle::Dots, GraphGridStyle::Lines}) {
+      view.set_grid_style(style);
+      const bool dots = style == GraphGridStyle::Dots;
+      // Only the pixel ratio changes between the first three.
+      for (const Screen screen :
+           {Screen{1280, 840, 2.0f}, Screen{960, 630, 1.5f},
+            Screen{640, 420, 1.0f}, Screen{1280, 840, 1.0f}}) {
+        const float ratio = screen.ratio;
+        h.set_dp_ratio(ratio);
+        h.set_size(screen.width, screen.height);
+        h.frame();
+        view.update();
+        h.frame();
+        const auto pixels = h.pixels();
+        // The empty workbench of the harness paints its own top left corner.
+        const int corner = static_cast<int>(16 * ratio);
+        const int width = screen.width - corner, height = screen.height - corner;
+        const auto at = [&](int x, int y) {
+          const auto offset = (y + corner) * screen.width + x + corner;
+          Pixel c;
+          std::copy_n(&pixels[static_cast<std::size_t>(offset) * 4], 4,
+                      c.begin());
+          return c;
+        };
+        std::map<Pixel, std::size_t> area;
+        for (int y = 0; y < height; ++y)
+          for (int x = 0; x < width; ++x)
+            ++area[at(x, y)];
+        check(area.size() == 3, "The pattern needs two inks and no blur");
+        const Pixel canvas = std::max_element(area.begin(), area.end(),
+                                              [](const auto &a, const auto &b) {
+                                                return a.second < b.second;
+                                              })
+                                 ->first;
+        area.erase(canvas);
+        Pixel minor = area.begin()->first, major = area.rbegin()->first;
+        if (contrast(minor, canvas) > contrast(major, canvas))
+          std::swap(minor, major);
+        const auto reaches = [&](const Pixel &ink, double target) {
+          const double value = contrast(ink, canvas);
+          return value >= target && value < target + 0.1;
+        };
+        check(reaches(minor, dots ? design::grid_dot_contrast
+                                  : design::grid_line_contrast) &&
+                  reaches(major, dots ? design::grid_major_dot_contrast
+                                      : design::grid_major_line_contrast),
+              "The pattern needs the same contrast in every theme");
+
+        std::map<Pixel, std::set<int>> sizes;
+        const auto scan = [&](int length, int lanes, const auto &pixel) {
+          int furthest = 0;
+          for (int lane = 0; lane < lanes; ++lane) {
+            bool along = true; // a line, which has no size in this direction
+            for (int i = 0; i < length && along; ++i)
+              along = pixel(i, lane) != canvas;
+            for (int i = 0, end = 0; i < length && !along; i = end) {
+              const Pixel ink = pixel(i, lane);
+              while (end < length && pixel(end, lane) == ink)
+                ++end;
+              if (ink == canvas)
+                continue;
+              furthest = std::max(furthest, end);
+              if (i > 0 && end < length)
+                sizes[ink].insert(end - i);
+            }
+          }
+          check(furthest > length - 44 * ratio,
+                "The pattern must not stop before the edge of the canvas");
+        };
+        scan(width, height, [&](int i, int lane) { return at(i, lane); });
+        scan(height, width, [&](int i, int lane) { return at(lane, i); });
+        check(sizes[minor].size() == 1 && sizes[major].size() == 1,
+              "Marks of one kind need one size");
+      }
+    }
+  }
+  check(h.log.empty(), "The grid test logged no RmlUi errors");
+}
+
 void node_graph_auto_refits_on_resize_and_paints_grid_after_unhide() {
   CanvasHarness h(1.0f, 1024, 680);
   NodeGraphView view(h.body(), "split_unhide");
@@ -2594,6 +2709,8 @@ int main() {
            restore_view_supersedes_deferred_fit_and_preserves_selection},
           {"viewport_resize_preserves_world_center_and_paints_canvas_bg",
            viewport_resize_preserves_world_center_and_paints_canvas_bg},
+          {"grid_is_even_and_equally_visible_in_every_theme",
+           grid_is_even_and_equally_visible_in_every_theme},
           {"node_graph_auto_refits_on_resize_and_paints_grid_after_unhide",
            node_graph_auto_refits_on_resize_and_paints_grid_after_unhide},
           {"expanded_frame_drag_moves_lanes_and_connectors",

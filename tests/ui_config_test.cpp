@@ -550,6 +550,10 @@ int main(int argc, char** argv) {
             scene.empty_action = CollectionEmptyAction{"reload", "Reload", false};
             scene.row_activation = true;
             scene.rows[1].progress = CollectionProgress{1, 2};
+            scene.rows[1].layout = CollectionRowLayout::Wrapped;
+            scene.rows[1].icon = "$(check_circle)";
+            scene.rows[1].icon_label = "Done";
+            scene.rows[1].separated = true;
             scene.gallery = CollectionGallery{"Assets", "Filter assets", "Images", "Information",
                 {{"", "Camera"}, {"Type", "Lens"}}, {{"camera", 1, 1, {0, 127, 255, 64}}}, {{"camera", "lens zoom"}}};
             scene.activity_badge = "3";

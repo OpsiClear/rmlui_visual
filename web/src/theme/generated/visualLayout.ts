@@ -70,6 +70,34 @@ export interface CardPlan {
 // Natural graph scale. Projection never changes a measured world-space rectangle.
 export const focus_zoom = 1.0;
 
+// Canvas grid. Marks keep their size on screen at every zoom. Contrast is against the canvas, so each theme
+// shows the same pattern, clearly visible but behind the content. Small marks need more of it than lines.
+export const grid_dot = 2.0;
+export const grid_major_dot = 3.0;
+export const grid_major_every = 5;
+export const grid_dot_contrast = 1.3;
+export const grid_major_dot_contrast = 1.7;
+export const grid_line_contrast = 1.2;
+export const grid_major_line_contrast = 1.5;
+
+// World units between marks: the authored step, doubled or halved to stay 16 to 44 px apart on screen.
+export function grid_pitch(step: number, zoom: number): number {
+  let pitch = Math.max(8.0, step);
+  while (pitch * zoom < 16) pitch *= 2;
+  while (pitch * zoom > 44) pitch /= 2;
+  return pitch;
+}
+
+// Whole device pixels. A mark that straddles two of them loses half its contrast.
+export function grid_mark(extent: number, density: number): number {
+  return Math.max(1.0, Math.round(extent * density));
+}
+
+// Where a mark starts, in device pixels from the graph origin. Pitch and mark are in device pixels too.
+export function grid_edge(index: number, pitch: number, mark: number): number {
+  return Math.floor(index * pitch - mark / 2 + 0.5);
+}
+
 export function grid_ceil(extent: number): number {
   return Math.ceil(extent / unit) * unit;
 }

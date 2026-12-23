@@ -36,12 +36,16 @@ struct CollectionRow {
     std::string badge;
     std::string disabled_reason;
     CollectionRowLayout layout = CollectionRowLayout::Inline;
+    std::string icon;  // An optional "$(name)" in the swatch's place, tinted with color if given.
+    std::string icon_label;  // What the icon means, for screen readers and the row's tooltip.
+    bool separated = false;  // Starts a new part of the list: a line and a little space above it, unless it is first.
 
     bool operator==(const CollectionRow& other) const {
         return id == other.id && title == other.title && detail == other.detail &&
             parent == other.parent && depth == other.depth && expanded == other.expanded && color == other.color &&
             progress == other.progress && badge == other.badge && disabled_reason == other.disabled_reason &&
-            layout == other.layout;
+            layout == other.layout && icon == other.icon && icon_label == other.icon_label &&
+            separated == other.separated;
     }
 };
 

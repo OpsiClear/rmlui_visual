@@ -871,8 +871,8 @@ export function createWorkbenchStore(
     workbenchAction("splitEditorDown", message("Split Editor Down"), () => editors.splitEditorGroup("vertical"), 3, 1);
   }
 
-  const viewFocus = new Map<string, () => void>();
-  function bindViewFocus(id: string, focus: () => void) {
+  const viewFocus = new Map<string, (inside: boolean) => void>();
+  function bindViewFocus(id: string, focus: (inside: boolean) => void) {
     viewFocus.set(id, focus);
     return () => {
       if (viewFocus.get(id) === focus) viewFocus.delete(id);
@@ -941,10 +941,11 @@ export function createWorkbenchStore(
     return tab.kind === "viewport3d" && !tab.viewId ? t(tab.title) : tab.title;
   }
 
-  function focusView(id: string) {
+  /** Focus the view itself, or the control `inside` it that the user goes on with. */
+  function focusView(id: string, inside = false) {
     if (blocked() || !viewActive(id)) return;
     setFocusedView(id);
-    viewFocus.get(id)?.();
+    viewFocus.get(id)?.(inside);
   }
 
   function viewTarget(context: ActionContext) {

@@ -57,6 +57,8 @@ export function WorkbenchAccessibility(props: {
   store: WorkbenchStore;
   history: readonly AccessibleNotice[];
   notifications: readonly AccessibleNotice[];
+  /** Receives the function that puts a text into the polite live region. */
+  announcer?: (announce: (text: string) => void) => void;
 }) {
   const { store } = props;
   const { preferences } = store;
@@ -78,6 +80,7 @@ export function WorkbenchAccessibility(props: {
   const collections = createMemo(() => collectionActivity(store.collections()));
   const notices = createMemo(() => noticeActivity(props.notifications));
   const [announcement, setAnnouncement] = createSignal<{ text: string }>();
+  props.announcer?.((text) => setAnnouncement({ text }));
   type Sources = Record<"jobs" | "collections" | "notices", Activities>;
   createEffect<Sources | undefined>((previous) => {
     const current = { jobs: jobs(), collections: collections(), notices: notices() };

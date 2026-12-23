@@ -50,6 +50,8 @@ Deno.test("known host and timeline icon names", () => {
       "skip_previous",
       "skip_next",
       "repeat",
+      "radio_button_unchecked",
+      "school",
     ]
   ) {
     assert(iconCodepoint(name) !== undefined, `${name} is in the subset`);

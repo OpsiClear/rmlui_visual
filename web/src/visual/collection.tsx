@@ -17,6 +17,7 @@ import type {
   CollectionSnapshot,
   StatusBarItem,
 } from "../workbench/types.ts";
+import { CollectionRowIcon } from "../workbench/views/CollectionRowIcon.tsx";
 import "./collection.css";
 
 export interface CollectionRowAttributes {
@@ -567,6 +568,7 @@ export function mountCollection(
                     data-row-layout={row().layout === "Inline"
                       ? undefined
                       : row().layout}
+                    data-separated={row().separated || undefined}
                     role={snapshot().tree ? "treeitem" : "option"}
                     aria-selected={isSelected()}
                     aria-disabled={row().disabledReason ? true : undefined}
@@ -616,19 +618,7 @@ export function mountCollection(
                         </Show>
                       </span>
                     </Show>
-                    <Show when={row().color}>
-                      {(color) => (
-                        <span
-                          class="workbench-collection-icon"
-                          aria-hidden="true"
-                        >
-                          <span
-                            class="workbench-collection-swatch"
-                            style={{ "background-color": color() }}
-                          />
-                        </span>
-                      )}
-                    </Show>
+                    <CollectionRowIcon row={row()} />
                     <span class="workbench-collection-label">
                       <span
                         ref={(el) => {

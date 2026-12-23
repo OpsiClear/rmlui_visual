@@ -33,6 +33,7 @@ add_library(rmlui_visual_model STATIC
   src/settings.cpp
   src/shortcuts.cpp
   src/split_view.cpp
+  src/story_guide.cpp
   src/table.cpp
   src/time_axis.cpp
   src/title_bar.cpp

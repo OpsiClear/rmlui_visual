@@ -92,6 +92,25 @@ Deno.test("inactive rail labels use text contrast on the rail, not the editor", 
   assertEquals(readable[label], "var(--vscode-activityBar-inactiveForeground)");
 });
 
+Deno.test("a color that is hard to read keeps its hue where no other theme color can replace it", () => {
+  const contrast = "--workbench-contrast-";
+  for (const [type, paper, error, link, corrected] of [
+    ["dark", "#202020", "#f48771", "#2060a0", "#6390bdff"],
+    ["light", "#f0f0f0", "#a1260d", "#40a0ff", "#2d70b3ff"],
+  ] as const) {
+    const variables = resolveThemeVariables({ type, colors: {
+      "editorWidget.background": paper, errorForeground: error, "textLink.foreground": link,
+    } });
+    assertEquals(variables[contrast + "dialog-error"], "var(--vscode-errorForeground)");
+    assertEquals(variables[contrast + "dialog-link"], corrected);
+  }
+  const pale = resolveThemeVariables({ type: "light", colors: {
+    "input.background": "#fff", "input.placeholderForeground": "#a0a0a0", descriptionForeground: "#aaa",
+    foreground: "#999",
+  } });
+  assertEquals(pale[contrast + "placeholder"], "#707070ff");
+});
+
 Deno.test("checkbox marks stay legible when the accent changes polarity on hover", () => {
   const variables = resolveThemeVariables({ type: "dark", colors: {
     "button.background": "#eeeeee", "button.hoverBackground": "#111111", "button.foreground": "#eeeeee",

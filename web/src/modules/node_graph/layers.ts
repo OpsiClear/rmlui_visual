@@ -1,58 +1,69 @@
 import * as design from "../../theme/generated/designScale.ts";
-import { project_dash } from "../../theme/generated/visualLayout.ts";
+import {
+  grid_dot,
+  grid_edge,
+  grid_major_dot,
+  grid_major_every,
+  grid_mark,
+  grid_pitch,
+  project_dash,
+} from "../../theme/generated/visualLayout.ts";
 import { clamp } from "./camera.ts";
 import { barBounds, type LayoutGroup } from "./geometry.ts";
 import type { Paint } from "./paint.ts";
 import { groupHeaderBounds } from "./routing.ts";
 import type { GraphGrid, GraphGuide, GraphRect } from "./types.ts";
 
+/** The pattern on an empty canvas, in whole device pixels. The graph origin
+ * lies at (tx, ty), and density is the number of them in a logical pixel. */
 export function gridLayer(
   p: Paint,
-  bounds: GraphRect,
   style: GraphGrid,
-  gridStep: number,
+  step: number,
+  density: number,
+  tx: number,
+  ty: number,
 ) {
   if (style === "none") return;
   const { zoom, ctx: c, palette } = p;
-  let step = Math.max(8, gridStep);
-  while (step * zoom < 16) step *= 2;
-  while (step * zoom > 44) step /= 2;
-  const left = Math.floor(bounds.x / step), top = Math.floor(bounds.y / step);
-  const right = Math.ceil((bounds.x + bounds.width) / step),
-    bottom = Math.ceil((bounds.y + bounds.height) / step);
-  const radius = clamp(0.68 / zoom, 0.55, 1.8);
+  const { width, height } = c.canvas;
+  const pitch = grid_pitch(step, zoom) * zoom * density;
+  // Where the visible marks start along an axis, counting every so many.
+  function marks(origin: number, length: number, mark: number, every = 1) {
+    const stride = pitch * every, edges: number[] = [];
+    const last = Math.ceil((length - origin) / stride);
+    for (let i = Math.floor(-origin / stride); i <= last; ++i) {
+      edges.push(origin + grid_edge(i * every, pitch, mark));
+    }
+    return edges;
+  }
+  const [minor, major] = palette[style];
   c.save();
-  c.fillStyle = palette.muted;
-  c.strokeStyle = palette.muted;
-  // Batch the minor and major grid separately to avoid a state change per dot.
-  for (let major = 0; major <= 1; ++major) {
-    c.globalAlpha =
-      (major ? palette.light ? 56 : 34 : palette.light ? 30 : 18) / 255;
-    c.beginPath();
-    if (style === "dots") {
-      const r = major ? radius * 1.45 : radius;
-      for (let x = left; x <= right; ++x) {
-        for (let y = top; y <= bottom; ++y) {
-          if ((x % 5 === 0 && y % 5 === 0) === !!major) {
-            c.rect(x * step - r, y * step - r, r * 2, r * 2);
-          }
-        }
-      }
-      c.fill();
-    } else {
-      c.globalAlpha *= major ? 0.5 : 0.45;
-      c.lineWidth = (major ? 1 : 0.7) / zoom;
-      for (let x = left; x <= right; ++x) {
-        if ((x % 5 === 0) !== !!major) continue;
-        c.moveTo(x * step, top * step);
-        c.lineTo(x * step, bottom * step);
-      }
-      for (let y = top; y <= bottom; ++y) {
-        if ((y % 5 === 0) !== !!major) continue;
-        c.moveTo(left * step, y * step);
-        c.lineTo(right * step, y * step);
-      }
-      c.stroke();
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  if (style === "lines") {
+    const line = grid_mark(design.stroke, density);
+    for (const every of [1, grid_major_every]) {
+      c.fillStyle = every === 1 ? minor : major;
+      for (const x of marks(tx, width, line, every)) c.fillRect(x, 0, line, height);
+      for (const y of marks(ty, height, line, every)) c.fillRect(0, y, width, line);
+    }
+  } else {
+    // Full columns, then the canvas between the rows, leave dots where they
+    // cross. A large canvas has hundreds of either, but tens of thousands of dots.
+    const dot = grid_mark(grid_dot, density);
+    c.fillStyle = minor;
+    for (const x of marks(tx, width, dot)) c.fillRect(x, 0, dot, height);
+    c.fillStyle = palette.background;
+    const rows = marks(ty, height, dot);
+    for (let i = 1; i < rows.length; ++i) {
+      const gap = rows[i - 1] + dot;
+      c.fillRect(0, gap, width, rows[i] - gap);
+    }
+    const large = grid_mark(grid_major_dot, density);
+    const majors = marks(ty, height, large, grid_major_every);
+    c.fillStyle = major;
+    for (const x of marks(tx, width, large, grid_major_every)) {
+      for (const y of majors) c.fillRect(x, y, large, large);
     }
   }
   c.restore();

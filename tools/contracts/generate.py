@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import sys
 
-from check_locales import command_title, Parts, sdk_parts, sdk_texts
+from check_locales import command_title, Parts, sdk_parts, sdk_texts, setting_keywords
 
 
 HERE = Path(__file__).resolve().parent
@@ -339,8 +339,10 @@ def framework_settings(appearance: dict, spec: dict) -> list[dict]:
     if repeated := rows.keys() & spec["settings"].keys():
         raise ValueError(f"Setting in both specs: {', '.join(sorted(repeated))}")
     for setting_id, row in spec["settings"].items():
-        if unknown := row.keys() - {"title", "description", "category", "portable", "constant", "default", "choices",
-                                    "keywords"}:
+        # Nothing shows a hidden setting, apart from its title where two copies of the user's data are compared.
+        fields = {"title", "category", "portable", "constant", "default", "hidden"} if row.get("hidden") else {
+            "title", "description", "category", "portable", "constant", "default", "choices", "keywords"}
+        if unknown := row.keys() - fields:
             raise ValueError(f"Unknown fields for {setting_id}: {', '.join(sorted(unknown))}")
         rows[setting_id] = {"id": setting_id, **row}
     order = [*spec["core"], *spec["optional"]]
@@ -349,16 +351,18 @@ def framework_settings(appearance: dict, spec: dict) -> list[dict]:
     result = []
     for setting_id in order:
         row = rows[setting_id]
-        text = [row.get(field) for field in ("title", "description", "category", "portable")]
-        if any(not isinstance(value, str) or not value.strip() for value in text):
+        hidden = row.get("hidden", False)
+        text = [row.get(field) for field in ("title", "category", "portable", *(() if hidden else ("description",)))]
+        if type(hidden) is not bool or any(not isinstance(value, str) or not value.strip() for value in text):
             raise ValueError(f"Incomplete metadata for {setting_id}")
         initial = row["default"]
-        keywords = row.get("keywords", "")
         choices = []
         if type(initial) is bool:
             kind = "toggle"
         elif isinstance(initial, list):
             kind = "ids"
+        elif isinstance(initial, str) and "choices" not in row:
+            kind = "text"
         elif isinstance(initial, str):
             kind = "choice"
             if setting_id == "appearance.theme":
@@ -367,15 +371,15 @@ def framework_settings(appearance: dict, spec: dict) -> list[dict]:
                 choices = [(item["value"], item["label"]) for item in row["choices"]]
                 if initial not in dict(choices) or len(choices) != len(dict(choices)) or not all(map(all, choices)):
                     raise ValueError(f"Invalid default, value or label for {setting_id}")
-                keywords = " ".join([keywords, *(item["english"] for item in row["choices"] if "english" in item)])
         else:
             kind = "percent"
             choices = [(value, native_choice(value)) for value in row["choices"]]
         result.append({
-            "id": setting_id, "key": row["portable"], "title": row["title"], "description": row["description"],
+            "id": setting_id, "key": row["portable"], "title": row["title"], "description": row.get("description", ""),
             "section": row["category"], "core": setting_id in spec["core"], "type": kind, "default": initial,
-            "choices": choices, "keywords": keywords.strip(),
+            "choices": choices, "keywords": setting_keywords(row), "hidden": hidden,
             "constant": row.get("constant", to_snake(setting_id.split(".")[-1])) + "_setting",
+            "appearance": setting_id not in spec["settings"],  # Its constant is in appearance_contract.hpp.
         })
     sections = [row["section"] for i, row in enumerate(result) if not i or row["section"] != result[i - 1]["section"]]
     for values in (sections, [row["key"] for row in result]):
@@ -481,11 +485,10 @@ def generate_cpp_settings(rows: list[dict], native_themes: list[tuple[str, str]]
     lines = [
         "#pragma once", "", SETTINGS_NOTICE, "", "#include <rmlui_visual/appearance_contract.hpp>", "",
         "#include <initializer_list>", "", "namespace rmlui_visual {", "",
-        *(f"inline constexpr auto {row['constant']} = {q(row['id'])};" for row in rows
-          if not row["id"].startswith(("appearance.", "accessibility."))), "",
+        *(f"inline constexpr auto {row['constant']} = {q(row['id'])};" for row in rows if not row["appearance"]), "",
         "namespace contract {", "",
         "// A percentage is saved as a number, and a list of IDs belongs to a portable profile only.",
-        "enum class SettingType { Toggle, Choice, Percent, Ids };", "",
+        "enum class SettingType { Toggle, Choice, Percent, Text, Ids };", "",
         "struct SettingChoice {",
         "    const char* value;",
         "    const char* label;",
@@ -501,6 +504,7 @@ def generate_cpp_settings(rows: list[dict], native_themes: list[tuple[str, str]]
         "    bool core;",
         "    const char* initial;",
         "    std::initializer_list<SettingChoice> choices;",
+        "    bool hidden = false;  // Saved and portable, but never a row and never modified.",
         "};", "",
         "inline constexpr std::initializer_list<SettingChoice> toggle_labels = "
         + labels([("off", "Off"), ("on", "On")]) + ";",
@@ -521,8 +525,9 @@ def generate_cpp_settings(rows: list[dict], native_themes: list[tuple[str, str]]
         catalog.extend([
             f"    {{{row['constant']}, {q(row['title'])},",
             f"        {q(row['description'])},",
-            f"        {q(row['section'])}, {q(row['keywords'])}, {q(row['key'])},",
-            f"        SettingType::{row['type'].capitalize()}, {str(row['core']).lower()}, {q(initial)}, {name}}},",
+            f"        {q(row['section'])}, {cpp_text(row['keywords'])}, {q(row['key'])},",
+            f"        SettingType::{row['type'].capitalize()}, {str(row['core']).lower()}, {q(initial)}, {name}"
+            + (", true}," if row["hidden"] else "},"),
         ])
     lines.extend([
         "", "// In the Settings panel's order.",
@@ -545,8 +550,12 @@ def generate_ts_settings(rows: list[dict], themes: list[tuple[str, str]]) -> str
     for row in rows:
         lines.append(f"  {row['key']}: {{")
         for field in ("id", "title", "description", "section"):
-            lines.append(f"    {field}: {literal(row[field])},")
+            if row[field]:
+                lines.append(f"    {field}: {literal(row[field])},")
         lines.append(f"    kind: {literal('core' if row['core'] else 'optional')},")
+        if row["hidden"]:
+            lines.append("    /** Saved and portable, but never a row and never modified. */")
+            lines.append("    hidden: true,")
         lines.append(f"    default: {literal(row['default'])},")
         if choices := themes if row["id"] == "appearance.theme" else row["choices"]:
             lines.append("    choices: [")

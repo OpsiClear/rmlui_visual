@@ -98,7 +98,7 @@ class DataSourceTests(unittest.TestCase):
                          {"Close & save", "Search & Scope", "First", "Picture", "One", "Two", "Find"})
         self.assertIn("Two ", texts.required)
 
-    def test_settings_skip_language_names_and_make_keywords_optional(self):
+    def test_language_names_are_search_words_but_need_no_row_of_their_own(self):
         texts = Texts()
         check_locales.scan_settings({"settings": {
             "a.language": {"title": "Language", "workbenchTitle": "Shown", "category": "General", "keywords": "locale",
@@ -106,23 +106,24 @@ class DataSourceTests(unittest.TestCase):
                                        {"value": "fr", "label": "Français", "english": "French"}]},
             "a.scale": {"title": "Scale", "category": "General", "choices": [1, 1.5]},
         }}, "spec", texts)
-        self.assertEqual(set(texts.required), {"Language", "Shown", "General", "Automatic", "Scale"})
-        self.assertIn("locale", texts.optional)
+        self.assertEqual(set(texts.required), {"Language", "Shown", "General", "Automatic", "Scale", "locale French"})
 
     def test_manifest_and_stories(self):
         texts = Texts()
         check_locales.scan_manifest({
             "ui": {"title": "App", "contributions": {"actions": [
-                {"id": "Open.File", "title": "Open", "category": "File", "disabledReason": "Busy", "keywords": "read"}]}},
+                {"id": "Open.File", "title": "Open", "category": "File", "disabledReason": "Busy", "keywords": "load"}]}},
             "layout": {"toolHelp": {"id": "Explains"}}, "policy": [{"label": "tr:move_top"}],
             "groups": [{"categories": ["Shapes"], "openLabel": "Open shapes…"}],
         }, "manifest", texts)
         check_locales.scan_stories({"interactions": [{"id": "graph.select", "title": "Select"}], "stories": [
-            {"id": "s", "role": "reader", "want": "read", "benefit": "I learn", "given": "A page is open",
-             "steps": [{"actions": ["Open.File"], "result": "It opens", "expect": "x == 'open'"}]}]}, "stories", texts)
+            {"id": "s", "group": "Basics", "role": "reader", "want": "read", "benefit": "I learn",
+             "given": "Open a page", "when": "page", "keywords": "book", "steps": [
+                 {"actions": ["Open.File"], "title": "Open a file", "result": "It opens", "expect": "x == 'open'"}]},
+        ]}, "stories", texts)
         self.assertEqual(set(texts.required), {
-            "App", "Open", "File", "Busy", "Explains", "Shapes", "Open shapes…",
-            "Select", "reader", "read", "I learn", "A page is open", "It opens"})
+            "App", "Open", "File", "Busy", "load", "Explains", "Shapes", "Open shapes…",
+            "Select", "Basics", "reader", "read", "I learn", "Open a page", "book", "Open a file", "It opens"})
 
 
 class TableTests(unittest.TestCase):

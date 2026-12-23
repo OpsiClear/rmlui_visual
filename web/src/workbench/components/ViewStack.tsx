@@ -6,6 +6,7 @@ import { t } from "../locale.ts";
 import { ToolButton } from "../ui/HoverTooltip.tsx";
 import type { WorkbenchStore } from "../workbenchStore.ts";
 import { createDockDrag } from "./dockDrag.ts";
+import { focusInside, rememberControl } from "./viewFocus.ts";
 import { menuGesture, type ViewMenu } from "./viewMenu.tsx";
 
 export function ViewStack(props: {
@@ -142,6 +143,7 @@ export function ViewStack(props: {
           menu.open(event.currentTarget as HTMLElement, { container: store.viewContainer(id), view: id });
         };
         let actions!: HTMLButtonElement;
+        let content!: HTMLDivElement;
         onCleanup(() => sections.delete(id));
         return (
           <>
@@ -151,10 +153,17 @@ export function ViewStack(props: {
               classList={{ expanded: expanded() }}
               style={{ "flex-grow": expanded() ? String(store.stackWeight(id) / layout().total) : undefined }}
               aria-labelledby={`${sectionId}-label`}
-              onFocusIn={() => store.setFocusedView(id)}
+              onFocusIn={({ target }) => {
+                store.setFocusedView(id);
+                if (expanded() && content.contains(target)) rememberControl(store, id, target);
+              }}
             >
               <button
-                ref={(header) => { onCleanup(store.bindViewFocus(id, () => header.focus())); }}
+                ref={(header) => {
+                  onCleanup(store.bindViewFocus(id, (inside) => {
+                    if (!inside || !expanded() || !focusInside(store, id, content)) header.focus();
+                  }));
+                }}
                 type="button"
                 class="workbench-section-header"
                 id={`${sectionId}-label`}
@@ -188,7 +197,7 @@ export function ViewStack(props: {
                 </ToolButton>
               </Show>
               <Show when={expanded()}>
-                <div class="workbench-view-content" id={sectionId}>{props.renderView(id)}</div>
+                <div ref={content} class="workbench-view-content" id={sectionId}>{props.renderView(id)}</div>
               </Show>
             </section>
             <Show

@@ -243,21 +243,27 @@ Keep keyboard shortcuts in the trailing column of menus and pickers, on
 the same line as the command when space allows. Use plain text there;
 reserve keycaps for teaching or editing a binding.
 
-### User stories for actions
+### User stories
 
-A host can describe what its commands are for and check that they do it.
-Write the stories in a separate JSON document:
+A host can describe what its commands are for, check that they do it, and
+guide its users to each goal step by step. Write the stories in a separate
+JSON document:
 
 ```json
 {
   "interactions": [{ "id": "row.pick", "title": "Pick a row" }],
   "stories": [{
     "id": "review-report",
+    "group": "Reports",
     "role": "analyst",
     "want": "review the report for one row",
     "benefit": "I can explain its total",
+    "given": "Open a table that has rows",
+    "when": "rows > 0",
+    "keywords": "sum total",
     "steps": [
-      { "actions": ["row.pick"], "result": "The row is marked", "changes": ["row"] },
+      { "title": "Pick the row in the table", "actions": ["row.pick"],
+        "result": "The row is marked", "changes": ["row"] },
       { "actions": ["report.open"], "triggers": ["click", "menu"],
         "result": "The report opens", "expect": "page == 'report'" }
     ]
@@ -265,32 +271,89 @@ Write the stories in a separate JSON document:
 }
 ```
 
+`given` tells the user what to do before the story can start, so write it as
+an instruction. `when` is a clause that holds while the story can start, and
+needs `given`. `group` is the story's heading in a list, and `keywords` are
+more words to find it by.
+
 An interaction is a user action without a registered command. Its ID may not
-repeat a command ID. Any one of a step's `actions` performs the step.
+repeat a command ID. Any one of a step's `actions` performs the step. Give the
+step a `title` where the first action's own title does not say what to do.
 `triggers` narrows it to `click`, `shortcut`, `menu`, `palette`, `gesture`,
-`agent` or `program`; without it, every trigger except `program` counts. Each
-step needs `expect`, a `when` clause that holds after the action, or
-`changes`, context keys of which at least one must differ afterwards. Give a
-story or an interaction `hosts` (`desktop`, `web`) if it exists on one host
-only. Steps other than the first and last can be `optional`.
+`agent` or `program`; without it, every trigger except `program` counts. Give
+a story or an interaction `hosts` (`desktop`, `web`) if it exists on one host
+only. Steps can be `optional`, but not all of them.
+
+Each step needs `expect`, a clause that holds afterwards, or `changes`,
+context keys of which at least one must differ from before the action. A step
+with only `expect` is done as soon as the clause holds, whatever caused it. A
+story that opens on the right page therefore starts with that step done. Add
+`changes` where the user has to act, such as for a toggle.
 
 On desktop, `parse_action_stories()` reads the document and
 `action_story_problems()` compares it with the host's command IDs. Both report
-every problem, including commands without a story. Attach an `ActionRecorder`
-to follow the user:
+every problem, including commands without a story. An `ActionRecorder` follows
+the user through the one story that they opened:
 
 ```cpp
 ActionRecorder recorder{catalog, "desktop", controller.context_keys()};
 actions.observe(&recorder);
+recorder.follow("review-report");
 recorder.perform("row.pick", ActionTrigger::Click, [&] { pick(row); });
 recorder.refresh();  // Each frame, after controller.present()
 ```
 
 The workbench passes the trigger for its own buttons, menus, palette and
 shortcuts. Pass one to `ActionRegistry::invoke()` for the host's own controls.
-A result that has not appeared yet is `Pending`. It becomes `Met` when a later
-`refresh()` finds it, or `Unmet` when the user goes on without it. Records
-stay in memory, in a ring of 256 by default, and hold only IDs and states.
+The steps can be done in any order. A finished step stays finished until
+`restart()`, also while another story is followed, and the story is completed
+once every step that is not optional is. A step whose action ran without its
+result yet is `Pending` until a later `refresh()` finds the result or the user
+takes another step. Records stay in memory, in a ring of 256 by default, and
+hold only IDs and states.
+
+`StoryGuide` presents the stories, so a host only places them. `items()` lists
+them for a quick pick with `grouped` headings. `rows()` shows the open story
+as a tree: what to do first, a check mark for each finished step, the details
+of the next one and a row that runs its command.
+
+```cpp
+StoryGuide guide{recorder, actions, controller.context_keys()};
+guide.open("review-report");
+// Each frame, show guide.rows(colors) in a collection. For a row that the user chose:
+const auto command = guide.select(row);
+if (!command.empty()) actions.invoke(command, {}, ActionTrigger::Click);
+workbench.announce(guide.take_announcement());
+```
+
+In the browser, `mountWorkbench` takes the document as `stories` and keeps the
+recorder in `controller.stories`:
+
+```ts
+const { controller } = workbench;
+const list = mountCollection(pane, {
+  onInteract({ row }) {
+    const command = guide.select(row.id);
+    if (command) controller.dispatch(command, "click");
+  },
+});
+const guide = createStoryGuide({
+  stories: controller.stories!, store: controller.store, announce: workbench.announce,
+  colors: () => ({ done: "var(--vscode-testing-iconPassed)", action: "var(--vscode-textLink-foreground)" }),
+  onChange: () => list.update({
+    id: "story", label: "User story", state: "Ready", tree: true, rows: guide.rows(), selectedIds: [],
+  }),
+});
+
+workbench.showQuickPick({
+  placeholder: "Choose a user story…", empty: "No matching stories",
+  grouped: true, presentation: "Picker", items: guide.items(),
+  onAccept: (id) => guide.open(id.slice("story:".length)),
+});
+```
+
+After opening a story, move the focus to the row that `focusRow()`
+(`focus_row()`) names.
 
 `layout.activityActions` maps activity container IDs to command IDs, such as
 `{"project.reports": "report.show"}`. A click on that icon is then reported as
@@ -342,6 +405,11 @@ command bindings to the workbench. Map view IDs to content elements instead
 of addressing the shell's internal DOM or CSS. Supply graph geometry, labels,
 styles and selection callbacks to the viewport; it handles fitting, panning,
 zooming, picking and drawing. Dispose mounted views when the host closes.
+
+`confirm({ title, message, action, destructive })` asks a question in the
+workbench's own dialog and resolves to `true` for the action, or `false` for
+Cancel and Escape. `announce(text)` has screen readers say a text without
+moving the focus.
 
 If your app has a companion view instead of a document picker, set
 `layout.splitEditorActions` to `{ "right": "compare.right", "down": "compare.down" }`
@@ -996,6 +1064,12 @@ Status item labels and Quick Pick rows may mix tokens with text, and an
 unknown name there stays literal. Write `\$(name)`, in a glyph or a label, to
 show the literal text `$(name)`.
 
+A collection row can start with an icon instead of a color swatch. Set
+`CollectionRow::icon`, and say in `icon_label` what the icon means if the
+row's text does not. Screen readers and the tooltip use that label. The fields
+are `icon` and `iconLabel` in the browser. Set `separated` on a row that
+starts a new part of the list, to put a line and a little space above it.
+
 `third_party/material-symbols/icons.txt` lists the available names, and
 `codepoints.txt` beside it gives their codepoints. `icon_codepoint()` in
 `<rmlui_visual/icon_names.hpp>` looks a name up without linking the
@@ -1044,6 +1118,9 @@ restores focus when the bar is left. A host without `GlfwInput` calls
 its own focus. The bullets under
 [Embed in an application](#embed-in-an-application) give each call's
 contract, and the studio and Notes show the whole flow.
+
+With a workbench manifest, a menu on the surface `menubar.help` also lists the
+Command Palette, and in the browser Accessibility Help, below the host's items.
 
 ### Migrating from the previous look
 
@@ -3680,7 +3757,8 @@ These changes can affect a host that worked with an earlier release. See
 - `Settings::restore()` keeps the saved values of settings that the host does
   not define, where it dropped them. `restore_valid()` also takes a payload with
   invalid values, keeps the others and returns the IDs of the invalid ones.
-- Portable profiles can hold `language`. An earlier release refuses such a file.
+- Portable profiles can hold `language` and `previousTheme`. An earlier release
+  refuses such a file.
 
 ## Workbench data views
 
@@ -3847,11 +3925,15 @@ Command History** to forget those choices.
 
 **Navigate and arrange the workbench.** `F6` and `Shift+F6` cycle through
 visible regions. Tab between controls, use arrows along the Activity Bar or
-Status Bar, and press Enter to activate. `Ctrl+B` toggles the primary sidebar,
-`Ctrl+Alt+B` the secondary sidebar, and `Ctrl+J` the panel. **Maximize Panel**
-and **Restore Panel** keep the panel's previous size. **Customize Layout**
-moves panels and hides bars. **Toggle Zen Mode** (`Ctrl+Alt+Z`) hides surrounding
-controls until you leave with Escape. **Reset Layout** restores the arrangement.
+Status Bar, and press Enter to activate. Opening a view from the Activity Bar
+moves the focus to where you left that view. `Ctrl+B` toggles the primary
+sidebar, `Ctrl+Alt+B` the secondary sidebar, and `Ctrl+J` the panel.
+When one of them closes while it has the keyboard focus, the active editor
+takes it over.
+**Maximize Panel** and **Restore Panel** keep the panel's previous size.
+**Customize Layout** moves panels and hides bars. **Toggle Zen Mode**
+(`Ctrl+Alt+Z`) hides surrounding controls until you leave with Escape. **Reset
+Layout** restores the arrangement.
 Hide individual actions with **Customize Toolbar** in Studio or **More
 Actions** / **More tools** on Web. Use **Customize Status Bar** for status items.
 
@@ -3908,8 +3990,11 @@ Notification Center** on Web reopen history. **Do Not Disturb** hides routine
 pop-ups, not errors.
 
 **Settings and shortcuts.** Open Settings with `Ctrl+,`. Changes apply at once,
-including **Display language**. Search by name, description or choice, or with
-`@modified` or `@id:`. A changed setting has a marker and a **Reset** button.
+including **Display language**. Search in everyday words such as “bigger” or
+“dark mode”, in English or the display language, or with `@id:`. A changed
+setting has a marker and a **Reset** button. The filter button beside the search
+shows only those, like `@modified`. **Reset All** then resets every setting
+shown, and **Undo** takes that back.
 **Workspace** overrides **User** even after **Switch Profile**. Studio uses the
 document folder or, for an untitled document, the startup folder. Web stores
 preferences in the browser for the viewer path and server or standalone

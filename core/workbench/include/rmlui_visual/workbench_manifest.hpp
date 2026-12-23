@@ -121,6 +121,9 @@ class WorkbenchRegistration {
   std::string_view default_settings_shortcut_;
   // Shared with the handlers of the commands that change settings.
   std::shared_ptr<SettingsHost> settings_;
+  // Where the Command Palette command ran, until present_popups() opens it.
+  std::shared_ptr<std::optional<ActionContext>> palette_request_ =
+      std::make_shared<std::optional<ActionContext>>();
   // The command at the bottom of the rail: Settings, or else light/dark.
   const std::string &utility_action() const;
   void name_controls();
@@ -165,8 +168,7 @@ public:
   const std::vector<ControlState> &sync(const WorkbenchController &controller,
                                         const ActionRegistry &actions);
   void update(Workbench &workbench, const Frame &frame,
-              const WorkbenchController &controller,
-              const ActionRegistry &actions);
+              WorkbenchController &controller, const ActionRegistry &actions);
   float place_title(Workbench &workbench) const;
   WorkbenchInsets insets(Workbench &workbench, const Frame &frame,
                          float fallback_status_height_dp = 0) const;
@@ -174,7 +176,9 @@ public:
   // Start with an empty ViewLayout. Callbacks attach badges and mounted content
   // or return false to omit a contribution. A filtered container also omits its
   // children. Bind application commands with actions.add(manifest.action(id),
-  // ...) or add_contextual on the same registry.
+  // ...) or add_contextual on the same registry. A menu with the surface
+  // "menubar.help" also gets the Command Palette, below the application's
+  // items, unless the manifest declares workbench.action.showCommands.
   void register_workbench(
       WorkbenchController &controller, ActionRegistry &actions,
       const std::function<bool(ContainerDescriptor &)> &include = {}) const;
@@ -213,8 +217,9 @@ public:
                     const ActionContext &context = {});
   void dispatch_title(Workbench &workbench, const ActionRegistry &actions,
                       const ActionContext &context = {});
-  // Call after host picker requests. Also shows the color theme picker. False
-  // leaves the picker's session and result to its owner.
+  // Call after host picker requests. Also shows the color theme picker, and
+  // opens the palette for its command. False leaves the picker's session and
+  // result to its owner.
   bool present_popups(Workbench &workbench, const ActionRegistry &actions,
                       const Frame &frame, float title_height);
 };

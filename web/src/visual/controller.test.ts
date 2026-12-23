@@ -381,13 +381,14 @@ Deno.test("stories record the command that ran, for split redirects and local ac
   });
   const { dispatch, stories } = controller;
   assert(stories);
+  stories.follow("tested");
   assert(dispatch("workbench.action.splitEditorDown", "click"));
   assert(dispatch("dock.tools"));
   assert(dispatch(align, {}, "menu"));
-  assertEquals(stories.records().map(({ action, trigger, matches }) => [action, trigger, matches]), [
-    ["sheet.down", "click", [{ story: "tested", step: 0, state: "met" }]],
-    ["dock.tools", "program", []],
-    [align, "menu", [{ story: "tested", step: 1, state: "met" }]],
+  assertEquals(stories.records().map(({ action, trigger, match }) => [action, trigger, match]), [
+    ["sheet.down", "click", { story: "tested", step: 0, state: "met" }],
+    ["dock.tools", "program", undefined],
+    [align, "menu", { story: "tested", step: 1, state: "met" }],
   ]);
   assertEquals(stories.progress()[0], { story: "tested", state: "completed", steps: ["met", "met"] });
 });
@@ -402,6 +403,7 @@ Deno.test("story results include post-dispatch listeners and later context or la
     ]),
   });
   assert(stories);
+  stories.follow("tested");
   const states = () => stories.progress()[0].steps;
   store.onActionInvoke((id) => {
     if (id === "bar.top") store.setContextKey("applied", true);
@@ -433,10 +435,11 @@ Deno.test("a performed interaction returns its value and reports the actions it 
       [{ id: "row.pick", title: "Pick a row" }]),
   });
   assert(stories);
+  stories.follow("tested");
   assertEquals(stories.perform("row.pick", "gesture", () => dispatch("bar.top", "click") && "picked"), "picked");
   assertEquals(stories.records(), [
-    { sequence: 1, parent: 0, action: "row.pick", trigger: "gesture", matches: [{ story: "tested", step: 0, state: "met" }] },
-    { sequence: 2, parent: 1, action: "bar.top", trigger: "program", matches: [] },
+    { sequence: 1, parent: 0, action: "row.pick", trigger: "gesture", match: { story: "tested", step: 0, state: "met" } },
+    { sequence: 2, parent: 1, action: "bar.top", trigger: "program" },
   ]);
 });
 

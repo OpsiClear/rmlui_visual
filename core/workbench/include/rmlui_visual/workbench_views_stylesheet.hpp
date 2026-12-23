@@ -743,6 +743,12 @@ button.selected .rv-check .icon { visibility: visible; color: var(--workbench-co
 }
 /* The rows scroll. The whole panel does only in a window too short for a few of them. */
 .rv-settings {
+    /* The theme's colors, corrected where text or a focus ring is not legible on this surface. */
+    --vscode-descriptionForeground: var(--workbench-contrast-dialog-label);
+    --vscode-textLink-foreground: var(--workbench-contrast-dialog-link);
+    --vscode-errorForeground: var(--workbench-contrast-dialog-error);
+    --vscode-focusBorder: var(--workbench-contrast-dialog-focus);
+    --vscode-input-foreground: var(--workbench-contrast-dialog-field);
     display: flex;
     flex-direction: column;
     position: absolute;
@@ -788,10 +794,11 @@ button.selected .rv-check .icon { visibility: visible; color: var(--workbench-co
 }
 .rv-settings button.flat:hover { background-color: var(--vscode-toolbar-hoverBackground); }
 .rv-settings button.flat.square { padding: 0; color: var(--vscode-icon-foreground); }
-.rv-settings-scope button.flat.selected {
+.rv-settings-scope button.flat:hover { background-color: var(--vscode-list-hoverBackground); }
+.rv-settings-scope button.flat.selected, .rv-settings button.flat.square.selected {
     border-color: var(--vscode-focusBorder);
-    background-color: var(--vscode-list-inactiveSelectionBackground);
-    color: var(--vscode-list-inactiveSelectionForeground);
+    background-color: var(--vscode-button-secondaryBackground);
+    color: var(--vscode-button-secondaryForeground);
 }
 .rv-settings-jump { display: none; flex-shrink: 0; padding: var(--space-3) var(--space-4) 0; }
 .rv-settings-body {
@@ -800,7 +807,13 @@ button.selected .rv-check .icon { visibility: visible; color: var(--workbench-co
     flex: 1 0 var(--size-editor-tab);
     min-height: var(--size-editor-tab);
 }
-.rv-settings-sections, .rv-settings-rows { display: block; position: absolute; top: 0; bottom: 0; box-sizing: border-box; }
+.rv-settings-sections, .rv-settings-results, .rv-settings-rows {
+    display: block;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    box-sizing: border-box;
+}
 .rv-settings-sections {
     left: 0;
     width: var(--size-menu-min);
@@ -816,7 +829,8 @@ button.selected .rv-check .icon { visibility: visible; color: var(--workbench-co
     min-height: var(--size-control);
     padding: var(--space-1) var(--space-3);
     border: var(--border-width) transparent;
-    border-left: var(--border-indicator) transparent;
+    /* RmlUi applies two shorthands with variables in no fixed order. */
+    border-left-width: var(--border-indicator);
     background-color: transparent;
     color: var(--vscode-editorWidget-foreground);
     text-align: left;
@@ -824,12 +838,9 @@ button.selected .rv-check .icon { visibility: visible; color: var(--workbench-co
     tab-index: auto;
 }
 .rv-settings-entry:hover { background-color: var(--vscode-list-hoverBackground); }
-.rv-settings-entry.selected {
-    border-left-color: var(--vscode-focusBorder);
-    background-color: var(--vscode-list-inactiveSelectionBackground);
-    color: var(--vscode-list-inactiveSelectionForeground);
-    font-weight: bold;
-}
+/* No fill, as in VS Code. The text and the focus ring would lose their contrast on it. */
+.rv-settings-entry.selected { border-left-color: var(--vscode-focusBorder); font-weight: bold; }
+.keyboard-navigation .rv-settings-entry:focus { background-color: transparent; }
 .rv-settings-owner {
     display: block;
     padding: var(--space-4) var(--space-3) var(--space-1);
@@ -837,8 +848,10 @@ button.selected .rv-check .icon { visibility: visible; color: var(--workbench-co
     font-size: var(--font-small);
     line-height: var(--line-tight);
 }
+.rv-settings-results { display: flex; flex-direction: column; left: var(--size-menu-min); right: 0; }
+.rv-settings-view { display: block; position: relative; flex: 1 1 0; min-height: 0; }
 .rv-settings-rows {
-    left: var(--size-menu-min);
+    left: 0;
     right: 0;
     padding: 0 var(--space-4) var(--space-4);
     overflow-x: hidden;
@@ -846,8 +859,18 @@ button.selected .rv-check .icon { visibility: visible; color: var(--workbench-co
 }
 .rv-settings-sections .rv-settings-owner { border-left: var(--border-indicator) transparent; }
 .rv-settings-rows .rv-settings-owner { padding: var(--space-5) 0 0; }
-.rv-settings-found { display: flex; flex-direction: column; align-items: flex-start; padding-top: var(--space-3); }
-.rv-settings-found .rv-view-button { margin-top: var(--space-3); }
+/* As tall as the link, so that the link does not move the rows. */
+.rv-settings-found {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    flex-shrink: 0;
+    column-gap: var(--space-3);
+    min-height: var(--size-control);
+    padding: 0 var(--space-4);
+}
+.rv-settings-found .rv-setting-hint { min-width: 0; }
+.rv-settings-empty { display: flex; padding-top: var(--space-2); }
 .rv-settings-section { display: block; padding-top: var(--space-3); }
 .rv-settings-category {
     display: block;
@@ -887,7 +910,9 @@ button.selected .rv-check .icon { visibility: visible; color: var(--workbench-co
 .rv-setting-problem { flex: 1 1 100%; color: var(--vscode-errorForeground); }
 .rv-setting-field.invalid { border-color: var(--vscode-errorForeground); }
 .rv-settings button.flat.rv-setting-reset { color: var(--vscode-textLink-foreground); }
-.rv-settings button.flat.rv-setting-reset:hover { color: var(--vscode-textLink-activeForeground); }
+.rv-settings button.flat.rv-setting-reset:hover { background-color: transparent; }
+.rv-setting-reset:hover .action-label { text-decoration: underline; }
+.rv-settings .rv-view-button:hover { color: var(--workbench-contrast-dialog-secondary-hover); }
 .rv-settings button.flat.rv-setting-toggle { padding: 0; }
 .rv-setting-toggle .rv-check { box-sizing: border-box; width: var(--line-body); height: var(--line-body); }
 .rv-settings-status {
@@ -898,10 +923,19 @@ button.selected .rv-check .icon { visibility: visible; color: var(--workbench-co
 }
 .narrow .rv-settings-sections { display: none; }
 .narrow .rv-settings-jump { display: block; }
-.narrow .rv-settings-rows { left: 0; }
+.narrow .rv-settings-results { left: 0; }
+/* The menu of sections and the line above the rows take their room from the rows. */
+.narrow .rv-settings-body { flex-basis: var(--size-menu-min); min-height: var(--size-menu-min); }
+/* The filter stays beside the field, and the scope goes below both. */
+.narrow .rv-settings-scope { flex: 1 1 100%; }
 .narrow .rv-setting-control { flex: 1 1 100%; }
 .narrow .toggle .rv-setting-control { flex: 0 0 auto; }
 .keyboard-navigation .rv-settings button:focus { border-color: var(--vscode-focusBorder); }
+/* Inside the field, whose text color is legible on it. The focus color need not be. */
+.keyboard-navigation .rv-settings .rv-table-clear:focus { border-color: var(--vscode-input-foreground); }
+/* These already have a border of that color. */
+.keyboard-navigation .rv-settings-scope button.flat.selected:focus,
+.keyboard-navigation .rv-settings button.flat.square.selected:focus { border-width: var(--border-indicator); }
 .rv-settings .rv-hidden, .rv-settings button.flat.rv-hidden { display: none; }
 .rv-pane-tooltip {
     display: none;

@@ -88,9 +88,9 @@ class StoryReader {
         if (!id.empty() && !ids.insert(id).second) report(where, "duplicate ID");
     }
 
-    ActionStoryStep step(const Json& value, const std::string& where, bool end) {
+    ActionStoryStep step(const Json& value, const std::string& where) {
         ActionStoryStep result;
-        if (!object(value, where, {"actions", "triggers", "result", "expect", "changes", "optional"})) return result;
+        result.title = text(value, "title", where, false);
         result.actions = texts(value, "actions", where, true);
         for (const auto& name : texts(value, "triggers", where)) {
             if (const auto trigger = parse_action_trigger(name)) result.triggers.push_back(*trigger);
@@ -105,7 +105,6 @@ class StoryReader {
             if (!optional->is_boolean()) report(where, "optional must be true or false");
             else result.optional = optional->get<bool>();
         }
-        if (end && result.optional) report(where, "the first and last steps cannot be optional");
         return result;
     }
 
@@ -133,20 +132,33 @@ public:
                 for (std::size_t i = 0; i < list->size(); ++i) {
                     const auto& value = (*list)[i];
                     const auto where = row_name(value, "story", "stories", i);
-                    if (!object(value, where, {"id", "role", "want", "benefit", "given", "hosts", "steps"})) continue;
+                    if (!object(value, where, {"id", "group", "role", "want", "benefit", "given", "when", "keywords",
+                            "hosts", "steps"})) continue;
                     ActionStory story;
                     story.id = text(value, "id", where);
+                    story.group = text(value, "group", where, false);
                     story.role = text(value, "role", where);
                     story.want = text(value, "want", where);
                     story.benefit = text(value, "benefit", where);
                     story.given = text(value, "given", where, false);
+                    story.when = text(value, "when", where, false);
+                    if (!WhenClause::parse(story.when)) report(where, "invalid when clause");
+                    // Someone who cannot start the story needs to know what to do first.
+                    if (value.contains("when") && !value.contains("given")) report(where, "when needs given");
+                    story.keywords = text(value, "keywords", where, false);
                     story.hosts = hosts(value, where);
                     check_duplicate(ids, story.id, where);
                     if (const auto* steps = rows(value, "steps", where)) {
                         story.steps.reserve(steps->size());
-                        for (std::size_t s = 0; s < steps->size(); ++s)
-                            story.steps.push_back(step((*steps)[s], where + " step " + std::to_string(s + 1),
-                                s == 0 || s + 1 == steps->size()));
+                        for (std::size_t s = 0; s < steps->size(); ++s) {
+                            const auto& row = (*steps)[s];
+                            const auto step_where = where + " step " + std::to_string(s + 1);
+                            if (object(row, step_where, {"title", "actions", "triggers", "result", "expect", "changes",
+                                    "optional"})) story.steps.push_back(step(row, step_where));
+                        }
+                        if (!story.steps.empty() && std::all_of(story.steps.begin(), story.steps.end(),
+                                [](const auto& step) { return step.optional; }))
+                            report(where, "needs a step that is not optional");
                     }
                     catalog.stories.push_back(std::move(story));
                 }

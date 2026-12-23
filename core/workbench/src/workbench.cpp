@@ -566,6 +566,8 @@ bool Workbench::reload() {
 
 void Workbench::update(const Frame& frame, const std::vector<ControlState>& states) {
     auto& p = *impl_;
+    // One frame is enough, even if nobody takes the interaction.
+    p.dispatch_due = false;
     p.pane_keyboard_handed_to = nullptr;
     if (states.size() != p.states.size()) throw std::invalid_argument("Expected one state per workbench control");
     // A handoff whose menu did not open by the next frame ends the session.
@@ -708,6 +710,7 @@ const std::string& Workbench::error() const { return impl_->error; }
 unsigned Workbench::generation() const { return impl_->generation; }
 
 double Workbench::next_update_delay() const {
+    if (impl_->dispatch_due) return 0;
     double delay = impl_->context->GetNextUpdateDelay();
     if (auto* panes = impl_->visible_panes()) delay = std::min(delay, panes->GetNextUpdateDelay());
     return quick_pick_open() ? std::min(delay, impl_->quick_pick->next_update_delay()) : delay;

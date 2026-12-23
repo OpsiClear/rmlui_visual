@@ -20,9 +20,9 @@ class CollectionView {
   std::vector<std::size_t> selection_changes_;
   std::optional<std::size_t> cursor_index_;
   std::map<std::size_t, Item> items_;
-  // Inline-only collections use a constant pitch and need no per-row geometry.
+  // Rows of one height without space between them need no per-row geometry.
   struct RowMetrics {
-    float height, bottom;
+    float gap, height, bottom;  // The gap is above the row.
   };
   std::vector<RowMetrics> row_metrics_;
   bool wraps_ = false;
@@ -97,6 +97,7 @@ public:
   std::string_view focused_id(const Rml::Element *) const;
   std::string_view selection() const;
   bool select(std::string_view row, bool reveal = false);
+  bool scroll_to(std::string_view row);
   void select_rows(std::string_view primary,
                    const std::function<bool(std::string_view)> &selected);
   std::optional<CollectionInteraction> take_interaction();

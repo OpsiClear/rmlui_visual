@@ -407,6 +407,27 @@ void controls_pane_renders_and_commits_all_12_gui_types() {
     check(p.h.log.empty(), "ControlsPane should produce zero RmlUi log warnings or errors");
 }
 
+// The pane sets the text size that its controls inherit.
+void controls_follow_the_interface_scale() {
+    PaneFixture p;
+    p.h.add_content_sheet(inspector_stylesheet);
+    register_scene_type_operators(p.operators);
+    check(bool(p.operators.run(scene_add_object_operator, {{"id", std::string("count")},
+        {"type", std::string(gui_number_type)}, {"label", std::string("Count")}})), "add number");
+    p.layout.reveal(controls_view);
+    p.settle();
+    const auto text_size = [&](const char* selector) {
+        auto* element = p.h.body().QuerySelector(selector);
+        check(element, "the Controls pane is incomplete");
+        return element->GetComputedValues().font_size();
+    };
+    const auto pane = text_size(".controls-pane"), field = text_size("#gui-ctrl-count");
+    p.h.set_dp_ratio(2);
+    p.settle();
+    check(pane > 0 && text_size(".controls-pane") == 2 * pane && text_size("#gui-ctrl-count") == 2 * field,
+        "the controls keep their text size at twice the interface scale");
+}
+
 void data_controls_follow_streams_and_commit_through_the_inspector() {
     PaneFixture p;
     p.h.add_content_sheet(inspector_stylesheet);
@@ -614,5 +635,6 @@ int main() {
         {"a_refused_draft_asks_for_a_frame", a_refused_draft_asks_for_a_frame},
         {"controls_pane_renders_and_commits_all_12_gui_types", controls_pane_renders_and_commits_all_12_gui_types},
         {"data_controls_follow_streams_and_commit", data_controls_follow_streams_and_commit_through_the_inspector},
+        {"controls_follow_the_interface_scale", controls_follow_the_interface_scale},
     });
 }

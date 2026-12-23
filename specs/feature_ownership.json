@@ -25,13 +25,14 @@
       "requires": ["appearance_settings()", "ui_text_scale()", "icon_mesh()"]
     },
     "workbench": {
-      "framework": "Register shared manifest contributions and layout commands on desktop and in the browser. Validate view and container placement, manage dock state and editor groups, render the shell, and handle focus and navigation. Group and filter collections with contextual counts. Validate user stories, report what triggered each action and follow story progress in memory.",
-      "host": "Declare mountable destinations, supply view bodies, documents and collection facets, choose defaults and persist workspace preferences. Write the user stories, publish the context keys that they check and choose where to show progress.",
+      "framework": "Register shared manifest contributions and layout commands on desktop and in the browser. Validate view and container placement, manage dock state and editor groups, render the shell, and handle focus and navigation. Group and filter collections with contextual counts. Validate user stories, report what triggered each action, follow the open story in memory and present the stories as picker items and collection rows. Ask for confirmation and announce changes to screen readers.",
+      "host": "Declare mountable destinations, supply view bodies, documents and collection facets, choose defaults and persist workspace preferences. Write the user stories, publish the context keys that they check and choose where to show the open story.",
       "sdk": {
         "core/model/include/rmlui_visual/actions.hpp": ["ActionTrigger"],
         "core/model/include/rmlui_visual/action_stories.hpp": [
           "ActionStory", "ActionRecorder", "action_story_problems()", "action_story_sentence()"
         ],
+        "core/model/include/rmlui_visual/story_guide.hpp": ["StoryGuide"],
         "core/extensions/include/rmlui_visual/action_stories_loader.hpp": ["parse_action_stories()"],
         "core/model/include/rmlui_visual/views.hpp": ["ViewPlacement", "ContainerPlacement", "ContainerPolicy", "place_view()", "place_container()"],
         "core/workbench/include/rmlui_visual/workbench.hpp": ["Workbench", "place_view_header()"],
@@ -48,16 +49,18 @@
       "web": {
         "web/src/visual/controller.ts": ["createWorkbenchController"],
         "web/src/visual/application.tsx": ["mountWorkbench"],
+        "web/src/visual/confirm.tsx": ["createConfirm"],
         "web/src/visual/collection.tsx": ["mountCollection", "mountStatusBar"],
         "web/src/visual/collectionFacets.ts": ["createCollectionFacets"],
         "web/src/workbench/ui/HoverTooltip.tsx": ["attachToolHelp"],
         "web/src/workbench/actionStories.ts": ["parseActionStories", "actionStoryProblems", "actionStorySentence", "createActionRecorder"],
+        "web/src/workbench/storyGuide.ts": ["createStoryGuide"],
         "web/src/workbench/viewLayout.ts": ["ViewLayout"],
         "web/src/workbench/workbenchStore.ts": ["createWorkbenchStore"],
         "web/src/workbench/components/WorkbenchViewContainer.tsx": ["WorkbenchViewContainer"],
         "web/src/workbench/components/WorkbenchEditorArea.tsx": ["WorkbenchEditorArea"]
       },
-      "publicWeb": ["createWorkbenchController", "mountWorkbench", "mountCollection", "mountStatusBar", "createCollectionFacets", "attachToolHelp", "actionStorySentence"],
+      "publicWeb": ["createWorkbenchController", "mountWorkbench", "mountCollection", "mountStatusBar", "createCollectionFacets", "attachToolHelp", "actionStorySentence", "createStoryGuide"],
       "registration": {
         "loaders": ["load_workbench_manifest_json()", "load_workbench_manifest_file()"],
         "sdk": ["WorkbenchRegistration", "register_workbench()", "register_views()"],
