@@ -70,8 +70,9 @@ struct ViewHeaderCommandIcon {
 };
 
 // One header mounts the containers and active view in one workbench region as one title row, as VS Code's parts do.
-// A primary side bar names its active container beside a separate activity strip and shows its containers as icons
-// otherwise; a panel or secondary side bar shows them as text tabs. The view menu's entries follow the row.
+// A primary side bar shows its containers as icons in place of an activity bar on top or at the bottom, and names its
+// active container otherwise; a panel or secondary side bar shows them as text tabs. The view menu's entries follow
+// the row.
 // Its host renders the body identified by content_view(). Region actions can
 // come from the same registry as the host's menus and shortcuts.
 class ViewHeader {

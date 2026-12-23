@@ -278,12 +278,13 @@ void verify_models() {
         ViewLayout views({{"Log", ViewArea::Panel}});
         views.set_panel_alignment(PanelAlignment::EditorWidth);
         for (const float delta : {0.f, -10.f}) {
-            views.extent(ViewArea::Panel).fraction = .25f;
+            // Above the panel's minimum height, so the drag alone sets the height.
+            views.extent(ViewArea::Panel).fraction = .375f;
             const auto before = WorkbenchLayout::compose({0, 0, 1000, 800}, {}, views, 1);
-            check(before.panel.height == 200 && before.editor.height == 600, "panel drag setup");
+            check(before.panel.height == 300 && before.editor.height == 500, "panel drag setup");
             check(before.apply_sash_delta(views, "sash.panel", delta, 1), "panel drag refused");
             const auto after = WorkbenchLayout::compose({0, 0, 1000, 800}, {}, views, 1);
-            check(std::abs(after.panel.height - (200 - delta)) < .01f,
+            check(std::abs(after.panel.height - (300 - delta)) < .01f,
                 "editor_width_panel_drag_uses_original_height: panel jumped");
         }
     }
@@ -1190,8 +1191,8 @@ bool has_container_tabs(const std::vector<ViewHeaderItem>& items) {
     return std::any_of(items.begin(), items.end(), [](const auto& item) { return !item.container_tab().empty(); });
 }
 
-// Every area has one title row, as VS Code's parts do. A primary side bar names its container beside a side activity
-// bar and shows its containers as icons otherwise; a panel shows text tabs; the view menu opens as a popup.
+// Every area has one title row, as VS Code's parts do. A primary side bar shows its containers as icons in place of an
+// activity bar on top and names its container otherwise; a panel shows text tabs; the view menu opens as a popup.
 void verify_title_row_model() {
     {
         for (const auto area : {ViewArea::Panel, ViewArea::SecondarySideBar}) {
@@ -1231,7 +1232,9 @@ void verify_title_row_model() {
         std::none_of(items.begin(), items.end(), [](const auto& item) { return item.is_title(); }),
         "With the activity bar on top the title row does not hold one icon per container");
     layout.set_activity_bar_position(ActivityBarPosition::Hidden);
-    check(has_container_tabs(primary.present()), "A hidden activity bar left the containers unreachable");
+    items = primary.present();
+    check(!items.empty() && items.front().is_title() && items.front().title == "Explorer" && !has_container_tabs(items),
+        "A primary side bar did not name its container under a hidden activity bar, or showed container tabs");
     layout.set_activity_bar_position(ActivityBarPosition::Side);
 
     ViewHeader panel(layout, ViewArea::Panel);
@@ -1292,7 +1295,7 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
     ColorCustomizations distinct;
     double step = 0;
     for (const char* id : {"sideBar.background", "panel.background", "panelTitle.activeBorder",
-             "sideBarSectionHeader.border", "editorGroupHeader.tabsBackground"}) {
+             "sideBarSectionHeader.border", "editorGroupHeader.tabsBackground", "tab.border"}) {
         distinct[id] = ThemeColor{40 + 12 * step, 200 - 10 * step, 70 + 8 * step, 1};
         ++step;
     }
@@ -1531,12 +1534,15 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
     const auto menu_row = [&](const char* id, QuickPickPart part = QuickPickPart::Row) {
         return workbench.quick_pick_bounds(view_header_id(ViewHeaderAction::Command, id), part);
     };
+    // The selected tab hides together with its close button, which therefore leads the actions.
+    const auto close_tab = view_header_id(ViewHeaderAction::EditorClose, "doc-1");
     check(workbench.quick_pick_bounds(view_header_id(ViewHeaderAction::View, "doc-1")).height > 0 &&
-        checks.size() == 1 && first_row_checks.size() == 1 && menu_row("more").y >
+        checks.size() == 1 && first_row_checks.size() == 1 && workbench.quick_pick_bounds(close_tab).y >
         workbench.quick_pick_bounds(view_header_id(ViewHeaderAction::View, "doc-2")).y &&
-        menu_row("more", QuickPickPart::Separator).height > 0 && menu_row("close").height > 0 &&
+        workbench.quick_pick_bounds(close_tab, QuickPickPart::Separator).height > 0 &&
+        menu_row("more").y > workbench.quick_pick_bounds(close_tab).y && menu_row("close").height > 0 &&
         menu_row("split").height == 0,
-        "The overflow menu does not list the hidden tabs, the selected one checked, then the hidden actions");
+        "The overflow menu does not list the hidden tabs, the selected one checked, its Close and the hidden actions");
     workbench.input_quick_pick({{}, {}, {QuickPickKey::End, QuickPickKey::Accept}});
     check(workbench.take_view_commands("strip") == std::vector<std::string>{
         view_header_id(ViewHeaderAction::Command, "close")} && !workbench.quick_pick_open() &&
@@ -1582,24 +1588,28 @@ void verify_title_rows(GLFWwindow* window, const std::vector<unsigned char>& fon
 
     // The moved view now shares the container, so its selected child owns the accent and keyboard focus.
     const auto selected_id = control("panel", ViewHeaderAction::View, "problem-list");
-    const auto tab_edge = [&] {
+    // The first view tab's left edge holds the short line that divides it from the container tabs. A box around the
+    // tab would also draw above that line and on the right edge.
+    const auto check_unboxed = [&](const char* message) {
         place_lone();
         render_frame(workbench, frame);
         const auto tab = workbench.bounds(selected_id);
         check(tab.width > 0, "The selected panel tab is missing");
-        return std::pair{tab, read_pixel(frame, tab.x + .5f, tab.y + tab.height * .5f)};
+        const float middle = tab.y + tab.height * .5f;
+        expect(frame, tab.x + .5f, middle, "tab.border", "No line divides a panel's container tabs from its view tabs");
+        expect(frame, tab.x + .5f, tab.y + 2.5f, "panel.background", message);
+        expect(frame, tab.x + tab.width - .5f, middle, "panel.background", message);
+        return tab;
     };
     lone.add_container("terminal", ViewArea::Panel, "Terminal");
     lone.add_view({"terminal-only", ViewArea::Panel, true, "Terminal"}, "terminal");
     lone.reveal("problem-list");
-    const auto [plain, plain_edge] = tab_edge();
-    check(close_to(plain_edge, rgb(color("panel.background"))), "A selected panel tab draws a visible border");
+    const auto plain = check_unboxed("A selected panel tab draws a visible border");
     workbench.set_color_customizations({});
     workbench.set_color_theme(std::make_shared<const ColorTheme>(builtin_color_theme(BuiltinTheme::HighContrastDark)));
-    const auto [contrast, contrast_edge] = tab_edge();
-    check(contrast.width == plain.width && contrast.height == plain.height &&
-        close_to(contrast_edge, rgb(color("panel.background"))),
-        "A selected panel tab under high contrast gained a box or changed size");
+    const auto contrast = check_unboxed("A selected panel tab under high contrast gained a box");
+    check(contrast.width == plain.width && contrast.height == plain.height,
+        "A selected panel tab under high contrast changed size");
     check_indicator(contrast, "panel.background");
     check(workbench.focus_control(selected_id), "The selected panel tab could not take focus");
     workbench.update(frame, states);
@@ -3985,7 +3995,9 @@ void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>&
             std::string previous = std::setlocale(LC_NUMERIC, nullptr);
             ~NumericLocale() { std::setlocale(LC_NUMERIC, previous.c_str()); }
         } locale;
-        check(std::setlocale(LC_NUMERIC, "de-DE") != nullptr, "The decimal-comma numeric locale is unavailable");
+        // Windows names the locale de-DE, Linux and macOS name it de_DE.UTF-8.
+        check(std::setlocale(LC_NUMERIC, "de-DE") || std::setlocale(LC_NUMERIC, "de_DE.UTF-8"),
+            "The decimal-comma numeric locale is unavailable");
         check(std::localeconv()->decimal_point[0] == ',', "The numeric locale did not select a decimal comma");
         check(design_metric(*workspace, "--size-tab-min") == 36.5f,
             "A fractional dp token depends on the host numeric locale");
@@ -4141,9 +4153,14 @@ void verify(Workbench& workbench, std::vector<ControlState> states) {
         menu_c = workbench.quick_pick_bounds("c");
     const auto menu_reason = workbench.quick_pick_bounds("b", QuickPickPart::Reason);
     const auto menu_gap = workbench.quick_pick_bounds("b", QuickPickPart::Separator);
+    // The long label wraps, and each of its lines adds 22 to the row.
+    auto* long_text = Rml::GetContext("rmlui-visual-quick-pick")->GetDocument(0)
+        ->QuerySelector("#quick-pick-row-1 .quick-pick-label");
+    const auto* long_lines = long_text ? rmlui_dynamic_cast<Rml::ElementText*>(long_text->GetFirstChild()) : nullptr;
+    const auto line_count = long_lines ? long_lines->GetLines().size() : 0;
     check(menu_a.height == 24 && menu_gap.height == 11 && menu_c.y >= menu_b.y + menu_b.height &&
         menu_reason.height > 0 && menu_reason.y >= menu_b.y && menu_reason.y + menu_reason.height <= menu_b.y + menu_b.height + .5f &&
-        menu_b.height == 46 && menu_b.x + menu_b.width <= 900,
+        line_count > 1 && menu_b.height == 24 + 22 * line_count && menu_b.x + menu_b.width <= 900,
         "A menu row with a reason overflowed, or a menu group separator is not 11 high");
     workbench.close_quick_pick();
     workbench.open_quick_pick({"Menu", "No commands.", QuickPickPresentation::Menu});
@@ -4859,7 +4876,7 @@ void verify_scrubber(GLFWwindow* window, const std::vector<unsigned char>& font)
     check_enabled("Dark 2026, sheet fixed");
 
     // Under high contrast the track has a 1 dp outline in contrastBorder, which no other theme colors. The track spans
-    // rows 9 to 12 of the 22 dp content box and columns 8 to 207, so the outline holds row 8, row 13 and columns 7
+    // rows 10 to 13 of the 25 dp content box and columns 8 to 207, so the outline holds row 9, row 14 and columns 7
     // and 208.
     const auto check_outline = [&](bool contrast, const char* theme) {
         const std::string where = std::string(" (") + theme + ")";
@@ -4947,7 +4964,9 @@ void verify_property_fields(GLFWwindow* window, const std::vector<unsigned char>
     auto* pane = panes.create("properties", *document);
     check(pane, "Property fields: the pane was not created");
     pane->SetProperty("background-color", "var(--vscode-editor-background)");
-    panes.place("properties", {400, 100, 300, 240});
+    // The vector's three inputs share what its two key buttons leave. Whole-pixel inputs keep the edges below exact.
+    const auto row = design_metric(*pane, "--size-row");
+    panes.place("properties", {400, 100, 2 * design_metric(*pane, "--space-4") + 2 * row + 3 * 75, 240});
 
     // A frame at 24000/1001 is 29,429,400 flicks.
     const PropertyFrameRate rate{24000, 1001};
@@ -5001,7 +5020,6 @@ void verify_property_fields(GLFWwindow* window, const std::vector<unsigned char>
         const auto found = workbench.theme_color(id);
         return found ? *found : ThemeColor{0, 0, 0, 0};
     };
-    const auto row = design_metric(*pane, "--size-row");
     check(row >= design_metric(*pane, "--size-pointer-target"), "Property fields: row is smaller than a pointer target");
     struct Button {
         const char* id;

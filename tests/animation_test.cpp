@@ -4259,9 +4259,9 @@ int main() {
             const auto run = [](GrowingGroup& group) {
                 double sum = 0;
                 const auto start = std::chrono::steady_clock::now();
-                for (int i = 0; i < 10000; ++i) sum += shown(*group.index, Time{i % 2}, "g-cube-0").translation.y;
+                for (int i = 0; i < 20000; ++i) sum += shown(*group.index, Time{i % 2}, "g-cube-0").translation.y;
                 const auto elapsed = std::chrono::steady_clock::now() - start;
-                check(sum == 20000, "the value was not read");
+                check(sum == 40000, "the value was not read");
                 return Seconds(elapsed);
             };
             check(constant_cost([&] { return run(small); }, [&] { return run(large); }),

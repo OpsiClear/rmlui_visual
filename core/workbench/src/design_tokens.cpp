@@ -219,18 +219,13 @@ std::string design_tokens_stylesheet(const ResolvedColors& colors, ColorThemeTyp
     if (layers) append_tokens(css, shadow_tokens);
     else
         for (const auto& token : shadow_tokens) css += "    " + std::string(token.name) + ": none;\n";
-    const auto& registry = vscode_color_registry();
-    for (const auto& id : registry.ids()) {
+    for (const auto& id : vscode_color_registry().ids()) {
         const auto found = colors.find(id);
         std::string value = "#00000000";
         if (found != colors.end()) value = css_color(found->second);
         else if (const char* shown = shown_color(id, colors, high_contrast))
             value = "var(" + color_variable(shown) + ")";
         css += "    " + color_variable(id) + ": " + value + ";\n";
-    }
-    for (const auto& [id, value] : colors) {
-        if (!registry.contains(id))
-            css += "    " + color_variable(id) + ": " + css_color(value) + ";\n";
     }
     append_view_colors(css, colors, high_contrast);
     if (high_contrast) append_color_references(css, contrast_tokens);

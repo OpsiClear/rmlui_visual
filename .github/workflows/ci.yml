@@ -76,6 +76,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev libgl1-mesa-dri \
             xvfb xauth pkg-config libatk1.0-dev libatk-bridge2.0-dev at-spi2-core dbus-daemon
+          # The example's checks read lengths while numbers have a decimal comma.
+          sudo locale-gen de_DE.UTF-8
       - uses: actions/download-artifact@v4
         with:
           name: browser-workbench-diffs

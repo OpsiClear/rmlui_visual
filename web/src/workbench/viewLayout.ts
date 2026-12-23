@@ -1140,7 +1140,8 @@ export class ViewLayout {
         this.missingContainers.push(missing);
       }
       if (group) {
-        if (stacks) group.stacked = stacked;
+        // Versions without stacks are only written while every container shows tabs.
+        group.stacked = stacked;
         if (this.container(preferred) === id) group.preferred = preferred;
       }
     }

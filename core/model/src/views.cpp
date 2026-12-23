@@ -956,7 +956,8 @@ bool ViewLayout::restore_snapshot(std::string_view serialized, bool preserve_man
         }
         if (!container || !missing.members.empty()) layout.missing_containers_.push_back(std::move(missing));
         if (container) {
-            if (stacks) layout.containers_[*container].stacked = stacked;
+            // Versions without stacks are only written while every container shows tabs.
+            layout.containers_[*container].stacked = stacked;
             const auto view = layout.find(preferred_id);
             if (view && layout.views_[*view].container == *container)
                 layout.containers_[*container].preferred = view;

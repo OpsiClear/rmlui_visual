@@ -236,6 +236,23 @@ Deno.test("ViewLayout restores canonical v1, v2, v3 and v4 snapshots with UTF-8 
   }
 });
 
+Deno.test("ViewLayout keeps the tabs of a layout saved before its container was stacked", () => {
+  const view = (id: string) => ({ id, defaultArea: "Panel" as const });
+  for (const [alignment, version] of [["FullWidth", 1], ["EditorWidth", 2]] as const) {
+    const before = new ViewLayout([view("log")], [{ id: "output", defaultArea: "Panel", views: ["log"] }]);
+    before.setPanelAlignment(alignment);
+    const saved = before.serialize();
+    assert(saved.startsWith(`rmlui-visual-layout/${version} `));
+    const layout = new ViewLayout([view("log"), view("plot")], [
+      { id: "output", defaultArea: "Panel", stacked: true, views: ["log"] },
+      { id: "plots", defaultArea: "Panel", stacked: true, views: ["plot"] },
+    ]);
+    assert(layout.restore(saved));
+    assertFalse(layout.stacked("output"));
+    assert(layout.stacked("plots"));
+  }
+});
+
 Deno.test("ViewLayout rolls back on truncation, invalid tokens, duplicates and trailing data", () => {
   const layout = new ViewLayout(views, groups);
   layout.reveal("details");

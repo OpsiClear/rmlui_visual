@@ -167,8 +167,9 @@ public:
         const auto palette = colors();
         if (dirty_ || size != previous_size_ || density != previous_scale_ || !(palette == previous_colors_)) {
             const auto track = axis(size.x, density);
-            const float center = size.y / 2;
-            const float top = center - 2 * density, bottom = center + 2 * density;
+            // The track covers whole pixel rows, so an odd height does not blur it and its outline.
+            const float top = std::floor(size.y / 2 - 2 * density), bottom = top + std::round(4 * density);
+            const float center = (top + bottom) / 2;
             Rml::Mesh mesh;
             // Only high-contrast themes give contrastBorder a color, so other themes draw no outline.
             if (palette.outline.alpha > 0) {
