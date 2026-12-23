@@ -2980,16 +2980,18 @@ alongside those built-in actions. `focus_view_header()` enters the selected
 tab and `hide_view_header()` releases the header's hit area and focus.
 
 Each region's header is one 32 dp title row (28 dp in compact mode). Pass the region's `ViewArea`
-to `place_view_header()`, so a panel header draws `panel.background`. With a side or bottom activity bar, a primary
-side bar's row starts with a `ViewHeaderAction::Title` item that names its selected container. The Title item is
-a label, not a button. A host can opt it into group dragging with `ViewHeaderItem::drag_container`.
-With `ActivityBarPosition::Top` or `Hidden`, the row shows each primary container as an icon
+to `place_view_header()`, so a panel header draws `panel.background`. With a side, bottom or hidden activity bar, a
+primary side bar's row starts with a `ViewHeaderAction::Title` item that names its selected container. The Title item is
+a label, not a button, so a host that hides the activity bar needs its own command to switch containers. It can opt the
+item into group dragging with `ViewHeaderItem::drag_container`.
+With `ActivityBarPosition::Top`, the row shows each primary container as an icon
 tab instead. Supply the icons with `ViewHeader::use_container_glyphs()`; `WorkbenchController` supplies its activity
 glyphs. `ActivityBarPosition::Top` reserves no strip: `WorkbenchLayout::activity_bar` is empty, as for `Hidden`, and
-the host places no rail. A panel or secondary side bar shows its containers as uppercase text tabs, with a
-`panelTitle.activeBorder` underline only when there are sibling tabs to choose from. Under high contrast a hovered or selected tab draws a
-`contrastActiveBorder` border. A tabbed container's view tabs follow in the same row. A container's only view gets no
-tab of its own: the title or the container's tab stands for it, and `ViewHeaderItem::single_view()` names it.
+the host places no rail. A panel or secondary side bar shows its containers as text tabs, with a
+`panelTitle.activeBorder` underline only when there are sibling tabs to choose from. Under high contrast a hovered tab
+draws a `contrastActiveBorder` border and a selected one draws none. A tabbed container's view tabs follow in the same
+row. A container's only view gets no tab of its own: the title or the container's tab stands for it, and
+`ViewHeaderItem::single_view()` names it.
 A merged title or tab moves its single view if the view can change containers;
 otherwise it moves the group. `focus_view_tab()` sets focus and
 `focused_view_tab()` reports the keyboard target, which may differ from the

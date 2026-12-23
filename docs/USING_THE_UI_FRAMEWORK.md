@@ -86,7 +86,7 @@ described in `README.md`.
 | Display language & localization | `add_messages()`, `localize()`, `message()`, `current_language()`, `language_revision()` | `messages` option, `t()`, `message()`, `language()` | Author English keys and supply translations table (`messages.json`) |
 | User stories & guided walkthroughs | `parse_action_stories()`, `action_story_problems()`, `ActionRecorder`, `StoryGuide` | `stories` option, `controller.stories`, `createStoryGuide()` | Author `stories.json`, publish context keys, place the guide rows |
 | Theming, design tokens & icons | `Workbench::theme_stylesheet()`, `design_tokens_stylesheet()`, `design_metric()`, `$(name)` Material Symbols | `--vscode-*`, `--size-*`, `--space-*`, `--radius-*` tokens, `$(name)`, `VSCODE_BUILTIN_THEMES`, `resolveThemeVariables` | Select theme presets and optional color customizations; register matching fonts |
-| Node graphs, tables, jobs, inspector/properties, 2D & 3D viewports, agent pane | `NodeGraphView`, `TablePane` / `TableView`, `JobsViewPane`, `PropertyPanel` / `Inspector`, `AgentPane` / `AgentSession`, `ViewportModule`, `Viewport2DRenderer` | `createNodeGraphViewport`, `TableView`, `JobsView`, `Viewer3DViewport`, `Viewport2DView`, `AgentApi` | Project domain data into framework models and validate edits/commands |
+| Node graphs, tables, jobs, inspector/properties, 2D & 3D viewports, agent pane | `NodeGraphView`, `TablePane` / `TableView`, `JobsViewPane`, `PropertyPanel` / `Inspector`, `AgentPane` / `AgentSession`, `ViewportModule`, `Viewport2DRenderer` | `createNodeGraphViewport`; `@rmlui/visual` does not export the others | Project domain data into framework models and validate edits/commands |
 
 ## What host applications must not do
 
