@@ -325,8 +325,8 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  border-top: 0;
-  padding-block-start: var(--border-width);
+  /* A border above or below the column line would cut its ends diagonally. */
+  border-block: 0;
   border-inline-end-color: var(--vscode-panel-border);
   text-align: start;
 }

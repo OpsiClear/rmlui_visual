@@ -17,6 +17,15 @@ if(RMLUI_VISUAL_BUILD_TESTS)
   target_include_directories(rmlui_visual_test_lodepng PUBLIC "${lodepng_source}")
 endif()
 
+# Drivers round a glyph's coverage times its ink differently. The browser's text engine truncates the product to 12 bits,
+# as NVIDIA's driver does. Do that in the shader, so that every driver shows the colors of the browser.
+set(gl3_renderer_source "${rmlui_source}/Backends/RmlUi_Renderer_GL3.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gl3_renderer_source}")
+file(READ "${gl3_renderer_source}" gl3_renderer)
+string(REPLACE "finalColor = fragColor * texColor;" "finalColor = floor(fragColor * texColor * 4096.0) / 4096.0;"
+  gl3_renderer "${gl3_renderer}")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/RmlUi_Renderer_GL3.cpp" CONTENT "${gl3_renderer}" @ONLY)
+
 add_library(rmlui_visual_workbench STATIC
   src/agent_pane.cpp
   src/collection_view.cpp
@@ -62,7 +71,7 @@ add_library(rmlui_visual_workbench STATIC
   src/workbench_runtime.cpp
   "${harfbuzz_source}/src/harfbuzz.cc"
   "${sheenbidi_source}/Source/SheenBidi.c"
-  "${rmlui_source}/Backends/RmlUi_Renderer_GL3.cpp"
+  "${CMAKE_CURRENT_BINARY_DIR}/RmlUi_Renderer_GL3.cpp"
   "${rmlui_source}/Backends/RmlUi_Platform_GLFW.cpp"
   "${icon_generated}/icon_font.cpp")
 add_library(rmlui_visual::workbench ALIAS rmlui_visual_workbench)

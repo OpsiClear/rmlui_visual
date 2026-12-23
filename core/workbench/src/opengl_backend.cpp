@@ -8,6 +8,8 @@
 namespace rmlui_visual {
 namespace {
 
+constexpr GLenum multisample = 0x809D;  // GL_MULTISAMPLE, which the OpenGL header of Windows lacks.
+
 // RmlUi opens an element's layer with the clipping region of what it drew before, and clears only that part of it.
 // The rest would keep pixels of an earlier frame, which show in a shadow that is larger than the region.
 struct Renderer final : RenderInterface_GL3 {
@@ -17,6 +19,16 @@ struct Renderer final : RenderInterface_GL3 {
         const auto layer = RenderInterface_GL3::PushLayer();
         if (clipped) glEnable(GL_SCISSOR_TEST);
         return layer;
+    }
+
+    // Mesa's software renderer clips each sample by itself, which lets half of those next to the region through. There
+    // the work buffers still hold an earlier frame. A full-screen quad has no edges to smooth, so it needs no samples.
+    void CompositeLayers(Rml::LayerHandle source, Rml::LayerHandle destination, Rml::BlendMode blend_mode,
+            Rml::Span<const Rml::CompiledFilterHandle> filters) override {
+        const bool enabled = glIsEnabled(multisample);
+        glDisable(multisample);
+        RenderInterface_GL3::CompositeLayers(source, destination, blend_mode, filters);
+        if (enabled) glEnable(multisample);
     }
 };
 

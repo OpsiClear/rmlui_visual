@@ -130,7 +130,7 @@ function cost(key: string, line: TextLine): number {
 }
 
 // The retained renderer multiplies the atlas by the vertex color before
-// blending. Its fixed-point export truncates to 12 fractional bits, then
+// blending. Its shader truncates the product to 12 fractional bits, then
 // stores UNORM8. Inset text uses straight alpha and rounds only the sum.
 function product(ink: number, coverage: number) {
   return Math.round(Math.floor(ink * coverage * 4096 / (255 * 255)) * 255 / 4096);

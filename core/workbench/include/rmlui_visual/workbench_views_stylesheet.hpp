@@ -271,10 +271,14 @@ button.rv-table-cell, .rv-table-cell.with-badge {
     text-align: center;
 }
 .rv-table-cell.numeric { text-align: right; justify-content: flex-end; }
+/* A transparent border above or below the column line would cut its ends diagonally, and graphics drivers fill such a
+   pixel differently. Only an outline has all four borders. */
 button.rv-table-cell {
     height: var(--size-row);
     border: var(--border-width) transparent;
     border-right-color: var(--vscode-panel-border);
+    border-top-width: 0;
+    border-bottom-width: 0;
     border-radius: 0;
     background-color: transparent;
     color: var(--vscode-descriptionForeground);
@@ -301,6 +305,7 @@ button.rv-table-cell .rv-table-text, .rv-table-sort-icon { pointer-events: none;
     border-color: var(--vscode-contrastActiveBorder);
 }
 button.rv-table-cell:focus { border-color: var(--vscode-focusBorder); }
+button.rv-table-cell:hover, button.rv-table-cell:focus { border-width: var(--border-width); }
 .rv-table-viewport:focus .rv-table-row.cursor { background-color: var(--vscode-list-focusBackground); }
 .rv-table-row.selected {
     background-color: var(--vscode-list-inactiveSelectionBackground);
@@ -337,6 +342,8 @@ button.rv-table-cell:focus { border-color: var(--vscode-focusBorder); }
 .rv-table-pane button.rv-table-cell:focus {
     border-color: transparent;
     border-right-color: var(--vscode-panel-border);
+    border-top-width: 0;
+    border-bottom-width: 0;
 }
 .rv-table-pane .rv-table-clear:focus, .rv-table-pane .rv-table-pan button:focus,
 .rv-table-pane .rv-table-viewport:focus { border-color: transparent; }
@@ -344,6 +351,7 @@ button.rv-table-cell:focus { border-color: var(--vscode-focusBorder); }
 .keyboard-navigation .rv-table-pane .rv-table-clear:focus,
 .keyboard-navigation .rv-table-pane .rv-table-pan button:focus,
 .keyboard-navigation .rv-table-pane .rv-table-viewport:focus { border-color: var(--vscode-focusBorder); }
+.keyboard-navigation .rv-table-pane button.rv-table-cell:focus { border-width: var(--border-width); }
 .keyboard-navigation .rv-table-pane .rv-table-viewport.has-cursor:focus { border-color: transparent; }
 
 .rv-jobs { display: block; height: 100%; overflow: auto; }
