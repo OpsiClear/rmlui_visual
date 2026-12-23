@@ -27,7 +27,8 @@ public:
     };
 
     // The store must outlive the pane.
-    SettingsPane(Workbench& workbench, SettingsStore& store, Options options = {});
+    SettingsPane(Workbench& workbench, SettingsStore& store);
+    SettingsPane(Workbench& workbench, SettingsStore& store, Options options);
     ~SettingsPane();
     SettingsPane(const SettingsPane&) = delete;
     SettingsPane& operator=(const SettingsPane&) = delete;

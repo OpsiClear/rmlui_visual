@@ -87,8 +87,9 @@ set(accessibility_source src/window_accessibility.cpp)
 if(WIN32)
   target_link_libraries(rmlui_visual_workbench PRIVATE uiautomationcore oleaut32 comctl32 dwmapi shell32 user32)
 elseif(rmlui_visual_cocoa_accessibility)
+  # CXX compiles a .mm file as Objective-C++. Enabling OBJCXX here would also claim the .m files of GLFW, whose directory
+  # is already configured without that language.
   set(accessibility_source src/window_accessibility_cocoa.mm)
-  set_target_properties(rmlui_visual_workbench PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED ON)
   set_source_files_properties("${accessibility_source}" PROPERTIES COMPILE_OPTIONS -fobjc-arc)
   target_link_libraries(rmlui_visual_workbench PRIVATE "-framework AppKit" objc)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")

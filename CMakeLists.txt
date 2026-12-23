@@ -302,7 +302,6 @@ set(rmlui_visual_cocoa_accessibility OFF)
 # A host-provided GLFW may not expose its build options. Respect an explicit
 # opt-out because GLFW then omits glfwGetCocoaWindow entirely.
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND (NOT DEFINED GLFW_BUILD_COCOA OR GLFW_BUILD_COCOA))
-  enable_language(OBJCXX)
   set(rmlui_visual_cocoa_accessibility ON)
 endif()
 add_subdirectory(core/workbench)

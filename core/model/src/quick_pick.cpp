@@ -4,8 +4,8 @@
 
 #include <algorithm>
 #include <atomic>
-#include <charconv>
-#include <cmath>
+#include <locale>
+#include <sstream>
 #include <tuple>
 #include <unordered_set>
 
@@ -123,10 +123,11 @@ std::optional<std::pair<double, double>> quick_input_coordinates(std::string_vie
             value.remove_prefix(1);
             if (!value.empty() && value.front() == '-') return false;
         }
-        if (value.empty()) return false;
-        const auto* end = value.data() + value.size();
-        const auto read = std::from_chars(value.data(), end, result, std::chars_format::fixed);
-        return read.ec == std::errc{} && read.ptr == end && std::isfinite(result);
+        // Some C++17 standard libraries lack floating-point from_chars.
+        if (value.find_first_not_of("0123456789.-") != std::string_view::npos) return false;
+        std::istringstream input{std::string(value)};
+        input.imbue(std::locale::classic());
+        return (input >> result) && input.eof();
     };
     std::pair<double, double> point;
     if (!number(x, point.first) || !number(y, point.second)) return {};

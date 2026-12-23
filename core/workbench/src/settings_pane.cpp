@@ -1287,6 +1287,8 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
     }
 };
 
+SettingsPane::SettingsPane(Workbench& workbench, SettingsStore& store) : SettingsPane(workbench, store, Options{}) {}
+
 SettingsPane::SettingsPane(Workbench& workbench, SettingsStore& store, Options options)
     : impl_(std::make_unique<Impl>(workbench, store, std::move(options))) {}
 

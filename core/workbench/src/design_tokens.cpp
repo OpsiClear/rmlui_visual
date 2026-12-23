@@ -11,6 +11,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <optional>
 #include <stdexcept>
@@ -279,15 +280,19 @@ float design_metric(Rml::Element& element, std::string_view name) {
         if (token->dp > 0) return static_cast<float>(token->dp);
         throw std::invalid_argument("Design token is not a dp length: " + std::string(name));
     }
-    const auto text = property->ToString();
+    auto text = property->ToString();
+    // Some C++17 standard libraries lack floating-point from_chars. Read 13.5dp as 135dp with one decimal place.
+    const auto point = text.find('.');
+    if (point != std::string::npos) text.erase(point, 1);
     const auto* begin = text.data();
     const auto* end = begin + text.size();
     if (begin != end && *begin == '+') ++begin;
-    float value = 0;
-    const auto parsed = std::from_chars(begin, end, value);
+    std::int64_t digits = 0;
+    const auto parsed = std::from_chars(begin, end, digits);
     if (parsed.ec != std::errc{} || std::string_view(parsed.ptr, end - parsed.ptr) != "dp")
         throw std::invalid_argument("Design token is not a dp length: " + std::string(name));
-    return value;
+    const auto places = point == std::string::npos ? 0 : parsed.ptr - text.data() - static_cast<std::ptrdiff_t>(point);
+    return static_cast<float>(digits / std::pow(10., places));
 }
 
 }

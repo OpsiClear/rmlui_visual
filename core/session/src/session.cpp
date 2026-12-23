@@ -11,7 +11,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <exception>
@@ -109,22 +108,10 @@ std::vector<UiPropertyFieldConfig> convert_property_fields(const std::vector<Pro
 }
 
 std::optional<std::array<double, 3>> parse_vec3_json(std::string_view text) {
-    std::size_t pos = text.find('[');
-    if (pos == std::string_view::npos) return std::nullopt;
-    ++pos;
-    std::array<double, 3> out{};
-    for (std::size_t i = 0; i < 3; ++i) {
-        while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t' || text[pos] == ',')) ++pos;
-        if (pos >= text.size()) return std::nullopt;
-        const auto* begin = text.data() + pos;
-        const auto* end = text.data() + text.size();
-        double val = 0;
-        const auto parsed = std::from_chars(begin, end, val);
-        if (parsed.ec != std::errc{} || !std::isfinite(val)) return std::nullopt;
-        out[i] = val;
-        pos = static_cast<std::size_t>(parsed.ptr - text.data());
-    }
-    return out;
+    const auto value = nlohmann::json::parse(text, nullptr, false);
+    if (!value.is_array() || value.size() != 3 ||
+            !std::all_of(value.begin(), value.end(), [](const auto& item) { return item.is_number(); })) return std::nullopt;
+    return value.get<std::array<double, 3>>();
 }
 
 bool status_items_equal(const std::vector<UiStatusBarItemConfig>& a, const std::vector<UiStatusBarItemConfig>& b) {
