@@ -1235,9 +1235,10 @@ sheet, for example with `Rml::Factory::InstanceStyleSheetString()` and
   the Quick Pick. A host that places view headers must route Quick Pick input
   and render the Quick Pick (see
   [View and command contributions](#view-and-command-contributions)).
-- `ActivityBarPosition::Top` uses icon tabs in the primary side bar's title
-  row. `Bottom` reserves a horizontal strip instead. `PanelPosition::Top`
-  supports the same horizontal alignments as `Bottom`.
+- `ActivityBarPosition::Top` and `Bottom` reserve a horizontal strip. With
+  `HorizontalActivityBarMode::InlineHeader`, both use icon tabs in the primary
+  side bar's title row instead. `PanelPosition::Top` supports the same
+  horizontal alignments as `Bottom`.
 - A container with a single view has no view tab, and dragging its container
   tab moves that view.
 - Tabs that do not fit in a title row are listed in its view menu.
@@ -2980,14 +2981,20 @@ alongside those built-in actions. `focus_view_header()` enters the selected
 tab and `hide_view_header()` releases the header's hit area and focus.
 
 Each region's header is one 32 dp title row (28 dp in compact mode). Pass the region's `ViewArea`
-to `place_view_header()`, so a panel header draws `panel.background`. With a side, bottom or hidden activity bar, a
-primary side bar's row starts with a `ViewHeaderAction::Title` item that names its selected container. The Title item is
-a label, not a button, so a host that hides the activity bar needs its own command to switch containers. It can opt the
-item into group dragging with `ViewHeaderItem::drag_container`.
-With `ActivityBarPosition::Top`, the row shows each primary container as an icon
-tab instead. Supply the icons with `ViewHeader::use_container_glyphs()`; `WorkbenchController` supplies its activity
-glyphs. `ActivityBarPosition::Top` reserves no strip: `WorkbenchLayout::activity_bar` is empty, as for `Hidden`, and
-the host places no rail. A panel or secondary side bar shows its containers as text tabs, with a
+to `place_view_header()`, so a panel header draws `panel.background`. A primary side bar's row starts with a
+`ViewHeaderAction::Title` item that names its selected container, since the activity bar switches containers. The Title
+item is a label, not a button, so a host that hides the activity bar needs its own command to switch them. It can opt
+the item into group dragging with `ViewHeaderItem::drag_container`.
+
+An activity bar on top or at the bottom is a strip of its own by default. In
+`HorizontalActivityBarMode::InlineHeader`, which a host sets with
+`WorkbenchController::set_horizontal_activity_bar_mode()` or `layout.horizontalActivityBar` in its manifest, the title
+row shows each primary container as an icon tab in place of the title. No strip is reserved then:
+`WorkbenchLayout::activity_bar` is empty, as for `Hidden`. `WorkbenchController` supplies its activity glyphs as the
+icons. A host that presents its own `ViewHeader` gets icon tabs in both positions, supplies the icons with
+`use_container_glyphs()`, and calls `set_activity_strip(true)` when it places a strip instead.
+
+A panel or secondary side bar shows its containers as text tabs, with a
 `panelTitle.activeBorder` underline only when there are sibling tabs to choose from. Under high contrast a hovered tab
 draws a `contrastActiveBorder` border and a selected one draws none. A tabbed container's view tabs follow in the same
 row. A container's only view gets no tab of its own: the title or the container's tab stands for it, and

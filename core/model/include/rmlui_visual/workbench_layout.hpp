@@ -18,7 +18,7 @@ enum class WorkbenchRegion {
 // in the same logical coordinates as Workbench placement and input.
 struct WorkbenchInsets {
     float command_height = 0, activity_width = 0, status_height = 0;
-    // A separate horizontal strip. Without one Top uses the primary header.
+    // A separate horizontal strip. Without one Top and Bottom use the primary header.
     float activity_height = 0;
     // Fixed-layout hosts may specify a logical sidebar admission width and
     // use minimum_editor for the canvas instead of responsive breakpoints.
