@@ -1,0 +1,74 @@
+{
+  "$schema": "../../specs/schemas/workbench_manifest.schema.json",
+  "ui": {
+    "schemaVersion": 1,
+    "title": "Web Starter",
+    "workbench": {
+      "statusBarHeightDp": 24,
+      "settings": ["workbench.statusBarVisible"],
+      "titleBar": {
+        "appIcon": "$(layers)",
+        "menus": [
+          { "id": "file", "title": "File", "surface": "menubar.file" },
+          { "id": "view", "title": "View", "surface": "menubar.view" }
+        ]
+      }
+    },
+    "contributions": {
+      "containers": [
+        {
+          "id": "starter.explorer",
+          "title": "Explorer",
+          "defaultArea": "PrimarySideBar",
+          "activityIcon": "folder",
+          "views": ["starter.items"]
+        },
+        {
+          "id": "starter.details",
+          "title": "Inspector",
+          "defaultArea": "SecondarySideBar",
+          "activityIcon": "tune",
+          "views": ["starter.inspector"]
+        }
+      ],
+      "views": [
+        { "id": "starter.items", "title": "Items", "defaultArea": "PrimarySideBar", "container": "starter.explorer" },
+        { "id": "starter.inspector", "title": "Details", "defaultArea": "SecondarySideBar", "container": "starter.details" },
+        { "id": "starter.editor", "title": "Workspace", "defaultArea": "Editor", "fixedContainer": true }
+      ],
+      "actions": [
+        {
+          "id": "starter.addItem",
+          "title": "Add Item",
+          "category": "File",
+          "shortcut": "Ctrl+N",
+          "placements": [{ "surface": "menubar.file", "group": 0, "order": 0 }, { "surface": "palette" }]
+        },
+        {
+          "id": "starter.settings",
+          "title": "Settings",
+          "category": "View",
+          "shortcut": "Ctrl+,",
+          "placements": [{ "surface": "menubar.view", "group": 6, "order": 0 }, { "surface": "palette" }]
+        }
+      ],
+      "settings": [
+        {
+          "id": "starter.showSummary",
+          "title": "Show Summary Banner",
+          "section": "Starter",
+          "default": true
+        }
+      ]
+    }
+  },
+  "layout": {
+    "primaryFraction": 0.22,
+    "secondaryFraction": 0.24,
+    "settingsAction": "starter.settings",
+    "toolHelp": {
+      "starter.explorer": "Browse items",
+      "starter.settings": "Configure preferences"
+    }
+  }
+}

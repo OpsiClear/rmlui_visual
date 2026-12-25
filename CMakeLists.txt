@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.22...3.24)
 project(rmlui_visual VERSION 0.1.0 LANGUAGES C CXX)
 
 include(GNUInstallDirs)
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/HostContract.cmake")
 
 option(RMLUI_VISUAL_BUILD_WEB_BRIDGE "Build the opt-in headless HTTP/WebSocket web bridge" OFF)
 option(RMLUI_VISUAL_BUILD_WORKBENCH "Build the GLFW/OpenGL workbench renderer" ON)
@@ -76,6 +77,18 @@ function(rmlui_visual_add_tests)
       add_test(NAME locales
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/contracts/check_locales.py")
       set_tests_properties(ui_ownership locales PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    endif()
+    # The rules' own checker imports PyYAML, so uv runs this script as CI does.
+    find_program(RMLUI_VISUAL_UV_EXECUTABLE uv)
+    if(RMLUI_VISUAL_UV_EXECUTABLE)
+      add_test(NAME design_rules_profile
+        COMMAND "${RMLUI_VISUAL_UV_EXECUTABLE}" run "${PROJECT_SOURCE_DIR}/tools/design_rules/generate_profile.py" --check)
+      add_test(NAME design_rules
+        COMMAND "${RMLUI_VISUAL_UV_EXECUTABLE}" run "${PROJECT_SOURCE_DIR}/tools/design_rules/check.py")
+      set_tests_properties(design_rules_profile design_rules PROPERTIES
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" SKIP_RETURN_CODE 77)
+    else()
+      message(STATUS "design_rules gate not registered: uv not found")
     endif()
   endif()
   add_test(NAME design_tokens_literals
@@ -153,6 +166,7 @@ if(RMLUI_VISUAL_BUILD_PYTHON)
 endif()
 
 if(RMLUI_VISUAL_BUILD_WEB_BRIDGE AND RMLUI_VISUAL_BUILD_EXAMPLE)
+  add_subdirectory(examples/hybrid_starter)
   add_executable(rmlui_visual_web_bridge_headless examples/web_bridge_headless.cpp)
   target_link_libraries(rmlui_visual_web_bridge_headless PRIVATE rmlui_visual::session rmlui_visual::web_bridge
     rmlui_visual::operators rmlui_visual::extensions rmlui_visual::model)
@@ -337,6 +351,7 @@ endif()
 
 if(RMLUI_VISUAL_BUILD_EXAMPLE)
   add_subdirectory(apps/humanxx)
+  add_subdirectory(examples/native_starter)
   add_executable(rmlui_visual_example examples/workbench.cpp)
   target_link_libraries(rmlui_visual_example PRIVATE rmlui_visual::workbench rmlui_visual::canvas RmlUi::Core glfw
     OpenGL::GL)
@@ -358,6 +373,6 @@ if(RMLUI_VISUAL_BUILD_TESTS)
   if(RMLUI_VISUAL_BUILD_STUDIO)
     add_test(NAME studio
       COMMAND rmlui_visual_studio "${PROJECT_SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf" --check)
-    set_tests_properties(studio PROPERTIES SKIP_RETURN_CODE 77)
+    set_tests_properties(studio PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120 RESOURCE_LOCK gpu_dawn)
   endif()
 endif()

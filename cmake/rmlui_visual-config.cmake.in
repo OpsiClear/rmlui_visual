@@ -1,6 +1,8 @@
 # Consuming applications should build their UI on rmlui_visual's public
 # framework components rather than custom chrome or forked widgets. See
-# ${rmlui_visual_RESOURCE_DIR}/USING_THE_UI_FRAMEWORK.md and feature_ownership.json.
+# ${rmlui_visual_RESOURCE_DIR}/docs/NATIVE_UI_INTEGRATION.md,
+# ${rmlui_visual_RESOURCE_DIR}/docs/USING_THE_UI_FRAMEWORK.md,
+# ${rmlui_visual_RESOURCE_DIR}/specs/feature_ownership.json, and examples/native_starter/.
 @PACKAGE_INIT@
 
 set_and_check(rmlui_visual_RESOURCE_DIR "@PACKAGE_rmlui_visual_resource_dir@")
@@ -275,3 +277,4 @@ foreach(_rmlui_visual_component IN LISTS rmlui_visual_FIND_COMPONENTS)
 endforeach()
 unset(_rmlui_visual_component)
 check_required_components(rmlui_visual)
+include("${CMAKE_CURRENT_LIST_DIR}/HostContract.cmake")

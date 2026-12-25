@@ -1,0 +1,127 @@
+{
+  "$schema": "../../specs/schemas/workbench_manifest.schema.json",
+  "ui": {
+    "schemaVersion": 1,
+    "title": "Native Starter",
+    "workbench": {
+      "statusBarHeightDp": 24,
+      "settings": ["workbench.statusBarVisible"],
+      "titleBar": {
+        "appIcon": "$(layers)",
+        "menus": [
+          { "id": "file", "title": "File", "surface": "menubar.file" },
+          { "id": "view", "title": "View", "surface": "menubar.view" },
+          { "id": "help", "title": "Help", "surface": "menubar.help" }
+        ]
+      }
+    },
+    "contributions": {
+      "containers": [
+        {
+          "id": "starter.explorer",
+          "title": "Explorer",
+          "defaultArea": "PrimarySideBar",
+          "activityIcon": "folder",
+          "views": ["starter.items"]
+        },
+        {
+          "id": "starter.details",
+          "title": "Inspector",
+          "defaultArea": "SecondarySideBar",
+          "activityIcon": "tune",
+          "views": ["starter.inspector"]
+        },
+        {
+          "id": "starter.output",
+          "title": "Output",
+          "defaultArea": "Panel",
+          "activityIcon": "terminal",
+          "views": ["starter.log"]
+        }
+      ],
+      "views": [
+        { "id": "starter.items", "title": "Items", "defaultArea": "PrimarySideBar", "container": "starter.explorer" },
+        { "id": "starter.inspector", "title": "Details", "defaultArea": "SecondarySideBar", "container": "starter.details" },
+        { "id": "starter.log", "title": "Log", "defaultArea": "Panel", "container": "starter.output" },
+        { "id": "starter.editor", "title": "Workspace", "defaultArea": "Editor", "fixedContainer": true }
+      ],
+      "actions": [
+        {
+          "id": "starter.addItem",
+          "title": "Add Item",
+          "category": "File",
+          "shortcut": "Ctrl+N",
+          "placements": [
+            { "surface": "menubar.file", "group": 0, "order": 0 },
+            { "surface": "palette" }
+          ]
+        },
+        {
+          "id": "starter.clearSelection",
+          "title": "Clear Selection",
+          "category": "File",
+          "placements": [
+            { "surface": "menubar.file", "group": 0, "order": 1 },
+            { "surface": "palette" }
+          ]
+        },
+        {
+          "id": "starter.resetLayout",
+          "title": "Reset Layout",
+          "category": "View",
+          "placements": [
+            { "surface": "menubar.view", "group": 5, "order": 0 },
+            { "surface": "palette" }
+          ]
+        },
+        {
+          "id": "starter.colorTheme",
+          "title": "Color Theme",
+          "category": "View",
+          "placements": [
+            { "surface": "menubar.view", "group": 6, "order": 0 },
+            { "surface": "palette" }
+          ]
+        },
+        {
+          "id": "starter.settings",
+          "title": "Settings",
+          "category": "View",
+          "shortcut": "Ctrl+,",
+          "placements": [
+            { "surface": "menubar.view", "group": 6, "order": 1 },
+            { "surface": "palette" }
+          ]
+        }
+      ],
+      "settings": [
+        {
+          "id": "starter.showSummary",
+          "title": "Show Summary Banner",
+          "section": "Starter",
+          "description": "Display the summary line inside the workspace pane.",
+          "default": true
+        }
+      ]
+    }
+  },
+  "layout": {
+    "primaryFraction": 0.22,
+    "secondaryFraction": 0.24,
+    "panelFraction": 0.24,
+    "panelCollapsed": false,
+    "layoutControls": [
+      "workbench.action.toggleSidebarVisibility",
+      "workbench.action.togglePanel",
+      "workbench.action.toggleAuxiliaryBar"
+    ],
+    "settingsAction": "starter.settings",
+    "colorThemeAction": "starter.colorTheme",
+    "toolHelp": {
+      "starter.explorer": "Browse and select items",
+      "starter.details": "Inspect the selected item",
+      "starter.output": "Review recent events",
+      "starter.settings": "Configure application and theme settings"
+    }
+  }
+}

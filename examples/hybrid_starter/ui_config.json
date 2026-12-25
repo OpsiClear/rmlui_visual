@@ -1,0 +1,35 @@
+{
+  "$schema": "../../specs/schemas/ui_config.schema.json",
+  "schemaVersion": 1,
+  "title": "Hybrid Starter",
+  "mode": "hybrid",
+  "theme": { "builtin": "Dark2026" },
+  "workbench": {
+    "statusBarHeightDp": 24,
+    "titleBar": {
+      "appIcon": "$(layers)",
+      "menus": [
+        { "id": "view", "title": "View", "surface": "menubar.view" }
+      ]
+    }
+  },
+  "contributions": {
+    "containers": [
+      {
+        "id": "hybrid.data",
+        "title": "Data",
+        "defaultArea": "Panel",
+        "activityIcon": "terminal",
+        "views": ["hybrid.table", "hybrid.jobs"]
+      }
+    ],
+    "views": [
+      { "id": "hybrid.table", "title": "Table", "defaultArea": "Panel", "container": "hybrid.data" },
+      { "id": "hybrid.jobs", "title": "Jobs", "defaultArea": "Panel", "container": "hybrid.data" }
+    ]
+  },
+  "views": {
+    "hybrid.table": { "kind": "table", "title": "Measurements", "tableBinding": "hybrid.table" },
+    "hybrid.jobs": { "kind": "jobs", "title": "Background Jobs", "jobsBinding": "hybrid.jobs" }
+  }
+}
