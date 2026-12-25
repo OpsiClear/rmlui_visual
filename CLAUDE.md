@@ -4,12 +4,13 @@
 
 ## Host applications must use the UI framework
 
-Any application using `rmlui_visual` must build its UI on the public framework APIs rather than custom chrome, duplicate widgets, standalone settings screens, hand-rolled dialogs, separate localization layers, theme overrides, or custom graph/2D/3D renderers. See [`docs/USING_THE_UI_FRAMEWORK.md`](docs/USING_THE_UI_FRAMEWORK.md) and [`specs/feature_ownership.json`](specs/feature_ownership.json) (both installed to `${rmlui_visual_RESOURCE_DIR}`).
+Any application using `rmlui_visual` must build its UI on the public framework APIs rather than custom chrome, duplicate widgets, standalone settings screens, hand-rolled dialogs, separate localization layers, theme overrides, or custom graph/2D/3D renderers. See [`AGENTS.md`](AGENTS.md), [`docs/NATIVE_UI_INTEGRATION.md`](docs/NATIVE_UI_INTEGRATION.md), [`examples/native_starter/`](examples/native_starter/), [`docs/USING_THE_UI_FRAMEWORK.md`](docs/USING_THE_UI_FRAMEWORK.md), and [`specs/feature_ownership.json`](specs/feature_ownership.json) (installed to `${rmlui_visual_RESOURCE_DIR}`).
 
-- **Desktop entry points:** `load_workbench_manifest_file()` / `load_workbench_manifest_json()`, `WorkbenchRegistration`, `Workbench`, `WorkbenchController`, `RmlPanes`, and `Workbench::theme_stylesheet()` first in every host RML document.
-- **Browser entry points:** import only from `@rmlui/visual` and relative `.json` inputs, mount via `mountWorkbench()` / `createWorkbenchController()`, and bundle via `buildWorkbench()` in `web/sdk.mjs`.
+- **Desktop entry points:** `<rmlui_visual/version.hpp>`, `load_workbench_manifest_file()` / `load_workbench_manifest_json()`, `WorkbenchRegistration`, `Workbench`, `WorkbenchController`, `RmlPanes::bind()`, `sync_host_document()`, `run_workbench_smoke_check()`, and `Workbench::theme_stylesheet()` first in every host RML document.
+- **Browser entry points:** import only from `@rmlui/visual` (declarations in `web/sdk/index.d.ts`) and relative `.json` inputs, mount via `mountWorkbench()` / `createWorkbenchController()`, and bundle via `buildWorkbench()` in `web/sdk.mjs`.
+- **Three starter tracks:** `examples/native_starter/` (Track 1 native desktop), `examples/web_starter/` (Track 2 embedded `@rmlui/visual`), and `examples/hybrid_starter/` (Track 3 headless/hybrid `WebBridge`). JSON Schemas live in `specs/schemas/`.
 - **Forbidden shortcuts:** private headers (`detail/`, `internal/`, `private/`, `core/*/src/`, `modules/*/src/`), `web/src/` imports or private aliases, forked framework types/chrome, overriding framework-owned tab/navigation/tool-state selectors or tab tokens/theme roles, redefining reserved framework settings, or hand-editing generated `workbench.js` / `workbench.css`.
-- **Host verification gates:** `python tools/contracts/check_ui_ownership.py --host <app> [--host-source <cpp_dir>] [--web-adapter <entry.tsx> --web-bundle <out_dir>] [--host-features <profile.json>]` and `python tools/contracts/check_locales.py --host <app>`.
+- **Host verification gates:** installed SDK `rmlui_visual_add_contract_test()` / `tools/contracts/verify_host.py --host <app> [--source <cpp_dir>] [--manifest <file>] [--features <csv>]`, plus monorepo `python tools/contracts/check_ui_ownership.py --host <app> [--host-source <cpp_dir>] [--web-adapter <entry.tsx> --web-bundle <out_dir>] [--host-features <profile.json>]` and `python tools/contracts/check_locales.py --host <app>`.
 
 ## Build, test, and automated gates
 
