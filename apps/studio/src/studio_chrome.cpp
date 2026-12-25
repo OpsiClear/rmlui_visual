@@ -390,9 +390,10 @@ StatusBarSnapshot chrome_status_bar(const StudioHost& studio, const StudioChrome
         auto& item = items.emplace_back();
         item.id = last_operator_item;
         item.enabled = studio.undo.can_undo();
+        item.action = item.enabled;
         item.label = item.enabled ? localize(studio.undo.undo_label()) : localize("No changes");
         if (item.enabled) item.description = localize("Undo");
-        item.target = undo_action;
+        if (item.enabled) item.target = undo_action;
     }
     if (!file_job.empty() && visible(file_job_item)) {
         auto& job = items.emplace_back();

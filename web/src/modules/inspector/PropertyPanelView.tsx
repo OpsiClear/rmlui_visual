@@ -21,7 +21,6 @@ import type {
   PropertyPanelPresentation,
 } from "../../workbench/types.ts";
 import { onElementWindow } from "../../utils/elementWindow.ts";
-import { watchSwatchFrame } from "../../workbench/controlFrames.ts";
 import { t } from "../../workbench/locale.ts";
 import { InspectorAction, InspectorChoice } from "../scene/CollectionInspector.tsx";
 import { decodeGuiHistogram, writeRgbPixels } from "./documentGuiModel.ts";
@@ -159,20 +158,6 @@ export function PropertyInput(props: {
         <span
           class="workbench-property-swatch"
           style={{ "background-color": color() }}
-          ref={(node) => {
-            const [mountedView, setMountedView] = createSignal<Window | null>(null);
-            createEffect(() => {
-              onCleanup(onElementWindow(node, (view) => {
-                setMountedView(() => view);
-                return () => setMountedView(null);
-              }));
-            });
-            createEffect(() => {
-              if (!mountedView()) return;
-              const value = color();
-              onCleanup(watchSwatchFrame(node, value));
-            });
-          }}
         >
           <input
             type="color"

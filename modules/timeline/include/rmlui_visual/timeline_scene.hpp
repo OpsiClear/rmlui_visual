@@ -1,6 +1,7 @@
 #pragma once
 
 #include <rmlui_visual/canvas.hpp>
+#include <rmlui_visual/design_scale.hpp>
 #include <rmlui_visual/document.hpp>
 #include <rmlui_visual/module.hpp>
 #include <rmlui_visual/selection.hpp>
@@ -21,7 +22,8 @@ inline constexpr float timeline_track_height = 28;    // dp
 inline constexpr float timeline_row_height = 20;      // dp
 inline constexpr float timeline_ruler_height = 24;    // dp
 inline constexpr float timeline_header_width = 180;   // dp
-inline constexpr float timeline_key_size = 9;         // dp
+inline constexpr float timeline_key_size =
+    static_cast<float>(design::base_length("--size-swatch") + design::base_length("--radius-indicator")); // dp
 // A drag snaps to a target this close, and a press this close to a clip's edge trims it.
 inline constexpr float timeline_snap_distance = 6;    // dp
 inline constexpr float timeline_clip_edge = 4;        // dp

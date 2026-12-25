@@ -24,8 +24,10 @@ add_library(rmlui_visual_model STATIC
   src/editor_tabs.cpp
   src/grid.cpp
   src/icon_names.cpp
+  src/interaction_timings.cpp
   src/layout_state.cpp
   src/locale.cpp
+  src/native_builtin_themes.cpp
   src/polygon2d.cpp
   src/property_field.cpp
   src/quick_pick.cpp
@@ -37,7 +39,9 @@ add_library(rmlui_visual_model STATIC
   src/table.cpp
   src/time_axis.cpp
   src/title_bar.cpp
+  src/user_message.cpp
   src/view_header.cpp
+  src/view_state.cpp
   src/viewport2d_model.cpp
   src/viewport2d_overlay.cpp
   src/views.cpp

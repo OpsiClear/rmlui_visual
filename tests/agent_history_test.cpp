@@ -1,4 +1,5 @@
 #include "check.hpp"
+#include "temp_dir.hpp"
 
 #include <rmlui_visual/agent_session.hpp>
 #include <rmlui_visual/session.hpp>
@@ -18,14 +19,9 @@ using namespace rmlui_visual;
 namespace fs = std::filesystem;
 
 struct History {
-    fs::path directory = fs::temp_directory_path() /
-        ("rmlui_visual_agent_history_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    fs::path file = directory / "history.json";
-    History() { check(fs::create_directory(directory), "failed to isolate history"); }
-    ~History() {
-        std::error_code ignored;
-        fs::remove_all(directory, ignored);
-    }
+    TempDir temp{"rmlui_visual_agent_history_"};
+    fs::path directory = temp.path();
+    fs::path file = temp / "history.json";
 };
 
 struct Host {

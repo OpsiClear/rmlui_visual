@@ -174,7 +174,7 @@ int main(int argc, char** argv) {
         }},
         {"builtin_catalog_and_legacy_ids", [] {
             const auto& catalog = builtin_color_themes();
-            check(catalog.size() == 19, "missing VS Code 1.148.0 color theme");
+            check(catalog.size() == 21, "missing built-in color theme (19 VS Code + Obsidian/Paper)");
             for (std::size_t i = 0; i < catalog.size(); ++i) {
                 const auto& entry = catalog[i];
                 check(!entry.id.empty() && static_cast<std::size_t>(entry.theme) == i &&
@@ -182,12 +182,23 @@ int main(int argc, char** argv) {
                 const auto& theme = builtin_color_theme(entry.theme);
                 check(!entry.label.empty() && theme.label == entry.label, "catalog and theme labels differ");
             }
-            check(find_builtin_color_theme("dark") == BuiltinTheme::Dark2026 &&
-                find_builtin_color_theme("light") == BuiltinTheme::Light2026 &&
+            check(find_builtin_color_theme("dark") == BuiltinTheme::Obsidian &&
+                find_builtin_color_theme("light") == BuiltinTheme::Paper &&
+                find_builtin_color_theme("dark-2026") == BuiltinTheme::Dark2026 &&
+                find_builtin_color_theme("light-2026") == BuiltinTheme::Light2026 &&
                 find_builtin_color_theme("hc-dark") == BuiltinTheme::HighContrastDark &&
                 find_builtin_color_theme("hc-black") == BuiltinTheme::HighContrastDark &&
                 find_builtin_color_theme("hc-light") == BuiltinTheme::HighContrastLight,
-                "legacy native and high-contrast IDs");
+                "native default, VS Code, and high-contrast IDs");
+            const auto& obsidian = builtin_color_theme(BuiltinTheme::Obsidian);
+            const auto& paper = builtin_color_theme(BuiltinTheme::Paper);
+            check(obsidian.type == ColorThemeType::Dark && obsidian.label == "Obsidian" &&
+                obsidian.colors.at("editor.background") == hex("#111216") &&
+                obsidian.colors.at("foreground") == hex("#e6eaf0"),
+                "Obsidian default dark palette");
+            check(paper.type == ColorThemeType::Light && paper.label == "Paper" &&
+                paper.colors.at("foreground") == hex("#1a1f29"),
+                "Paper default light palette");
             check(!find_builtin_color_theme("") && !find_builtin_color_theme("custom"),
                 "unknown presets must not silently select a default");
         }},

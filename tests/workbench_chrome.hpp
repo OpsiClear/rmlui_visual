@@ -210,7 +210,7 @@ struct Window {
             }},
         };
         wb.open_quick_pick({"Commands", "No results", QuickPickPresentation::Search, {}, input});
-        const auto place = [&] { wb.place_quick_pick({}, {0, 0, 240, 200}); };
+        const auto place = [&] { wb.place_quick_pick({}, {0, 0, 240, 260}); };
         place();
         auto* context = Rml::GetContext("rmlui-visual-quick-pick");
         auto* doc = context->GetDocument(0);

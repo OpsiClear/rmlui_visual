@@ -1,7 +1,7 @@
 #include <rmlui_visual/design_scale.hpp>
 #include <rmlui_visual/design_tokens.hpp>
 
-#include "workbench_runtime.hpp"
+#include "color_luminance.hpp"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -15,6 +15,8 @@
 #include <iterator>
 #include <optional>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace rmlui_visual {
 namespace {
@@ -32,6 +34,7 @@ struct UnsetColor {
 };
 
 #include "design_tokens_table.inc"
+#include "contrast_roles_table.inc"
 
 template <class T, std::size_t N>
 void append_tokens(std::string& css, const T (&tokens)[N]) {
@@ -135,8 +138,8 @@ void append_view_colors(std::string& css, const ResolvedColors& colors, bool hig
         const auto ink = color(id);
         declare(name, surface.a == 1 ? css_color(blend(surface, ink, std::round(ink.a * 255) / 255)) : variable(id));
     };
-    selection_fill("table-selection", "list.activeSelectionBackground", editor);
-    selection_fill("table-inactive-selection", "list.inactiveSelectionBackground", color("panel.background"));
+    for (const auto& spec : selection_fill_specs)
+        selection_fill(spec.name, spec.id, color(spec.surface));
     const auto extreme = [&](const ThemeColor& paper) {
         constexpr ThemeColor white{255, 255, 255, 1}, black{0, 0, 0, 1};
         return contrast(white, paper) > contrast(black, paper) ? white : black;
@@ -171,38 +174,59 @@ void append_view_colors(std::string& css, const ResolvedColors& colors, bool hig
             const char* surface = nullptr) {
         declare(name, legible(id, painted(fill, surface), minimum));
     };
-    role("activity-separator", "descriptionForeground", "activityBar.background", 3, "activityBar.foreground");
-    role("activity-label", "activityBar.inactiveForeground", "activityBar.background", 4.5, "activityBar.foreground");
-    role("input-border", "input.border", "input.background", 3, "descriptionForeground");
-    role("placeholder", "input.placeholderForeground", "input.background", 4.5, "descriptionForeground");
-    role("property-label", "descriptionForeground", "sideBar.background", 4.5, "sideBar.foreground");
-    role("property-secondary", "icon.foreground", "sideBar.background", 4.5, "sideBar.foreground");
-    role("property-disabled", "disabledForeground", "input.background", 4.5, "descriptionForeground");
-    role("property-border", "input.border", "input.background", 3, "icon.foreground");
-    role("property-thumb", "progressBar.background", "sideBar.background", 3, "focusBorder");
-    role("property-focus", "focusBorder", "input.background", 3, "input.foreground");
-    role("checkbox-border", "checkbox.border", "checkbox.background", 3, "icon.foreground");
-    role("checkbox-mark", "button.foreground", "button.background", 4.5);
-    role("checkbox-hover-mark", "button.foreground", "button.hoverBackground", 4.5);
-    role("button-border", "button.secondaryBorder", "button.secondaryBackground", 3, "descriptionForeground");
-    role("panel-action-border", "panel.border", "panel.background", 3, "descriptionForeground");
-    role("timeline-clip", "editor.foreground", "charts.blue", 4.5, nullptr, "panel.background");
-    role("timeline-clip-muted", "editor.foreground", "disabledForeground", 4.5, nullptr, "panel.background");
-    role("timeline-clip-selected", "editor.foreground", "list.activeSelectionBackground", 4.5, nullptr, "panel.background");
-    role("muted", "disabledForeground", "sideBar.background", 4.5, "descriptionForeground");
-    role("menu-muted", "disabledForeground", "menu.background", 4.5, "descriptionForeground");
-    role("status-muted", "disabledForeground", "statusBar.background", 4.5, "statusBar.foreground");
-    role("selection", "list.focusAndSelectionOutline", "list.activeSelectionBackground", 3, "menu.selectionBorder");
-    constexpr auto dialog = "editorWidget.background", picker = "quickInput.background";
-    tone("dialog-label", "descriptionForeground", dialog, 4.5);
-    tone("dialog-link", "textLink.foreground", dialog, 4.5);
-    tone("dialog-error", "errorForeground", dialog, 4.5);
-    tone("dialog-focus", "focusBorder", dialog, 3);
-    tone("dialog-field", "input.foreground", "input.background", 4.5, dialog);
-    tone("dialog-secondary-hover", "button.secondaryForeground", "button.secondaryHoverBackground", 4.5, dialog);
-    tone("quick-pick-detail", "descriptionForeground", picker, 4.5);
-    tone("quick-pick-heading", "pickerGroup.foreground", picker, 4.5);
-    tone("quick-pick-selection", "quickInputList.focusForeground", "quickInputList.focusBackground", 4.5, picker);
+    // Multi-surface contrast roles matching web colorResolver.ts (roleOn).
+    const ThemeColor black{0, 0, 0, 1}, white{255, 255, 255, 1};
+    const auto paper_of = [&](const ContrastPaperStack& stack) {
+        auto paper = over(editor, black);
+        for (std::size_t i = stack.count; i-- > 0;) paper = over(color(stack.layers[i]), paper);
+        return paper;
+    };
+    const auto role_on = [&](const ContrastRoleOnSpec& spec) -> std::string {
+        std::vector<ThemeColor> surfaces;
+        surfaces.reserve(spec.paper_count);
+        for (std::size_t i = 0; i < spec.paper_count; ++i) surfaces.push_back(paper_of(spec.papers[i]));
+        const auto clears = [&](ThemeColor ink) {
+            return std::all_of(surfaces.begin(), surfaces.end(), [&](ThemeColor paper) {
+                return contrast(over(ink, paper), paper) >= spec.minimum;
+            });
+        };
+        std::string value;
+        for (std::size_t i = 0; i < spec.candidate_count; ++i) {
+            const char* id = spec.candidates[i];
+            const auto ink = color(id);
+            if (ink.a == 0) continue;
+            if (clears(ink)) { value = variable(id); break; }
+            if (spec.solid && ink.a < 1) {
+                const ThemeColor opaque{ink.r, ink.g, ink.b, 1};
+                if (clears(opaque)) { value = css_color(opaque); break; }
+            }
+        }
+        if (value.empty()) {
+            const auto worst = [&](ThemeColor candidate) {
+                double lowest = 1e9;
+                for (const auto& paper : surfaces) lowest = std::min(lowest, contrast(candidate, paper));
+                return lowest;
+            };
+            value = worst(white) >= worst(black) ? "#ffffffff" : "#000000ff";
+        }
+        declare(spec.name, value);
+        return value;
+    };
+    std::vector<std::pair<std::string_view, std::string>> resolved_roles;
+    for (const auto& spec : contrast_role_specs)
+        role(spec.name, spec.id, spec.fill, spec.minimum, spec.fallback, spec.surface);
+    for (const auto& spec : contrast_role_on_specs)
+        resolved_roles.emplace_back(spec.name, role_on(spec));
+    for (const auto& spec : contrast_tone_specs)
+        tone(spec.name, spec.id, spec.fill, spec.minimum, spec.surface);
+    for (const auto& alias : contrast_role_alias_specs) {
+        for (const auto& [name, value] : resolved_roles) {
+            if (name == alias.target) {
+                declare(alias.name, value);
+                break;
+            }
+        }
+    }
 }
 
 }

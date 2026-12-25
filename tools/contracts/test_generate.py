@@ -29,7 +29,7 @@ class ContractGeneratorTests(unittest.TestCase):
         with (mock.patch.object(MODULE, "sdk_parts", return_value=parts._replace(web=parts.web - {moved})),
               contextlib.redirect_stderr(output)):
             self.assertEqual(MODULE.main(["--check"]), 1)
-        self.assertRegex(output.getvalue(), r"^Stale [^,]*locales\.ts\. Run tools/contracts/generate\.py again\.")
+        self.assertRegex(output.getvalue(), r"^Stale generated contract files: .*locales\.ts.*\. Run tools/contracts/generate\.py again\.")
 
     def test_specs_have_unique_entries(self) -> None:
         proto = json.loads((MODULE.SPECS_DIR / "protocol.json").read_text(encoding="utf-8"))
@@ -132,6 +132,39 @@ class ContractGeneratorTests(unittest.TestCase):
     def test_dimensional_message_constant_names(self) -> None:
         self.assertEqual(MODULE.msg_const_name("Viewport2DStateMessage"), "msg_viewport2d_state")
         self.assertEqual(MODULE.py_msg_const_name("Viewport2DInvalidateMessage"), "MSG_VIEWPORT2D_INVALIDATE")
+
+    def test_builtin_and_native_theme_aliases(self) -> None:
+        builtins = json.loads((MODULE.ROOT / "tools/vscode_themes/builtins.json").read_text(encoding="utf-8"))
+        native = json.loads((MODULE.SPECS_DIR / "native_themes.json").read_text(encoding="utf-8"))
+        by_builtin = {item["builtin"]: item for item in builtins}
+        self.assertNotIn("native", by_builtin["Dark2026"])
+        self.assertNotIn("native", by_builtin["Light2026"])
+        self.assertEqual(by_builtin["HighContrastDark"]["native"], "hc-dark")
+        self.assertEqual(by_builtin["HighContrastLight"]["native"], "hc-light")
+        self.assertEqual([(item["builtin"], item["native"]) for item in native], [
+            ("Obsidian", "dark"),
+            ("Paper", "light"),
+        ])
+        self.assertEqual(
+            [item["builtin"] for item in builtins] + [item["builtin"] for item in native],
+            json.loads((MODULE.SPECS_DIR / "ui_config.json").read_text(encoding="utf-8"))["builtinThemes"],
+        )
+
+    def test_version_header_and_contract_manifest(self) -> None:
+        sdk_version, contract_version = MODULE.read_contract_version()
+        self.assertEqual(sdk_version, MODULE.read_sdk_version())
+        self.assertGreaterEqual(contract_version, 1)
+        manifest = json.loads((MODULE.SPECS_DIR / "contract_manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["sdkVersion"], sdk_version)
+        self.assertEqual(manifest["contractVersion"], contract_version)
+        self.assertFalse(any("/detail/" in h for h in manifest["publicHeaders"]))
+        self.assertIn("folder", manifest["validIcons"])
+        self.assertIn("mountWorkbench", manifest["publicWebExports"])
+        self.assertIn("workbench.action.showCommands", manifest["builtinWorkbenchActions"])
+        for name in ("ui_config", "workbench_manifest", "action_stories", "messages"):
+            schema_path = MODULE.SPECS_DIR / "schemas" / f"{name}.schema.json"
+            schema = json.loads(schema_path.read_text(encoding="utf-8"))
+            self.assertEqual(schema["$schema"], "https://json-schema.org/draft/2020-12/schema")
 
 
 if __name__ == "__main__":

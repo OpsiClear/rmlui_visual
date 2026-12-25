@@ -1,3 +1,4 @@
+@layer shell {
 .workbench-sidebar-title[role="heading"] {
   box-sizing: border-box;
   height: min(100%, var(--size-view-header));
@@ -11,11 +12,6 @@
 .workbench-view-container[role="region"]:focus-visible {
   outline: var(--border-width) solid var(--vscode-focusBorder);
   outline-offset: calc(var(--border-width) * -1);
-}
-
-:root:is(.contrast, .hc-black, .hc-light) .workbench-view-container[role="region"]:focus-visible {
-  outline: var(--border-indicator) solid var(--vscode-contrastActiveBorder);
-  outline-offset: calc(var(--border-indicator) * -1);
 }
 
 .workbench-view-container > .workbench-child-tabs {
@@ -53,8 +49,7 @@
 @media (hover: hover) and (pointer: fine) and (forced-colors: none) and (prefers-contrast: no-preference) {
   :root:not(.contrast, .hc-black, .hc-light)
     .workbench-view-section:not(:hover, :focus-within) > .workbench-section-actions:not([aria-expanded="true"]) {
-    opacity: 0;
-    pointer-events: none;
+    opacity: var(--opacity-secondary);
   }
 }
 
@@ -76,4 +71,12 @@
 
 .workbench-stack-sash + .workbench-view-section > .workbench-section-header {
   border-top-color: transparent;
+}
+}
+
+@layer contrast {
+  :root:is(.contrast, .hc-black, .hc-light) .workbench-view-container[role="region"]:focus-visible {
+    outline: var(--border-indicator) solid var(--vscode-contrastActiveBorder);
+    outline-offset: calc(var(--border-indicator) * -1);
+  }
 }

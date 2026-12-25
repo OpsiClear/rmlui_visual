@@ -92,6 +92,7 @@ Picture draw(Renderer renderer, float ratio, const Setup& setup = {}) {
     check(view_scale_x * ratio >= min_frame_px, "the comparison is not valid at this scale");
     auto h = renderer == Renderer::OpenGl ? std::make_unique<CanvasHarness>(ratio, frame_width, frame_height)
         : std::make_unique<CanvasHarness>(ratio, frame_width, frame_height, gpu());
+    h->set_theme(BuiltinTheme::Dark2026);
     Picture out;
     {
         auto& body = h->body();

@@ -393,6 +393,8 @@ void check_key_buttons(Studio& studio, GLFWwindow* window, std::vector<std::stri
     // A click on the glyph of the color's button keys all four color components.
     auto* color_key = content_element(studio, "inspector-color-key");
     check(color_key && color_key->GetNumChildren() > 0, "Key buttons: the color's button shows no glyph");
+    color_key->ScrollIntoView(Rml::ScrollAlignment::Nearest);
+    draw(studio);
     content_click(studio, *color_key->GetChild(0));
     check(undo.undo_label() == "Key Property" && keyed(object_color_property, "r") &&
         keyed(object_color_property, "g") && keyed(object_color_property, "b") && keyed(object_color_property, "a"),
@@ -636,6 +638,8 @@ void check_key_pane(Studio& studio, std::vector<std::string>& logged) {
     runs.clear();
     auto* color_key = content_element(studio, "inspector-color-key");
     check(color_key && color_key->GetNumChildren() > 0, "Key pane: the color's button shows no glyph");
+    color_key->ScrollIntoView(Rml::ScrollAlignment::Nearest);
+    draw(studio);
     content_click(studio, *color_key->GetChild(0));
     keyed_value = document.get("cube-1", "keyed");
     check(runs.size() == 2 && keyed_value && std::get<std::string>(*keyed_value) == "all" &&

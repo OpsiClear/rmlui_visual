@@ -1,3 +1,4 @@
+#include <rmlui_visual/design_scale.hpp>
 #include <rmlui_visual/grid.hpp>
 
 #include "constrained_sizes.hpp"
@@ -51,7 +52,7 @@ struct Grid::Node {
 
 namespace {
 
-constexpr float sash_hit_width = 6.f;
+constexpr float sash_hit_width = static_cast<float>(design::sash_hit);
 
 bool find_leaf(const Grid::Node* node, std::string_view id) {
     if (!node) return false;

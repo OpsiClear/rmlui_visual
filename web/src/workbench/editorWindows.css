@@ -1,3 +1,4 @@
+@layer shell {
 .workbench-editor-window {
   display: flex;
   flex-direction: column;
@@ -74,7 +75,7 @@
   inset-inline-start: 50%;
   inset-block-start: var(--space-3);
   transform: translateX(-50%);
-  z-index: var(--rvis-zIndex-dropdown);
+  z-index: var(--z-dropdown);
   max-width: 100%;
   box-sizing: border-box;
   pointer-events: none;
@@ -82,4 +83,5 @@
   background: var(--vscode-editorWidget-background);
   border: var(--border-width) solid var(--vscode-focusBorder);
   color: var(--vscode-foreground);
+}
 }

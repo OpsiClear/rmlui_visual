@@ -23,14 +23,7 @@ function notices() {
     ["SolidJS", "node_modules/solid-js/LICENSE"],
     ["Microsoft VS Code color registry and built-in color themes (MIT)", "../third_party/vscode/LICENSE.txt"],
     ["Material Symbols Outlined (subset of google/material-design-icons) and upstream Viser (https://github.com/nerfstudio-project/viser), both Apache-2.0", "../third_party/material-symbols/LICENSE"],
-    ["IBM Plex Sans and its Workbench Screen derivatives", "../examples/notes/resources/IBMPlexSans-OFL.txt"],
-    ["HarfBuzz", "public/licenses/harfbuzz/COPYING.txt"],
-    ["SheenBidi", "public/licenses/sheenbidi/LICENSE.txt"],
-    ["FreeType", "public/licenses/freetype/NOTICE.txt"],
-    ["FreeType License", "public/licenses/freetype/FTL.TXT"],
-    ["FreeType alternative license", "public/licenses/freetype/GPLv2.TXT"],
-    ["utf8proc", "public/licenses/utf8proc/LICENSE.txt"],
-    ["Zig and WASI runtime", "public/licenses/zig/LICENSES.txt"],
+    ["IBM Plex Sans", "../examples/notes/resources/IBMPlexSans-OFL.txt"],
   ];
   // Some upstream notices contain literal block-comment delimiters.
   return licenses.map(([title, path]) =>

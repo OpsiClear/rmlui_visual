@@ -1,3 +1,4 @@
+@layer shell {
 .workbench-editor-surface {
   position: relative;
   height: 100%;
@@ -65,16 +66,6 @@
 }
 .workbench-editor-tab.is-selected:not(.is-active) > .workbench-editor-tab-label::after {
   display: none;
-}
-:root:is(.contrast, .hc-black, .hc-light) .workbench-editor-tab.is-selected:not(.is-active) {
-  outline: var(--border-width) dashed var(--vscode-contrastActiveBorder);
-  outline-offset: calc(-1 * var(--border-width));
-}
-@media (forced-colors: active) {
-  .workbench-editor-tab.is-selected:not(.is-active) {
-    outline: var(--border-width) dashed Highlight;
-    outline-offset: calc(-1 * var(--border-width));
-  }
 }
 .workbench-editor-caption {
   min-width: 0;
@@ -198,17 +189,6 @@
 .workbench-editor-tools .workbench-icon-button:disabled {
   background-color: transparent;
 }
-:root:is(.contrast, .hc-black, .hc-light)
-  .workbench-editor-tools .workbench-icon-button:enabled:is(:hover, .selected, :active) {
-  background-color: var(--workbench-contrast-highlight);
-  color: var(--workbench-contrast-highlight-text);
-}
-:root:is(.contrast, .hc-black, .hc-light)
-  .workbench-editor-tools .workbench-icon-button:is(:hover, .selected, :active):where(
-    :focus-visible, [data-workbench-focus="keyboard"]
-  ):not([data-workbench-focus="pointer"]) {
-  outline-color: var(--workbench-contrast-highlight-text);
-}
 .workbench-editor-tools .toolbar-toggle-check {
   position: absolute;
   inset-inline-end: 0;
@@ -265,13 +245,6 @@
 .workbench-editor-group.is-dimmed:not(:focus-within) {
   opacity: var(--opacity-secondary);
 }
-:root:is(.contrast, .hc-black, .hc-light) .workbench-editor-group.active > .workbench-editor-body::after {
-  border-color: var(--vscode-contrastActiveBorder);
-}
-:root:is(.contrast, .hc-black, .hc-light) .workbench-editor-body:focus-visible {
-  outline: var(--border-indicator) solid var(--vscode-contrastActiveBorder);
-  outline-offset: calc(var(--border-indicator) * -1);
-}
 .workbench-editor-drop-target {
   position: absolute;
   box-sizing: border-box;
@@ -306,4 +279,36 @@
   top: 50%;
   height: var(--space-icon);
   transform: translateY(-50%);
+}
+}
+
+@layer contrast {
+  :root:is(.contrast, .hc-black, .hc-light) .workbench-editor-tab.is-selected:not(.is-active) {
+    outline: var(--border-width) dashed var(--vscode-contrastActiveBorder);
+    outline-offset: calc(-1 * var(--border-width));
+  }
+  @media (forced-colors: active) {
+    .workbench-editor-tab.is-selected:not(.is-active) {
+      outline: var(--border-width) dashed Highlight;
+      outline-offset: calc(-1 * var(--border-width));
+    }
+  }
+  :root:is(.contrast, .hc-black, .hc-light)
+    .workbench-editor-tools .workbench-icon-button:enabled:is(:hover, .selected, :active) {
+    background-color: var(--workbench-contrast-highlight);
+    color: var(--workbench-contrast-highlight-text);
+  }
+  :root:is(.contrast, .hc-black, .hc-light)
+    .workbench-editor-tools .workbench-icon-button:is(:hover, .selected, :active):where(
+      :focus-visible, [data-workbench-focus="keyboard"]
+    ):not([data-workbench-focus="pointer"]) {
+    outline-color: var(--workbench-contrast-highlight-text);
+  }
+  :root:is(.contrast, .hc-black, .hc-light) .workbench-editor-group.active > .workbench-editor-body::after {
+    border-color: var(--vscode-contrastActiveBorder);
+  }
+  :root:is(.contrast, .hc-black, .hc-light) .workbench-editor-body:focus-visible {
+    outline: var(--border-indicator) solid var(--vscode-contrastActiveBorder);
+    outline-offset: calc(var(--border-indicator) * -1);
+  }
 }

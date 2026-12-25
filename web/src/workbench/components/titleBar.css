@@ -1,3 +1,4 @@
+@layer shell {
 .workbench-titlebar-left .workbench-titlebar-slot.workbench-custom-toolbar {
   /* Menu titles take their natural width before commands share the remaining space. */
   flex: 1 0 0;
@@ -49,10 +50,6 @@
 .workbench-editor-command-bar .workbench-icon-button:enabled:active {
   background-color: var(--vscode-toolbar-activeBackground);
 }
-:root:is(.contrast, .hc-black, .hc-light) .workbench-editor-command-bar {
-  outline: var(--border-width) solid var(--vscode-contrastBorder);
-  outline-offset: calc(-1 * var(--border-width));
-}
 .workbench-titlebar--editor-toolbar .workbench-titlebar-right {
   gap: 0;
 }
@@ -67,15 +64,15 @@
      center above the divider, the command center on the full strip. */
   .app-shell--editor-toolbar .workbench-titlebar--editor-toolbar:not(.workbench-titlebar--compact, .workbench-titlebar--menu-controls) {
     --titlebar-height: var(--workbench-titlebar-height, var(--workbench-header-size, var(--size-header)));
-    --size-control: var(--chrome-control);
+    --wb-header-control: var(--chrome-control);
     --workbench-border-width: var(--chrome-rule);
-    height: round(nearest, var(--titlebar-height), var(--chrome-pixel));
-    flex-basis: round(nearest, var(--titlebar-height), var(--chrome-pixel));
+    min-height: round(nearest, var(--titlebar-height), var(--chrome-pixel));
+    flex-basis: auto;
     border-bottom-width: var(--chrome-rule);
 
     & :is(.workbench-titlebar-left, .workbench-titlebar-end) {
       align-self: flex-start;
-      height: calc(var(--titlebar-height) - var(--chrome-rule));
+      min-height: calc(var(--titlebar-height) - var(--chrome-rule));
     }
     & .workbench-titlebar-center {
       --titlebar-pixel: var(--chrome-pixel);
@@ -83,7 +80,7 @@
     /* Preserve the nearest flex pitch before stacking from the right.
        Truncating each button also loses half a unit on each centering pass. */
     & .workbench-titlebar-right {
-      --size-control: round(nearest, var(--chrome-control), var(--chrome-unit));
+      --wb-header-control: round(nearest, var(--chrome-control), var(--chrome-unit));
     }
     /* A half-pixel logo inset must not move the start of the menu. */
     & .workbench-titlebar-app-icon {
@@ -95,12 +92,12 @@
       border-width: var(--chrome-rule);
     }
     & .workbench-quick-open {
-      line-height: round(up, var(--line-body), var(--chrome-pixel));
+      line-height: round(up, var(--line-tight), var(--chrome-pixel));
     }
   }
   .app-shell--editor-toolbar .workbench-editor-command-bar {
-    --size-control: round(up, var(--chrome-control), var(--chrome-unit));
-    height: round(nearest, var(--chrome-control) + 2 * var(--space-2), var(--chrome-pixel));
+    --wb-header-control: round(up, var(--chrome-control), var(--chrome-unit));
+    min-height: round(nearest, var(--chrome-control) + 2 * var(--space-2), var(--chrome-pixel));
     &, & .workbench-toolbar-command-list {
       gap: round(up, var(--space-1), var(--chrome-unit));
     }
@@ -157,15 +154,6 @@
   background-color: currentColor;
   pointer-events: none;
 }
-:root:is(.contrast, .hc-black, .hc-light) .workbench-titlebar :is(.workbench-dock-toggle, .workbench-view-toggle):enabled {
-  opacity: 1;
-}
-@media (forced-colors: active) {
-  :is(.workbench-dock-toggle, .workbench-view-toggle)[aria-pressed="true"]::after {
-    forced-color-adjust: none;
-    background-color: Highlight;
-  }
-}
 .workbench-panel-icon-top {
   transform: rotate(180deg);
 }
@@ -201,4 +189,21 @@
 }
 .workbench-titlebar--menu-controls .workbench-command-palette:hover {
   background-color: var(--vscode-toolbar-hoverBackground);
+}
+}
+
+@layer contrast {
+  :root:is(.contrast, .hc-black, .hc-light) .workbench-editor-command-bar {
+    outline: var(--border-width) solid var(--vscode-contrastBorder);
+    outline-offset: calc(-1 * var(--border-width));
+  }
+  :root:is(.contrast, .hc-black, .hc-light) .workbench-titlebar :is(.workbench-dock-toggle, .workbench-view-toggle):enabled {
+    opacity: 1;
+  }
+  @media (forced-colors: active) {
+    :is(.workbench-dock-toggle, .workbench-view-toggle)[aria-pressed="true"]::after {
+      border-block-end: var(--border-indicator) solid Highlight;
+      background-color: transparent;
+    }
+  }
 }

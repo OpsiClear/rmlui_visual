@@ -87,7 +87,7 @@ const ColorRegistry& vscode_color_registry();
 enum class BuiltinTheme {
     Dark2026, Light2026, HighContrastDark, HighContrastLight, DarkPlus, LightPlus, DarkModern, LightModern,
     VisualStudioDark, VisualStudioLight, Abyss, KimbieDark, Monokai, MonokaiDimmed, QuietLight, Red,
-    SolarizedDark, SolarizedLight, TomorrowNightBlue
+    SolarizedDark, SolarizedLight, TomorrowNightBlue, Obsidian, Paper
 };
 
 struct BuiltinThemeInfo {

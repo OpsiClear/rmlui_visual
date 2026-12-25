@@ -1,3 +1,4 @@
+@layer views {
 .rvis-collection {
   display: flex;
   flex-direction: column;
@@ -119,4 +120,5 @@
 .rvis-collection .workbench-collection-badge {
   margin-inline-end: var(--border-width);
   line-height: calc(var(--line-badge) - var(--border-width));
+}
 }

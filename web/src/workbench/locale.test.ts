@@ -1,8 +1,8 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { appMessages } from "../app/generated/messages.ts";
-import { localeCatalogs } from "./generated/locales.ts";
+import { appMessages, loadAppMessages } from "../app/generated/messages.ts";
+import { loadLocale } from "./generated/locales.ts";
 import { frameworkSettings } from "./generated/settingsContract.ts";
-import { addMessages, capitalize, language, locales, selectLanguage, t } from "./locale.ts";
+import { addMessages, capitalize, language, loadLanguage, locales, selectLanguage, t } from "./locale.ts";
 
 function withSystemLanguages(languages: string[], run: () => void) {
   Object.defineProperty(navigator, "languages", { configurable: true, value: languages });
@@ -95,20 +95,22 @@ Deno.test("an application's rows win over the workbench's, and a missing one sta
   }
 });
 
-const german = localeCatalogs.find(({ locale }) => locale === "de")!.load();
+const german = (await loadLocale("de"))!;
 
 Deno.test("applications do not carry a text that only the desktop shows", () => {
   assert(!Object.hasOwn(german, "Disable UI Extension"));
 });
 
-Deno.test("only the web app carries the texts of its own modules", () => {
+Deno.test("only the web app carries the texts of its own modules", async () => {
   const source = "Add key at playhead";
   assert(!Object.hasOwn(german, source));
   try {
-    selectLanguage("de");
+    await loadLanguage("de");
     assertEquals(t(source), source);
     addMessages(appMessages);
-    const translation = appMessages.messages[source][appMessages.languages.indexOf("de")];
+    const appGerman = (await loadAppMessages("de"))!;
+    await loadLanguage("de");
+    const translation = appGerman[source];
     assert(translation && translation !== source);
     assertEquals(t(source), translation);
     selectLanguage("en");

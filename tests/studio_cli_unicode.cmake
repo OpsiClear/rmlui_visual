@@ -1,9 +1,18 @@
+file(REMOVE_RECURSE "${TEST_DIR}")
 file(MAKE_DIRECTORY "${TEST_DIR}/Café 雪")
 set(font "${TEST_DIR}/Café 雪/font.ttf")
 file(COPY_FILE "${SOURCE_DIR}/examples/notes/resources/IBMPlexSans-Regular.ttf" "${font}")
+set(had_workbench_diffs FALSE)
+if(EXISTS "${SOURCE_DIR}/workbench-diffs")
+  set(had_workbench_diffs TRUE)
+endif()
 execute_process(COMMAND "${STUDIO}" "${font}" --check
   WORKING_DIRECTORY "${SOURCE_DIR}"
   RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE error)
+file(REMOVE_RECURSE "${TEST_DIR}")
+if(NOT had_workbench_diffs AND EXISTS "${SOURCE_DIR}/workbench-diffs")
+  message(FATAL_ERROR "Studio created unexpected workbench-diffs under ${SOURCE_DIR}")
+endif()
 if(NOT status STREQUAL "0")
   message(FATAL_ERROR "Studio with a Unicode font path failed (${status}):\n${output}${error}")
 endif()

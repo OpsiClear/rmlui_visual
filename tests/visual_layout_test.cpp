@@ -111,10 +111,11 @@ void inspector_vectors(Json* out) {
         }
         return single_row;
     };
-    check(fits(256, caption, row, true), "Keyed XYZ controls stacked in a desktop inspector");
+    // At the 4dp/15dp/28dp token scale, 3 keyed XYZ controls fit on a single row at ~312dp (was 256dp at 22dp row).
+    check(fits(320, caption, row, true), "Keyed XYZ controls stacked in a desktop inspector");
     check(fits(220, caption, row, false) && !fits(220, caption, row, true),
         "The inspector did not reserve the key buttons when deciding whether to stack XYZ");
-    check(!fits(256, 1.5 * caption, row, true) && !fits(256, caption, touch_target, true),
+    check(!fits(320, 1.5 * caption, row, true) && !fits(320, caption, touch_target, true),
         "Enlarged text or touch targets crowded the XYZ edits");
 }
 

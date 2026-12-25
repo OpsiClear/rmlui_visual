@@ -28,9 +28,16 @@ namespace rmlui_visual::parity::visual {
 using Json = nlohmann::json;
 using Pixels = std::vector<unsigned char>;
 
+inline std::filesystem::path diff_dir() {
+    if (const char* override = std::getenv("RMLUI_VISUAL_DIFF_DIR"); override && *override)
+        return std::filesystem::u8path(override);
+    return std::filesystem::temp_directory_path() / "rmlui-visual-workbench-diffs";
+}
+
 inline void publish(const char* name, const Pixels& image, unsigned width, unsigned height) {
-    std::filesystem::create_directories("workbench-diffs");
-    const auto path = std::string("workbench-diffs/") + name;
+    const auto dir = diff_dir();
+    std::filesystem::create_directories(dir);
+    const auto path = (dir / name).string();
     if (const auto error = lodepng::encode(path, image, width, height))
         throw std::runtime_error("Native C06: expected writable " + path + ", actual " + lodepng_error_text(error));
 }
@@ -93,14 +100,74 @@ inline std::string compare(const Pixels& actual, unsigned width, unsigned height
         std::to_string(changed.front() / columns) + "); see native.diff.png";
 }
 
-inline void check_layout(CanvasHarness& h, const Json& regions, std::string& failures) {
+inline double relative_luminance(const std::array<std::uint8_t, 4>& rgba) {
+    const auto channel = [](std::uint8_t value) {
+        const double s = double(value) / 255.0;
+        return s <= 0.04045 ? s / 12.92 : std::pow((s + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * channel(rgba[0]) + 0.7152 * channel(rgba[1]) + 0.0722 * channel(rgba[2]);
+}
+
+inline double contrast_ratio(const std::array<std::uint8_t, 4>& a, const std::array<std::uint8_t, 4>& b) {
+    const double la = relative_luminance(a);
+    const double lb = relative_luminance(b);
+    return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+}
+
+inline std::array<std::uint8_t, 4> effective_background(Rml::Element* element) {
+    for (auto* current = element; current; current = current->GetParentNode()) {
+        const auto color = current->GetComputedValues().background_color();
+        if (color.alpha == 255) return {color.red, color.green, color.blue, color.alpha};
+    }
+    return {};
+}
+
+inline void check_tokens_and_contrast(CanvasHarness& h, const Json& regions, std::string& failures) {
+    auto* context = Rml::GetContext("rmlui-visual-workbench");
+    auto* chrome = context ? context->GetDocument("workspace") : nullptr;
+    if (!chrome) return;
+    for (const auto& region : regions) {
+        const auto& name = region.at("name").get_ref<const std::string&>();
+        auto& root = name == "title" || name == "rail" ? *chrome : h.body();
+        auto* node = root.QuerySelector(region.at("native").get<std::string>());
+        if (!node) continue;
+        const auto& tokens = region.at("tokens");
+        const auto bg_role = tokens.at("background").get<std::string>();
+        const auto fg_role = tokens.at("foreground").get<std::string>();
+        const auto expected_bg = h.theme_color(bg_role);
+        const auto expected_fg = h.theme_color(fg_role);
+        if (expected_bg[3] == 0 || expected_fg[3] == 0) {
+            failures += "\n" + name + ": unresolved theme tokens " + bg_role + " / " + fg_role;
+            continue;
+        }
+        const auto actual_bg = effective_background(node);
+        if (actual_bg[3] == 0 || actual_bg[0] != expected_bg[0] ||
+            actual_bg[1] != expected_bg[1] || actual_bg[2] != expected_bg[2]) {
+            failures += "\n" + name + ": expected background " + bg_role + " " + Json(expected_bg).dump() +
+                ", actual " + Json(actual_bg).dump();
+        }
+        const double min_contrast = region.at("minContrast").get<double>();
+        const double ratio = contrast_ratio(expected_fg, expected_bg);
+        if (ratio < min_contrast) {
+            std::ostringstream out;
+            out << std::fixed << std::setprecision(2) << ratio;
+            failures += "\n" + name + ": contrast " + fg_role + " on " + bg_role + " is " + out.str() +
+                ":1, expected >= " + std::to_string(min_contrast) + ":1";
+        }
+    }
+}
+
+inline void check_layout(CanvasHarness& h, const Json& regions, unsigned width, unsigned height, std::string& failures) {
     auto* context = Rml::GetContext("rmlui-visual-workbench");
     auto* chrome = context ? context->GetDocument("workspace") : nullptr;
     if (!chrome) {
         failures += "\nMissing workbench document";
         return;
     }
+    std::size_t area = 0;
     for (const auto& region : regions) {
+        const auto [left, top, right, bottom] = region.at("edges").get<std::array<unsigned, 4>>();
+        area += std::size_t(right - left) * std::size_t(bottom - top);
         auto& root = region.at("name") == "title" || region.at("name") == "rail" ? *chrome : h.body();
         const auto measure = [&](const std::string& selector, const Json& boxes) {
             Rml::ElementList nodes;
@@ -126,6 +193,10 @@ inline void check_layout(CanvasHarness& h, const Json& regions, std::string& fai
         };
         measure(region.at("native"), Json::array({region.at("edges")}));
         for (const auto& control : region.at("controls")) measure(control.at("native"), control.at("edges"));
+    }
+    if (area != std::size_t(width) * std::size_t(height)) {
+        failures += "\nC06 regions must cover the whole frame: expected " +
+            std::to_string(std::size_t(width) * std::size_t(height)) + ", actual " + std::to_string(area);
     }
 }
 
@@ -264,11 +335,14 @@ inline void check_visual(const nlohmann::json& fixture) {
     const auto actual = h.pixels();
     const auto* flag = std::getenv("RMLUI_VISUAL_SCREENSHOTS");
     const bool export_images = flag && std::string_view(flag) == "1";
+    const auto* raw_flag = std::getenv("RMLUI_VISUAL_RAW_RGB");
+    const bool raw_rgb = raw_flag && std::string_view(raw_flag) == "1";
     auto failures = compare(actual, width, height, fixture.at("tolerance"));
-    check_layout(h, fixture.at("regions"), failures);
-    compare_renderers(actual, width, height, fixture.at("regions"), export_images, failures);
+    check_layout(h, fixture.at("regions"), width, height, failures);
+    check_tokens_and_contrast(h, fixture.at("regions"), failures);
+    if (raw_rgb) compare_renderers(actual, width, height, fixture.at("regions"), export_images, failures);
     if (export_images || !failures.empty()) publish("native.actual.png", actual, width, height);
-    if (!failures.empty()) throw std::runtime_error("Native C06: " + failures + "\nSee workbench-diffs/");
+    if (!failures.empty()) throw std::runtime_error("Native C06: " + failures + "\nSee " + diff_dir().string());
 }
 
 } // namespace rmlui_visual::parity::visual

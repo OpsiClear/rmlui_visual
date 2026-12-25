@@ -171,8 +171,10 @@ export default defineConfig({
           ],
           // UI component libraries
           "ui": ["@kobalte/core"],
+          // MessagePack binary codec
+          "msgpack": ["@msgpack/msgpack"],
           // Core framework and utilities
-          "vendor": ["solid-js"],
+          "vendor": ["solid-js", "solid-js/web", "solid-js/store"],
         },
         assetFileNames: "assets/[name]-[hash][extname]",
       },

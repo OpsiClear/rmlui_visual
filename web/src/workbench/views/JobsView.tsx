@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from
 import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { accessibleIconName } from "../../icons/iconNames.ts";
 import { message, t } from "../locale.ts";
+import { etaLabel } from "../jobEta.ts";
 import type { ActionPresentation, CollectionEmptyAction, CollectionState, JobCommand, JobsSnapshot } from "../types.ts";
 import "./workbenchViews.css";
 
@@ -83,6 +84,13 @@ export function JobsView(props: {
               if (!phase || phase === state()) return t(states[state()]);
               return state() !== "Running" ? `${phase} - ${t(states[state()])}` : phase;
             });
+            const indeterminate = () => state() === "Running" && Boolean(job().indeterminate);
+            const etaText = () => {
+              const seconds = job().etaSeconds;
+              if (state() !== "Running" || seconds == null || !Number.isFinite(seconds)) return "";
+              const label = etaLabel(seconds);
+              return label ? t(label) : "";
+            };
             const percent = createMemo(() => {
               const fraction = job().fraction;
               return Number.isFinite(fraction)
@@ -160,21 +168,25 @@ export function JobsView(props: {
                   role="status"
                   aria-live="polite"
                   aria-atomic="true"
-                  aria-label={`${job().label}: ${detail()}${state() === "Queued" ? "" : `, ${Math.round(percent())}%`}`}
+                  aria-label={`${job().label}: ${detail()}${state() === "Queued" || indeterminate() ? "" : `, ${Math.round(percent())}%`}${etaText() ? `, ${etaText()}` : ""}`}
                 >
-                  <span title={detail()}>{detail()}</span>
-                  <Show when={state() !== "Queued"}><span>{Math.round(percent())}%</span></Show>
+                  <span title={detail()}>{detail()}{etaText() ? ` · ${etaText()}` : ""}</span>
+                  <Show when={state() !== "Queued" && !indeterminate()}><span>{Math.round(percent())}%</span></Show>
                 </div>
                 <Show when={state() !== "Queued"}>
                   <div
                     class="wb-job-progress"
+                    classList={{ "wb-job-indeterminate": indeterminate() }}
                     role="progressbar"
                     aria-label={job().label}
                     aria-valuemin={0}
                     aria-valuemax={100}
-                    aria-valuenow={Math.round(percent())}
+                    aria-valuenow={indeterminate() ? undefined : Math.round(percent())}
                   >
-                    <div classList={{ "wb-job-filled": percent() === 100 }} style={{ width: percent() + "%" }} />
+                    <div
+                      classList={{ "wb-job-filled": !indeterminate() && percent() === 100 }}
+                      style={indeterminate() ? undefined : { width: percent() + "%" }}
+                    />
                   </div>
                 </Show>
                 <Show when={job().error}>

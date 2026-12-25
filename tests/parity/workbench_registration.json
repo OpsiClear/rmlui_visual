@@ -9,7 +9,7 @@
       "contributions": {
         "containers": [
           { "id": "z.pins", "title": "Pins", "activityIcon": "folder", "defaultArea": "PrimarySideBar", "views": ["pin"] },
-          { "id": "a.rack", "title": "Rack", "activityIcon": "list", "defaultArea": "PrimarySideBar", "views": ["z.wide", "a.detail"], "stacked": true, "policy": { "explicitMembers": true } },
+          { "id": "a.rack", "title": "Rack", "activityIcon": "folder_open", "defaultArea": "PrimarySideBar", "views": ["z.wide", "a.detail"], "stacked": true, "policy": { "explicitMembers": true } },
           { "id": "m.meter", "title": "Meter", "activityIcon": "tune", "defaultArea": "SecondarySideBar", "views": ["reading"], "policy": { "sidebarsOnly": true } }
         ],
         "views": [

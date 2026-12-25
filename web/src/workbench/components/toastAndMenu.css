@@ -1,0 +1,362 @@
+@layer tokens {
+  /* Standalone views use the default body em per tight line. The shell
+     supplies the ratio from the unscaled design metrics. */
+  :root {
+    --workbench-inset-scale: 0.75;
+  }
+}
+
+@layer shell {
+  .workbench-toast-stack {
+    box-sizing: border-box;
+    position: fixed;
+    top: var(--size-header);
+    right: 0;
+    z-index: var(--z-notification);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    width: min(calc(var(--size-popup-max) + var(--space-6)), 100%);
+    max-height: calc(100dvh - var(--size-header) - var(--size-row));
+    padding: var(--space-4);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    pointer-events: none;
+  }
+  .workbench-toast {
+    pointer-events: auto;
+    flex: none;
+    min-width: 0;
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius);
+    box-shadow: var(--vscode-shadow-lg);
+    background-color: var(--vscode-notifications-background);
+    color: var(--vscode-notifications-foreground);
+    border: var(--border-width) solid var(--vscode-notificationToast-border);
+    font-size: var(--font-body);
+    line-height: var(--line-body);
+  }
+  .workbench-toast-header {
+    display: flex;
+    align-items: center;
+    min-height: var(--size-row);
+    gap: var(--space-2);
+  }
+  .workbench-toast-header > .workbench-icon {
+    width: var(--size-icon-s);
+    height: var(--size-row);
+    margin-inline-start: var(--space-2);
+  }
+  .workbench-toast-title {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .workbench-toast-message {
+    margin-top: var(--space-2);
+    font-size: var(--font-small);
+    line-height: var(--line-tight);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .workbench-toast-icon--info {
+    color: var(--vscode-notificationsInfoIcon-foreground);
+  }
+  .workbench-toast-icon--warning {
+    color: var(--vscode-notificationsWarningIcon-foreground);
+  }
+  .workbench-toast-icon--error {
+    color: var(--vscode-notificationsErrorIcon-foreground);
+  }
+  .workbench-toast-icon--success {
+    color: var(--vscode-testing-iconPassed);
+  }
+  .workbench-toast-action {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--size-row);
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    margin-top: var(--space-3);
+    padding: 0 var(--space-3);
+    border-radius: var(--radius);
+    border: var(--border-width) solid var(--vscode-button-secondaryBorder);
+    color: var(--vscode-button-secondaryForeground);
+    background: var(--vscode-button-secondaryBackground);
+    font: inherit;
+    font-size: var(--font-small);
+    line-height: var(--line-row);
+    cursor: pointer;
+  }
+  .workbench-toast-action:is(:focus-visible, [data-workbench-focus="keyboard"]) {
+    outline: var(--border-width) solid var(--vscode-focusBorder);
+    outline-offset: var(--border-width);
+  }
+  .workbench-toast-action:hover {
+    background-color: var(--vscode-button-secondaryHoverBackground);
+  }
+  .workbench-toast-action.primary {
+    border-color: var(--vscode-button-border);
+    color: var(--vscode-button-foreground);
+    background-color: var(--vscode-button-background);
+  }
+  .workbench-toast-action.primary:hover {
+    background-color: var(--vscode-button-hoverBackground);
+  }
+  .workbench-toast-action.outline:not(:hover) {
+    color: var(--vscode-notifications-foreground);
+    background-color: transparent;
+    border-color: currentColor;
+  }
+  .workbench-toast-spinner {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: var(--font-small);
+    line-height: var(--line-tight);
+  }
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    :root:not([data-workbench-reduced-motion]) .workbench-toast-spinner {
+      flex: none;
+      width: var(--size-icon-s);
+      height: var(--size-icon-s);
+      border: var(--border-indicator) solid var(--vscode-notificationToast-border);
+      border-top-color: var(--vscode-progressBar-background);
+      border-radius: 50%;
+      animation: spin 0.6s linear infinite;
+    }
+    :root:not([data-workbench-reduced-motion]) .workbench-toast-spinner > span {
+      display: none;
+    }
+  }
+
+  .workbench-menu {
+    box-sizing: border-box;
+    min-width: min(var(--size-menu-min), 100%);
+    max-width: min(var(--size-popup-max), 100%);
+    max-height: calc(100dvh - var(--size-header) - var(--space-3));
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    padding: var(--space-2) 0;
+    border-radius: var(--radius-xl);
+    box-shadow: none;
+    background-color: var(--vscode-menu-background);
+    color: var(--vscode-menu-foreground);
+    border: var(--border-width) solid var(--vscode-menu-border);
+    font-size: var(--font-body);
+  }
+  .workbench-quick-pick.workbench-menu {
+    width: max-content;
+    max-height: 100%;
+    overflow: hidden;
+  }
+  .workbench-menu-item,
+  .workbench-menu .workbench-quick-pick-row {
+    width: calc(100% - 2 * var(--space-2));
+    min-height: var(--size-menu-item);
+    margin: 0 var(--space-2);
+    padding: 0 var(--space-3);
+    border: var(--border-width) solid transparent;
+    border-radius: var(--radius-l);
+    line-height: var(--line-menu-item);
+  }
+  .workbench-menu-item,
+  .workbench-quick-pick-caption {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    text-align: left;
+    text-decoration: none;
+  }
+  .workbench-shortcut {
+    display: flex;
+    justify-content: flex-end;
+    min-width: 0;
+    margin-inline-start: auto;
+    font: inherit;
+    font-size: var(--font-small);
+    line-height: var(--line-tight);
+    text-align: right;
+  }
+  .workbench-menu-item:not(:focus, :disabled) .workbench-shortcut,
+  .workbench-quick-pick-row:not(.selected, [aria-disabled="true"]) .workbench-shortcut {
+    color: var(--vscode-descriptionForeground);
+  }
+  .workbench-menu-item:disabled {
+    color: var(--workbench-contrast-menu-muted);
+    opacity: 1;
+  }
+  .workbench-menu-item:not(:disabled):focus,
+  .workbench-menu .workbench-quick-pick-row.selected {
+    background-color: var(--vscode-menu-selectionBackground);
+    color: var(--vscode-menu-selectionForeground);
+  }
+  .workbench-menu-item:focus-visible,
+  .workbench-menu .workbench-quick-pick-results:where(
+    :focus-visible, [data-workbench-focus="keyboard"]
+  ):not([data-workbench-focus="pointer"]) .selected {
+    outline: var(--border-width) solid var(--vscode-menu-selectionBorder);
+    outline-offset: calc(var(--border-width) * -1);
+  }
+  @media screen and (forced-colors: none) {
+    :root:not(.contrast, .hc-black, .hc-light) .workbench-menu {
+      /* Leave the outer curve to the frame, not a second CSS antialiasing
+         pass. The text painter still samples the real menu background. */
+      background-clip: var(--wb-frame-menu-clip, border-box);
+      border-image: var(--wb-frame-menu, none);
+
+      .workbench-menu-item:focus,
+      .workbench-quick-pick-row.selected {
+        background-color: var(--wb-frame-menu-selection-fill, var(--vscode-menu-selectionBackground));
+        border-image: var(--wb-frame-menu-selection, none);
+      }
+      .workbench-menu-item:is(:focus-visible, [data-workbench-focus="keyboard"]):not([data-workbench-focus="pointer"]),
+      .workbench-quick-pick-results:is(
+        :focus-visible, [data-workbench-focus="keyboard"]
+      ):not([data-workbench-focus="pointer"]) .selected {
+        border-image: var(--wb-frame-menu-focus, none);
+        outline-color: var(--vscode-menu-selectionBorder);
+        outline-style: var(--wb-frame-menu-outline, solid);
+      }
+    }
+  }
+  .workbench-menu-check {
+    display: flex;
+    width: var(--size-icon-s);
+    height: var(--size-icon-s);
+    flex: none;
+  }
+  .workbench-menu-separator {
+    display: grid;
+    align-items: center;
+    height: var(--size-menu-separator);
+  }
+  .workbench-menu-separator::after {
+    content: "";
+    height: var(--border-width);
+    background-color: var(--vscode-menu-separatorBackground);
+  }
+  .workbench-tooltip {
+    border-radius: var(--radius-hover);
+    padding: var(--space-2) var(--space-3);
+    font-size: var(--font-small);
+    box-shadow: var(--vscode-shadow-lg);
+    background-color: var(--vscode-editorHoverWidget-background);
+    color: var(--vscode-editorHoverWidget-foreground);
+    border: var(--border-width) solid var(--vscode-editorHoverWidget-border);
+  }
+  .workbench-hover-popup[data-activity-edge] {
+    display: flex;
+    align-items: flex-start;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+  }
+  .workbench-hover-popup[data-activity-edge="left"] {
+    padding-left: var(--space-3);
+  }
+  .workbench-hover-popup[data-activity-edge="right"] {
+    padding-right: var(--space-3);
+  }
+  .workbench-hover-popup[data-activity-edge="top"] {
+    padding-top: var(--space-icon);
+  }
+  .workbench-hover-popup[data-activity-edge="bottom"] {
+    padding-bottom: var(--space-icon);
+  }
+  .workbench-hover-popup[data-activity-edge] > .workbench-tooltip {
+    min-width: 0;
+    line-height: var(--line-body);
+    white-space: pre-wrap;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .workbench-list {
+    min-width: 0;
+    border: 0;
+    overflow: auto;
+    color: var(--vscode-foreground);
+  }
+  .workbench-list-row {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: var(--size-row);
+    overflow: hidden;
+    padding: 0 var(--space-3);
+    border: 0;
+    font-size: var(--font-body);
+    line-height: var(--line-row);
+    white-space: nowrap;
+    user-select: none;
+  }
+  .workbench-list-row:hover {
+    background-color: var(--vscode-list-hoverBackground);
+  }
+  .workbench-list-row:focus:not(.selected) {
+    background-color: var(--vscode-list-focusBackground);
+  }
+  .workbench-list-row.selected {
+    background-color: var(--vscode-list-inactiveSelectionBackground);
+    color: var(--vscode-list-inactiveSelectionForeground);
+  }
+  .workbench-list:focus-within .workbench-list-row.selected,
+  .workbench-list.focused .workbench-list-row.selected {
+    background-color: var(--vscode-list-activeSelectionBackground);
+    color: var(--vscode-list-activeSelectionForeground);
+  }
+  .workbench-list-row:focus {
+    outline: var(--border-width) solid var(--vscode-list-focusOutline);
+    outline-offset: calc(var(--border-width) * -1);
+  }
+  .workbench-list-row.selected:focus {
+    outline-color: var(--vscode-list-focusAndSelectionOutline);
+  }
+
+  @media screen and (forced-colors: none) {
+    :where(.workbench-sidebar :is(.workbench-view-container, .workbench-view-content))::-webkit-scrollbar-thumb {
+      background-color: var(--wb-frame-sideBar-scrollbar-fill, var(--vscode-scrollbarSlider-background));
+    }
+    :where(.workbench-panel-area :is(.workbench-view-container, .workbench-view-content))::-webkit-scrollbar-thumb {
+      background-color: var(--wb-frame-panel-scrollbar-fill, var(--vscode-scrollbarSlider-background));
+    }
+  }
+
+  .app-workspace-area--inset-sidebars {
+    --workbench-list-font: var(--font-body);
+  }
+  .workbench-titlebar--menu-controls .workbench-menubar,
+  .app-workspace-area--inset-sidebars :is(.workbench-gallery, .workbench-collection-task, .workbench-inspector) {
+    --workbench-inset-em: var(--workbench-inset-scale);
+    --font-body: calc(var(--font-inset-body, var(--line-tight)) * var(--workbench-inset-em));
+    --font-caption: calc(var(--font-inset-caption, var(--line-badge)) * var(--workbench-inset-em));
+    font-family: var(--workbench-inset-family);
+  }
+  .workbench-titlebar--menu-controls .workbench-menubar {
+    text-rendering: geometricPrecision;
+  }
+  .app-workspace-area--inset-sidebars :is(.workbench-gallery, .workbench-collection-task, .workbench-inspector) {
+    --inspector-foreground: var(--vscode-sideBar-foreground);
+    --inspector-secondary: var(--vscode-icon-foreground);
+    --inspector-control-hover: var(--vscode-button-secondaryHoverBackground);
+    color: var(--inspector-foreground);
+    font-weight: 400;
+    text-rendering: auto;
+  }
+
+  .app-workspace-area--inset-sidebars :is(
+    .workbench-gallery .workbench-collection-detail,
+    .workbench-gallery-fields dt,
+    .workbench-inspector .workbench-property-label,
+    .workbench-inspector .workbench-property-axis,
+    .workbench-collection-task .workbench-view-empty .workbench-view-action
+  ),
+  .app-workspace-area--inset-sidebars :is(.workbench-gallery, .workbench-inspector, .workbench-collection-task)
+    :is(input, textarea)::placeholder {
+    font-family: var(--workbench-secondary-family);
+  }
+  .app-workspace-area--inset-sidebars :is(.workbench-gallery-fields p:not(:first-child), .workbench-inspector-caption) {
+    font-family: var(--workbench-list-family, var(--workbench-plex-inset));
+    font-variation-settings: var(--workbench-caption-grade, normal);
+  }
+}

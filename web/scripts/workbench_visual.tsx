@@ -168,8 +168,81 @@ function reviewedDiff(actual: ImageData, expected: ImageData, failures: string[]
   return diff;
 }
 
+function parseColor(value: string): [number, number, number, number] | undefined {
+  const probe = document.createElement("span").style;
+  probe.color = value.trim();
+  const normalized = probe.color;
+  const match = normalized.match(/^rgba?\(\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\s*\)$/);
+  if (!match) return undefined;
+  return [
+    Math.round(Number(match[1])),
+    Math.round(Number(match[2])),
+    Math.round(Number(match[3])),
+    match[4] === undefined ? 1 : Number(match[4]),
+  ];
+}
+
+function relativeLuminance([r, g, b]: [number, number, number, number]) {
+  const channel = (value: number) => {
+    const s = value / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+}
+
+function contrastRatio(a: [number, number, number, number], b: [number, number, number, number]) {
+  const la = relativeLuminance(a);
+  const lb = relativeLuminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+function effectiveBackground(node: Element): [number, number, number, number] | undefined {
+  let current: Element | null = node;
+  while (current) {
+    const parsed = parseColor(getComputedStyle(current).backgroundColor);
+    if (parsed && parsed[3] >= 1) return parsed;
+    current = current.parentElement;
+  }
+  return undefined;
+}
+
+function tokenVar(role: string) {
+  return `--vscode-${role.replaceAll(".", "-")}`;
+}
+
+function checkTokensAndContrast(root: HTMLElement, failures: string[]) {
+  const style = getComputedStyle(document.documentElement);
+  for (const region of fixture.regions) {
+    const node = root.querySelector(region.web);
+    if (!node) continue;
+    const bgRole = region.tokens.background;
+    const fgRole = region.tokens.foreground;
+    const expectedBg = parseColor(style.getPropertyValue(tokenVar(bgRole)));
+    const expectedFg = parseColor(style.getPropertyValue(tokenVar(fgRole)));
+    if (!expectedBg || !expectedFg) {
+      failures.push(`${region.name}: unresolved theme tokens ${bgRole} / ${fgRole}`);
+      continue;
+    }
+    const actualBg = effectiveBackground(node);
+    if (!actualBg || actualBg[0] !== expectedBg[0] || actualBg[1] !== expectedBg[1] || actualBg[2] !== expectedBg[2]) {
+      failures.push(
+        `${region.name}: expected background ${bgRole} rgb(${expectedBg.slice(0, 3)}), actual ${
+          actualBg ? `rgb(${actualBg.slice(0, 3)})` : "transparent"
+        }`,
+      );
+    }
+    const ratio = contrastRatio(expectedFg, expectedBg);
+    if (ratio < region.minContrast) {
+      failures.push(
+        `${region.name}: contrast ${fgRole} on ${bgRole} is ${ratio.toFixed(2)}:1, expected >= ${region.minContrast}:1`,
+      );
+    }
+  }
+}
+
 function checkLayout(root: HTMLElement, failures: string[]) {
   // Check border edges, not text advances. An intrinsic edge has no fixed coordinate.
+  let area = 0;
   function measure(selector: string, boxes: (number | null)[][]) {
     const nodes = root.querySelectorAll(selector);
     if (nodes.length !== boxes.length) {
@@ -190,8 +263,13 @@ function checkLayout(root: HTMLElement, failures: string[]) {
     });
   }
   for (const region of fixture.regions) {
+    const [left, top, right, bottom] = region.edges;
+    area += (right - left) * (bottom - top);
     measure(region.web, [region.edges]);
     for (const control of region.controls) measure(control.web, control.edges);
+  }
+  if (area !== width * height) {
+    failures.push(`C06 regions must cover the whole frame: expected ${width * height}, actual ${area}`);
   }
 }
 
@@ -262,26 +340,30 @@ function heatmap(web: ImageData, native: ImageData) {
   return diff;
 }
 
+const rawRgb = Boolean((globalThis as { __RMLUI_VISUAL_RAW_RGB__?: boolean }).__RMLUI_VISUAL_RAW_RGB__) ||
+  new URLSearchParams(location.search).get("rawRgb") === "1";
+
 async function compare(root: HTMLElement, actual: ImageData) {
   const failures: string[] = [];
-  const [reviewed, native] = await Promise.all([
-    visualBaseline("web"),
-    visualBaseline("native"),
-  ]);
+  const reviewed = await visualBaseline("web");
   checkLayout(root, failures);
+  checkTokensAndContrast(root, failures);
   const diff = reviewed.image && reviewedDiff(actual, reviewed.image, failures);
   if (!reviewed.image) failures.push(`${reviewed.error}: ${reviewed.path}`);
   let report = "", cross: ImageData | undefined;
-  if (!native.image) {
-    failures.push(`${native.error}: ${native.path}`);
-  } else if (
-    actual.width !== width || actual.height !== height ||
-    native.image.width !== width || native.image.height !== height
-  ) {
-    failures.push(`expected ${width}x${height}, web ${actual.width}x${actual.height}, ${native.path} ${native.image.width}x${native.image.height}`);
-  } else {
-    report = `Web C06 vs ${native.path} (raw RGB)\n${compareRenderers(actual, native.image, failures)}`;
-    if (reviewed.exportImages || failures.length) cross = heatmap(actual, native.image);
+  if (rawRgb) {
+    const native = await visualBaseline("native");
+    if (!native.image) {
+      failures.push(`${native.error}: ${native.path}`);
+    } else if (
+      actual.width !== width || actual.height !== height ||
+      native.image.width !== width || native.image.height !== height
+    ) {
+      failures.push(`expected ${width}x${height}, web ${actual.width}x${actual.height}, ${native.path} ${native.image.width}x${native.image.height}`);
+    } else {
+      report = `Web C06 vs ${native.path} (raw RGB)\n${compareRenderers(actual, native.image, failures)}`;
+      if (reviewed.exportImages || failures.length) cross = heatmap(actual, native.image);
+    }
   }
   const save = reviewed.exportImages || failures.length;
   const dir = await saveVisualDiff(report, save ? actual : undefined, diff, cross);

@@ -4,10 +4,8 @@ import {
   logical_lengths as pixels,
   resolve_length,
   sash_hit,
-  screen_em_max,
   text_extra,
 } from "../theme/generated/designScale.ts";
-import { watchControlFrames } from "./controlFrames.ts";
 import { COMPACT_ACTIVITY_BAR_WIDTH_PX } from "./layout/responsiveLayout.ts";
 import { message } from "./locale.ts";
 import type { WorkbenchStore } from "./workbenchStore.ts";
@@ -49,9 +47,6 @@ export function useWorkbenchAppearance(store: WorkbenchStore) {
   const { style } = root;
   const motion = "data-workbench-reduced-motion";
   const previousMotion = root.hasAttribute(motion);
-  const screenType = "data-workbench-screen-type";
-  const previousScreenType = root.getAttribute(screenType);
-  const windows = globalThis.navigator?.platform?.startsWith("Win") ?? false;
   const previous = new Map<string, { value: string; priority: string }>();
   function override(name: string, value?: string) {
     const saved = previous.get(name);
@@ -72,8 +67,6 @@ export function useWorkbenchAppearance(store: WorkbenchStore) {
   onCleanup(() => {
     for (const name of previous.keys()) override(name);
     root.toggleAttribute(motion, previousMotion);
-    if (previousScreenType === null) root.removeAttribute(screenType);
-    else root.setAttribute(screenType, previousScreenType);
   });
 
   createRenderEffect(() => {
@@ -97,7 +90,6 @@ export function useWorkbenchAppearance(store: WorkbenchStore) {
     const rail = compactRail();
     const borderScale = Math.max(1, zoom);
     const logical = (name: string) => resolve_length(name, pixels[name], compact, text);
-    root.toggleAttribute(screenType, windows && logical("--font-body") * zoom <= screen_em_max);
     override("--workbench-zoom", zoom === 1 ? undefined : String(zoom));
     override("--workbench-sash-hit", `${sash_hit * zoom}px`);
     for (const name in pixels) {
@@ -144,5 +136,24 @@ export function useWorkbenchAppearance(store: WorkbenchStore) {
       override(name, size === base ? undefined : `${size}px`);
     }
   });
-  onCleanup(watchControlFrames(root, pixels, override));
+
+  // Track device pixel size so sash/grid edges snap cleanly to physical pixels.
+  const view = root.ownerDocument.defaultView;
+  if (view) {
+    let density: MediaQueryList | undefined;
+    let disposed = false;
+    const resolutionChanged = () => {
+      if (disposed || !view) return;
+      density?.removeEventListener("change", resolutionChanged);
+      const dpr = view.devicePixelRatio || 1;
+      density = view.matchMedia(`(resolution: ${dpr}dppx)`);
+      density.addEventListener("change", resolutionChanged, { once: true });
+      override("--workbench-device-pixel", `${1 / dpr}px`);
+    };
+    resolutionChanged();
+    onCleanup(() => {
+      disposed = true;
+      density?.removeEventListener("change", resolutionChanged);
+    });
+  }
 }

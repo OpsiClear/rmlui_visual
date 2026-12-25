@@ -1,13 +1,19 @@
 #include <rmlui_visual/color_theme.hpp>
 #include <rmlui_visual/context_keys.hpp>
 #include <rmlui_visual/document_gui_model.hpp>
+#include <rmlui_visual/interaction_timings.hpp>
+#include <rmlui_visual/job_eta.hpp>
 #include <rmlui_visual/protocol_contract.hpp>
 #include <rmlui_visual/scene_types.hpp>
 #include <rmlui_visual/table.hpp>
 #include <rmlui_visual/ui_config.hpp>
 #include <rmlui_visual/ui_config_contract.hpp>
+#include <rmlui_visual/user_message.hpp>
+#include <rmlui_visual/ux_contracts_generated.hpp>
+#include <rmlui_visual/view_state.hpp>
 #include <rmlui_visual/views.hpp>
 #include <rmlui_visual/viewport2d_model.hpp>
+#include <rmlui_visual/wait_tier.hpp>
 #include <nlohmann/json.hpp>
 
 #include "check.hpp"
@@ -68,6 +74,33 @@ PanelAlignment parse_panel_align(std::string_view name) {
     if (name == "Left") return PanelAlignment::Left;
     if (name == "Right") return PanelAlignment::Right;
     return PanelAlignment::FullWidth;
+}
+
+WaitTier parse_wait_tier(std::string_view name) {
+    if (name == "brief") return WaitTier::Brief;
+    if (name == "short") return WaitTier::Short;
+    if (name == "long") return WaitTier::Long;
+    return WaitTier::Instant;
+}
+
+std::string_view wait_tier_name(WaitTier tier) {
+    switch (tier) {
+    case WaitTier::Instant: return "instant";
+    case WaitTier::Brief: return "brief";
+    case WaitTier::Short: return "short";
+    case WaitTier::Long: return "long";
+    }
+    return "instant";
+}
+
+std::string replace_counts(std::string text, std::size_t shown, std::size_t total) {
+    const auto replace = [&text](std::string_view key, std::size_t value) {
+        const auto pos = text.find(key);
+        if (pos != std::string::npos) text.replace(pos, key.size(), std::to_string(value));
+    };
+    replace("{shown}", shown);
+    replace("{total}", total);
+    return text;
 }
 
 } // namespace
@@ -445,6 +478,221 @@ int main(int argc, char** argv) {
             check(contract::ui_config_schema_version == ui_spec.at("schemaVersion").get<int>(), "schemaVersion");
             check(contract::context_keys.size() == ui_spec.at("contextKeys").size(), "contextKeys size");
             check(contract::builtin_workbench_actions.size() == ui_spec.at("builtinWorkbenchActions").size(), "actions size");
+        }},
+        {"response_tiers_cases", [] {
+            const auto doc = load_json(repo_root / "tests/parity/response_tiers.json");
+            const auto& thresholds = doc.at("thresholdsMs");
+            check(wait_brief_ms == thresholds.at("brief").get<double>(), "wait_brief_ms");
+            check(wait_short_ms == thresholds.at("short").get<double>(), "wait_short_ms");
+            check(wait_long_ms == thresholds.at("long").get<double>(), "wait_long_ms");
+            check(ux_contract::wait_brief_ms == wait_brief_ms, "ux_contract wait_brief_ms");
+            check(ux_contract::wait_short_ms == wait_short_ms, "ux_contract wait_short_ms");
+            check(ux_contract::wait_long_ms == wait_long_ms, "ux_contract wait_long_ms");
+
+            const auto& indicator = doc.at("indicator");
+            check(indicator_delay_ms == indicator.at("delayMs").get<double>(), "indicator_delay_ms");
+            check(indicator_min_visible_ms == indicator.at("minVisibleMs").get<double>(), "indicator_min_visible_ms");
+            check(ux_contract::indicator_delay_ms == indicator_delay_ms, "ux_contract indicator_delay_ms");
+            check(ux_contract::indicator_min_visible_ms == indicator_min_visible_ms, "ux_contract indicator_min_visible_ms");
+
+            check(command_budget_ms == doc.at("commandBudgetMs").get<double>(), "command_budget_ms");
+            check(command_ack_timeout_ms == doc.at("commandAckTimeoutMs").get<double>(), "command_ack_timeout_ms");
+            check(display_refresh_hz == doc.at("displayRefreshHz").get<double>(), "display_refresh_hz");
+            check(ux_contract::command_budget_ms == command_budget_ms, "ux_contract command_budget_ms");
+            check(ux_contract::command_ack_timeout_ms == command_ack_timeout_ms, "ux_contract command_ack_timeout_ms");
+            check(ux_contract::display_refresh_hz == display_refresh_hz, "ux_contract display_refresh_hz");
+            check(ux_contract::frame_budget_ms == frame_budget_ms, "ux_contract frame_budget_ms");
+            check(ux_contract::interaction_timing_capacity == interaction_timing_capacity, "ux_contract timing capacity");
+            check(ux_contract::eta_min_samples == eta_min_samples, "ux_contract eta_min_samples");
+            check(ux_contract::eta_min_window_ms == eta_min_window_ms, "ux_contract eta_min_window_ms");
+            check(ux_contract::eta_max_seconds == eta_max_seconds, "ux_contract eta_max_seconds");
+
+            for (const auto& entry : doc.at("tierCases")) {
+                const double elapsed = entry.at(0).get<double>();
+                const auto expected = entry.at(1).get<std::string>();
+                check(wait_tier_name(wait_tier(elapsed)) == expected, ("tierCase mismatch for " + expected).c_str());
+            }
+
+            for (const auto& entry : doc.at("indicatorCases")) {
+                const auto name = entry.at("name").get<std::string>();
+                const double since = entry.at("since").get<double>();
+                const std::optional<double> settled = entry.at("settled").is_null()
+                    ? std::nullopt : std::optional<double>(entry.at("settled").get<double>());
+                const double now = entry.at("now").get<double>();
+                const auto actual_tier = indicator_tier(since, settled, now);
+                if (entry.at("tier").is_null()) {
+                    check(!actual_tier.has_value(), ("Expected null tier: " + name).c_str());
+                } else {
+                    check(actual_tier.has_value() && wait_tier_name(*actual_tier) == entry.at("tier").get<std::string>(),
+                        ("Tier mismatch: " + name).c_str());
+                }
+                const double actual_next = next_indicator_change_ms(since, settled, now);
+                if (entry.at("nextMs").is_null()) {
+                    check(std::isinf(actual_next) && actual_next > 0, ("Expected inf nextMs: " + name).c_str());
+                } else {
+                    check(std::abs(actual_next - entry.at("nextMs").get<double>()) < 1e-9,
+                        ("nextMs mismatch: " + name).c_str());
+                }
+            }
+
+            for (const auto& entry : doc.at("etaCases")) {
+                const auto name = entry.at("name").get<std::string>();
+                JobEtaEstimator estimator;
+                for (const auto& pair : entry.at("samples")) {
+                    estimator.observe(pair.at(1).get<double>(), pair.at(0).get<double>());
+                }
+                const auto actual = estimator.seconds_remaining(entry.at("now").get<double>());
+                if (entry.at("seconds").is_null()) {
+                    check(!actual.has_value(), ("Expected null ETA: " + name).c_str());
+                } else {
+                    check(actual.has_value() && std::abs(*actual - entry.at("seconds").get<double>()) < 1e-9,
+                        ("ETA mismatch: " + name).c_str());
+                }
+            }
+
+            for (const auto& entry : doc.at("etaLabels")) {
+                const double seconds = entry.at(0).get<double>();
+                const auto expected = entry.at(1).get<std::string>();
+                check(eta_label(seconds) == expected, ("etaLabel mismatch: " + expected).c_str());
+            }
+
+            const auto& long_msg = doc.at("longMessage");
+            check(long_wait_message(long_msg.at("noun").get<std::string>(), long_msg.at("remedy").get<std::string>())
+                == long_msg.at("text").get<std::string>(), "longMessage mismatch");
+
+            double clock_ms = 0.0;
+            InteractionTimings timings([&clock_ms] { return clock_ms; }, 3);
+            const auto token = timings.command_started();
+            clock_ms = 30.0;
+            timings.command_finished(token);
+            auto events = timings.events();
+            check(events.size() == 1 && events[0].ms == 30.0 && events[0].budget_ms == command_budget_ms,
+                "InteractionTimings command recorded");
+            clock_ms = 48.0;
+            timings.frame_presented();
+            check(timings.events()[0].ms == 48.0, "InteractionTimings frame rewrite");
+            timings.sample(std::numeric_limits<double>::quiet_NaN(), 100.0);
+            timings.sample(5.0, std::numeric_limits<double>::infinity());
+            check(timings.events().size() == 1, "InteractionTimings drops non-finite samples");
+            timings.sample(1.0, 100.0);
+            timings.sample(2.0, 100.0);
+            timings.sample(3.0, 100.0);
+            check(timings.events().size() == 3 && timings.events()[0].ms == 1.0, "InteractionTimings bounded ring");
+            check(timings.json() == "[{\"ms\":1,\"budget_ms\":100},{\"ms\":2,\"budget_ms\":100},{\"ms\":3,\"budget_ms\":100}]",
+                "InteractionTimings json");
+            timings.clear();
+            check(timings.events().empty() && timings.json() == "[]", "InteractionTimings clear");
+        }},
+        {"view_states_cases", [] {
+            const auto doc = load_json(repo_root / "tests/parity/view_states.json");
+            const auto& defaults = doc.at("defaults");
+            check(ux_contract::default_loading_text == defaults.at("loading").get<std::string>(), "default loading");
+            check(ux_contract::default_empty_text == defaults.at("empty").get<std::string>(), "default empty");
+            check(ux_contract::default_partial_text == defaults.at("partial").get<std::string>(), "default partial");
+            check(ux_contract::default_stale_text == defaults.at("stale").get<std::string>(), "default stale");
+            const auto& def_fail = defaults.at("failure");
+            check(ux_contract::default_failure_row.what == def_fail.at("what").get<std::string>() &&
+                ux_contract::default_failure_row.why == def_fail.at("why").get<std::string>() &&
+                ux_contract::default_failure_row.next == def_fail.at("next").get<std::string>(), "default failure");
+
+            check(describe_view_state("__unknown__", ViewLoading{}).text == defaults.at("loading").get<std::string>(),
+                "fallback loading");
+            check(describe_view_state("__unknown__", ViewEmpty{}).text == defaults.at("empty").get<std::string>(),
+                "fallback empty");
+            check(describe_view_state("__unknown__", ViewPartial{2, 5}).text
+                == replace_counts(defaults.at("partial").get<std::string>(), 2, 5), "fallback partial");
+            check(describe_view_state("__unknown__", ViewStale{}).text == defaults.at("stale").get<std::string>(),
+                "fallback stale");
+            const auto unknown_fail = view_failure("__unknown__", "diag");
+            check(unknown_fail.what == def_fail.at("what").get<std::string>() &&
+                unknown_fail.why == def_fail.at("why").get<std::string>() &&
+                unknown_fail.next == def_fail.at("next").get<std::string>() &&
+                unknown_fail.details == "diag", "fallback failure");
+
+            for (const auto& entry : doc.at("messages")) {
+                const auto& m = entry.at("message");
+                UserMessage msg{m.at("what").get<std::string>(), m.at("why").get<std::string>(),
+                    m.at("next").get<std::string>(), {}, m.at("details").get<std::string>()};
+                check(format_user_message(msg, UserMessageDetails::Omit) == entry.at("text").get<std::string>(),
+                    "message omit");
+                check(format_user_message(msg, UserMessageDetails::Append) == entry.at("withDetails").get<std::string>(),
+                    "message append");
+            }
+
+            const auto& states = doc.at("states");
+            check(ux_contract::view_state_rows.size() == states.size(), "ux_contract state row count");
+            for (std::size_t i = 0; i < states.size(); ++i) {
+                const auto& row = states.at(i);
+                const auto view = row.at("view").get<std::string>();
+                const auto state = row.at("state").get<std::string>();
+                const auto text = row.at("text").get<std::string>();
+                check(ux_contract::view_state_rows[i].view == view &&
+                    ux_contract::view_state_rows[i].state == state &&
+                    ux_contract::view_state_rows[i].text == text, "ux_contract state row mismatch");
+                check(view_state_text(view, state) == text, "view_state_text mismatch");
+                ViewState vs;
+                std::string expected_text = text;
+                if (state == "loading") vs = ViewLoading{};
+                else if (state == "empty") vs = ViewEmpty{};
+                else if (state == "partial") { vs = ViewPartial{2, 5}; expected_text = replace_counts(text, 2, 5); }
+                else vs = ViewStale{};
+                const auto described = describe_view_state(view, vs);
+                check(described.state == state && described.text == expected_text && !described.alert,
+                    "describe_view_state mismatch");
+                check(described.busy == (state == "loading"), "describe_view_state busy flag");
+                if (row.contains("action")) {
+                    const auto& act = row.at("action");
+                    check(described.action.has_value() &&
+                        described.action->id == act.at("id").get<std::string>() &&
+                        described.action->label == act.at("label").get<std::string>(), "state action mismatch");
+                }
+            }
+
+            const auto& failures = doc.at("failures");
+            check(ux_contract::view_failure_rows.size() == failures.size(), "ux_contract failure row count");
+            for (std::size_t i = 0; i < failures.size(); ++i) {
+                const auto& row = failures.at(i);
+                const auto view = row.at("view").get<std::string>();
+                const auto msg = view_failure(view);
+                check(msg.what == row.at("what").get<std::string>() &&
+                    msg.why == row.at("why").get<std::string>() &&
+                    msg.next == row.at("next").get<std::string>(), "view_failure mismatch");
+                check(ux_contract::view_failure_rows[i].view == view &&
+                    ux_contract::view_failure_rows[i].what == msg.what &&
+                    ux_contract::view_failure_rows[i].why == msg.why &&
+                    ux_contract::view_failure_rows[i].next == msg.next, "ux_contract failure row mismatch");
+                const auto described = describe_view_state(view, ViewFailed{msg});
+                check(described.state == "failed" && described.alert && !described.busy &&
+                    described.text == format_user_message(msg), "describe failure mismatch");
+                const auto act = view_state_action(view, "failed");
+                if (row.contains("action")) {
+                    const auto& exp_act = row.at("action");
+                    check(act.has_value() && act->id == exp_act.at("id").get<std::string>() &&
+                        act->label == exp_act.at("label").get<std::string>() && act->enabled,
+                        "failure action mismatch");
+                } else {
+                    check(!act.has_value(), "unexpected failure action");
+                }
+            }
+
+            check(view_state_keys().size() == states.size() + failures.size(), "view_state_keys size");
+
+            for (const auto& entry : doc.at("waits")) {
+                const auto view = entry.at("view").get<std::string>();
+                const auto wait = parse_wait_tier(entry.at("wait").get<std::string>());
+                const bool query = entry.value("query", false);
+                const auto described = describe_view_state(view, ViewLoading{{}, wait, query});
+                check(described.text == entry.at("text").get<std::string>(), "wait copy mismatch");
+            }
+
+            for (const auto& entry : doc.at("hostFailures")) {
+                const auto view = entry.at("view").get<std::string>();
+                const auto& m = entry.at("message");
+                UserMessage msg{m.at("what").get<std::string>(), m.at("why").get<std::string>(),
+                    m.at("next").get<std::string>(), {}, {}};
+                const auto described = describe_view_state(view, ViewFailed{msg});
+                check(described.text == entry.at("text").get<std::string>(), "hostFailure copy mismatch");
+            }
         }},
     });
 }

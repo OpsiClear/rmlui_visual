@@ -22,6 +22,16 @@ import {
   handleLayer1Message,
   resetLayer1Session,
 } from "../protocol/layer1Handler.ts";
+import { formatUserMessage } from "../utils/userMessage.ts";
+import * as ux from "./generated/uxContracts.ts";
+import { INTERACTION_TIMING_CAPACITY } from "./interactionTimings.ts";
+import {
+  createJobEtaEstimator,
+  ETA_MAX_SECONDS,
+  ETA_MIN_SAMPLES,
+  ETA_MIN_WINDOW_MS,
+  etaLabel,
+} from "./jobEta.ts";
 import type {
   ActivityBarPosition,
   ContainerContribution,
@@ -32,6 +42,31 @@ import type {
   ViewContribution,
 } from "./types.ts";
 import { ViewLayout } from "./viewLayout.ts";
+import {
+  describeViewState,
+  VIEW_STATE_KEYS,
+  viewFailure,
+  viewStateAction,
+  viewStateText,
+  type ViewState,
+  type ViewStateView,
+} from "./viewState.ts";
+import {
+  COMMAND_ACK_TIMEOUT_MS,
+  COMMAND_BUDGET_MS,
+  DISPLAY_REFRESH_HZ,
+  FRAME_BUDGET_MS,
+  INDICATOR_DELAY_MS,
+  INDICATOR_MIN_VISIBLE_MS,
+  indicatorTier,
+  longWaitMessage,
+  nextIndicatorChangeMs,
+  WAIT_BRIEF_MS,
+  WAIT_LONG_MS,
+  WAIT_SHORT_MS,
+  waitTier,
+  type WaitTier,
+} from "./waitTier.ts";
 import { evaluateWhenClause, parseWhenClause } from "./whenClause.ts";
 import { createWorkbenchStore } from "./workbenchStore.ts";
 
@@ -518,4 +553,198 @@ Deno.test("shared parity: viewport invalidation and view session cleanup", () =>
   assertEquals(store.dialog(), null);
   assertEquals(store.viewport2d(), {});
   assertEquals(store.viewport2dInvalidations(), {});
+});
+
+Deno.test("shared parity: response_tiers.json", () => {
+  const doc = readFixture("response_tiers.json");
+  assertEquals(WAIT_BRIEF_MS, doc.thresholdsMs.brief);
+  assertEquals(WAIT_SHORT_MS, doc.thresholdsMs.short);
+  assertEquals(WAIT_LONG_MS, doc.thresholdsMs.long);
+  assertEquals(ux.WAIT_BRIEF_MS, WAIT_BRIEF_MS);
+  assertEquals(ux.WAIT_SHORT_MS, WAIT_SHORT_MS);
+  assertEquals(ux.WAIT_LONG_MS, WAIT_LONG_MS);
+
+  assertEquals(INDICATOR_DELAY_MS, doc.indicator.delayMs);
+  assertEquals(INDICATOR_MIN_VISIBLE_MS, doc.indicator.minVisibleMs);
+  assertEquals(ux.INDICATOR_DELAY_MS, INDICATOR_DELAY_MS);
+  assertEquals(ux.INDICATOR_MIN_VISIBLE_MS, INDICATOR_MIN_VISIBLE_MS);
+
+  assertEquals(COMMAND_BUDGET_MS, doc.commandBudgetMs);
+  assertEquals(COMMAND_ACK_TIMEOUT_MS, doc.commandAckTimeoutMs);
+  assertEquals(DISPLAY_REFRESH_HZ, doc.displayRefreshHz);
+  assertEquals(ux.COMMAND_BUDGET_MS, COMMAND_BUDGET_MS);
+  assertEquals(ux.COMMAND_ACK_TIMEOUT_MS, COMMAND_ACK_TIMEOUT_MS);
+  assertEquals(ux.DISPLAY_REFRESH_HZ, DISPLAY_REFRESH_HZ);
+  assertEquals(ux.FRAME_BUDGET_MS, FRAME_BUDGET_MS);
+  assertEquals(ux.INTERACTION_TIMING_CAPACITY, INTERACTION_TIMING_CAPACITY);
+  assertEquals(ux.ETA_MIN_SAMPLES, ETA_MIN_SAMPLES);
+  assertEquals(ux.ETA_MIN_WINDOW_MS, ETA_MIN_WINDOW_MS);
+  assertEquals(ux.ETA_MAX_SECONDS, ETA_MAX_SECONDS);
+
+  for (const [elapsed, expected] of doc.tierCases as Array<[number, string]>) {
+    assertEquals(waitTier(elapsed), expected, `tierCase ${elapsed}`);
+  }
+
+  for (
+    const entry of doc.indicatorCases as Array<{
+      name: string;
+      since: number;
+      settled: number | null;
+      now: number;
+      tier: string | null;
+      nextMs: number | null;
+    }>
+  ) {
+    const settled = entry.settled === null ? undefined : entry.settled;
+    assertEquals(
+      indicatorTier(entry.since, settled, entry.now) ?? null,
+      entry.tier,
+      `indicator tier: ${entry.name}`,
+    );
+    assertEquals(
+      nextIndicatorChangeMs(entry.since, settled, entry.now),
+      entry.nextMs === null ? Infinity : entry.nextMs,
+      `indicator nextMs: ${entry.name}`,
+    );
+  }
+
+  for (
+    const entry of doc.etaCases as Array<{
+      name: string;
+      samples: Array<[number, number]>;
+      now: number;
+      seconds: number | null;
+    }>
+  ) {
+    const estimator = createJobEtaEstimator();
+    for (const [nowMs, fraction] of entry.samples) {
+      estimator.observe(fraction, nowMs);
+    }
+    assertEquals(
+      estimator.secondsRemaining(entry.now) ?? null,
+      entry.seconds,
+      `etaCase: ${entry.name}`,
+    );
+  }
+
+  for (const [seconds, expected] of doc.etaLabels as Array<[number, string]>) {
+    assertEquals(etaLabel(seconds), expected, `etaLabel ${seconds}`);
+  }
+
+  assertEquals(
+    longWaitMessage(doc.longMessage.noun, doc.longMessage.remedy),
+    doc.longMessage.text,
+  );
+});
+
+Deno.test("shared parity: view_states.json", () => {
+  const doc = readFixture("view_states.json");
+  assertEquals(ux.VIEW_STATE_DEFAULTS, doc.defaults);
+
+  const unknown = "__unknown__" as ViewStateView;
+  assertEquals(describeViewState(unknown, { kind: "loading" }).text, doc.defaults.loading);
+  assertEquals(describeViewState(unknown, { kind: "empty" }).text, doc.defaults.empty);
+  assertEquals(
+    describeViewState(unknown, { kind: "partial", shown: 2, total: 5 }).text,
+    doc.defaults.partial.replace("{shown}", "2").replace("{total}", "5"),
+  );
+  assertEquals(describeViewState(unknown, { kind: "stale" }).text, doc.defaults.stale);
+  assertEquals(viewFailure(unknown, "diag"), { ...doc.defaults.failure, details: "diag" });
+
+  for (
+    const entry of doc.messages as Array<{
+      message: { what: string; why: string; next: string; details: string };
+      text: string;
+      withDetails: string;
+    }>
+  ) {
+    assertEquals(formatUserMessage(entry.message, "omit"), entry.text);
+    assertEquals(formatUserMessage(entry.message, "append"), entry.withDetails);
+  }
+
+  assertEquals(ux.VIEW_STATE_ROWS.length, doc.states.length);
+  for (let i = 0; i < doc.states.length; i++) {
+    const row = doc.states[i] as {
+      view: ViewStateView;
+      state: "loading" | "empty" | "partial" | "stale";
+      text: string;
+      action?: { id: string; label: string };
+    };
+    assertEquals(ux.VIEW_STATE_ROWS[i] as unknown, row);
+    assertEquals(viewStateText(row.view, row.state), row.text);
+    const state: ViewState = row.state === "partial"
+      ? { kind: "partial", shown: 2, total: 5 }
+      : { kind: row.state };
+    const expectedText = row.state === "partial"
+      ? row.text.replace("{shown}", "2").replace("{total}", "5")
+      : row.text;
+    const described = describeViewState(row.view, state);
+    assertEquals(described.state, row.state);
+    assertEquals(described.text, expectedText);
+    assertEquals(described.busy, row.state === "loading");
+    assertEquals(described.role, "status");
+    if (row.action) {
+      assertEquals(described.action, { ...row.action, enabled: true });
+    }
+  }
+
+  assertEquals(ux.VIEW_FAILURE_ROWS.length, doc.failures.length);
+  for (let i = 0; i < doc.failures.length; i++) {
+    const row = doc.failures[i] as {
+      view: ViewStateView;
+      what: string;
+      why: string;
+      next: string;
+      action?: { id: string; label: string };
+    };
+    assertEquals(ux.VIEW_FAILURE_ROWS[i] as unknown, row);
+    const msg = viewFailure(row.view);
+    assertEquals(msg.what, row.what);
+    assertEquals(msg.why, row.why);
+    assertEquals(msg.next, row.next);
+    const described = describeViewState(row.view, { kind: "failed", message: msg });
+    assertEquals(described.state, "failed");
+    assertEquals(described.role, "alert");
+    assertEquals(described.busy, false);
+    assertEquals(described.text, formatUserMessage(msg));
+    const action = viewStateAction(row.view, "failed");
+    if (row.action) {
+      assertEquals(action, { ...row.action, enabled: true });
+    } else {
+      assertEquals(action, undefined);
+    }
+  }
+
+  assertEquals(VIEW_STATE_KEYS.length, doc.states.length + doc.failures.length);
+
+  for (
+    const entry of doc.waits as Array<{
+      view: ViewStateView;
+      wait: WaitTier;
+      query?: boolean;
+      text: string;
+    }>
+  ) {
+    assertEquals(
+      describeViewState(entry.view, {
+        kind: "loading",
+        wait: entry.wait,
+        query: entry.query,
+      }).text,
+      entry.text,
+    );
+  }
+
+  for (
+    const entry of doc.hostFailures as Array<{
+      view: ViewStateView;
+      message: { what: string; why: string; next: string };
+      text: string;
+    }>
+  ) {
+    assertEquals(
+      describeViewState(entry.view, { kind: "failed", message: entry.message }).text,
+      entry.text,
+    );
+  }
 });

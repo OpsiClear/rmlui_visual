@@ -163,8 +163,8 @@ void mounted_vector_labels(Viewport2DView& view, Rml::Context& context, Rml::Ele
             "), lines " + std::to_string(text->GetLines().size()) + ", first line width " +
             std::to_string(text->GetLines().empty() ? 0 : text->GetLines().front().width));
     };
-    check_bounds(position() == Rml::Vector2f(20, 26) && size().y == 20 && size().x < 160 &&
-        text->GetLines().front().width > 0 && size().x == text->GetLines().front().width + 10,
+    check_bounds(position() == Rml::Vector2f(20, 20) && size().y == 25 && size().x < 200 &&
+        text->GetLines().front().width > 0 && size().x == text->GetLines().front().width + 13,
         "the caption sits above its anchor with a backing sized to its text");
     check(context.GetElementAtPoint(label->GetAbsoluteOffset(Rml::BoxArea::Border) + size() * .5f) == &surface &&
         !label->Focus(), "the caption cannot intercept pointer or keyboard focus");
@@ -191,7 +191,7 @@ void mounted_vector_labels(Viewport2DView& view, Rml::Context& context, Rml::Ele
     view.place({0, 0, 160, 100}, 2);
     context.Update();
     render();
-    check_bounds(label->IsVisible(true) && position() == Rml::Vector2f(0, 52) && size() == Rml::Vector2f(320, 40) &&
+    check_bounds(label->IsVisible(true) && position() == Rml::Vector2f(0, 40) && size() == Rml::Vector2f(320, 50) &&
         text->GetLines().size() == 1 && text->GetLines().front().width > size().x,
         "a long label stays on one line inside the high-DPI surface");
     context.SetDensityIndependentPixelRatio(1);

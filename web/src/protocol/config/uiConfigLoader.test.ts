@@ -386,7 +386,10 @@ Deno.test("top Panel and bottom Activity Bar survive config and layout snapshot 
 
 Deno.test("config theme layers built-ins, inline colors, and registry defaults", () => {
   const entries = Object.entries(VSCODE_BUILTIN_THEMES);
-  assertEquals(entries.map(([, theme]) => theme.builtin), [...UI_BUILTIN_THEMES]);
+  assertEquals(
+    [...UI_BUILTIN_THEMES],
+    [...entries.map(([, theme]) => theme.builtin), "Obsidian", "Paper"],
+  );
   for (const [key, source] of entries) {
     const { config, error } = parseUiConfig({ schemaVersion: 1, theme: { builtin: source.builtin } });
     assert(config?.theme, error);

@@ -5,6 +5,13 @@
 
 #include <cmath>
 
+#ifdef RMLUI_VISUAL_NODE_GRAPH_GEOMETRY_CASES
+#include <nlohmann/json.hpp>
+
+#include <fstream>
+#include <string>
+#endif
+
 namespace {
 
 using namespace rmlui_visual;
@@ -176,7 +183,7 @@ void flow_titles_and_slanted_anchors() {
   }
 
   node.style = NodeCardStyle::FlowIO;
-  node.width = 120;
+  node.width = 64;
   node.height = 80;
   const auto left = node_anchor_position(node, GraphPortSide::Left, 0.25);
   const auto right = node_anchor_position(node, GraphPortSide::Right, 0.25);
@@ -756,9 +763,9 @@ void hierarchical_group_translate_refit_and_collapse() {
   const auto *refit_sub = find_graph_group(scene, "grp:sub");
   const auto *refit_par = find_graph_group(scene, "grp:parent");
   check(refit_sub->x + refit_sub->width >=
-                scene.nodes[0].x + scene.nodes[0].width + 20.0 &&
+                scene.nodes[0].x + scene.nodes[0].width + design::inset &&
             refit_par->x + refit_par->width >=
-                refit_sub->x + refit_sub->width + 20.0,
+                refit_sub->x + refit_sub->width + design::inset,
         "refit_group_bounds cascades upward cleanly");
 
   const double prev_w = refit_par->width;
@@ -772,6 +779,184 @@ void hierarchical_group_translate_refit_and_collapse() {
   check(!is_node_hidden_by_collapsed_group(scene, scene.nodes[0]) &&
             near_val(find_graph_group(scene, "grp:parent")->width, prev_w),
         "Expanding parent group restores visibility and bounds");
+}
+
+void shared_geometry_helpers_and_figure_anchors() {
+  check(near_val(design::anchor_margin(0), 0.25) &&
+            near_val(design::anchor_margin(120), 0.1),
+        "anchor_margin matches clamped spacing ratio");
+  check(near_val(design::slot_offset(0, 1), 0.5) &&
+            near_val(design::slot_offset(1, 5), 0.3),
+        "slot_offset distributes parallel links evenly");
+  check(near_val(design::self_loop_delta(20), 0.25) &&
+            near_val(design::self_loop_delta(80), 0.125),
+        "self_loop_delta clamps to anchor_margin_max");
+  check(near_val(design::lane_offset(3, 0), 27.0) &&
+            near_val(design::lane_offset(2, 20), 26.0),
+        "lane_offset wraps modulo 5 and adds bidir separation");
+  check(near_val(design::shape_width_for_span(120, 48, false), 240.0) &&
+            near_val(design::shape_width_for_span(120, 48, true), 140.0),
+        "shape_width_for_span widens diamonds and ovals for title line");
+  check(near_val(design::bezier_tension(200, 100, 0), 88.0) &&
+            near_val(design::bezier_tension(300, -100, -160), 184.0),
+        "bezier_tension distinguishes forward and loopback wires");
+  const auto pt = design::cubic_point(0, 0, 0, 200, 200, 200, 200, 0, 0.5);
+  const auto tan = design::cubic_tangent(0, 0, 0, 200, 200, 200, 200, 0, 0.5);
+  check(near_val(pt.x, 100.0) && near_val(pt.y, 150.0) &&
+            near_val(tan.x, 300.0) && near_val(tan.y, 0.0),
+        "cubic_point and cubic_tangent evaluate midpoint and derivative");
+  check(design::step_overlaps_rect(0, 50, 100, 50, 40, 40, 20, 20) &&
+            !design::step_overlaps_rect(0, 40, 100, 40, 40, 40, 20, 20),
+        "step_overlaps_rect treats perimeter contact as clear");
+  check(design::inside_rounded_rect(3, 3, 100, 40, 8) &&
+            !design::inside_rounded_rect(2, 2, 100, 40, 8),
+        "inside_rounded_rect tests corner arcs");
+  check(near_val(design::segment_distance_sq(5, 5, 0, 0, 10, 0), 25.0) &&
+            near_val(design::segment_distance_sq(3, 4, 5, 5, 5, 5), 5.0),
+        "segment_distance_sq handles interior and degenerate segments");
+
+  GraphNode actor;
+  actor.style = NodeCardStyle::ActorFigure;
+  actor.x = 100.0;
+  actor.y = 50.0;
+  actor.width = 200.0;
+  actor.height = 100.0;
+  const auto left = node_anchor_position(actor, GraphPortSide::Left, 0.25);
+  const auto right = node_anchor_position(actor, GraphPortSide::Right, 0.75);
+  const auto top = node_anchor_position(actor, GraphPortSide::Top, 0.25);
+  const auto bottom = node_anchor_position(actor, GraphPortSide::Bottom, 0.75);
+  check(near_val(left.x, 184.0) && near_val(left.y, 86.0) &&
+            near_val(right.x, 216.0) && near_val(right.y, 86.0),
+        "ActorFigure horizontal anchors meet the hands");
+  check(near_val(top.x, 150.0) && near_val(top.y, 50.0) &&
+            near_val(bottom.x, 250.0) && near_val(bottom.y, 150.0),
+        "ActorFigure vertical anchors land on top and bottom edges");
+
+#ifdef RMLUI_VISUAL_NODE_GRAPH_GEOMETRY_CASES
+  std::ifstream input(RMLUI_VISUAL_NODE_GRAPH_GEOMETRY_CASES);
+  check(input.is_open(), "Opens node_graph_geometry.json parity fixture");
+  const auto fixture = nlohmann::json::parse(input);
+  for (const auto &c : fixture.at("anchor_margin")) {
+    const auto &a = c.at("args");
+    check(near_val(design::anchor_margin(a[0].get<double>()),
+                   c.at("expected").get<double>()),
+          "parity anchor_margin");
+  }
+  for (const auto &c : fixture.at("slot_offset")) {
+    const auto &a = c.at("args");
+    check(near_val(design::slot_offset(a[0].get<int>(), a[1].get<int>()),
+                   c.at("expected").get<double>()),
+          "parity slot_offset");
+  }
+  for (const auto &c : fixture.at("self_loop_delta")) {
+    const auto &a = c.at("args");
+    check(near_val(design::self_loop_delta(a[0].get<double>()),
+                   c.at("expected").get<double>()),
+          "parity self_loop_delta");
+  }
+  for (const auto &c : fixture.at("lane_offset")) {
+    const auto &a = c.at("args");
+    check(near_val(design::lane_offset(a[0].get<int>(), a[1].get<double>()),
+                   c.at("expected").get<double>()),
+          "parity lane_offset");
+  }
+  for (const auto &c : fixture.at("shape_width_for_span")) {
+    const auto &a = c.at("args");
+    check(near_val(design::shape_width_for_span(a[0].get<double>(),
+                                                a[1].get<double>(),
+                                                a[2].get<bool>()),
+                   c.at("expected").get<double>()),
+          "parity shape_width_for_span");
+  }
+  for (const auto &c : fixture.at("bezier_tension")) {
+    const auto &a = c.at("args");
+    check(near_val(design::bezier_tension(a[0].get<double>(),
+                                          a[1].get<double>(),
+                                          a[2].get<double>()),
+                   c.at("expected").get<double>()),
+          "parity bezier_tension");
+  }
+  for (const auto &c : fixture.at("cubic_point")) {
+    const auto &a = c.at("args");
+    const auto &e = c.at("expected");
+    const auto p = design::cubic_point(
+        a[0].get<double>(), a[1].get<double>(), a[2].get<double>(),
+        a[3].get<double>(), a[4].get<double>(), a[5].get<double>(),
+        a[6].get<double>(), a[7].get<double>(), a[8].get<double>());
+    const std::array<GraphPoint, 4> curve{
+        {{a[0].get<double>(), a[1].get<double>()},
+         {a[2].get<double>(), a[3].get<double>()},
+         {a[4].get<double>(), a[5].get<double>()},
+         {a[6].get<double>(), a[7].get<double>()}}};
+    const auto mp = cubic_bezier_point(curve, a[8].get<double>());
+    check(near_val(p.x, e[0].get<double>()) &&
+              near_val(p.y, e[1].get<double>()) && near_val(mp.x, p.x) &&
+              near_val(mp.y, p.y),
+          "parity cubic_point");
+  }
+  for (const auto &c : fixture.at("cubic_tangent")) {
+    const auto &a = c.at("args");
+    const auto &e = c.at("expected");
+    const auto v = design::cubic_tangent(
+        a[0].get<double>(), a[1].get<double>(), a[2].get<double>(),
+        a[3].get<double>(), a[4].get<double>(), a[5].get<double>(),
+        a[6].get<double>(), a[7].get<double>(), a[8].get<double>());
+    const std::array<GraphPoint, 4> curve{
+        {{a[0].get<double>(), a[1].get<double>()},
+         {a[2].get<double>(), a[3].get<double>()},
+         {a[4].get<double>(), a[5].get<double>()},
+         {a[6].get<double>(), a[7].get<double>()}}};
+    const auto mv = cubic_bezier_tangent(curve, a[8].get<double>());
+    check(near_val(v.x, e[0].get<double>()) &&
+              near_val(v.y, e[1].get<double>()) && near_val(mv.x, v.x) &&
+              near_val(mv.y, v.y),
+          "parity cubic_tangent");
+  }
+  for (const auto &c : fixture.at("step_overlaps_rect")) {
+    const auto &a = c.at("args");
+    check(design::step_overlaps_rect(
+              a[0].get<double>(), a[1].get<double>(), a[2].get<double>(),
+              a[3].get<double>(), a[4].get<double>(), a[5].get<double>(),
+              a[6].get<double>(), a[7].get<double>()) ==
+              c.at("expected").get<bool>(),
+          "parity step_overlaps_rect");
+  }
+  for (const auto &c : fixture.at("inside_rounded_rect")) {
+    const auto &a = c.at("args");
+    check(design::inside_rounded_rect(a[0].get<double>(), a[1].get<double>(),
+                                      a[2].get<double>(), a[3].get<double>(),
+                                      a[4].get<double>()) ==
+              c.at("expected").get<bool>(),
+          "parity inside_rounded_rect");
+  }
+  for (const auto &c : fixture.at("segment_distance_sq")) {
+    const auto &a = c.at("args");
+    check(near_val(design::segment_distance_sq(
+                       a[0].get<double>(), a[1].get<double>(),
+                       a[2].get<double>(), a[3].get<double>(),
+                       a[4].get<double>(), a[5].get<double>()),
+                   c.at("expected").get<double>()),
+          "parity segment_distance_sq");
+  }
+  for (const auto &c : fixture.at("figure_anchors")) {
+    const auto &n = c.at("node");
+    const auto &e = c.at("expected");
+    GraphNode fig;
+    fig.style = NodeCardStyle::ActorFigure;
+    fig.x = n.at("x").get<double>();
+    fig.y = n.at("y").get<double>();
+    fig.width = n.at("width").get<double>();
+    fig.height = n.at("height").get<double>();
+    const auto side_name = c.at("side").get<std::string>();
+    const auto side = side_name == "left"     ? GraphPortSide::Left
+                      : side_name == "right"  ? GraphPortSide::Right
+                      : side_name == "top"    ? GraphPortSide::Top
+                                              : GraphPortSide::Bottom;
+    const auto p = node_anchor_position(fig, side, c.at("offset").get<double>());
+    check(near_val(p.x, e[0].get<double>()) && near_val(p.y, e[1].get<double>()),
+          "parity figure_anchors");
+  }
+#endif
 }
 
 } // namespace
@@ -806,5 +991,7 @@ int main() {
            selection_preview_uses_the_gesture_origin},
           {"hierarchical_group_translate_refit_and_collapse",
            hierarchical_group_translate_refit_and_collapse},
+          {"shared_geometry_helpers_and_figure_anchors",
+           shared_geometry_helpers_and_figure_anchors},
       });
 }

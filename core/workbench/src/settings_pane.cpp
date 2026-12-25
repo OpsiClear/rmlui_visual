@@ -305,7 +305,7 @@ struct SettingsPane::Impl final : Rml::EventListener, MountedPane {
 
     std::string_view theme_behind_default() const {
         if (!options.default_theme.empty()) return options.default_theme;
-        return builtin_color_theme(frame.light ? BuiltinTheme::Light2026 : BuiltinTheme::Dark2026).label;
+        return builtin_color_theme(frame.light ? BuiltinTheme::Paper : BuiltinTheme::Obsidian).label;
     }
 
     // Sections and rows

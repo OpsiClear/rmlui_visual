@@ -1,0 +1,4 @@
+[
+  {"builtin": "Obsidian", "preset": "obsidian", "label": "Obsidian", "type": "dark", "native": "dark", "file": "web/src/theme/themes/native/obsidian.json"},
+  {"builtin": "Paper", "preset": "paper", "label": "Paper", "type": "light", "native": "light", "file": "web/src/theme/themes/native/paper.json"}
+]

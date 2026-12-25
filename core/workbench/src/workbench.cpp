@@ -110,9 +110,13 @@ void Workbench::start(std::unique_ptr<RenderBackend> backend) {
     Rml::Factory::RegisterElementInstancer("rv-symbol", &symbols_instancer);
     if (p.options.build_icon)
         Rml::Factory::RegisterElementInstancer(p.options.icon_element, &p.icon_instancer);
+    p.owned_fonts.clear();
+    p.owned_fonts.reserve(p.options.fonts.size());
     for (const auto& font : p.options.fonts) {
         const auto weight = font.bold ? Rml::Style::FontWeight::Bold : Rml::Style::FontWeight::Normal;
-        if (!font.data || !Rml::LoadFontFace({font.data, font.size}, font.family,
+        if (!font.data) throw std::runtime_error("Cannot load workbench font: " + font.family);
+        auto& copy = p.owned_fonts.emplace_back(font.data, font.data + font.size);
+        if (!Rml::LoadFontFace({copy.data(), copy.size()}, font.family,
                 Rml::Style::FontStyle::Normal, weight, font.fallback))
             throw std::runtime_error("Cannot load workbench font: " + font.family);
     }

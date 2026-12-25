@@ -1,5 +1,6 @@
 #include <rmlui_visual/timeline_scene.hpp>
 #include <rmlui_visual/animation.hpp>
+#include <rmlui_visual/design_scale.hpp>
 #include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/scene.hpp>
 
@@ -27,7 +28,7 @@ namespace {
 
 constexpr float clip_inset = 2;          // dp
 constexpr float clip_radius = 2;         // dp
-constexpr float label_size = 11;         // dp
+constexpr float label_size = static_cast<float>(design::base_length("--font-caption")); // dp
 constexpr float ruler_tick_spacing = 16; // dp
 constexpr float ruler_label_width = 80;  // dp
 constexpr float ruler_label_gap = 3;     // dp

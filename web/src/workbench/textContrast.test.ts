@@ -17,7 +17,7 @@ function splitSelectors(list: string) {
   return selectors.map((selector) => selector.trim());
 }
 
-/** The plain rules of a sheet, by selector. At-rules and nested rules are left out. */
+/** The plain rules of a sheet, by selector. Nested @layer blocks are unwrapped; other at-rules are left out. */
 function readRules(css: string) {
   const rules = new Map<string, Declarations>();
   const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -28,6 +28,12 @@ function readRules(css: string) {
     for (let depth = 1; depth; ++end) depth += text[end] === "{" ? 1 : text[end] === "}" ? -1 : 0;
     const selectors = text.slice(at, open).trim(), body = text.slice(open + 1, end - 1);
     at = end;
+    if (selectors.startsWith("@layer")) {
+      for (const [selector, declarations] of readRules(body)) {
+        rules.set(selector, { ...rules.get(selector), ...declarations });
+      }
+      continue;
+    }
     if (selectors.startsWith("@") || body.includes("{")) continue;
     const declarations = Object.fromEntries(body.split(";").map((line) => {
       const [name, ...value] = line.split(":");
@@ -40,9 +46,14 @@ function readRules(css: string) {
   return rules;
 }
 
+function readSheet(url: URL): string {
+  const css = Deno.readTextFileSync(url);
+  return css.replace(/@import\s+["']([^"']+)["']\s*;/g, (_, rel) => readSheet(new URL(rel, url)));
+}
+
 const rules = readRules(
   ["../component-styles.css", "./views/viewControls.css", "./workbenchChrome.css", "./workbenchSettings.css"]
-    .map((path) => Deno.readTextFileSync(new URL(path, import.meta.url))).join("\n"),
+    .map((path) => readSheet(new URL(path, import.meta.url))).join("\n"),
 );
 
 const clear: ThemeRgba = { r: 0, g: 0, b: 0, a: 0 };

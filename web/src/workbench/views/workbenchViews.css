@@ -1,3 +1,4 @@
+@layer views {
 .wb-table,
 .wb-jobs {
   min-width: 0;
@@ -705,7 +706,7 @@
 .wb-context-overlay {
   position: fixed;
   inset: 0;
-  z-index: var(--rvis-zIndex-dropdown);
+  z-index: var(--z-dropdown);
 }
 
 .workbench-menu.wb-context-menu {
@@ -721,4 +722,5 @@
 .wb-context-menu .wb-context-menu-item {
   min-width: 0;
   overflow: hidden;
+}
 }

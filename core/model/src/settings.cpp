@@ -145,6 +145,28 @@ float ui_text_scale(const Settings& settings) {
     return percentage(std::get<std::string>(settings.value(text_size_setting))) / 100.f;
 }
 
+std::optional<bool> setting_bool(const SettingValue& value) {
+    const auto* text = std::get_if<std::string>(&value);
+    if (!text) return std::nullopt;
+    if (*text == "on") return true;
+    if (*text == "off") return false;
+    return std::nullopt;
+}
+
+std::optional<double> setting_number(const SettingValue& value) {
+    const auto* number = std::get_if<double>(&value);
+    return number ? std::optional<double>(*number) : std::nullopt;
+}
+
+std::optional<std::string_view> setting_text(const SettingValue& value) {
+    const auto* text = std::get_if<std::string>(&value);
+    return text ? std::optional<std::string_view>(*text) : std::nullopt;
+}
+
+SettingValue make_bool_setting(bool enabled) {
+    return std::string(enabled ? "on" : "off");
+}
+
 ContextValue shared_value(const SettingDefinition& item, const SettingValue& value) {
     if (const auto* number = std::get_if<double>(&value)) return *number;
     const auto& text = std::get<std::string>(value);
@@ -171,9 +193,15 @@ std::optional<SettingValue> setting_value(const SettingDefinition& item, const C
     if (std::holds_alternative<double>(item.initial)) return {};
     const auto& text = std::get<std::string>(value);
     if (item.id == theme_setting) {
-        // The host's catalog names the first four themes by their mode.
         if (const auto theme = find_builtin_color_theme(text)) {
-            const std::string known = contract::theme_choices.begin()[static_cast<std::size_t>(*theme)];
+            std::string known;
+            switch (*theme) {
+            case BuiltinTheme::Obsidian: known = "dark"; break;
+            case BuiltinTheme::Paper: known = "light"; break;
+            case BuiltinTheme::HighContrastDark: known = "hc-dark"; break;
+            case BuiltinTheme::HighContrastLight: known = "hc-light"; break;
+            default: known = builtin_color_themes()[static_cast<std::size_t>(*theme)].id; break;
+            }
             if (std::find(item.choices.begin(), item.choices.end(), known) != item.choices.end()) return known;
         }
     }
@@ -226,6 +254,21 @@ const SettingValue* Settings::override_value(SettingScope scope, std::string_vie
 const SettingValue& Settings::value(std::string_view id) const {
     if (const auto* current = override_value(SettingScope::Session, id)) return *current;
     return inherited(SettingScope::Session, id);
+}
+
+bool Settings::bool_value(std::string_view id) const {
+    if (const auto flag = setting_bool(value(id))) return *flag;
+    throw std::invalid_argument("Setting is not a boolean toggle: " + std::string(id));
+}
+
+double Settings::number_value(std::string_view id) const {
+    if (const auto number = setting_number(value(id))) return *number;
+    throw std::invalid_argument("Setting is not a number: " + std::string(id));
+}
+
+std::string_view Settings::text_value(std::string_view id) const {
+    if (const auto text = setting_text(value(id))) return *text;
+    throw std::invalid_argument("Setting is not text: " + std::string(id));
 }
 
 const SettingValue& Settings::inherited(SettingScope scope, std::string_view id) const {

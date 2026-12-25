@@ -369,4 +369,131 @@ inline CardPlan plan_card(
     return {capacity, show_title, show_tag, show_subtitle, show_title ? std::max(0.0, (height - used) / 2) : 0.0, show_title ? heading : 0.0, line, rule};
 }
 
+// Node graph routing, anchor and hit-test geometry shared by native and web.
+inline constexpr double actor_arm_half_span = 16.0;
+inline constexpr double actor_arm_y = 36.0;
+inline constexpr double anchor_margin_max = 0.25;
+inline constexpr double slot_span_start = 0.1;
+inline constexpr double slot_span_width = 0.8;
+inline constexpr int lane_modulo = 5;
+inline constexpr double lane_step = 9.0;
+inline constexpr double lane_bidir_offset = 8.0;
+inline constexpr double bezier_forward_factor = 0.44;
+inline constexpr double bezier_forward_min = 34.0;
+inline constexpr double bezier_forward_max = 175.0;
+inline constexpr double bezier_loopback_threshold = -12.0;
+inline constexpr double bezier_loopback_base = 90.0;
+inline constexpr double bezier_loopback_dy_factor = 0.25;
+inline constexpr double bezier_loopback_dist_factor = 0.18;
+inline constexpr double bezier_loopback_min = 70.0;
+inline constexpr double bezier_loopback_max = 220.0;
+inline constexpr double self_loop_dx = 56.0;
+inline constexpr double self_loop_dy = 42.0;
+
+// Retain distinct anchor slots for parallel links even on very short sides.
+inline double anchor_margin(double length) {
+    return std::min(anchor_margin_max, (2 * radius + gap) / std::max(1.0, length));
+}
+
+// Normalized [0, 1] slot position along a side for zero-based index out of count parallel links.
+inline double slot_offset(int index, int count) {
+    return count <= 1 ? 0.5 : slot_span_start + slot_span_width * index / (count - 1);
+}
+
+// Half-span in normalized side coordinates between a self-loop's exit and entry anchors.
+inline double self_loop_delta(double height) {
+    return std::min(anchor_margin_max, line_box(body) / (2 * std::max(1.0, height)));
+}
+
+// Routing gutter offset for edge lane index and optional bidirectional separation.
+inline double lane_offset(int index, double bidir_bend) {
+    return (index % lane_modulo) * lane_step + (bidir_bend > 0.0 ? lane_bidir_offset : 0.0);
+}
+
+// Widen a diamond or oval card so its title line fits inside the tapered silhouette.
+inline double shape_width_for_span(double width, double height, bool oval) {
+    const auto t = line_box(title) / height;
+    const auto span = oval ? std::sqrt(1.0 - t * t) : 1.0 - t;
+    return std::min(card_max_width, grid_ceil(width / span));
+}
+
+// Handle length for smooth Bezier routes; widen when endpoints oppose normal port flow.
+inline double bezier_tension(double dist, double alignment, double dy = 0.0) {
+    return alignment < bezier_loopback_threshold ? std::min(bezier_loopback_max, std::max(bezier_loopback_min, bezier_loopback_base + std::abs(dy) * bezier_loopback_dy_factor + dist * bezier_loopback_dist_factor)) : std::min(bezier_forward_max, std::max(bezier_forward_min, dist * bezier_forward_factor));
+}
+
+// Evaluate a cubic Bezier curve at clamped parameter t in [0, 1].
+inline Anchor cubic_point(
+    double x0,
+    double y0,
+    double x1,
+    double y1,
+    double x2,
+    double y2,
+    double x3,
+    double y3,
+    double t
+) {
+    const auto s = std::min(1.0, std::max(0.0, t));
+    const auto u = 1.0 - s;
+    const auto wa = u * u * u;
+    const auto wb = 3.0 * u * u * s;
+    const auto wc = 3.0 * u * s * s;
+    const auto wd = s * s * s;
+    return {wa * x0 + wb * x1 + wc * x2 + wd * x3, wa * y0 + wb * y1 + wc * y2 + wd * y3};
+}
+
+// Evaluate the first derivative of a cubic Bezier curve at clamped parameter t in [0, 1].
+inline Anchor cubic_tangent(
+    double x0,
+    double y0,
+    double x1,
+    double y1,
+    double x2,
+    double y2,
+    double x3,
+    double y3,
+    double t
+) {
+    const auto s = std::min(1.0, std::max(0.0, t));
+    const auto u = 1.0 - s;
+    const auto wa = 3.0 * u * u;
+    const auto wb = 6.0 * u * s;
+    const auto wc = 3.0 * s * s;
+    return {wa * (x1 - x0) + wb * (x2 - x1) + wc * (x3 - x2), wa * (y1 - y0) + wb * (y2 - y1) + wc * (y3 - y2)};
+}
+
+// Exact bounding-box overlap between an axis-aligned leg and a rectangle; touching the perimeter is clear.
+inline bool step_overlaps_rect(
+    double x1,
+    double y1,
+    double x2,
+    double y2,
+    double rx,
+    double ry,
+    double rw,
+    double rh
+) {
+    return std::max(x1, x2) > rx && std::min(x1, x2) < rx + rw && std::max(y1, y2) > ry && std::min(y1, y2) < ry + rh;
+}
+
+// True when (x, y) lies inside or on a [0, w] x [0, h] rectangle with clamped corner radius.
+inline bool inside_rounded_rect(double x, double y, double w, double h, double corner) {
+    const auto r = std::max(0.0, std::min(corner, std::min(w / 2, h / 2)));
+    const auto dx = std::max(0.0, r - std::min(x, w - x));
+    const auto dy = std::max(0.0, r - std::min(y, h - y));
+    return x >= 0 && y >= 0 && x <= w && y <= h && w > 0 && h > 0 && dx * dx + dy * dy <= r * r;
+}
+
+// Squared distance from (px, py) to the line segment [(x1, y1), (x2, y2)].
+inline double segment_distance_sq(double px, double py, double x1, double y1, double x2, double y2) {
+    const auto vx = x2 - x1;
+    const auto vy = y2 - y1;
+    const auto len = vx * vx + vy * vy;
+    const auto t = len <= 1e-6 ? 0.0 : std::min(1.0, std::max(0.0, ((px - x1) * vx + (py - y1) * vy) / len));
+    const auto dx = px - (x1 + t * vx);
+    const auto dy = py - (y1 + t * vy);
+    return dx * dx + dy * dy;
+}
+
 } // namespace rmlui_visual::design

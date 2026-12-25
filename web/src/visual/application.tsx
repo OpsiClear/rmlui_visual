@@ -1,5 +1,5 @@
-import "../component-styles.css";
 import "../index.css";
+import "../component-styles.css";
 
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
 import { render } from "solid-js/web";
@@ -24,7 +24,6 @@ import {
   SideBarTabs,
   WorkbenchViewContainer,
 } from "../workbench/components/WorkbenchViewContainer.tsx";
-import { onEditorDocument } from "../workbench/editorDocuments.ts";
 import AppShell from "../workbench/layout/AppShell.tsx";
 import { CustomizeLayout } from "../workbench/layout/CustomizeLayout.tsx";
 import { type LayoutCommandBindings, useLayoutCommands } from "../workbench/layout/layoutCommands.ts";
@@ -38,7 +37,6 @@ import type {
   QuickPickPresentation,
   QuickPickPrompt,
 } from "../workbench/types.ts";
-import { installWorkbenchText } from "../workbench/typography/dom.ts";
 import { accessibilityCommands } from "../workbench/ui/accessibilityHelp.ts";
 import { dismissHover } from "../workbench/ui/HoverTooltip.tsx";
 import { WorkbenchAccessibility } from "../workbench/ui/WorkbenchAccessibility.tsx";
@@ -362,7 +360,6 @@ export function mountWorkbench(manifest: WorkbenchManifest, slots: WorkbenchSlot
     if (store.splitEditorActions) {
       createEffect(on(store.editorGroups, () => dismissHover(root), { defer: true }));
     }
-    if (slots.textRendering !== "browser") onCleanup(onEditorDocument(store, installWorkbenchText));
     const commands = useLayoutCommands(store, bindings);
     const activity = createMemo(controller.activity);
     const showPanel = createMemo(() => controller.region("Panel").open);

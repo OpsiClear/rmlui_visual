@@ -24,7 +24,12 @@ const chromePath = "./workbenchChrome.css";
 const contrastPath = "./workbenchContrast.css";
 
 function read(path: string): string {
-  return Deno.readTextFileSync(new URL(path, import.meta.url));
+  const url = new URL(path, import.meta.url);
+  const text = Deno.readTextFileSync(url);
+  if (!path.endsWith(".css")) return text;
+  return text.replace(/@import\s+["']([^"']+)["']\s*;/g, (_, rel) => {
+    return Deno.readTextFileSync(new URL(rel, url));
+  });
 }
 
 function rules(css: string) {

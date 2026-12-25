@@ -1,0 +1,718 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rmlui-visual.local/schemas/ui_config.schema.json",
+  "title": "rmlui_visual UiConfig",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "title": {
+      "type": "string"
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "native",
+        "web",
+        "headless",
+        "hybrid"
+      ]
+    },
+    "theme": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "builtin": {
+          "type": "string",
+          "enum": [
+            "Dark2026",
+            "Light2026",
+            "HighContrastDark",
+            "HighContrastLight",
+            "DarkPlus",
+            "LightPlus",
+            "DarkModern",
+            "LightModern",
+            "VisualStudioDark",
+            "VisualStudioLight",
+            "Abyss",
+            "KimbieDark",
+            "Monokai",
+            "MonokaiDimmed",
+            "QuietLight",
+            "Red",
+            "SolarizedDark",
+            "SolarizedLight",
+            "TomorrowNightBlue",
+            "Obsidian",
+            "Paper"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "dark",
+            "light",
+            "hc",
+            "hcLight"
+          ]
+        },
+        "themeJson": {
+          "type": "object",
+          "properties": {
+            "colors": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "inlineColors": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "colorCustomizations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "workbench": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "titleBar": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "visible": {
+              "type": "boolean"
+            },
+            "appIcon": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "commandCenter": {
+              "type": "boolean"
+            },
+            "layoutControls": {
+              "type": "boolean"
+            },
+            "menus": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "title",
+                  "surface"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "surface": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "titleBarHeightDp": {
+          "anyOf": [
+            {
+              "const": 0
+            },
+            {
+              "type": "number",
+              "minimum": 24,
+              "maximum": 128
+            }
+          ]
+        },
+        "statusBarHeightDp": {
+          "anyOf": [
+            {
+              "const": 0
+            },
+            {
+              "type": "number",
+              "minimum": 20,
+              "maximum": 128
+            }
+          ]
+        },
+        "activityBarPosition": {
+          "type": "string",
+          "enum": [
+            "Side",
+            "Top",
+            "Hidden",
+            "Bottom"
+          ]
+        },
+        "sideBarPosition": {
+          "type": "string",
+          "enum": [
+            "Left",
+            "Right"
+          ]
+        },
+        "panelPosition": {
+          "type": "string",
+          "enum": [
+            "Bottom",
+            "Left",
+            "Right",
+            "Top"
+          ]
+        },
+        "panelAlignment": {
+          "type": "string",
+          "enum": [
+            "FullWidth",
+            "EditorWidth",
+            "Left",
+            "Right"
+          ]
+        },
+        "layoutSnapshot": {
+          "type": "string"
+        },
+        "menuControls": {
+          "type": "boolean"
+        },
+        "insetSidebars": {
+          "type": "boolean"
+        },
+        "quickOpenCollection": {
+          "type": "string"
+        },
+        "editorToolbar": {
+          "type": "boolean"
+        },
+        "settings": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "accessibility.signals",
+              "workbench.compactRail",
+              "workbench.quickInput",
+              "workbench.statusBarVisible",
+              "workbench.centeredLayout",
+              "editor.enablePreview",
+              "editor.pinnedSizing",
+              "editor.pinnedRow",
+              "editor.dimInactive",
+              "notifications.doNotDisturb"
+            ]
+          }
+        }
+      }
+    },
+    "contributions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "containers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "defaultArea"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "title": {
+                "type": "string"
+              },
+              "defaultArea": {
+                "type": "string",
+                "enum": [
+                  "PrimarySideBar",
+                  "SecondarySideBar",
+                  "Panel",
+                  "Editor",
+                  "Floating"
+                ]
+              },
+              "views": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "activityIcon": {
+                "description": "Bare Material Symbol name (no $(...) wrapper), or empty string.",
+                "type": "string",
+                "enum": [
+                  "",
+                  "3d_rotation",
+                  "account_tree",
+                  "add",
+                  "arrow_back",
+                  "arrow_downward",
+                  "arrow_forward",
+                  "arrow_selector_tool",
+                  "arrow_upward",
+                  "biotech",
+                  "bookmark",
+                  "brush",
+                  "bug_report",
+                  "check",
+                  "check_circle",
+                  "chevron_left",
+                  "chevron_right",
+                  "circle",
+                  "close",
+                  "code",
+                  "content_copy",
+                  "content_paste",
+                  "crop_square",
+                  "delete",
+                  "deployed_code",
+                  "description",
+                  "deselect",
+                  "diamond",
+                  "dock_to_bottom",
+                  "dock_to_left",
+                  "dock_to_right",
+                  "donut_large",
+                  "download",
+                  "edit",
+                  "error",
+                  "expand_less",
+                  "expand_more",
+                  "extension",
+                  "filter_list",
+                  "filter_none",
+                  "fit_screen",
+                  "folder",
+                  "folder_copy",
+                  "folder_open",
+                  "format_shapes",
+                  "history",
+                  "hub",
+                  "image",
+                  "info",
+                  "keyboard",
+                  "layers",
+                  "link",
+                  "lock",
+                  "menu",
+                  "minimize",
+                  "more_horiz",
+                  "more_vert",
+                  "note_add",
+                  "notifications",
+                  "open_in_new",
+                  "palette",
+                  "pause",
+                  "pentagon",
+                  "play_arrow",
+                  "polyline",
+                  "push_pin",
+                  "radio_button_unchecked",
+                  "rectangle",
+                  "redo",
+                  "refresh",
+                  "remove",
+                  "repeat",
+                  "restart_alt",
+                  "save",
+                  "scatter_plot",
+                  "schema",
+                  "school",
+                  "search",
+                  "select_all",
+                  "settings",
+                  "shape_line",
+                  "skip_next",
+                  "skip_previous",
+                  "splitscreen",
+                  "star",
+                  "stop",
+                  "straighten",
+                  "terminal",
+                  "tune",
+                  "undo",
+                  "upload",
+                  "view_in_ar",
+                  "view_sidebar",
+                  "visibility",
+                  "visibility_off",
+                  "warning"
+                ]
+              },
+              "activityGroup": {
+                "type": "string"
+              },
+              "stacked": {
+                "type": "boolean"
+              },
+              "policy": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "fixedArea": {
+                    "type": "boolean"
+                  },
+                  "privateViews": {
+                    "type": "boolean"
+                  },
+                  "explicitMembers": {
+                    "type": "boolean"
+                  },
+                  "sidebarsOnly": {
+                    "type": "boolean"
+                  },
+                  "hostManaged": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "views": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "defaultArea"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "title": {
+                "type": "string"
+              },
+              "defaultArea": {
+                "type": "string",
+                "enum": [
+                  "PrimarySideBar",
+                  "SecondarySideBar",
+                  "Panel",
+                  "Editor",
+                  "Floating"
+                ]
+              },
+              "container": {
+                "type": "string"
+              },
+              "openByDefault": {
+                "type": "boolean"
+              },
+              "moveTargets": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "fixedContainer": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "category": {
+                "type": "string"
+              },
+              "shortcut": {
+                "type": "string"
+              },
+              "keywords": {
+                "type": "string"
+              },
+              "when": {
+                "type": "string"
+              },
+              "enablement": {
+                "type": "string"
+              },
+              "toolbar": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "role"
+                ],
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "command",
+                      "choice",
+                      "toggle"
+                    ]
+                  },
+                  "group": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "uncheckedIcon": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "placements": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "surface"
+                  ],
+                  "properties": {
+                    "surface": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "group": {
+                      "type": "integer"
+                    },
+                    "order": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "statusBar": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "text"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "text": {
+                "type": "string"
+              },
+              "tooltip": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "priority": {
+                "type": "integer"
+              },
+              "alignment": {
+                "type": "string",
+                "enum": [
+                  "left",
+                  "right"
+                ]
+              },
+              "warning": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title",
+              "section",
+              "default"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "not": {
+                  "pattern": "^(?:appearance\\.|accessibility\\.|workbench\\.|editor\\.|notifications\\.|extension\\.|local\\.)"
+                }
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": {
+                "type": "string"
+              },
+              "section": {
+                "type": "string",
+                "minLength": 1
+              },
+              "default": {
+                "type": [
+                  "boolean",
+                  "number",
+                  "string"
+                ]
+              },
+              "choices": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "value",
+                    "label"
+                  ],
+                  "properties": {
+                    "value": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              },
+              "minimum": {
+                "type": "number"
+              },
+              "maximum": {
+                "type": "number"
+              },
+              "step": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "unit": {
+                "type": "string"
+              },
+              "keywords": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "views": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "collection",
+              "propertyPanel",
+              "log",
+              "viewport3d",
+              "custom",
+              "table",
+              "jobs",
+              "viewport2d"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "object"
+          },
+          "fields": {
+            "type": "array"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tableBinding": {
+            "type": "string"
+          },
+          "jobsBinding": {
+            "type": "string"
+          },
+          "viewport2dBinding": {
+            "type": "string"
+          },
+          "toolbarTools": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    }
+  }
+}

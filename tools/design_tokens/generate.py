@@ -38,7 +38,7 @@ def web_metric(value):
 # These expressions are shared by the two renderers. Only the placement step
 # converts logical lengths to physical pixels or applies a camera transform.
 RULES = {
-    "spacing": "compact ? round(base * compact_spacing) : base",
+    "spacing": "compact ? max(unit, base - unit) : base",
     "text": "base * text_size",
     "grow": "base + text_extra(text_size)",
     "row": "base + text_extra(text_size) - (compact ? row_reduction : 0)",
@@ -155,6 +155,16 @@ def logical_scale(data, profile):
         derived("--size-divided-row", values["pointer_target"] + values["stroke"], "grow"),
         derived("--size-command-center", values["pointer_target"] + 2 * values["stroke"], "grow"),
     ])
+    for line, spec in scale.get("box_lines", {}).items():
+        box = spec["box"]
+        strokes = spec["strokes"]
+        if box not in lengths or box in boxes:
+            raise ValueError(f"{line}: invalid containing box {box}")
+        length = lengths[box] - strokes * values["stroke"]
+        if length <= 0:
+            raise ValueError(f"{line}: non-positive interior box height {length}")
+        boxes[line] = box
+        metrics.append(derived(line, length, rules.get(box)))
     # Inset faces use text scaling, not the growth-only policy of their source
     # line boxes. Leave their CSS fallbacks inherited until an override is needed.
     inset_fonts = [derived(name, lengths[source], "text") for name, source in scale["inset_fonts"].items()]
@@ -319,9 +329,11 @@ def generate(data, profile=None):
     cpp.append("};")
 
     ts = [*("// " + line for line in NOTICE.splitlines()), ""]
+    z_index = data.get("z_index", [])
     for name, entries, key in (
         ("DESIGN_METRIC_TOKENS", metrics, "value"),
         ("DESIGN_SHADOW_TOKENS", data["shadows"], "web"),
+        ("DESIGN_Z_INDEX_TOKENS", z_index, "value"),
     ):
         ts.append(f"export const {name}: Record<string, string> = {{")
         for token in entries:
@@ -349,6 +361,7 @@ def generate(data, profile=None):
     css = ["/* " + NOTICE.replace("\n", "\n * ") + " */", ":root {"]
     css.extend(f"  {t['name']}: {web_metric(t['value'])};" for t in metrics)
     css.extend(f"  {t['name']}: {t['web']};" for t in data["shadows"])
+    css.extend(f"  {t['name']}: {t['value']};" for t in z_index)
     css.extend(["}", "", ":root.hc-black,", ":root.hc-light,", ":root.contrast,",
                 ':root[data-vscode-theme-kind="vscode-high-contrast"],',
                 ':root[data-vscode-theme-kind="vscode-high-contrast-light"] {'])

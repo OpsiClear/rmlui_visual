@@ -325,8 +325,16 @@ std::size_t PortableProfile::apply(Settings& settings, Settings& shortcuts) cons
     if (theme && follows_system) ++inactive;
     else if (theme) {
         const auto builtin = find_builtin_color_theme(*theme);
-        if (!builtin || !settings.set(user_scope, theme_setting,
-                contract::theme_choices.begin()[static_cast<std::size_t>(*builtin)])) ++inactive;
+        const auto native_choice = [](BuiltinTheme t) -> std::string {
+            switch (t) {
+            case BuiltinTheme::Obsidian: return "dark";
+            case BuiltinTheme::Paper: return "light";
+            case BuiltinTheme::HighContrastDark: return "hc-dark";
+            case BuiltinTheme::HighContrastLight: return "hc-light";
+            default: return std::string(builtin_color_themes()[static_cast<std::size_t>(t)].id);
+            }
+        };
+        if (!builtin || !settings.set(user_scope, theme_setting, native_choice(*builtin))) ++inactive;
     }
     for (const auto& field : contract::framework_catalog) {
         if (field.type == Type::Ids || std::string_view(field.id) == theme_setting) continue;

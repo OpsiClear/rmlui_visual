@@ -1,3 +1,4 @@
+import "./index.css";
 import { render } from "solid-js/web";
 import { Root } from "./app/StudioApp.tsx";
 import { PROTOCOL_VERSION } from "./protocol/version.ts";

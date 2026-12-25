@@ -1,0 +1,270 @@
+.toolbar.compact-toolbar { flex-wrap: nowrap; align-items: center; overflow: hidden; }
+.toolbar.compact-toolbar .toolbar-group { flex-wrap: nowrap; flex-shrink: 0; padding: 0; min-width: 0; }
+.toolbar.compact-toolbar .toolbar-divider, .toolbar.compact-toolbar .overflowed { display: none; }
+.toolbar .toolbar-mode, .toolbar .toolbar-section-mark { display: none; pointer-events: none; }
+.toolbar.compact-toolbar .toolbar-group.group-start { position: relative; padding-left: var(--space-3); }
+.toolbar.compact-toolbar .group-start .toolbar-section-mark { display: block; position: absolute;
+    top: 0; bottom: 0; left: var(--space-1); margin: auto 0; width: var(--border-indicator);
+    height: var(--size-toolbar-separator); background-color: var(--vscode-commandCenter-border); }
+.toolbar.compact-toolbar .toolbar-mode { box-sizing: border-box; min-width: 0; padding-left: var(--space-3);
+    height: var(--size-input); line-height: var(--size-input); font-size: var(--font-body);
+    color: var(--vscode-icon-foreground); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.toolbar.compact-toolbar button { margin-bottom: 0; }
+.toolbar.compact-toolbar .toolbar-title { display: block; box-sizing: border-box; flex-shrink: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: var(--space-3); pointer-events: auto; }
+.toolbar.compact-toolbar .toolbar-more { font-size: var(--font-icon); text-align: center; }
+.toolbar button { color: var(--vscode-icon-foreground); background-color: transparent; border-radius: var(--radius); }
+.toolbar button .focus-ring { border-radius: var(--radius); }
+.toolbar button.checked { color: var(--vscode-foreground); }
+.toolbar button:hover { background-color: var(--vscode-toolbar-hoverBackground);
+    border-color: var(--vscode-toolbar-hoverBackground); color: var(--vscode-foreground); }
+/* Keep the shared selection mask behind the glyph and the keyboard focus ring. */
+.toolbar button.selected { z-index: 0; background-color: transparent;
+    border-color: transparent; color: var(--vscode-button-foreground); }
+.toolbar .toolbar-selection { display: none; position: absolute; z-index: -1; left: 0; top: 0;
+    width: 100%; height: 100%; color: var(--vscode-button-background); pointer-events: none; }
+.toolbar button.selected .toolbar-selection { display: block; }
+.toolbar button:active .toolbar-selection, .toolbar button:disabled .toolbar-selection,
+body.contrast .toolbar .toolbar-selection { display: none; }
+.toolbar button:active { background-color: var(--vscode-toolbar-activeBackground);
+    border-color: var(--vscode-toolbar-activeBackground); color: var(--vscode-foreground); }
+.toolbar button:disabled { opacity: var(--opacity-disabled); color: var(--vscode-icon-foreground);
+    background-color: transparent; border-color: transparent; }
+.keyboard-navigation .toolbar button:focus { border-color: var(--workbench-contrast-focus-ring); }
+body.contrast .toolbar button { color: var(--workbench-contrast-text); }
+body.contrast .toolbar button:hover, body.contrast .toolbar button.selected, body.contrast .toolbar button:active {
+    background-color: var(--workbench-contrast-highlight); color: var(--workbench-contrast-highlight-text); }
+body.contrast .toolbar button:disabled { background-color: transparent; color: var(--workbench-contrast-disabled); }
+/* The widened focus edge must contrast with the fill under it, not just with the window. */
+body.contrast.keyboard-navigation .toolbar button:focus { border-color: var(--workbench-contrast-text); }
+body.contrast.keyboard-navigation .toolbar button.selected:focus,
+body.contrast.keyboard-navigation .toolbar button:hover:focus,
+body.contrast.keyboard-navigation .toolbar button:active:focus { border-color: var(--workbench-contrast-highlight-text); }
+body.contrast.keyboard-navigation .toolbar button:focus .focus-ring { display: none; }
+.toolbar .toolbar-unchecked-icon { display: flex; align-items: center; justify-content: center; position: absolute;
+    left: 0; top: 0; right: 0; bottom: 0; pointer-events: none; }
+.toolbar .toolbar-toggle-check { position: absolute; right: 0; bottom: 0; pointer-events: none; }
+.toolbar button.toolbar-toggle .toolbar-toggle-check .icon { width: var(--size-check); height: var(--size-check);
+    font-size: var(--size-check); line-height: var(--size-check); }
+.toolbar button.toolbar-toggle .toolbar-checked-icon, .toolbar button.toolbar-toggle.checked .toolbar-unchecked-icon,
+.toolbar button.toolbar-toggle .toolbar-toggle-check { display: none; }
+.toolbar button.toolbar-toggle.checked .toolbar-checked-icon { display: inline-block; }
+.toolbar button.toolbar-toggle.checked .toolbar-toggle-check { display: flex; }
+.workbench-view-header { position: absolute; box-sizing: border-box; padding: 0; overflow-y: auto; font-size: var(--font-body);
+    background-color: var(--vscode-sideBar-background); pointer-events: auto; }
+.workbench-view-header.editor-tabs { background-color: var(--vscode-editorGroupHeader-tabsBackground); }
+.workbench-editor-shade { position: absolute; background-color: var(--vscode-editor-background);
+    opacity: var(--opacity-disabled); pointer-events: none; focus: none; }
+.workbench-view-header.editor-tabs.dimmed button { opacity: var(--opacity-description); }
+.workbench-view-header.editor-tabs.dimmed button:focus, .workbench-view-header.editor-tabs.dimmed button:hover,
+body.contrast .workbench-view-header.editor-tabs.dimmed button { opacity: 1; }
+.workbench-view-header .view-header-row { display: flex; flex-wrap: wrap; align-items: center; }
+/* A narrow strip can show only its overflow control, which is shorter than a tab. */
+.workbench-view-header.tab-strip .view-header-row { min-height: var(--size-view-header); }
+.workbench-view-header.compact .view-header-row { flex-wrap: nowrap; overflow: hidden; }
+.workbench-view-header.compact .overflowed { display: none; }
+.workbench-view-header.compact .view-menu { text-align: center; }
+.workbench-view-header .view-header-spacer { display: none; }
+.workbench-view-header.compact .view-header-spacer { display: block; flex: 1; min-width: 0; pointer-events: none; }
+.workbench-view-header button { display: block; width: auto; height: var(--size-view-header); max-width: 100%;
+    box-sizing: border-box; flex-shrink: 0; line-height: var(--line-view-header); padding: 0 var(--space-3);
+    font-size: var(--font-body); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    color: var(--vscode-sideBarTitle-foreground); border: var(--border-width) transparent; border-radius: 0;
+    cursor: pointer; pointer-events: auto; tab-index: auto; }
+.workbench-view-header button:hover { background-color: var(--vscode-toolbar-hoverBackground); }
+.workbench-view-header.editor-tabs button.view-menu { align-self: stretch; height: auto; margin: 0;
+    line-height: var(--line-view-header); border-radius: 0; }
+.workbench-view-header button.view-command, .workbench-view-header button.view-menu,
+.workbench-view-header button.view-order { height: var(--size-control);
+    line-height: var(--line-control); border-radius: var(--radius);
+    color: var(--vscode-icon-foreground); background-color: transparent; }
+.workbench-view-header button.view-command.has-icon, .workbench-view-header button.view-menu.has-icon,
+.workbench-view-header button.view-order.has-icon { width: var(--size-control); padding: 0; }
+.workbench-view-header .editor-actions { display: flex; align-items: center; align-self: stretch; flex-shrink: 0;
+    box-sizing: border-box; padding: 0 var(--space-3) 0 0; }
+.workbench-view-header .editor-actions button.view-command { max-width: none; margin: 0 0 0 var(--space-2); }
+/* Titles and tabs share one line with the part's actions. A title is mounted in upper case, because RmlUi's
+   text-transform maps ASCII letters only. */
+.workbench-view-header.part-title .view-header-row { flex-wrap: nowrap; overflow: hidden; height: var(--size-view-header);
+    padding: 0 var(--space-3); box-sizing: border-box; }
+.workbench-view-header.part-title .overflowed { display: none; }
+.workbench-view-header.part-title .view-header-spacer { display: block; flex: 1; min-width: 0; pointer-events: none; }
+.workbench-view-header.part-title button.view-command, .workbench-view-header.part-title button.view-menu {
+    margin: 0 0 0 var(--space-2); }
+.workbench-view-header.panel { background-color: var(--vscode-panel-background); }
+.workbench-view-header .view-title { display: block; flex-shrink: 1; min-width: 0; box-sizing: border-box;
+    height: var(--size-view-header); line-height: var(--size-view-header); padding-left: var(--space-2);
+    font-size: var(--font-caption); font-weight: normal; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; color: var(--vscode-sideBarTitle-foreground); focus: none;
+    pointer-events: none; }
+/* A pane or editor selects only its label. The adjacent close action has its own hover and keyboard focus. */
+.workbench-view-header button.view-tab, .workbench-view-header button.view-close {
+    display: flex; align-items: center; position: relative; }
+.workbench-view-header .view-header-row button.view-tab, .workbench-view-header .view-header-row button.view-close {
+    height: var(--size-view-header); margin: 0; padding: 0 var(--space-3); line-height: var(--line-view-header);
+    font-size: var(--font-body); font-weight: normal; text-transform: none;
+    border: var(--border-width) transparent; border-radius: 0; background-color: transparent;
+    color: var(--vscode-descriptionForeground); }
+.workbench-view-header .view-header-row button.view-close {
+    width: var(--size-tab-close); padding: 0; justify-content: center; }
+.workbench-view-header button.view-tab.selected { color: var(--vscode-foreground); background-color: transparent; }
+.workbench-view-header:not(.panel) button.view-tab.container-hint { color: var(--vscode-descriptionForeground); }
+.workbench-view-header button.view-tab:not(.selected):hover, .workbench-view-header button.view-close:hover {
+    color: var(--vscode-foreground); background-color: var(--vscode-toolbar-hoverBackground); }
+.workbench-view-header button.view-tab.container-hint:hover,
+.keyboard-navigation .workbench-view-header button.view-tab:focus,
+.keyboard-navigation .workbench-view-header button.view-close:focus { color: var(--vscode-foreground); }
+.workbench-view-header .tab-indicator { display: none; position: absolute; bottom: 0;
+    left: var(--space-tab-inset); right: var(--space-tab-inset); height: var(--border-indicator);
+    background-color: var(--vscode-panelTitle-activeBorder); pointer-events: none; }
+.workbench-view-header button.view-tab.selected .tab-indicator { display: block; }
+.workbench-view-header button.view-tab.selected.container-hint .tab-indicator { display: none; }
+.workbench-view-header .tab-title { display: block; flex: 0 1 auto; min-width: 0; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.workbench-view-header .tab-pin, .workbench-view-header .tab-modified {
+    display: none; flex-shrink: 0; pointer-events: none; }
+.workbench-view-header button.editor-tab.pinned { padding: 0 var(--space-2); }
+.workbench-view-header button.editor-tab.pinned.has-icon { padding: 0; }
+.workbench-view-header button.pinned .tab-pin { display: flex; margin-right: var(--space-2); }
+.workbench-view-header button.editor-tab.preview .tab-title { font-style: italic; }
+.workbench-view-header button.editor-tab.marked {
+    background-color: var(--vscode-list-inactiveSelectionBackground); color: var(--vscode-list-inactiveSelectionForeground);
+    border-bottom-color: var(--vscode-contrastActiveBorder); }
+.workbench-view-header button.dirty .tab-modified { display: block; margin-left: var(--space-1); }
+.workbench-view-header button.view-tab .icon, .workbench-view-header button.view-close .icon {
+    flex-shrink: 0; pointer-events: none; }
+
+.workbench-view-header .tab-group-anchor { display: none; position: relative; flex: 0 0 0; width: 0;
+    height: var(--size-toolbar-separator); pointer-events: none; focus: none; }
+.workbench-view-header.panel .mixed-tabs .tab-group-anchor { display: block; }
+/* RmlUi snaps border widths to device pixels, independently of the tab's fractional offset. */
+.workbench-view-header .tab-group-divider { display: block; position: absolute; left: 0; top: 0;
+    width: 0; height: 100%; border-left: var(--border-width) var(--vscode-tab-border);
+    pointer-events: none; focus: none; }
+/* A section header's band blends over the header's own sideBar.background, as VS Code's pane header does over the side
+   bar. Its top line spans the whole header, order buttons included, except above the first section. */
+.workbench-view-header.stack-header .view-header-row { box-sizing: border-box; height: var(--size-divided-row);
+    border-top: var(--border-width) var(--vscode-sideBarSectionHeader-border);
+    background-color: var(--vscode-sideBarSectionHeader-background); }
+.workbench-view-header.stack-header.first-section .view-header-row { border-top-width: 0; }
+.workbench-view-header button.stack-section { display: flex; align-items: center; align-self: stretch; height: auto;
+    line-height: var(--line-row); padding: 0; border-width: 0; font-size: var(--font-caption); font-weight: bold;
+    color: var(--vscode-sideBarSectionHeader-foreground); }
+.workbench-view-header button.stack-section .icon { margin: 0 var(--space-1); }
+.workbench-view-header button.stack-section .section-title { white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; pointer-events: none; }
+.workbench-view-header button.stack-section:hover { background-color: transparent; }
+/* A section's order actions show while the pointer is over its header or one of its buttons has focus. */
+.workbench-view-header.stack-header button.view-order { align-self: stretch; height: auto; margin: 0 var(--space-2) 0 0;
+    opacity: var(--opacity-secondary); }
+.workbench-view-header.stack-header:hover button.view-order, .workbench-view-header button.view-order:focus,
+.workbench-view-header button.stack-section:focus ~ button.view-order { opacity: 1; }
+.workbench-view-header button.view-command:hover, .workbench-view-header button.view-menu:hover,
+.workbench-view-header button.view-order:hover, .workbench-view-header button.view-toggle.checked {
+    background-color: var(--vscode-toolbar-hoverBackground); }
+.workbench-view-header button.view-toggle.checked:hover, .workbench-view-header button.view-toggle:active {
+    background-color: var(--vscode-toolbar-activeBackground); }
+.workbench-view-header button.view-toggle .icon { opacity: var(--opacity-secondary); }
+.workbench-view-header button.view-toggle.checked .icon, .workbench-view-header button.view-toggle:hover .icon,
+.workbench-view-header button.view-toggle:focus .icon, .workbench-view-header button.view-toggle:disabled .icon,
+body.contrast .workbench-view-header button.view-toggle .icon { opacity: 1; }
+.workbench-view-header button:disabled { opacity: var(--opacity-disabled); cursor: unavailable; }
+.workbench-view-header .view-header-row button.view-tab:disabled {
+    opacity: 1; color: var(--workbench-contrast-muted); background-color: transparent; }
+.workbench-view-header scrollbarvertical, .activity-views scrollbarvertical,
+.workbench-collection scrollbarvertical { width: var(--size-scrollbar); pointer-events: auto; }
+.activity-views scrollbarhorizontal { height: var(--size-scrollbar); pointer-events: auto; }
+.workbench-view-header scrollbarvertical sliderbar, .activity-views scrollbarvertical sliderbar,
+.workbench-collection scrollbarvertical sliderbar { width: var(--size-scrollbar); min-height: var(--space-5); }
+.activity-views scrollbarhorizontal sliderbar { height: var(--size-scrollbar); min-width: var(--space-5); }
+.workbench-view-header sliderbar, .activity-views sliderbar, .workbench-collection sliderbar {
+    background-color: var(--vscode-scrollbarSlider-background); pointer-events: auto; }
+.workbench-view-header sliderbar:hover, .activity-views sliderbar:hover, .workbench-collection sliderbar:hover {
+    background-color: var(--vscode-scrollbarSlider-hoverBackground); }
+.workbench-view-header sliderbar:active, .activity-views sliderbar:active, .workbench-collection sliderbar:active {
+    background-color: var(--vscode-scrollbarSlider-activeBackground); }
+#tooltip { z-index: 10; }
+.keyboard-navigation .workbench-view-header .view-header-row button:focus { border-color: var(--workbench-contrast-focus-ring); }
+.keyboard-navigation .workbench-view-header button.stack-section:focus { border-width: var(--border-width);
+    border-color: var(--workbench-contrast-focus-ring); }
+.workbench-view-drop { position: absolute; box-sizing: border-box; pointer-events: none; z-index: 2;
+    border: var(--border-indicator) var(--vscode-focusBorder);
+    background-color: var(--vscode-list-activeSelectionBackground); }
+.workbench-view-sash, .workbench-sash { position: absolute; pointer-events: none; z-index: 3; }
+/* A view sash is invisible at rest, as VS Code's are: the section headers carry the separator. */
+.workbench-view-sash { background-color: transparent; }
+.workbench-sash { background-color: var(--vscode-sideBar-border); }
+.workbench-sash.hovered, .workbench-sash.active,
+.workbench-view-sash.hovered, .workbench-view-sash.active { background-color: var(--vscode-sash-hoverBorder); }
+/* Breadcrumbs are one row-high line, as VS Code's are: items shrink, their labels end in an ellipsis, and 16 px
+   chevrons separate them. */
+.workbench-breadcrumbs { position: absolute; box-sizing: border-box; display: flex; flex-wrap: nowrap;
+    align-items: center; height: var(--size-divided-row); overflow: hidden; clip: always; padding: 0 var(--space-2);
+    background-color: var(--vscode-breadcrumb-background);
+    border-bottom: var(--border-width) var(--vscode-editorGroupHeader-tabsBorder); pointer-events: auto; }
+.workbench-breadcrumbs button { display: block; flex: 0 1 auto; min-width: var(--size-pointer-target); width: auto;
+    height: 100%; line-height: var(--line-menu-item); margin: 0; padding: 0 var(--space-1); font-size: var(--font-body);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left;
+    color: var(--vscode-breadcrumb-foreground); border: var(--border-width) transparent;
+    border-radius: var(--radius); cursor: pointer; pointer-events: auto; tab-index: auto; }
+.workbench-breadcrumbs button:hover { color: var(--vscode-breadcrumb-focusForeground);
+    background-color: var(--vscode-toolbar-hoverBackground); }
+.workbench-breadcrumbs .breadcrumb-sep { display: block; flex: 0 0 var(--size-icon-s); height: var(--size-icon-s);
+    color: var(--vscode-breadcrumb-foreground); pointer-events: none; }
+.workbench-breadcrumbs .breadcrumb-sep .icon { display: block; }
+.workbench-overlay { position: absolute; box-sizing: border-box; z-index: 4; padding: var(--space-3) var(--space-4);
+    max-width: var(--size-popup-max); overflow-y: auto; background-color: var(--vscode-notifications-background);
+    color: var(--vscode-notifications-foreground); border: var(--border-width) var(--vscode-notificationToast-border);
+    border-radius: var(--radius); pointer-events: auto; filter: var(--vscode-shadow-lg); }
+.workbench-overlay .overlay-head { display: flex; align-items: center; margin-bottom: var(--space-2); }
+/* The severity icon is a larger glyph in an icon-wide slot, as in VS Code's notifications. */
+.workbench-overlay .overlay-head > .icon { flex: 0 0 var(--size-icon-s); width: var(--size-icon-s);
+    height: var(--size-row); margin: 0 var(--space-2); font-size: var(--size-icon-toast); line-height: var(--size-row);
+    color: var(--vscode-notificationsInfoIcon-foreground); }
+.workbench-overlay.warning .overlay-head > .icon { color: var(--vscode-notificationsWarningIcon-foreground); }
+.workbench-overlay.error .overlay-head > .icon { color: var(--vscode-notificationsErrorIcon-foreground); }
+.workbench-overlay .overlay-title { flex: 1 1 auto; min-width: 0; word-break: break-word; font-size: var(--font-body); font-weight: bold; }
+.workbench-overlay .overlay-message { font-size: var(--font-small); line-height: var(--line-tight); margin-bottom: var(--space-3); word-break: break-word; }
+.workbench-overlay .overlay-actions { display: flex; flex-wrap: wrap; }
+.workbench-overlay button { width: auto; height: var(--size-row); line-height: var(--line-row); padding: 0 var(--space-3);
+    margin-right: var(--space-2); font-size: var(--font-small);
+    border: var(--border-width) var(--vscode-button-secondaryBorder);
+    border-radius: var(--radius); background-color: var(--vscode-button-secondaryBackground);
+    color: var(--vscode-button-secondaryForeground); cursor: pointer; pointer-events: auto; tab-index: auto; }
+.workbench-overlay button:hover { background-color: var(--vscode-button-secondaryHoverBackground); }
+.workbench-overlay button.primary { background-color: var(--vscode-button-background);
+    border-color: var(--vscode-button-border); color: var(--vscode-button-foreground); }
+.workbench-overlay button.primary:hover { background-color: var(--vscode-button-hoverBackground); }
+.workbench-overlay button.overlay-close { width: var(--size-row); margin-right: 0; padding: 0;
+    border-color: transparent; background-color: transparent; color: var(--vscode-icon-foreground); }
+.workbench-overlay button.overlay-close:hover { background-color: var(--vscode-toolbar-hoverBackground); }
+.workbench-action-bar { position: absolute; box-sizing: border-box; display: flex; flex-wrap: nowrap;
+    align-items: center; overflow: hidden; clip: always; pointer-events: auto; }
+.workbench-action-bar.floating { z-index: 3; width: auto; height: auto; padding: var(--space-1) var(--space-2);
+    background-color: var(--vscode-editorWidget-background);
+    border: var(--border-width) var(--vscode-editorWidget-border);
+    border-radius: var(--radius-xl); filter: var(--vscode-shadow-lg); }
+.workbench-action-bar button { width: auto; min-width: var(--size-pointer-target); height: var(--size-row); flex-shrink: 0;
+    line-height: var(--line-row); padding: 0 var(--space-2);
+    margin: 0 var(--space-1) 0 0; font-size: var(--font-body); color: var(--vscode-icon-foreground);
+    border: var(--border-width) transparent; border-radius: var(--radius); cursor: pointer; pointer-events: auto;
+    tab-index: auto; }
+.workbench-breadcrumbs.editor-header, .workbench-action-bar.editor-header {
+    padding: 0; border-bottom-width: 0; background-color: var(--vscode-breadcrumb-background); }
+.workbench-breadcrumbs.editor-header button, .workbench-action-bar.editor-header button {
+    min-height: var(--size-pointer-target); height: var(--size-row); max-height: 100%; line-height: var(--size-row); }
+.workbench-action-bar.align-end { justify-content: flex-end; }
+.workbench-action-bar.floating button:last-child, .workbench-action-bar.editor-header button:last-child { margin-right: 0; }
+.workbench-action-bar button.has-icon-label { display: flex; align-items: center; padding: 0 var(--space-2); }
+.workbench-action-bar button.has-icon-label .action-label { margin-left: var(--space-1); white-space: nowrap; pointer-events: none; }
+.workbench-action-bar button.overflowed, .workbench-action-bar button.has-icon-label.overflowed { display: none; }
+.workbench-action-bar button:hover { background-color: var(--vscode-toolbar-hoverBackground);
+    color: var(--vscode-foreground); }
+.workbench-action-bar button.selected, .workbench-action-bar button.checked { background-color: var(--vscode-actionBar-toggledBackground);
+    border-color: var(--vscode-contrastActiveBorder); color: var(--vscode-foreground);
+    border-bottom-color: var(--vscode-foreground); }
+body.contrast .workbench-action-bar button.selected, body.contrast .workbench-action-bar button.checked {
+    border-bottom-color: var(--vscode-contrastActiveBorder); }
+.workbench-action-bar button:disabled { opacity: var(--opacity-disabled); background-color: transparent;
+    color: var(--vscode-icon-foreground); cursor: unavailable; }
+.keyboard-navigation .workbench-action-bar button:focus { border-color: var(--workbench-contrast-focus-ring); }

@@ -67,7 +67,8 @@ std::vector<MenuBarMenu> menu_bar() {
         {"view", std::string(localize("View")), "menubar.view"}};
 }
 
-Options workbench_options(const std::vector<unsigned char>& font, TitleBar title_bar,
+Options workbench_options(const std::vector<unsigned char>& font,
+        const std::vector<unsigned char>* bold_font, TitleBar title_bar,
         std::function<void(std::string_view)> log) {
     Options options;
     for (const auto& control : toolbar_controls) {
@@ -76,6 +77,8 @@ Options workbench_options(const std::vector<unsigned char>& font, TitleBar title
             options.controls.back().toolbar.role = ToolbarRole::Toggle;
     }
     options.fonts = {{font.data(), font.size(), font_family}};
+    if (bold_font && !bold_font->empty())
+        options.fonts.push_back({bold_font->data(), bold_font->size(), font_family, false, true});
     options.log = std::move(log);
     options.title_bar = title_bar;
     options.toolbar_context_command = more_actions;
@@ -1244,7 +1247,7 @@ StudioHost::StudioHost(GLFWwindow* window, const std::vector<unsigned char>& fon
     : window(window),
       session(SessionOptions{{}, {}, 1, 256, false}),
       gpu(GpuDeviceOptions{options.offscreen ? nullptr : window}),
-      workbench(window, workbench_options(font, options.title_bar, options.log), dawn_backend(gpu, backend)),
+      workbench(window, workbench_options(font, options.bold_font, options.title_bar, options.log), dawn_backend(gpu, backend)),
       timeline(TimelineOptions{options.clock,
           [this](std::string_view id) { return preferences.uses_default_shortcut(id); }}),
       viewport([this](std::string_view id) { return preferences.uses_default_shortcut(id); }) {}

@@ -44,6 +44,7 @@ struct Workbench::Impl final : Rml::EventListener {
     WindowAccessibility accessibility;
     IconInstancer icon_instancer;
     std::optional<RoundedBoxInstancer> rounded_box_instancer;
+    std::vector<std::vector<unsigned char>> owned_fonts;
     std::unique_ptr<RenderBackend> backend;
     std::unique_ptr<Rml::FontEngineInterface> font_engine;
     Rml::Context* context = nullptr;

@@ -480,7 +480,7 @@ async function exercise(width: number, scale: number, metrics: typeof fixture.st
         store.preferences.setShortcut("local.editor.moveLeft", "Ctrl+Meta+Alt+Shift+ArrowUp");
       }
       await key("F10", { shift: true });
-      await document.defaultView!.workbenchTextReady!();
+      await document.fonts.ready; await painted();
       const menu = element(".wb-context-menu");
       box(menu, false);
       expect("tab menu fits", true, menu.scrollWidth <= menu.clientWidth);
@@ -694,7 +694,7 @@ async function exercise(width: number, scale: number, metrics: typeof fixture.st
         ],
         onAccept: (id) => invocations.push(id),
       });
-      await document.defaultView!.workbenchTextReady!();
+      await document.fonts.ready; await painted();
       for (const index of [0, 1, 2]) {
         shortcutBounds(`.workbench-menu [data-option-index="${index}"]`);
       }
@@ -709,7 +709,7 @@ async function exercise(width: number, scale: number, metrics: typeof fixture.st
       })),
       onAccept: (id) => invocations.push(id),
     });
-    await document.defaultView!.workbenchTextReady!();
+    await document.fonts.ready; await painted();
     const checked = '.workbench-quick-pick-row[aria-checked="true"]';
     const mark = box(element(`${checked} .workbench-menu-check`), false);
     const caption = box(element(`${checked} .workbench-quick-pick-label`), false);

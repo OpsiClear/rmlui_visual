@@ -1,6 +1,5 @@
 # Project fixtures are byte-exact files that tests compare with what the writer produces.
 tests/project_fixtures/*.rvis-project -text
-web/src/workbench/typography/text_engine.wasm binary
 
 # The design generators verify their outputs byte-for-byte on all platforms.
 core/model/include/rmlui_visual/design_scale.hpp text eol=lf

@@ -18,7 +18,7 @@ export const ViewerRuntimeFallback: Component<{ error: unknown }> = (props) => {
         display: "flex",
         "align-items": "center",
         "justify-content": "center",
-        padding: "var(--rvis-spacing-lg)",
+        padding: "var(--space-6)",
         background: "var(--vscode-editor-background)",
         color: "var(--vscode-editor-foreground)",
       }}
@@ -26,19 +26,19 @@ export const ViewerRuntimeFallback: Component<{ error: unknown }> = (props) => {
       <div
         style={{
           width: "min(32rem, 100%)",
-          padding: "var(--rvis-spacing-md)",
+          padding: "var(--space-4)",
           border: "1px solid var(--vscode-panel-border)",
-          "border-radius": "var(--rvis-radius-sm)",
+          "border-radius": "var(--radius)",
           background: "var(--vscode-sideBar-background)",
           display: "flex",
           "flex-direction": "column",
-          gap: "var(--rvis-spacing-sm)",
-          "box-shadow": "var(--rvis-shadow-panel)",
+          gap: "var(--space-3)",
+          "box-shadow": "var(--vscode-shadow-lg)",
         }}
       >
         <div
           style={{
-            "font-size": "var(--rvis-typography-fontSize-md)",
+            "font-size": "var(--font-body)",
             "font-weight": 600,
           }}
         >
@@ -47,7 +47,7 @@ export const ViewerRuntimeFallback: Component<{ error: unknown }> = (props) => {
         <div
           style={{
             color: "var(--vscode-descriptionForeground)",
-            "font-size": "var(--rvis-typography-fontSize-sm)",
+            "font-size": "var(--font-small)",
             "line-height": "1.4",
           }}
         >
@@ -56,11 +56,11 @@ export const ViewerRuntimeFallback: Component<{ error: unknown }> = (props) => {
         <code
           style={{
             display: "block",
-            padding: "var(--rvis-spacing-sm)",
+            padding: "var(--space-3)",
             background: "var(--vscode-editor-background)",
             border: "1px solid var(--vscode-panel-border)",
-            "border-radius": "var(--rvis-radius-xs)",
-            "font-size": "var(--rvis-typography-fontSize-sm)",
+            "border-radius": "var(--radius-s)",
+            "font-size": "var(--font-small)",
             "white-space": "pre-wrap",
             "word-break": "break-word",
           }}

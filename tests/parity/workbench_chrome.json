@@ -7,14 +7,14 @@
   "anchorTolerancePx": 1,
   "pointerTarget": 24,
   "standard": {
-    "zoom": 1, "textSize": 1, "tabWidth": 120, "tabHeight": 32, "tabClose": 28, "tabFont": 13,
-    "toolbarButton": 26, "compactMenuButton": 28, "statusHeight": 25, "sashWidth": 1, "focusRing": 1
+    "zoom": 1, "textSize": 1, "tabWidth": 120, "tabHeight": 36, "tabClose": 28, "tabFont": 15,
+    "toolbarButton": 28, "compactMenuButton": 32, "statusHeight": 25, "sashWidth": 1, "focusRing": 1
   },
   "enlarged": {
-    "zoom": 1.2, "textSize": 1.2, "tabWidth": 172.8, "tabHeight": 43.2, "tabClose": 38.4, "tabFont": 18.72,
-    "toolbarButton": 36, "compactMenuButton": 38.4, "statusHeight": 34.8, "sashWidth": 1.2, "focusRing": 1.2
+    "zoom": 1.2, "textSize": 1.2, "tabWidth": 172.8, "tabHeight": 49.2, "tabClose": 39.6, "tabFont": 21.6,
+    "toolbarButton": 39.6, "compactMenuButton": 44.4, "statusHeight": 36, "sashWidth": 1.2, "focusRing": 1.2
   },
-  "sashHitWidth": 6,
+  "sashHitWidth": 8,
   "tabs": ["Plan", "Preview", "Outline", "History"],
   "navigation": "Explorer",
   "menu": { "title": "File", "action": "save-copy", "label": "Save a Copy" },

@@ -354,6 +354,91 @@ def visual_layout(lines, constant, fn):
         const rule = show_subtitle || capacity > 0 ? min_rule + fraction * (preferred_rule - min_rule) : 0.0;
        """, note="Width is the inner text span; height includes vertical margins. Supply readable candidates.\nPriority: title, subtitle (or first field), remaining fields, then tag. level_cap is only\nfor explicit LOD overrides. A fitted fallback title may supply its own world-space line.")
 
+    lines.append("// Node graph routing, anchor and hit-test geometry shared by native and web.")
+    constant("actor_arm_half_span", "16.0")
+    constant("actor_arm_y", "36.0")
+    constant("anchor_margin_max", "0.25")
+    constant("slot_span_start", "0.1")
+    constant("slot_span_width", "0.8")
+    constant("lane_modulo", "5", "int")
+    constant("lane_step", "9.0")
+    constant("lane_bidir_offset", "8.0")
+    constant("bezier_forward_factor", "0.44")
+    constant("bezier_forward_min", "34.0")
+    constant("bezier_forward_max", "175.0")
+    constant("bezier_loopback_threshold", "-12.0")
+    constant("bezier_loopback_base", "90.0")
+    constant("bezier_loopback_dy_factor", "0.25")
+    constant("bezier_loopback_dist_factor", "0.18")
+    constant("bezier_loopback_min", "70.0")
+    constant("bezier_loopback_max", "220.0")
+    constant("self_loop_dx", "56.0")
+    constant("self_loop_dy", "42.0")
+    lines.append("")
+    fn("double", "anchor_margin", "double length",
+       "min(anchor_margin_max, (2 * radius + gap) / max(1.0, length))",
+       note="Retain distinct anchor slots for parallel links even on very short sides.")
+    fn("double", "slot_offset", "int index, int count",
+       "count <= 1 ? 0.5 : slot_span_start + slot_span_width * index / (count - 1)",
+       note="Normalized [0, 1] slot position along a side for zero-based index out of count parallel links.")
+    fn("double", "self_loop_delta", "double height",
+       "min(anchor_margin_max, line_box(body) / (2 * max(1.0, height)))",
+       note="Half-span in normalized side coordinates between a self-loop's exit and entry anchors.")
+    fn("double", "lane_offset", "int index, double bidir_bend",
+       "(index % lane_modulo) * lane_step + (bidir_bend > 0.0 ? lane_bidir_offset : 0.0)",
+       note="Routing gutter offset for edge lane index and optional bidirectional separation.")
+    fn("double", "shape_width_for_span", "double width, double height, bool oval",
+       "min(card_max_width, grid_ceil(width / span))", body="""
+        const t = line_box(title) / height;
+        const span = oval ? sqrt(1.0 - t * t) : 1.0 - t;
+       """, note="Widen a diamond or oval card so its title line fits inside the tapered silhouette.")
+    fn("double", "bezier_tension", "double dist, double alignment, double dy = 0.0",
+       "alignment < bezier_loopback_threshold "
+       "? min(bezier_loopback_max, max(bezier_loopback_min, bezier_loopback_base + abs(dy) * bezier_loopback_dy_factor + dist * bezier_loopback_dist_factor)) "
+       ": min(bezier_forward_max, max(bezier_forward_min, dist * bezier_forward_factor))",
+       note="Handle length for smooth Bezier routes; widen when endpoints oppose normal port flow.")
+    fn("Anchor", "cubic_point",
+       "double x0, double y0, double x1, double y1, double x2, double y2, double x3, double y3, double t",
+       "wa * x0 + wb * x1 + wc * x2 + wd * x3",
+       "wa * y0 + wb * y1 + wc * y2 + wd * y3", body="""
+        const s = min(1.0, max(0.0, t));
+        const u = 1.0 - s;
+        const wa = u * u * u;
+        const wb = 3.0 * u * u * s;
+        const wc = 3.0 * u * s * s;
+        const wd = s * s * s;
+       """, note="Evaluate a cubic Bezier curve at clamped parameter t in [0, 1].")
+    fn("Anchor", "cubic_tangent",
+       "double x0, double y0, double x1, double y1, double x2, double y2, double x3, double y3, double t",
+       "wa * (x1 - x0) + wb * (x2 - x1) + wc * (x3 - x2)",
+       "wa * (y1 - y0) + wb * (y2 - y1) + wc * (y3 - y2)", body="""
+        const s = min(1.0, max(0.0, t));
+        const u = 1.0 - s;
+        const wa = 3.0 * u * u;
+        const wb = 6.0 * u * s;
+        const wc = 3.0 * s * s;
+       """, note="Evaluate the first derivative of a cubic Bezier curve at clamped parameter t in [0, 1].")
+    fn("bool", "step_overlaps_rect",
+       "double x1, double y1, double x2, double y2, double rx, double ry, double rw, double rh",
+       "max(x1, x2) > rx && min(x1, x2) < rx + rw && max(y1, y2) > ry && min(y1, y2) < ry + rh",
+       note="Exact bounding-box overlap between an axis-aligned leg and a rectangle; touching the perimeter is clear.")
+    fn("bool", "inside_rounded_rect", "double x, double y, double w, double h, double corner",
+       "x >= 0 && y >= 0 && x <= w && y <= h && w > 0 && h > 0 && dx * dx + dy * dy <= r * r", body="""
+        const r = max(0.0, min(corner, min(w / 2, h / 2)));
+        const dx = max(0.0, r - min(x, w - x));
+        const dy = max(0.0, r - min(y, h - y));
+       """, note="True when (x, y) lies inside or on a [0, w] x [0, h] rectangle with clamped corner radius.")
+    fn("double", "segment_distance_sq",
+       "double px, double py, double x1, double y1, double x2, double y2",
+       "dx * dx + dy * dy", body="""
+        const vx = x2 - x1;
+        const vy = y2 - y1;
+        const len = vx * vx + vy * vy;
+        const t = len <= 1e-6 ? 0.0 : min(1.0, max(0.0, ((px - x1) * vx + (py - y1) * vy) / len));
+        const dx = px - (x1 + t * vx);
+        const dy = py - (y1 + t * vy);
+       """, note="Squared distance from (px, py) to the line segment [(x1, y1), (x2, y2)].")
+
 
 def generate():
     return {

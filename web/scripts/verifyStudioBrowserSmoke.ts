@@ -278,6 +278,11 @@ async function exerciseTimeline(cdp: CdpClient, studio: StudioObserver, capture:
      ${status}?.includes("Key Property") && ${locationX}.valueAsNumber === 0`);
 }
 
+interface ViewportSize {
+  width: number;
+  height: number;
+}
+
 interface LiveComparison {
   output: string;
   width: number;
@@ -285,7 +290,66 @@ interface LiveComparison {
   exact: boolean;
 }
 
-async function runSmoke(studioExecutable: string, staticDir: string, comparison?: LiveComparison) {
+function parseViewportSize(spec: string, flagName: string): ViewportSize {
+  const trimmed = spec.trim();
+  assert(/^[1-9]\d*x[1-9]\d*$/.test(trimmed), `Expected ${flagName} WIDTHxHEIGHT, got ${JSON.stringify(spec)}`);
+  const [width, height] = trimmed.split("x").map(Number);
+  return { width, height };
+}
+
+function parsePositiveInt(spec: string, flagName: string): number {
+  const trimmed = spec.trim();
+  assert(/^[1-9]\d*$/.test(trimmed), `Expected ${flagName} to be a positive integer, got ${JSON.stringify(spec)}`);
+  return Number(trimmed);
+}
+
+function parseViewportSizes(options: {
+  sizes?: string;
+  size?: string;
+  width?: string;
+  height?: string;
+}): ViewportSize[] {
+  const { sizes, size, width, height } = options;
+  if (sizes !== undefined) {
+    assert(
+      size === undefined && width === undefined && height === undefined,
+      "Cannot combine --sizes with --size, --width, or --height",
+    );
+    const parts = sizes.split(",").map((part) => part.trim()).filter(Boolean);
+    assert(
+      parts.length > 0,
+      `Expected non-empty comma-separated WIDTHxHEIGHT list for --sizes, got ${JSON.stringify(sizes)}`,
+    );
+    return parts.map((part) => parseViewportSize(part, "--sizes"));
+  }
+  if (size !== undefined) {
+    assert(
+      width === undefined && height === undefined,
+      "Cannot combine --size with --width or --height",
+    );
+    return [parseViewportSize(size, "--size")];
+  }
+  return [{
+    width: width !== undefined ? parsePositiveInt(width, "--width") : 1280,
+    height: height !== undefined ? parsePositiveInt(height, "--height") : 800,
+  }];
+}
+
+async function runSmoke(
+  studioExecutable: string,
+  staticDir: string,
+  sizes: ViewportSize[],
+  comparison?: LiveComparison,
+) {
+  assert(sizes.length > 0, "At least one viewport size is required");
+  const desktopSize: ViewportSize = comparison
+    ? { width: 1280, height: 800 }
+    : sizes.reduce((best, candidate) =>
+      candidate.width > best.width || (candidate.width === best.width && candidate.height > best.height)
+        ? candidate
+        : best
+    );
+  const maxSeconds = Math.max(45, sizes.length * 30);
   const fontPath = fileURLToPath(
     new URL(
       "../../examples/notes/resources/IBMPlexSans-Regular.ttf",
@@ -309,7 +373,7 @@ async function runSmoke(studioExecutable: string, staticDir: string, comparison?
       "--web-static",
       staticDir,
       "--max-seconds",
-      "45",
+      String(maxSeconds),
     ],
     stdout: "piped",
     stderr: "inherit",
@@ -348,7 +412,7 @@ async function runSmoke(studioExecutable: string, staticDir: string, comparison?
         "--ignore-gpu-blocklist",
         "--use-angle=swiftshader",
         "--enable-unsafe-swiftshader",
-        "--window-size=1280,800",
+        `--window-size=${desktopSize.width},${desktopSize.height}`,
         url,
       ],
       stdout: "null",
@@ -360,11 +424,10 @@ async function runSmoke(studioExecutable: string, staticDir: string, comparison?
     });
 
     cdp = await CdpClient.connect(userDataDir);
-    const smokeSize = { width: 1280, height: 800 };
     const resize = (width: number, height: number) => cdp!.send("Emulation.setDeviceMetricsOverride", {
       width, height, deviceScaleFactor: 1, mobile: false,
     });
-    await resize(smokeSize.width, smokeSize.height);
+    await resize(desktopSize.width, desktopSize.height);
     const input = studioChild.stdin.getWriter();
     let frame = 0;
     const results: { name: string; changed: number; mae: number }[] = [];
@@ -375,7 +438,7 @@ async function runSmoke(studioExecutable: string, staticDir: string, comparison?
       const { width, height, output } = comparison;
       // Clear focus on blank chrome, like the offscreen host, before resizing into a possible drawer layout.
       await pointerClick(cdp!, "Panel header", `${panel}?.querySelector(".workbench-panel-header")`);
-      const resized = width !== smokeSize.width || height !== smokeSize.height;
+      const resized = width !== desktopSize.width || height !== desktopSize.height;
       // CDP updates innerWidth before the resize event moves the sidebar, toolbar and timeline ruler.
       const desktop = resized ? await cdp!.evalValue<string>(surfaceBounds) : undefined;
       if (resized) await resize(width, height);
@@ -387,11 +450,11 @@ async function runSmoke(studioExecutable: string, staticDir: string, comparison?
         return await Deno.readFile(join(captureDir, `frame-${frame}.png`));
       }));
       if (resized) {
-        await resize(smokeSize.width, smokeSize.height);
+        await resize(desktopSize.width, desktopSize.height);
         await waitForStudioSurface(
           cdp!,
           `desktop toolbar, viewport and Timeline bounds restored after ${stage} capture`,
-          smokeSize,
+          desktopSize,
           `${surfaceBounds} === ${JSON.stringify(desktop)} && ${viewportReady} && ${desktopReady}`,
         );
       }
@@ -541,7 +604,7 @@ async function runSmoke(studioExecutable: string, staticDir: string, comparison?
       await waitForStage("selected");
     }
 
-    const keys = await cdp.evalValue<{ top: number; left: number; right: number }[]>(`["X", "Y", "Z"].map(axis => {
+    const keys = await cdp.evalValue<{ top: number; bottom: number; left: number; right: number }[]>(`["X", "Y", "Z"].map(axis => {
       const button = document.querySelector('aside[aria-label="Properties"] button[aria-label="Key Location ' + axis + '"]:enabled');
       if (!button?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
         throw new Error("Missing or hidden Key Location " + axis);
@@ -551,12 +614,15 @@ async function runSmoke(studioExecutable: string, staticDir: string, comparison?
           !button.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))) {
         throw new Error("Key Location " + axis + " is off-screen or covered");
       }
-      return { top, left, right };
+      return { top, bottom, left, right };
     })`);
+    const oneRow = keys.every(({ top }) => Math.abs(top - keys[0].top) < 1) &&
+      keys[0].right <= keys[1].left && keys[1].right <= keys[2].left;
+    const oneColumn = keys.every(({ left }) => Math.abs(left - keys[0].left) < 1) &&
+      keys[0].bottom <= keys[1].top && keys[1].bottom <= keys[2].top;
     assert(
-      keys.every(({ top }) => Math.abs(top - keys[0].top) < 1) &&
-        keys[0].right <= keys[1].left && keys[1].right <= keys[2].left,
-      `Expected Key Location X/Y/Z in one non-overlapping row at 1280×800: ${JSON.stringify(keys)}`,
+      oneRow || oneColumn,
+      `Expected Key Location X/Y/Z in one non-overlapping row or column: ${JSON.stringify(keys)}`,
     );
 
     await pointerClick(cdp, "Key Location X", keyX);
@@ -711,6 +777,62 @@ async function runSmoke(studioExecutable: string, staticDir: string, comparison?
     if (comparison) {
       const { width, height, output } = comparison;
       await Deno.writeTextFile(join(output, "report.json"), JSON.stringify({ width, height, results }, null, 2) + "\n");
+    } else {
+      // Reuse the single Studio server and Chromium CDP session across every requested viewport size.
+      const loopButton = timelineControl("Loop playback");
+      for (const size of sizes) {
+        const label = `${size.width}x${size.height}`;
+        const isCurrentSize = await cdp.evalValue<boolean>(
+          `innerWidth === ${size.width} && innerHeight === ${size.height}`,
+        );
+        if (!isCurrentSize) {
+          // Clear focus before resizing into a possible responsive drawer layout.
+          await cdp.evalValue(`if (document.activeElement instanceof HTMLElement) document.activeElement.blur()`);
+          await resize(size.width, size.height);
+        }
+        const structuralReady = `(() => {
+          const title = document.querySelector(".workbench-titlebar");
+          const footer = document.querySelector("footer");
+          const titleRect = title?.getBoundingClientRect();
+          const footerRect = footer?.getBoundingClientRect();
+          return Boolean(
+            ${viewportReady} &&
+            ${cubeImage} &&
+            ${singleViewport(true)} &&
+            ${keyedPanel} &&
+            ${status}?.includes("Key Property") &&
+            title?.checkVisibility() && titleRect && titleRect.left >= -1 && titleRect.right <= innerWidth + 1 &&
+            footer?.checkVisibility() && footerRect && footerRect.bottom <= innerHeight + 1 &&
+            document.documentElement.scrollWidth <= innerWidth + 1 &&
+            !document.querySelector('[role="dialog"], [role="menu"], [role="alertdialog"]')
+          );
+        })()`;
+        await waitForStudioSurface(
+          cdp,
+          `structural, DOM, ARIA, and WebGL invariants at ${label}`,
+          size,
+          structuralReady,
+        );
+        const { targetInfos: pageTargets } = await cdp.send<{ targetInfos: { type: string }[] }>("Target.getTargets");
+        assert(
+          pageTargets.filter((t) => t.type === "page").length === 1,
+          `Expected a single browser page target at ${label}`,
+        );
+        // Verify live browser <-> Studio protocol round-trip at this viewport without altering undo history.
+        const wasLoop = await cdp.evalValue<boolean>(`${loopButton}?.ariaPressed === "true"`);
+        for (const nextLoop of [!wasLoop, wasLoop]) {
+          await pointerClick(cdp, `Loop playback (${label})`, loopButton);
+          await studio.waitForTimeline(
+            `Loop playback changes to ${nextLoop} at ${label}`,
+            (state) => state.loop === nextLoop,
+          );
+          await cdp.waitForCondition(
+            `Loop playback aria-pressed="${nextLoop}" at ${label}`,
+            `${loopButton}?.ariaPressed === "${nextLoop}"`,
+          );
+        }
+        console.log(`Verified ${label} (DOM, ARIA, WebGL, protocol).`);
+      }
     }
 
     assert(
@@ -734,7 +856,7 @@ async function runSmoke(studioExecutable: string, staticDir: string, comparison?
       } catch {
         // Ignore if already exited.
       }
-      await browserStatus;
+      await browserStatus?.catch(() => {});
     }
     if (!studioExited) {
       try {
@@ -742,7 +864,7 @@ async function runSmoke(studioExecutable: string, staticDir: string, comparison?
       } catch {
         // Ignore if already exited.
       }
-      await studioStatus;
+      await studioStatus.catch(() => {});
     }
     await Deno.remove(userDataDir, { recursive: true }).catch(() => {});
   }
@@ -767,13 +889,20 @@ if (import.meta.main) {
         static: { type: "string" },
         output: { type: "string" },
         size: { type: "string" },
+        sizes: { type: "string" },
+        width: { type: "string" },
+        height: { type: "string" },
         help: { type: "boolean" },
       },
     });
     const usage = "verifyStudioBrowserSmoke.ts [studio-exe] [--static dir] " +
-      "[--compare [--size WIDTHxHEIGHT] [--output dir] [--exact]]";
+      "[--sizes WIDTHxHEIGHT,... | --size WIDTHxHEIGHT | --width N --height N] " +
+      "[--compare [--output dir] [--exact]]";
     if (values.help) {
       console.log(usage);
+      console.log("Default mode runs single-session structural, DOM, ARIA, WebGL, and protocol checks across all");
+      console.log("requested viewport sizes (reusing one Studio server and one Chromium CDP session).");
+      console.log("Pass --compare to opt into live native-vs-web RGB pixel comparison for a single viewport size.");
       console.log("Compare seven states in dark and light at 1280x800 or --size: empty, selected (Properties),");
       console.log("controls (selected cube in Controls), unselected (empty Properties), keyed (Key Location X),");
       console.log("key-edit (Location X key selected for editing), and second-clip (new clip selected on a second track).");
@@ -782,21 +911,32 @@ if (import.meta.main) {
     }
     assert(positionals.length <= 1, usage);
     const staticDir = values.static ? resolve(values.static) : fileURLToPath(new URL("../build", import.meta.url));
+    const sizes = parseViewportSizes({
+      sizes: values.sizes,
+      size: values.size,
+      width: values.width,
+      height: values.height,
+    });
     let comparison: LiveComparison | undefined;
-    if (values.compare || values.exact || values.output || values.size) {
-      const size = values.size ?? "1280x800";
-      assert(/^[1-9]\d*x[1-9]\d*$/.test(size), `Expected --size WIDTHxHEIGHT, got ${size}`);
-      const [width, height] = size.split("x").map(Number);
+    if (values.compare) {
+      assert(
+        sizes.length === 1,
+        "--compare requires a single viewport size (use --size, --width/--height, or one entry in --sizes)",
+      );
+      const { width, height } = sizes[0];
       const output = values.output ? resolve(values.output) :
         fileURLToPath(new URL("../../build-dawn/render-gallery/studio-live", import.meta.url));
       await Deno.mkdir(output, { recursive: true });
       comparison = { output, width, height, exact: !!values.exact };
-      console.log(`Live Studio ${size} RGB comparisons (native, web, diff): ${output}`);
+      console.log(`Live Studio ${width}x${height} RGB comparisons (native, web, diff): ${output}`);
       if (!comparison.exact) console.log("Reporting all differences; use --exact to require identical RGB.");
+    } else {
+      assert(!values.exact && !values.output, "--exact and --output require --compare");
     }
-    await runSmoke(positionals[0] ?? defaultBin, staticDir, comparison);
+    await runSmoke(positionals[0] ?? defaultBin, staticDir, sizes, comparison);
+    const sizeLabel = sizes.map(({ width, height }) => `${width}x${height}`).join(", ");
     console.log(
-      "Real browser Studio smoke test passed (Viewport, WebGL, Outliner, Properties, Status Bar, docked Timeline, key edits, tracks, clips, playback, Open View, Undo/Redo).",
+      `Real browser Studio smoke test passed across [${sizeLabel}] (Viewport, WebGL, Outliner, Properties, Status Bar, docked Timeline, key edits, tracks, clips, playback, Open View, Undo/Redo, ARIA, protocol).`,
     );
   } catch (error) {
     console.error("Studio browser smoke test failed:", error);

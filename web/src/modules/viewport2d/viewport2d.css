@@ -1,3 +1,4 @@
+@layer views {
 .rvis-viewport2d-frame {
   display: flex;
   flex-direction: column;
@@ -283,4 +284,5 @@
     scrollbar-width: thin;
     pointer-events: auto;
   }
+}
 }

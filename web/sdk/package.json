@@ -1,0 +1,12 @@
+{
+  "name": "@rmlui/visual",
+  "version": "1.0.16",
+  "type": "module",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts"
+    },
+    "./builder": "../sdk.mjs"
+  }
+}

@@ -63,6 +63,21 @@ export function createNodeGraphViewport(options: NodeGraphViewportOptions): Node
     return dispose;
   });
 
+  const liveRegion = doc.createElement("div");
+  liveRegion.setAttribute("role", "status");
+  liveRegion.setAttribute("aria-live", "polite");
+  liveRegion.setAttribute("aria-atomic", "true");
+  liveRegion.className = "sr-only";
+  liveRegion.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;";
+  canvas.parentElement?.appendChild(liveRegion);
+  const originalOnSelect = options.onSelect;
+  const wrappedOptions: NodeGraphViewportOptions = {
+    ...options,
+    onSelect: (hit) => {
+      liveRegion.textContent = hit ? `${t("Selected")}: ${hit.id}` : "";
+      originalOnSelect?.(hit);
+    },
+  };
   let remove: (() => void) | undefined;
   let menuOpen = false;
   function dismiss() {
@@ -80,6 +95,7 @@ export function createNodeGraphViewport(options: NodeGraphViewportOptions): Node
     dismiss,
     dispose() {
       disposeText();
+      liveRegion.remove();
       for (const [name, value] of previous) {
         if (value === null) canvas.removeAttribute(name);
         else canvas.setAttribute(name, value);
@@ -143,5 +159,5 @@ export function createNodeGraphViewport(options: NodeGraphViewportOptions): Node
       ), doc.createDocumentFragment());
     };
   }
-  return createCanvas(options, tools);
+  return createCanvas(wrappedOptions, tools);
 }

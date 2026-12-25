@@ -12,7 +12,10 @@ const result = await build({
     write: false,
     minify: false,
     target: "esnext",
-    rollupOptions: { external: ["node:assert"] },
+    rollupOptions: {
+      external: ["node:assert"],
+      output: { inlineDynamicImports: true },
+    },
     lib: {
       entry: "scripts/workbenchViewChecks.ts",
       formats: ["es"],

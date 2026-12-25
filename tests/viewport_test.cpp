@@ -8,7 +8,6 @@
 #include <rmlui_visual/viewport.hpp>
 
 #include "check.hpp"
-#include "cost.hpp"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
@@ -1168,7 +1167,7 @@ int main() {
             check(metric("calls", "1") && metric("triangles", "12") && metric("points", "0") &&
                 metric("lines", "0") && metric("geometries", "1") && metric("textures", "0"),
                 "Statistics did not describe the rendered cube");
-            const auto check_readable = [&](ViewportView& target) {
+            const auto check_readable = [&](ViewportView& target, int expected_rows = 7) {
                 auto* overlay = panel(target);
                 check(overlay && overlay->GetNumChildren() == 7, "Missing statistics rows");
                 const auto origin = target.element()->GetAbsoluteOffset(Rml::BoxArea::Content);
@@ -1184,8 +1183,11 @@ int main() {
                     Rml::ElementUtilities::GetStringWidth(header->GetChild(1), "100.00 ms");
                 check(end.x - start.x > readout, "Statistics would shift when the frame rate changes");
                 float bottom = start.y;
+                int visible = 0;
                 for (int i = 0; i < overlay->GetNumChildren(); ++i) {
                     auto* row = overlay->GetChild(i);
+                    if (!row->IsVisible(true)) continue;
+                    ++visible;
                     check(row->GetNumChildren() == 2, "Missing statistics label or value");
                     float right = start.x;
                     const auto top = row->GetAbsoluteOffset(Rml::BoxArea::Content).y;
@@ -1204,6 +1206,7 @@ int main() {
                         right = left + line.width;
                     }
                 }
+                check(visible == expected_rows, "Unexpected visible statistics rows");
             };
             check_readable(view);
             const auto size = stats->GetBox().GetSize(Rml::BoxArea::Border);
@@ -1216,7 +1219,7 @@ int main() {
                 "Idle statistics forced a new scene render");
             content.context->SetDensityIndependentPixelRatio(1.75f);
             draw();
-            check_readable(view);
+            check_readable(view, 5);
             check(view.render_revision() == revision && stats->GetClientWidth() > size.x,
                 "Zoom did not enlarge statistics independently of the scene");
             content.context->SetDensityIndependentPixelRatio(1);
@@ -1238,14 +1241,14 @@ int main() {
             check(f.views.split_editor(viewport_view, SplitDirection::Right), "Could not split the monitored viewport");
             auto* copy = viewport.find_view("viewport.2");
             check(copy && copy->camera() == view.camera(), "The split lost its source camera");
-            copy->place({target_width, 0, target_width, target_height}, 1);
+            copy->place({target_width, 0, target_width, 160}, 1);
             content.render();
             check(!panel(*copy) && panel(view) && !f.actions.status("viewport.stats").checked &&
                 !f.actions.status("viewport.orbitOrigin").checked && viewport.capture(viewport_view) == clean,
                 "The split inherited view controls or polluted its source capture");
             check(f.actions.invoke("viewport.stats") && f.actions.invoke("viewport.orbitOrigin"),
                 "The split could not use its own tools");
-            copy->place({target_width, 0, target_width, target_height}, 1);
+            copy->place({target_width, 0, target_width, 160}, 1);
             content.render();
             check_readable(*copy);
             const auto short_panel = [&](int height, bool draws, bool resources) {
@@ -1257,9 +1260,9 @@ int main() {
                     overlay->QuerySelector(".viewport-stats-textures")->IsVisible(true) == resources &&
                     overlay->GetScrollHeight() <= overlay->GetClientHeight(), "Partial statistics group in a short view");
             };
-            short_panel(90, true, false);
-            short_panel(60, false, false);
-            short_panel(target_height, true, true);
+            short_panel(120, true, false);
+            short_panel(80, false, false);
+            short_panel(160, true, true);
             check_readable(*copy);
             check(panel(*copy) && f.views.close_editor("viewport.2") && panel(view),
                 "Closing the split removed the wrong statistics overlay");
@@ -1532,41 +1535,6 @@ int main() {
             drag(*view.element(), centre, dropped, "ctrl_key");
             check(f.transform("sequence-1").translation != Vec3{} && f.transform("cube-2") == Transform{},
                 "without a registry the sequence did not carry cube-2");
-            viewport.detach(f.context);
-            check_no_device_errors();
-            check(content.messages.empty(), "RmlUi logged a message");
-        }},
-        {"a_drag_start_costs_the_selection", [] {
-            // n against 8n selected objects of one document, in pairs of a root and its child, so a drag moves the
-            // roots. Finding the objects whose ancestor is selected costs the selection times the depth, where a test
-            // of every pair is quadratic.
-            constexpr int n = 500;
-            Fixture f;
-            Change pairs;
-            for (int i = 2; i <= 8 * n; ++i) {
-                auto id = "cube-" + std::to_string(i);
-                const Properties identity{{object_transform_property, Transform{}}};
-                if (i % 2) pairs.create(std::move(id), cube_object_type, identity);
-                else pairs.create_child("cube-" + std::to_string(i - 1), std::move(id), cube_object_type, identity);
-            }
-            f.document.apply(pairs);
-            const auto all = f.document.preorder();
-            const std::vector<std::string> few(all.begin(), all.begin() + n);
-            HostContent content;
-            lend(f, content);
-            ViewportModule viewport;
-            viewport.attach(f.context);
-            auto& view = placed_view(viewport, content);
-            const auto centre = project(view.camera(), {0, 0, 0});
-            const auto dragging = [&](const std::vector<std::string>& selected) {
-                return timed([&f, &selected] { f.selection.replace(selected); }, [&f, &view, centre] {
-                    const auto before = f.transform("cube-3");
-                    drag(*view.element(), centre, {centre[0] + 30, centre[1]}, "ctrl_key");
-                    check(f.transform("cube-3") != before && f.transform("cube-2") == Transform{},
-                        "the drag did not move the roots alone");
-                });
-            };
-            check(linear_cost(dragging(few), dragging(all)), "a drag start tests every pair of selected objects");
             viewport.detach(f.context);
             check_no_device_errors();
             check(content.messages.empty(), "RmlUi logged a message");

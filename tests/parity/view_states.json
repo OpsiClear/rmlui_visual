@@ -1,0 +1,70 @@
+{
+  "_rule": "describe_view_state shows a failure whose why and next are empty as its what, trimmed, with no period added; any other failure is formatted by format_user_message.",
+  "defaults": {
+    "loading": "Loading…",
+    "empty": "Nothing to show yet. Content appears here when the source sends it.",
+    "partial": "Showing {shown} of {total}. The rest could not be loaded.",
+    "stale": "May be out of date",
+    "failure": { "what": "Could not load this view", "why": "Nothing is shown here", "next": "Reopen the view to try again" }
+  },
+  "messages": [
+    { "message": { "what": "Could not save scene.png", "why": "Nothing was written", "next": "Choose another folder and save again", "details": "error 13" },
+      "text": "Could not save scene.png. Nothing was written. Choose another folder and save again.",
+      "withDetails": "Could not save scene.png. Nothing was written. Choose another folder and save again. Details: error 13." },
+    { "message": { "what": "Loading stopped!", "why": "", "next": "Retry…", "details": "" },
+      "text": "Loading stopped! Retry…", "withDetails": "Loading stopped! Retry…" },
+    { "message": { "what": "Could not save", "why": "", "next": "", "details": "" },
+      "text": "Could not save.", "withDetails": "Could not save." }
+  ],
+  "states": [
+    { "view": "table", "state": "loading", "text": "Loading rows…" },
+    { "view": "table", "state": "empty", "text": "No rows yet. Rows appear here when the source publishes them." },
+    { "view": "table", "state": "stale", "text": "May be out of date" },
+    { "view": "jobs", "state": "loading", "text": "Loading jobs…" },
+    { "view": "jobs", "state": "empty", "text": "No jobs yet. Start a task to see its progress here." },
+    { "view": "collection", "state": "loading", "text": "Loading…" },
+    { "view": "collection", "state": "empty", "text": "No items yet. Items appear here when the source lists them." },
+    { "view": "controls", "state": "empty", "text": "No controls yet. Controls appear here when a script or the host adds them." },
+    { "view": "log", "state": "empty", "text": "No log output yet. Messages appear here as tasks run." },
+    { "view": "scatter", "state": "empty", "text": "No points to plot. Points appear when the source sends samples." },
+    { "view": "channels", "state": "empty", "text": "No channels yet. Channels appear when the source lists them." },
+    { "view": "viewport2d", "state": "loading", "text": "Loading image…" },
+    { "view": "viewport2d", "state": "empty", "text": "Nothing to show yet. Images appear here when the host adds a layer." },
+    { "view": "viewport2d", "state": "partial", "text": "Showing {shown} of {total} tiles. Retry to load the rest.",
+      "action": { "id": "viewport2d.retryTiles", "label": "Retry" } }
+  ],
+  "failures": [
+    { "view": "table", "what": "Could not load rows", "why": "This table has nothing to show", "next": "Reopen the view to try again" },
+    { "view": "jobs", "what": "Could not load jobs", "why": "Running tasks are not listed", "next": "Reopen the view to try again" },
+    { "view": "collection", "what": "Could not load items", "why": "This list has nothing to show", "next": "Reopen the view to try again" },
+    { "view": "scatter", "what": "Could not load the plot data", "why": "The plot is not drawn", "next": "Retry", "action": { "id": "retry", "label": "Retry" } },
+    { "view": "histogram", "what": "Could not load the histogram", "why": "The range controls still work", "next": "Retry", "action": { "id": "retry", "label": "Retry" } },
+    { "view": "channels", "what": "Could not read the channel list", "why": "Channel settings are hidden", "next": "Reload the document or fix the script that sets it" },
+    { "view": "viewport2d", "what": "The 2D view stopped drawing", "why": "The image and its overlays are hidden", "next": "Retry, or reload the page if it fails again",
+      "action": { "id": "viewport2d.restart", "label": "Retry" } },
+    { "view": "viewer", "what": "The viewer stopped", "why": "The viewport hit an error it cannot recover from", "next": "Reload to restore the session",
+      "action": { "id": "viewer.reload", "label": "Reload" } },
+    { "view": "filePicker", "what": "The file picker could not open", "why": "No path was chosen", "next": "Type the path in the field instead" }
+  ],
+  "waits": [
+    { "view": "table", "wait": "instant", "text": "" },
+    { "view": "table", "wait": "brief", "text": "" },
+    { "view": "table", "wait": "short", "text": "Loading rows…" },
+    { "view": "table", "wait": "long", "query": true, "text": "Still loading rows. The host has not answered for 10 seconds. Change the filter or sort to try again." },
+    { "view": "table", "wait": "long", "text": "Still loading rows. The host has not answered for 10 seconds. Check the connection, or keep waiting." },
+    { "view": "jobs", "wait": "long", "text": "Still loading jobs. The host has not answered for 10 seconds. Check the connection, or keep waiting." },
+    { "view": "collection", "wait": "long", "text": "Still loading items. The host has not answered for 10 seconds. Check the connection, or keep waiting." },
+    { "view": "viewport2d", "wait": "long", "text": "Still loading the image. The host has not answered for 10 seconds. Check the connection, or keep waiting." },
+    { "view": "log", "wait": "long", "text": "Still loading content. The host has not answered for 10 seconds. Check the connection, or keep waiting." }
+  ],
+  "hostFailures": [
+    { "view": "table", "message": { "what": "Source unavailable at C:/data/run1", "why": "", "next": "" },
+      "text": "Source unavailable at C:/data/run1" },
+    { "view": "table", "message": { "what": "Source unavailable at C:/data/run1", "why": "", "next": "Reopen the view to try again" },
+      "text": "Source unavailable at C:/data/run1. Reopen the view to try again." },
+    { "view": "table", "message": { "what": "Source unavailable   ", "why": "", "next": "" },
+      "text": "Source unavailable" },
+    { "view": "table", "message": { "what": "Source unavailable.", "why": "", "next": "Reopen the view to try again" },
+      "text": "Source unavailable. Reopen the view to try again." }
+  ]
+}

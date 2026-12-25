@@ -1,0 +1,399 @@
+{
+  "schemaVersion": 1,
+  "description": "Single source of truth for workbench contrast roles. Consumed by tools/design_tokens/contrast_roles_gen.py (emitting C++ and TypeScript tables) and tools/design_rules/contrast_roles.py.",
+  "selection_fills": [
+    {
+      "name": "table-selection",
+      "id": "list.activeSelectionBackground",
+      "surface": "editor.background"
+    },
+    {
+      "name": "table-inactive-selection",
+      "id": "list.inactiveSelectionBackground",
+      "surface": "panel.background"
+    },
+    {
+      "name": "toolbar-selection",
+      "id": "button.background",
+      "surface": "panel.background",
+      "targets": ["web"]
+    }
+  ],
+  "roles": [
+    {
+      "name": "input-border",
+      "kind": "role_on",
+      "candidates": ["input.border", "descriptionForeground", "foreground"],
+      "papers": [
+        ["input.background"],
+        ["dropdown.background"],
+        ["dropdown.listBackground"],
+        ["menu.background"],
+        ["editorWidget.background"],
+        ["sideBar.background"],
+        ["panel.background"],
+        ["quickInput.background"],
+        ["list.hoverBackground", "quickInput.background"],
+        ["editor.background"]
+      ],
+      "minimum": 3
+    },
+    {
+      "name": "placeholder",
+      "kind": "role_on",
+      "candidates": ["input.placeholderForeground", "descriptionForeground", "foreground"],
+      "papers": [
+        ["input.background"],
+        ["quickInput.background"]
+      ],
+      "minimum": 4.5
+    },
+    {
+      "name": "property-label",
+      "kind": "role_on",
+      "candidates": ["descriptionForeground", "sideBar.foreground", "foreground"],
+      "papers": [
+        ["sideBar.background"],
+        ["editor.background"],
+        ["panel.background"]
+      ],
+      "minimum": 4.5
+    },
+    {
+      "name": "property-secondary",
+      "kind": "role",
+      "id": "icon.foreground",
+      "fill": "sideBar.background",
+      "minimum": 4.5,
+      "fallback": "sideBar.foreground"
+    },
+    {
+      "name": "property-disabled",
+      "kind": "role",
+      "id": "disabledForeground",
+      "fill": "input.background",
+      "minimum": 4.5,
+      "fallback": "descriptionForeground"
+    },
+    {
+      "name": "property-border",
+      "kind": "role",
+      "id": "input.border",
+      "fill": "input.background",
+      "minimum": 3,
+      "fallback": "icon.foreground"
+    },
+    {
+      "name": "property-thumb",
+      "kind": "role",
+      "id": "progressBar.background",
+      "fill": "sideBar.background",
+      "minimum": 3,
+      "fallback": "focusBorder"
+    },
+    {
+      "name": "focus-ring",
+      "kind": "role_on",
+      "candidates": ["focusBorder", "foreground"],
+      "papers": [
+        ["editor.background"],
+        ["sideBar.background"],
+        ["panel.background"],
+        ["menu.background"],
+        ["quickInput.background"],
+        ["input.background"],
+        ["activityBar.background"],
+        ["statusBar.background"],
+        ["titleBar.activeBackground"],
+        ["editorGroupHeader.tabsBackground"],
+        ["notifications.background"],
+        ["editorWidget.background"],
+        ["dropdown.background"],
+        ["list.hoverBackground", "sideBar.background"],
+        ["list.hoverBackground", "editor.background"],
+        ["list.hoverBackground", "panel.background"],
+        ["list.focusBackground", "sideBar.background"],
+        ["list.focusBackground", "editor.background"],
+        ["list.focusBackground", "panel.background"],
+        ["list.activeSelectionBackground", "sideBar.background"],
+        ["list.activeSelectionBackground", "editor.background"],
+        ["list.activeSelectionBackground", "panel.background"],
+        ["list.inactiveSelectionBackground", "sideBar.background"],
+        ["list.inactiveSelectionBackground", "editor.background"],
+        ["list.inactiveSelectionBackground", "panel.background"],
+        ["list.hoverBackground", "quickInput.background"],
+        ["button.secondaryBackground"],
+        ["button.secondaryHoverBackground"],
+        ["toolbar.hoverBackground", "sideBar.background"],
+        ["toolbar.hoverBackground", "panel.background"],
+        ["toolbar.hoverBackground", "titleBar.activeBackground"]
+      ],
+      "minimum": 3,
+      "solid": true
+    },
+    {
+      "name": "focus-inner",
+      "kind": "role_on",
+      "candidates": ["button.foreground", "editor.background", "foreground"],
+      "papers": [
+        ["button.background"],
+        ["button.hoverBackground"]
+      ],
+      "minimum": 3
+    },
+    {
+      "name": "icon-muted",
+      "kind": "role_on",
+      "candidates": ["disabledForeground", "descriptionForeground", "icon.foreground"],
+      "papers": [
+        ["panel.background"],
+        ["toolbar.hoverBackground", "panel.background"],
+        ["list.hoverBackground", "panel.background"]
+      ],
+      "minimum": 3
+    },
+    {
+      "name": "warning-icon",
+      "kind": "role_on",
+      "candidates": ["notificationsWarningIcon.foreground", "charts.yellow", "foreground"],
+      "papers": [
+        ["notifications.background"],
+        ["sideBar.background"],
+        ["editor.background"],
+        ["panel.background"]
+      ],
+      "minimum": 3
+    },
+    {
+      "name": "alert-badge",
+      "kind": "role_on",
+      "candidates": ["activityWarningBadge.foreground"],
+      "papers": [
+        ["activityWarningBadge.background", "activityBar.background"]
+      ],
+      "minimum": 4.5
+    },
+    {
+      "name": "toolbar-panel",
+      "kind": "role_on",
+      "candidates": ["titleBar.activeForeground", "foreground"],
+      "papers": [
+        ["toolbar.hoverBackground", "titleBar.activeBackground"],
+        ["toolbar.hoverBackground"]
+      ],
+      "minimum": 4.5
+    },
+    {
+      "name": "checkbox-border",
+      "kind": "role",
+      "id": "checkbox.border",
+      "fill": "checkbox.background",
+      "minimum": 3,
+      "fallback": "icon.foreground"
+    },
+    {
+      "name": "checkbox-mark",
+      "kind": "role",
+      "id": "button.foreground",
+      "fill": "button.background",
+      "minimum": 4.5
+    },
+    {
+      "name": "checkbox-hover-mark",
+      "kind": "role",
+      "id": "button.foreground",
+      "fill": "button.hoverBackground",
+      "minimum": 4.5
+    },
+    {
+      "name": "button-border",
+      "kind": "role_on",
+      "candidates": ["button.secondaryBorder", "descriptionForeground", "foreground"],
+      "papers": [
+        ["button.secondaryBackground", "sideBar.background"],
+        ["button.secondaryBackground", "editor.background"],
+        ["button.secondaryBackground", "panel.background"],
+        ["button.secondaryBackground", "notifications.background"],
+        ["button.secondaryBackground", "quickInput.background"],
+        ["button.secondaryBackground", "editorWidget.background"],
+        ["sideBar.background"],
+        ["editor.background"],
+        ["panel.background"],
+        ["notifications.background"],
+        ["quickInput.background"],
+        ["editorWidget.background"]
+      ],
+      "minimum": 3
+    },
+    {
+      "name": "panel-action-border",
+      "kind": "role",
+      "id": "panel.border",
+      "fill": "panel.background",
+      "minimum": 3,
+      "fallback": "descriptionForeground"
+    },
+    {
+      "name": "activity-separator",
+      "kind": "role",
+      "id": "descriptionForeground",
+      "fill": "activityBar.background",
+      "minimum": 3,
+      "fallback": "activityBar.foreground"
+    },
+    {
+      "name": "activity-label",
+      "kind": "role",
+      "id": "activityBar.inactiveForeground",
+      "fill": "activityBar.background",
+      "minimum": 4.5,
+      "fallback": "activityBar.foreground"
+    },
+    {
+      "name": "timeline-clip",
+      "kind": "role",
+      "id": "editor.foreground",
+      "fill": "charts.blue",
+      "minimum": 4.5,
+      "surface": "panel.background"
+    },
+    {
+      "name": "timeline-clip-muted",
+      "kind": "role",
+      "id": "editor.foreground",
+      "fill": "disabledForeground",
+      "minimum": 4.5,
+      "surface": "panel.background"
+    },
+    {
+      "name": "timeline-clip-selected",
+      "kind": "role",
+      "id": "editor.foreground",
+      "fill": "list.activeSelectionBackground",
+      "minimum": 4.5,
+      "surface": "panel.background"
+    },
+    {
+      "name": "muted",
+      "kind": "role",
+      "id": "disabledForeground",
+      "fill": "sideBar.background",
+      "minimum": 4.5,
+      "fallback": "descriptionForeground"
+    },
+    {
+      "name": "menu-muted",
+      "kind": "role",
+      "id": "disabledForeground",
+      "fill": "menu.background",
+      "minimum": 4.5,
+      "fallback": "descriptionForeground"
+    },
+    {
+      "name": "status-muted",
+      "kind": "role",
+      "id": "disabledForeground",
+      "fill": "statusBar.background",
+      "minimum": 4.5,
+      "fallback": "statusBar.foreground"
+    },
+    {
+      "name": "selection",
+      "kind": "role",
+      "id": "list.focusAndSelectionOutline",
+      "fill": "list.activeSelectionBackground",
+      "minimum": 3,
+      "fallback": "menu.selectionBorder"
+    },
+    {
+      "name": "dialog-label",
+      "kind": "tone",
+      "id": "descriptionForeground",
+      "fill": "editorWidget.background",
+      "minimum": 4.5
+    },
+    {
+      "name": "dialog-link",
+      "kind": "tone",
+      "id": "textLink.foreground",
+      "fill": "editorWidget.background",
+      "minimum": 4.5
+    },
+    {
+      "name": "dialog-error",
+      "kind": "tone",
+      "id": "errorForeground",
+      "fill": "editorWidget.background",
+      "minimum": 4.5
+    },
+    {
+      "name": "dialog-focus",
+      "kind": "tone",
+      "id": "focusBorder",
+      "fill": "editorWidget.background",
+      "minimum": 3
+    },
+    {
+      "name": "dialog-field",
+      "kind": "tone",
+      "id": "input.foreground",
+      "fill": "input.background",
+      "minimum": 4.5,
+      "surface": "editorWidget.background"
+    },
+    {
+      "name": "dialog-button",
+      "kind": "tone",
+      "id": "button.foreground",
+      "fill": "button.background",
+      "minimum": 4.5,
+      "surface": "editorWidget.background",
+      "targets": ["web"]
+    },
+    {
+      "name": "dialog-button-hover",
+      "kind": "tone",
+      "id": "button.foreground",
+      "fill": "button.hoverBackground",
+      "minimum": 4.5,
+      "surface": "editorWidget.background",
+      "targets": ["web"]
+    },
+    {
+      "name": "dialog-secondary-hover",
+      "kind": "tone",
+      "id": "button.secondaryForeground",
+      "fill": "button.secondaryHoverBackground",
+      "minimum": 4.5,
+      "surface": "editorWidget.background"
+    },
+    {
+      "name": "quick-pick-detail",
+      "kind": "tone",
+      "id": "descriptionForeground",
+      "fill": "quickInput.background",
+      "minimum": 4.5
+    },
+    {
+      "name": "quick-pick-heading",
+      "kind": "tone",
+      "id": "pickerGroup.foreground",
+      "fill": "quickInput.background",
+      "minimum": 4.5
+    },
+    {
+      "name": "quick-pick-selection",
+      "kind": "tone",
+      "id": "quickInputList.focusForeground",
+      "fill": "quickInputList.focusBackground",
+      "minimum": 4.5,
+      "surface": "quickInput.background"
+    }
+  ],
+  "aliases": [
+    {
+      "name": "property-focus",
+      "target": "focus-ring"
+    }
+  ]
+}

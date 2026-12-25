@@ -1,0 +1,127 @@
+/* A list has no border. It paints the background of the part it sits in, as VS Code's parts do beneath their lists:
+   the side bar's, the panel's or the editor's. */
+.workbench-collection { position: absolute; box-sizing: border-box; overflow-x: hidden; overflow-y: auto; clip: always;
+    color: var(--vscode-foreground);
+    --collection-background: var(--vscode-sideBar-background);
+    background-color: var(--collection-background); pointer-events: auto; }
+.workbench-collection.panel { --collection-background: var(--vscode-panel-background); background-color: var(--collection-background); }
+.workbench-collection.editor { --collection-background: var(--vscode-editor-background); background-color: var(--collection-background); }
+.workbench-collection .collection-content { display: block; position: relative; pointer-events: none; }
+/* The default row is exactly --size-row: one row line plus its borders. */
+.workbench-collection .collection-row { position: absolute; left: 0; width: 100%; box-sizing: border-box; pointer-events: auto;
+    margin: 0; padding: 0 var(--space-3); line-height: var(--line-row); font-size: var(--font-body); text-align: left;
+    white-space: nowrap; overflow: hidden; border: var(--border-width) transparent; color: var(--vscode-foreground); }
+/* A state fills the whole row: its border takes the fill's color. A list selects with the active colors only while it
+   has focus. Its focused row fills with list.focusBackground over any hover unless it is selected, and outlines in
+   list.focusOutline, or list.focusAndSelectionOutline when selected, as VS Code's lists do. */
+.workbench-collection .collection-row:hover { background-color: var(--vscode-list-hoverBackground);
+    border-color: var(--vscode-list-hoverBackground); }
+.workbench-collection.focused .collection-row:focus { background-color: var(--vscode-list-focusBackground); }
+.workbench-collection .collection-row.selected { background-color: var(--vscode-list-inactiveSelectionBackground);
+    border-color: var(--vscode-list-inactiveSelectionBackground); color: var(--vscode-list-inactiveSelectionForeground); }
+body:not(.contrast) .workbench-collection.tree:not(.focused) .collection-row.selected {
+    decorator: rv-rounded-box(var(--vscode-list-inactiveSelectionBackground) transparent surface) border-box; }
+.workbench-collection.focused .collection-row.selected {
+    background-color: var(--vscode-list-activeSelectionBackground);
+    border-color: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
+.workbench-collection.focused .collection-row:focus { border-color: var(--vscode-list-focusOutline); }
+.workbench-collection.focused .collection-row.selected:focus {
+    border-color: var(--vscode-list-focusAndSelectionOutline); }
+/* A tree's indent and twisty, an icon slot, the label with its description, then a badge at the end. */
+.workbench-collection .collection-line { display: flex; align-items: center; width: 100%; height: 100%; pointer-events: none; }
+.workbench-collection .collection-indent { display: block; flex: 0 1 var(--space-indent); }
+/* Borrow the leading inset for the disclosure. Let it cover the row's own focus border, not the next row. */
+.workbench-collection.tree .collection-row { padding-left: 0; overflow: visible; }
+.workbench-collection .collection-disclosure { display: flex; align-items: center; justify-content: center;
+    flex: 0 0 var(--size-pointer-target); height: var(--size-pointer-target); cursor: pointer; pointer-events: auto; }
+.workbench-collection .collection-disclosure .icon, .workbench-collection .collection-icon .icon { display: block; }
+.workbench-collection .collection-icon { display: flex; align-items: center; justify-content: center;
+    flex: 0 0 var(--size-icon-s); height: var(--size-icon-s); margin-right: var(--space-icon); }
+.workbench-collection .collection-swatch { display: block; width: var(--size-swatch); height: var(--size-swatch);
+    border-radius: var(--radius-s); }
+/* The label takes only the width the badge leaves, so a long name cannot squeeze a short count. */
+.workbench-collection .collection-label { display: flex; align-items: center; flex: 1 1 0; min-width: var(--size-icon-s); }
+.workbench-collection .collection-title, .workbench-collection .collection-detail { display: block; min-width: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+/* RmlUi measures a percentage max-width as zero here, so let the title shrink instead. */
+.workbench-collection .collection-title { flex: 0 1 auto; padding-right: 0.05em; margin-right: -0.05em; }
+.workbench-collection.tree .collection-row.selected .collection-title { font-weight: normal; }
+/* The description shrinks first, as VS Code's label description gives way to the name. */
+.workbench-collection .collection-detail { flex: 0 1000 auto; margin-left: var(--space-description);
+    font-size: var(--font-description); color: var(--workbench-contrast-property-label); opacity: 1; }
+/* Flex layout can leave a box a fraction narrower than its text, and RmlUi then drops whole letters for an ellipsis.
+   Let the text run slightly into padding that a negative margin takes back, so the row keeps its spacing. The title's
+   smaller slack covers its share of a shrinking description. */
+.workbench-collection .collection-detail, .workbench-collection .collection-badge span {
+    padding-right: 0.2em; margin-right: -0.2em; }
+.workbench-collection .collection-detail.detail-hidden { display: none; }
+/* A block label gives each line the full width remaining after the fixed slots, even for unbroken text. */
+.workbench-collection .collection-row.multiline { line-height: var(--line-body); }
+.workbench-collection .multiline .collection-label { display: block; }
+.workbench-collection .multiline .collection-title, .workbench-collection .multiline .collection-detail {
+    margin: 0; padding: 0; }
+.workbench-collection .collection-row.wrapped { height: auto; min-height: var(--size-row);
+    padding-top: var(--border-width); padding-bottom: var(--border-width); }
+.workbench-collection .wrapped .collection-line { height: auto; }
+/* Text that wraps grows downward. The disclosure and the icon stay beside its first line. The disclosure's glyph is as
+   large as its target elsewhere, so that it takes the pointer beyond a short line. */
+.workbench-collection .wrapped .collection-disclosure, .workbench-collection .wrapped .collection-icon {
+    align-self: flex-start; height: var(--line-body); }
+.workbench-collection .wrapped .collection-disclosure .icon { width: var(--size-pointer-target);
+    height: var(--size-pointer-target); line-height: var(--size-pointer-target); pointer-events: auto; }
+.workbench-collection .wrapped .collection-title, .workbench-collection .wrapped .collection-detail {
+    white-space: normal; word-break: break-word; overflow: visible; text-overflow: clip; }
+/* A row that starts a new part of the list has a line above it, in the middle of the space that its metrics leave. */
+.workbench-collection .separated { overflow: visible; }
+.workbench-collection .collection-separator { position: absolute; display: block; left: 0; right: 0; bottom: 100%;
+    height: 0; margin-bottom: var(--border-width); padding-bottom: var(--space-2);
+    border-top: var(--border-width) var(--vscode-panel-border); pointer-events: none; }
+/* A progress row draws only VS Code's progress bit along its bottom: VS Code's progress bar has no track. */
+.workbench-collection .collection-progress { position: absolute; display: block; left: var(--space-3); right: var(--space-3);
+    bottom: 0; height: var(--border-indicator); pointer-events: none; }
+.workbench-collection .collection-progress span { display: block; height: 100%;
+    background-color: var(--vscode-progressBar-background); }
+.workbench-collection .collection-progress .indeterminate { width: 24%; margin-left: 38%; }
+/* A flex badge measures its text before the cap. Let long counts yield to the label and disclosure. */
+.workbench-collection .collection-badge { display: flex; justify-content: center; max-width: 40%;
+    margin-left: var(--space-3); padding: 0 var(--space-2);
+    min-width: var(--size-badge); box-sizing: border-box; border-radius: var(--radius-badge); font-size: var(--font-caption);
+    line-height: var(--line-badge); text-align: center; border: var(--border-width) var(--vscode-contrastBorder);
+    background-color: var(--vscode-badge-background); color: var(--vscode-badge-foreground); pointer-events: none; }
+.workbench-collection .collection-badge span { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.workbench-collection .collection-status { padding: var(--space-3); font-size: var(--font-body); line-height: var(--line-body);
+    word-break: break-word; border-width: var(--border-width); border-color: transparent; tab-index: auto; }
+.workbench-collection .collection-status:not(:only-child) { display: block; box-sizing: border-box;
+    color: var(--vscode-foreground); }
+/* RmlUi expands variable-bearing border shorthands in unordered batches. Keep the marker overrides longhand. */
+.workbench-collection .collection-status.loading, .workbench-collection .collection-status.error {
+    border-left-width: var(--border-indicator); }
+.workbench-collection .collection-status.loading { border-left-color: var(--workbench-contrast-property-thumb); }
+.workbench-collection .collection-status.error { color: var(--vscode-errorForeground);
+    border-left-color: var(--vscode-errorForeground); }
+.keyboard-navigation .workbench-collection .collection-status:focus { border-color: var(--workbench-contrast-focus-ring); }
+/* RmlUi caps inline blocks to the available width. A percentage max-width resolves against zero during intrinsic sizing. */
+.workbench-collection .collection-empty-action { display: inline-block; vertical-align: top; box-sizing: border-box;
+    width: auto; height: auto; min-height: var(--size-control);
+    padding: 0 var(--space-3); margin: 0 var(--space-3) var(--space-3); font-size: var(--font-body);
+    line-height: var(--line-control); text-align: center; white-space: nowrap;
+    color: var(--vscode-button-foreground); background-color: transparent;
+    border: var(--border-width) transparent; border-radius: var(--radius);
+    --action-fill: var(--vscode-button-background); --action-edge: var(--vscode-button-border);
+    decorator: rv-rounded-box(var(--action-fill) var(--action-edge) var(--collection-background)) border-box; }
+.workbench-collection .collection-empty-action.constrained { white-space: normal; word-break: break-word; }
+/* An empty panel offers an optional next step, not the workspace's primary command. */
+.workbench-collection.panel .collection-empty-action {
+    color: var(--vscode-foreground); --action-fill: var(--vscode-panel-background);
+    --action-edge: var(--workbench-contrast-panel-action-border); }
+.workbench-collection .collection-empty-action:hover { --action-fill: var(--vscode-button-hoverBackground);
+    --action-edge: var(--vscode-contrastActiveBorder); border-color: transparent; }
+.workbench-collection.panel .collection-empty-action:hover {
+    --action-fill: var(--vscode-toolbar-hoverBackground); --action-edge: var(--workbench-contrast-panel-action-border); }
+.keyboard-navigation .workbench-collection .collection-empty-action:focus,
+.keyboard-navigation .workbench-collection.panel .collection-empty-action:focus {
+    --action-edge: var(--workbench-contrast-focus-ring); border-color: transparent; }
+body.contrast .workbench-collection button.collection-empty-action:disabled,
+body .workbench-collection button.collection-empty-action:disabled {
+    opacity: 1; color: var(--workbench-contrast-muted); background-color: transparent;
+    border-color: var(--vscode-panel-border); decorator: none; cursor: unavailable; }

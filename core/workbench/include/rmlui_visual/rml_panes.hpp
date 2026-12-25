@@ -5,9 +5,17 @@
 #include <string>
 #include <string_view>
 
-namespace Rml { class Element; }
+namespace Rml {
+class Context;
+class Element;
+class ElementDocument;
+}
 
 namespace rmlui_visual {
+
+class Workbench;
+struct Frame;
+struct ViewPaneDescriptor;
 
 enum class PaneOverflow { Clip, Visible, Auto };
 
@@ -42,11 +50,23 @@ public:
     // Showing a pane restores the host's display style from before it was hidden.
     bool set_visible(std::string_view id, bool visible);
 
+    // Wire on_layout, on_visibility_changed, and on_focus for a mounted pane matching view.id.
+    // The workbench and framebuffer_scale reference must outlive the view callbacks.
+    void bind(ViewPaneDescriptor& view, const Workbench& workbench, const float& framebuffer_scale);
+
     // The host retains ownership of borrowed nodes and may unload its document.
     // An ID with an expired element can be reused.
     Rml::Element* element(std::string_view id) const;
     bool unmount(std::string_view id);
     void clear();
 };
+
+// Synchronize a host RML context and document with the active workbench theme, DPI scale,
+// and reduced motion policy. Returns true when the stylesheet changed and was reapplied.
+bool sync_host_document(const Workbench& workbench, const Frame& frame,
+    Rml::Context& content, Rml::ElementDocument& document,
+    std::string_view host_rcss, std::string& applied_theme,
+    int pixel_width = 0, int pixel_height = 0,
+    bool include_views_stylesheet = true);
 
 }

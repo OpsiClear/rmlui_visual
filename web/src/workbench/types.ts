@@ -391,6 +391,8 @@ export interface JobEntry {
   cancelled: boolean;
   cancellable: boolean;
   finished: boolean;
+  indeterminate?: boolean;
+  etaSeconds?: number | null;
 }
 
 export interface JobsSnapshot {

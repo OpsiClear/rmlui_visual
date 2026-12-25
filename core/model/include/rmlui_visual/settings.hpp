@@ -66,6 +66,9 @@ public:
     const SettingValue* override_value(SettingScope, std::string_view id) const;
     // Session, then workspace, then user, then the definition's initial value.
     const SettingValue& value(std::string_view id) const;
+    bool bool_value(std::string_view id) const;
+    double number_value(std::string_view id) const;
+    std::string_view text_value(std::string_view id) const;
     const SettingValue& inherited(SettingScope, std::string_view id) const;
     // Whether the user or the workspace has a value of its own. A hidden setting never counts.
     bool modified(std::string_view id) const;
@@ -86,6 +89,12 @@ public:
 };
 
 float ui_text_scale(const Settings&);
+
+// Typed accessors for SettingValue (manifest booleans are stored as "on" / "off" strings).
+std::optional<bool> setting_bool(const SettingValue& value);
+std::optional<double> setting_number(const SettingValue& value);
+std::optional<std::string_view> setting_text(const SettingValue& value);
+SettingValue make_bool_setting(bool enabled);
 
 // A value as settings files, context keys and the web host hold it: a toggle as a boolean, a framework percentage as a
 // number, and a theme as its preset ID.

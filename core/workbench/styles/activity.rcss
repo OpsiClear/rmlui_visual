@@ -1,0 +1,56 @@
+.activity button { position: relative; border-width: 0; border-radius: 0; background-color: transparent;
+    color: var(--vscode-activityBar-inactiveForeground); }
+.activity-views button.selected, .activity button.checked {
+    color: var(--vscode-activityBar-foreground); background-color: transparent; }
+.activity button:hover { color: var(--vscode-activityBar-foreground); background-color: transparent; }
+.activity button:active { color: var(--vscode-activityBar-foreground); background-color: transparent; }
+/* The top margin and border box each occupy half the gap, outside both buttons' hit areas. */
+.activity .activity-separator { display: block; flex-shrink: 0; box-sizing: border-box;
+    margin: var(--space-2) var(--space-3) 0; height: var(--space-2);
+    border-top: var(--border-width) var(--workbench-contrast-activity-separator); pointer-events: none; focus: none; }
+.activity.horizontal .activity-separator { display: none; }
+.activity .active-indicator { display: none; position: absolute; left: 0; top: 0; bottom: 0;
+    width: var(--border-indicator); background-color: var(--vscode-activityBar-activeBorder); pointer-events: none; }
+.activity button.selected .active-indicator { display: block; }
+.activity.right .active-indicator { left: auto; right: 0; }
+.activity.horizontal .active-indicator { left: 0; right: 0; top: auto; bottom: 0; margin: 0 auto;
+    width: var(--size-icon-m); height: var(--border-indicator); }
+.activity.bottom .active-indicator { top: 0; bottom: auto; }
+/* A checked utility has a short toggle mark, not a second selected destination. */
+.activity button.checked .active-indicator { display: block; left: 0; right: 0; top: auto; bottom: 0; margin: 0 auto;
+    width: var(--size-swatch); height: var(--border-indicator); background-color: var(--vscode-activityBar-foreground); }
+/* Leave one border width between the selection edge and the focus ring, even on a compact strip. */
+.activity .focus-ring { display: none; position: absolute; pointer-events: none; border-radius: 0;
+    top: var(--border-indicator); bottom: var(--border-indicator); left: var(--border-indicator); right: var(--border-indicator);
+    margin: var(--border-width); border: var(--border-width) var(--workbench-activity-focus); }
+body.keyboard-navigation .activity button:focus .focus-ring { display: block; border-color: var(--workbench-activity-focus); }
+.activity .activity-badge { position: absolute; right: var(--space-3); top: var(--space-6); bottom: auto; min-width: var(--size-badge);
+    height: var(--size-badge); box-sizing: border-box; padding: 0 var(--space-1); border: var(--border-width) transparent;
+    border-radius: var(--radius-badge); font-size: var(--font-micro); font-weight: normal; line-height: var(--line-badge); text-align: center;
+    pointer-events: none; color: var(--vscode-activityBarBadge-foreground);
+    --activity-badge-fill: var(--vscode-activityBarBadge-background);
+    decorator: rv-rounded-box(var(--activity-badge-fill) transparent var(--vscode-activityBar-background)) padding-box; }
+.activity .activity-badge.alert { --activity-badge-fill: var(--vscode-activityWarningBadge-background);
+    color: var(--vscode-activityWarningBadge-foreground); }
+body.contrast .activity .activity-badge { decorator: none; background-color: var(--activity-badge-fill); }
+.activity.horizontal .activity-badge, .activity.compact .activity-badge {
+    right: var(--space-1); top: auto; bottom: var(--space-1); min-width: var(--size-badge-s);
+    height: var(--size-badge-s); border-radius: var(--radius-badge-s); line-height: var(--line-badge-s); }
+.activity .activity-label { display: none; }
+.activity.labeled { width: var(--size-rail-labeled); }
+.activity.labeled .activity-views button { height: var(--size-rail-labeled-item); padding-top: var(--space-3);
+    align-items: flex-start; font-size: var(--size-icon-l); line-height: var(--size-icon-l); white-space: nowrap; }
+.activity.labeled .activity-views .control-icon { top: var(--space-3); bottom: auto; margin: 0 auto; }
+.activity.labeled .activity-badge { top: var(--space-3); right: var(--space-icon); max-width: 25%;
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.activity.labeled .activity-label { display: block; position: absolute; bottom: var(--space-3);
+    left: var(--space-icon); right: var(--space-icon); height: var(--line-tight); line-height: var(--line-tight);
+    font-size: var(--font-small); font-weight: normal; text-align: center; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; pointer-events: none; focus: none; }
+.activity button:not(.selected):not(:hover):not(:disabled) .activity-label {
+    color: var(--workbench-contrast-activity-label); }
+#tooltip.activity-tooltip { padding: var(--space-2) var(--space-3); max-width: var(--size-popup-max);
+    box-sizing: border-box; word-break: break-word;
+    font-size: var(--font-small); line-height: var(--line-body); color: var(--vscode-editorHoverWidget-foreground);
+    background-color: var(--vscode-editorHoverWidget-background);
+    border: var(--border-width) var(--vscode-editorHoverWidget-border); border-radius: 0; filter: none; }

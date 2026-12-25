@@ -36,7 +36,7 @@ inline constexpr auto theme_light = "light";
 inline constexpr auto theme_system = "system";
 inline constexpr auto theme_hc_dark = "hc-dark";
 inline constexpr auto theme_hc_light = "hc-light";
-inline constexpr std::initializer_list<const char*> theme_presets = {"dark-2026", "light-2026", "high-contrast-dark", "high-contrast-light", "dark-plus", "light-plus", "dark-modern", "light-modern", "visual-studio-dark", "visual-studio-light", "abyss", "kimbie-dark", "monokai", "monokai-dimmed", "quiet-light", "red", "solarized-dark", "solarized-light", "tomorrow-night-blue", "dracula", "one-dark-pro", "github-dark", "nord", "catppuccin-mocha", "gruvbox-dark"};
+inline constexpr std::initializer_list<const char*> theme_presets = {"obsidian", "paper", "dark-2026", "light-2026", "high-contrast-dark", "high-contrast-light", "dark-plus", "light-plus", "dark-modern", "light-modern", "visual-studio-dark", "visual-studio-light", "abyss", "kimbie-dark", "monokai", "monokai-dimmed", "quiet-light", "red", "solarized-dark", "solarized-light", "tomorrow-night-blue", "dracula", "one-dark-pro", "github-dark", "nord", "catppuccin-mocha", "gruvbox-dark"};
 inline constexpr double scale_minimum = 0.5;
 inline constexpr double scale_maximum = 3.0;
 inline constexpr double scale_step = 0.25;
@@ -45,7 +45,7 @@ inline constexpr auto language_default = "auto";
 inline constexpr std::initializer_list<const char*> language_choices = {"auto", "en", "es", "fr", "de", "pt-BR", "it", "zh-CN", "zh-TW", "ja", "ko", "ru", "tr", "nl", "pl", "id", "vi"};
 
 inline constexpr auto theme_default = "dark";
-inline constexpr std::initializer_list<const char*> theme_choices = {"dark", "light", "hc-dark", "hc-light", "dark-plus", "light-plus", "dark-modern", "light-modern", "visual-studio-dark", "visual-studio-light", "abyss", "kimbie-dark", "monokai", "monokai-dimmed", "quiet-light", "red", "solarized-dark", "solarized-light", "tomorrow-night-blue"};
+inline constexpr std::initializer_list<const char*> theme_choices = {"dark", "light", "hc-dark", "hc-light", "dark-2026", "light-2026", "dark-plus", "light-plus", "dark-modern", "light-modern", "visual-studio-dark", "visual-studio-light", "abyss", "kimbie-dark", "monokai", "monokai-dimmed", "quiet-light", "red", "solarized-dark", "solarized-light", "tomorrow-night-blue"};
 inline constexpr AppearanceSetting theme = {
     theme_setting, "Color Theme", "Appearance", "dark", theme_choices};
 

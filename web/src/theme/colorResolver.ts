@@ -8,6 +8,13 @@ import {
   UNSET_COLOR_FALLBACKS,
   WORKBENCH_CONTRAST_TOKENS,
 } from "./generated/designTokens.generated.ts";
+import {
+  CONTRAST_ROLE_ALIAS_SPECS,
+  CONTRAST_ROLE_ON_SPECS,
+  CONTRAST_ROLE_SPECS,
+  CONTRAST_TONE_SPECS,
+  SELECTION_FILL_SPECS,
+} from "./generated/contrastRoles.generated.ts";
 
 export type ThemeRgba = { r: number; g: number; b: number; a: number };
 export type ColorCustomizations = Record<string, string | ThemeRgba | null>;
@@ -194,6 +201,8 @@ export function resolveColorRegistry(
   }
   const memo = new Map<string, Color | null>();
   const active = new Set<string>();
+  const path: string[] = [];
+  const cyclic = new Set<string>();
   const hasCustom = (id: string) => Object.hasOwn(customizations, id);
   const defines = (id: string) =>
     hasCustom(id)
@@ -258,10 +267,18 @@ export function resolveColorRegistry(
     }
     if (memo.has(id)) return memo.get(id)!;
     const entry = entries.get(id);
-    if (!entry || active.has(id)) return null;
+    if (!entry) return null;
+    if (active.has(id)) {
+      const first = path.indexOf(id);
+      for (let i = first; i < path.length; ++i) cyclic.add(path[i]);
+      return null;
+    }
     active.add(id);
-    const result = evaluate(entry.defaults[theme.type] ?? entry.defaults.dark);
+    path.push(id);
+    let result = evaluate(entry.defaults[theme.type] ?? entry.defaults.dark);
+    path.pop();
     active.delete(id);
+    if (cyclic.has(id)) result = null;
     memo.set(id, result);
     return result;
   }
@@ -382,11 +399,9 @@ export function resolveThemeVariablesFromResolved(
     const selection = color(id);
     return formatCssColor(blend(base, selection, Math.round(255 * selection.a) / 255));
   }
-  const panelColor = color("panel.background");
-  result["--workbench-contrast-table-selection"] = selectionFill("list.activeSelectionBackground", editor);
-  result["--workbench-contrast-table-inactive-selection"] =
-    selectionFill("list.inactiveSelectionBackground", panelColor);
-  result["--workbench-contrast-toolbar-selection"] = selectionFill("button.background", panelColor);
+  for (const spec of SELECTION_FILL_SPECS) {
+    result[`--workbench-contrast-${spec.name}`] = selectionFill(spec.id, color(spec.surface));
+  }
   const white = rgba(255, 255, 255), black = rgba(0, 0, 0);
   const extreme = (paper: ThemeRgba) => contrastRatio(white, paper) > contrastRatio(black, paper) ? white : black;
   /** The color itself, or the nearest one toward black or white that is readable. */
@@ -421,42 +436,54 @@ export function resolveThemeVariablesFromResolved(
   function tone(name: string, id: string, fill: string, minimum: number, surface = editor) {
     result[`--workbench-contrast-${name}`] = readableTone(id, paintOver(color(fill), surface), minimum);
   }
-  role("input-border", "input.border", "input.background", 3, "descriptionForeground");
-  role("placeholder", "input.placeholderForeground", "input.background", 4.5, "descriptionForeground");
-  role("property-label", "descriptionForeground", "sideBar.background", 4.5, "sideBar.foreground");
-  role("property-secondary", "icon.foreground", "sideBar.background", 4.5, "sideBar.foreground");
-  role("property-disabled", "disabledForeground", "input.background", 4.5, "descriptionForeground");
-  role("property-border", "input.border", "input.background", 3, "icon.foreground");
-  role("property-thumb", "progressBar.background", "sideBar.background", 3, "focusBorder");
-  role("property-focus", "focusBorder", "input.background", 3, "input.foreground");
-  role("checkbox-border", "checkbox.border", "checkbox.background", 3, "icon.foreground");
-  role("checkbox-mark", "button.foreground", "button.background", 4.5);
-  role("checkbox-hover-mark", "button.foreground", "button.hoverBackground", 4.5);
-  role("button-border", "button.secondaryBorder", "button.secondaryBackground", 3, "descriptionForeground");
-  role("panel-action-border", "panel.border", "panel.background", 3, "descriptionForeground");
-  role("activity-separator", "descriptionForeground", "activityBar.background", 3, "activityBar.foreground");
-  role("activity-label", "activityBar.inactiveForeground", "activityBar.background", 4.5, "activityBar.foreground");
-  const panel = paintOver(panelColor, editor);
-  role("timeline-clip", "editor.foreground", "charts.blue", 4.5, undefined, panel);
-  role("timeline-clip-muted", "editor.foreground", "disabledForeground", 4.5, undefined, panel);
-  role("timeline-clip-selected", "editor.foreground", "list.activeSelectionBackground", 4.5, undefined, panel);
-  role("muted", "disabledForeground", "sideBar.background", 4.5, "descriptionForeground");
-  role("menu-muted", "disabledForeground", "menu.background", 4.5, "descriptionForeground");
-  role("status-muted", "disabledForeground", "statusBar.background", 4.5, "statusBar.foreground");
-  role("selection", "list.focusAndSelectionOutline", "list.activeSelectionBackground", 3, "menu.selectionBorder");
-  const dialog = paintOver(color("editorWidget.background"), editor);
-  tone("dialog-label", "descriptionForeground", "editorWidget.background", 4.5);
-  tone("dialog-link", "textLink.foreground", "editorWidget.background", 4.5);
-  tone("dialog-error", "errorForeground", "editorWidget.background", 4.5);
-  tone("dialog-focus", "focusBorder", "editorWidget.background", 3);
-  tone("dialog-field", "input.foreground", "input.background", 4.5, dialog);
-  tone("dialog-button", "button.foreground", "button.background", 4.5, dialog);
-  tone("dialog-button-hover", "button.foreground", "button.hoverBackground", 4.5, dialog);
-  tone("dialog-secondary-hover", "button.secondaryForeground", "button.secondaryHoverBackground", 4.5, dialog);
-  const picker = paintOver(color("quickInput.background"), editor);
-  tone("quick-pick-detail", "descriptionForeground", "quickInput.background", 4.5);
-  tone("quick-pick-heading", "pickerGroup.foreground", "quickInput.background", 4.5);
-  tone("quick-pick-selection", "quickInputList.focusForeground", "quickInputList.focusBackground", 4.5, picker);
+  // Multi-surface contrast roles matching native design_tokens.cpp (role_on).
+  const paperOf = (stack: readonly string[]) => {
+    let paper = paintOver(editor, black);
+    for (const layer of [...stack].reverse()) paper = paintOver(color(layer), paper);
+    return paper;
+  };
+  function roleOn(
+    name: string,
+    candidates: readonly string[],
+    papers: readonly (readonly string[])[],
+    minimum: number,
+    solid = false,
+  ) {
+    const surfaces = papers.map(paperOf);
+    const clears = (ink: ThemeRgba) =>
+      surfaces.every((paper) => contrastRatio(paintOver(ink, paper), paper) >= minimum);
+    for (const id of candidates) {
+      const ink = color(id);
+      if (ink.a === 0) continue;
+      if (clears(ink)) {
+        result[`--workbench-contrast-${name}`] = `var(${cssVar(id)})`;
+        return;
+      }
+      if (solid && ink.a < 1) {
+        const opaque = { ...ink, a: 1 };
+        if (clears(opaque)) {
+          result[`--workbench-contrast-${name}`] = formatCssColor(opaque);
+          return;
+        }
+      }
+    }
+    const worst = (candidate: ThemeRgba) =>
+      Math.min(...surfaces.map((paper) => contrastRatio(candidate, paper)));
+    result[`--workbench-contrast-${name}`] = formatCssColor(worst(white) >= worst(black) ? white : black);
+  }
+  const paintedSurface = (surface?: string) => surface ? paintOver(color(surface), editor) : editor;
+  for (const spec of CONTRAST_ROLE_SPECS) {
+    role(spec.name, spec.id, spec.fill, spec.minimum, spec.fallback, paintedSurface(spec.surface));
+  }
+  for (const spec of CONTRAST_ROLE_ON_SPECS) {
+    roleOn(spec.name, spec.candidates, spec.papers, spec.minimum, spec.solid);
+  }
+  for (const spec of CONTRAST_TONE_SPECS) {
+    tone(spec.name, spec.id, spec.fill, spec.minimum, paintedSurface(spec.surface));
+  }
+  for (const alias of CONTRAST_ROLE_ALIAS_SPECS) {
+    result[`--workbench-contrast-${alias.name}`] = result[`--workbench-contrast-${alias.target}`];
+  }
   result["--window-control-hover"] = light ? "#0000001a" : "#ffffff1a";
   result["--window-close-hover"] = "#e81123e6";
   if (hc) {

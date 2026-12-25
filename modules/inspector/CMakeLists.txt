@@ -1,5 +1,7 @@
 add_library(rmlui_visual_inspector STATIC
   src/controls_pane.cpp
+  src/controls_pane_commit.cpp
+  src/controls_pane_elements.cpp
   src/inspector_module.cpp
   src/properties_pane.cpp)
 add_library(rmlui_visual::inspector ALIAS rmlui_visual_inspector)

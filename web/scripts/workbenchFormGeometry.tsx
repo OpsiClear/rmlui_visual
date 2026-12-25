@@ -12,14 +12,14 @@ import type { CollectionSnapshot, PropertyField } from "../src/workbench/types.t
 import { ViewLayout } from "../src/workbench/viewLayout.ts";
 import { useWorkbenchAppearance } from "../src/workbench/workbenchAppearance.ts";
 import type { WorkbenchStore } from "../src/workbench/workbenchStore.ts";
-import { click, forcedColors, key, mouse, viewport } from "./workbenchBrowser.ts";
+import { click, forcedColors, key, mouse, painted, viewport } from "./workbenchBrowser.ts";
 
 const cases = [
   { width: 660, height: 760, dpr: 1, density: "compact", zoom: 1, text: 1, theme: "dark2026", inset: true, axisColumns: 1 },
   { width: 1320, height: 900, dpr: 1, density: "default", zoom: 1, text: 1, theme: "light2026", inset: false, axisColumns: 3 },
-  { width: 840, height: 720, dpr: 1.25, density: "default", zoom: 1.5, text: 1.3, theme: "light2026", inset: true, axisColumns: 1 },
+  { width: 960, height: 720, dpr: 1.25, density: "default", zoom: 1.5, text: 1.3, theme: "light2026", inset: true, axisColumns: 1 },
   { width: 900, height: 760, dpr: 1, density: "compact", zoom: 1.2, text: 1.1, theme: "highContrastDark", inset: false, axisColumns: 1 },
-  { width: 900, height: 760, dpr: 1, density: "default", zoom: 1, text: 1, theme: "highContrastLight", inset: false, axisColumns: 3 },
+  { width: 900, height: 760, dpr: 1, density: "default", zoom: 1, text: 1, theme: "highContrastLight", inset: false, axisColumns: 1 },
 ] as const;
 
 const long = "identifier0123456789".repeat(12);
@@ -216,7 +216,7 @@ async function checkResponsiveForm(store: WorkbenchStore) {
     store.setPropertyPanels({ task: [{ ...section, draft: "" }, entry, { ...histogram, value }, gain] });
   store.setCollections({});
   update({ histogram: [], pending: true });
-  const ready = document.defaultView!.workbenchTextReady!;
+  const ready = () => document.fonts.ready.then(painted);
   await ready();
   const root = find(".app-right-panel-area .workbench-inspector");
   const plot = () => find(".workbench-property-histogram", root);
@@ -311,7 +311,7 @@ async function checkPanels(store: WorkbenchStore) {
   const panel = find(".workbench-panel-content");
   for (const id of ["properties", "batch", "tree"]) {
     store.revealView(id);
-    await document.defaultView!.workbenchTextReady!();
+    await document.fonts.ready; await painted();
     const embedded = id === "batch";
     const root = find(embedded ? ".workbench-collection-task" : ".workbench-inspector", panel);
     const bounds = edges(root, id === "properties" ? metric("--space-5") : gutter);
@@ -424,7 +424,7 @@ async function checkGallery(store: WorkbenchStore, events: string[], ordinary: b
     throw new Error("Entry chevron intercepts the picker");
   }
   await key("End");
-  await document.defaultView!.workbenchTextReady!();
+  await document.fonts.ready; await painted();
   if (choice.selectedOptions[0]?.label !== long || store.propertyPanels().gallery[0].draft !== "existing") {
     throw new Error("Keyboard choice lost the long entry or did not update the panel");
   }
@@ -472,7 +472,7 @@ async function checkNarrowChooser(store: WorkbenchStore, ordinary: boolean, inse
   store.setCollections({ ...store.collections(), gallery: { ...gallery, gallery: { ...gallery.gallery!, title } } });
   const chooser = find(".workbench-gallery .workbench-collection-chooser");
   chooser.style.maxWidth = "calc(4lh + 2 * var(--space-3) + var(--size-input))";
-  await document.defaultView!.workbenchTextReady!();
+  await document.fonts.ready; await painted();
   const label = box(find("span:first-child", chooser));
   const status = box(find(".workbench-gallery-status", chooser));
   if (Math.min(label.width, status.width) < 1.25 * label.height || label.right > status.left ||
@@ -504,7 +504,7 @@ async function checkEmptyTimeline(store: WorkbenchStore, ordinary: boolean) {
   store.setViewKinds({ timeline: "custom" });
   store.addAction({ id: "sequence.add", title: "Add Sequence", placements: [] });
   store.replaceLayout(new ViewLayout([{ id: "timeline", defaultArea: "Panel", title: "Timeline" }]));
-  await document.defaultView!.workbenchTextReady!();
+  await document.fonts.ready; await painted();
   const content = find(".workbench-panel-content .workbench-view-content");
   const message = find('[role="status"]', content), action = find("button", content);
   const text = box(message), button = box(action);
@@ -517,7 +517,7 @@ async function checkEmptyTimeline(store: WorkbenchStore, ordinary: boolean) {
   }
 
   content.style.maxWidth = `${Math.max(text.width, button.width) + 2 * metric("--space-4")}px`;
-  await document.defaultView!.workbenchTextReady!();
+  await document.fonts.ready; await painted();
   if (box(action).top < box(message).bottom || content.scrollWidth > content.clientWidth + 1) {
     throw new Error("Narrow Timeline should wrap its action below the message without horizontal scrolling");
   }
@@ -559,17 +559,17 @@ async function exercise(sample: typeof cases[number], forced: boolean) {
     </ThemeProvider>
   ), document.getElementById("root")!);
   try {
-    await document.defaultView!.workbenchTextReady!();
+    await document.fonts.ready; await painted();
     checkVector(sample.axisColumns);
     if (sample.axisColumns === 3) {
       const group = find(".app-right-panel-area .workbench-property-controls--vector");
       const edit = find('input[aria-label="Offset X"]', group);
       edit.focus();
       group.style.maxWidth = `${box(group).width / 2}px`;
-      await document.defaultView!.workbenchTextReady!();
+      await document.fonts.ready; await painted();
       checkVector(1);
       group.style.removeProperty("max-width");
-      await document.defaultView!.workbenchTextReady!();
+      await document.fonts.ready; await painted();
       checkVector(3);
       if (document.activeElement !== edit) throw new Error("Vector reflow replaced the focused edit");
     }

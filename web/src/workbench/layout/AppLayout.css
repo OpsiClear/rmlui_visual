@@ -1,3 +1,4 @@
+@layer shell {
 /* App Shell - Root Grid Container & Panel Chrome */
 
 .app-shell {
@@ -237,4 +238,23 @@
   writing-mode: vertical-rl;
   transform: rotate(180deg);
   white-space: nowrap;
+}
+
+.app-zen-exit-pill {
+  position: fixed;
+  inset-block-start: var(--space-4);
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  z-index: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border: var(--border-width) solid var(--workbench-contrast-button-border);
+  border-radius: var(--radius-badge);
+  background-color: var(--vscode-editorWidget-background);
+  color: var(--vscode-editorWidget-foreground);
+  font-size: var(--font-small);
+  box-shadow: var(--shadow-s);
+}
 }

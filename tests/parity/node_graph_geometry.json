@@ -1,0 +1,99 @@
+{
+  "anchor_margin": [
+    {"args": [0], "expected": 0.25},
+    {"args": [10], "expected": 0.25},
+    {"args": [48], "expected": 0.25},
+    {"args": [120], "expected": 0.1},
+    {"args": [200], "expected": 0.06}
+  ],
+  "slot_offset": [
+    {"args": [0, 1], "expected": 0.5},
+    {"args": [0, 2], "expected": 0.1},
+    {"args": [1, 2], "expected": 0.9},
+    {"args": [0, 3], "expected": 0.1},
+    {"args": [1, 3], "expected": 0.5},
+    {"args": [2, 3], "expected": 0.9},
+    {"args": [1, 5], "expected": 0.3}
+  ],
+  "self_loop_delta": [
+    {"args": [0], "expected": 0.25},
+    {"args": [20], "expected": 0.25},
+    {"args": [40], "expected": 0.25},
+    {"args": [80], "expected": 0.125},
+    {"args": [200], "expected": 0.05}
+  ],
+  "lane_offset": [
+    {"args": [0, 0], "expected": 0},
+    {"args": [3, 0], "expected": 27},
+    {"args": [5, 0], "expected": 0},
+    {"args": [2, 20], "expected": 26},
+    {"args": [4, -20], "expected": 36}
+  ],
+  "shape_width_for_span": [
+    {"args": [120, 48, false], "expected": 240},
+    {"args": [120, 48, true], "expected": 140},
+    {"args": [200, 96, false], "expected": 268},
+    {"args": [200, 96, true], "expected": 208},
+    {"args": [400, 48, false], "expected": 376}
+  ],
+  "bezier_tension": [
+    {"args": [20, 100, 0], "expected": 34},
+    {"args": [200, 100, 0], "expected": 88},
+    {"args": [500, 100, 0], "expected": 175},
+    {"args": [100, -12, 50], "expected": 44},
+    {"args": [100, -12.5, 0], "expected": 108},
+    {"args": [300, -100, -160], "expected": 184},
+    {"args": [1000, -400, 400], "expected": 220}
+  ],
+  "cubic_point": [
+    {"args": [0, 0, 0, 200, 200, 200, 200, 0, -0.2], "expected": [0, 0]},
+    {"args": [0, 0, 0, 200, 200, 200, 200, 0, 0.0], "expected": [0, 0]},
+    {"args": [0, 0, 0, 200, 200, 200, 200, 0, 0.25], "expected": [31.25, 112.5]},
+    {"args": [0, 0, 0, 200, 200, 200, 200, 0, 0.5], "expected": [100, 150]},
+    {"args": [0, 0, 0, 200, 200, 200, 200, 0, 1.0], "expected": [200, 0]},
+    {"args": [0, 0, 0, 200, 200, 200, 200, 0, 1.4], "expected": [200, 0]}
+  ],
+  "cubic_tangent": [
+    {"args": [0, 0, 0, 200, 200, 200, 200, 0, -0.2], "expected": [0, 600]},
+    {"args": [0, 0, 0, 200, 200, 200, 200, 0, 0.0], "expected": [0, 600]},
+    {"args": [0, 0, 0, 200, 200, 200, 200, 0, 0.25], "expected": [225, 300]},
+    {"args": [0, 0, 0, 200, 200, 200, 200, 0, 0.5], "expected": [300, 0]},
+    {"args": [0, 0, 0, 200, 200, 200, 200, 0, 1.0], "expected": [0, -600]},
+    {"args": [0, 0, 0, 200, 200, 200, 200, 0, 1.4], "expected": [0, -600]}
+  ],
+  "step_overlaps_rect": [
+    {"args": [0, 50, 100, 50, 40, 40, 20, 20], "expected": true},
+    {"args": [100, 50, 0, 50, 40, 40, 20, 20], "expected": true},
+    {"args": [0, 40, 100, 40, 40, 40, 20, 20], "expected": false},
+    {"args": [40, 0, 40, 100, 40, 40, 20, 20], "expected": false},
+    {"args": [50, 50, 50, 50, 40, 40, 20, 20], "expected": true},
+    {"args": [0, 0, 30, 0, 40, 40, 20, 20], "expected": false}
+  ],
+  "inside_rounded_rect": [
+    {"args": [50, 20, 100, 40, 8], "expected": true},
+    {"args": [0, 0, 100, 40, 8], "expected": false},
+    {"args": [8, 0, 100, 40, 8], "expected": true},
+    {"args": [3, 3, 100, 40, 8], "expected": true},
+    {"args": [2, 2, 100, 40, 8], "expected": false},
+    {"args": [0, 0, 0, 0, 8], "expected": false},
+    {"args": [-1, 20, 100, 40, 8], "expected": false},
+    {"args": [101, 20, 100, 40, 8], "expected": false},
+    {"args": [50, 20, 100, 40, 100], "expected": true},
+    {"args": [1, 1, 100, 40, -5], "expected": true}
+  ],
+  "segment_distance_sq": [
+    {"args": [5, 5, 0, 0, 10, 0], "expected": 25},
+    {"args": [-3, 4, 0, 0, 10, 0], "expected": 25},
+    {"args": [13, 4, 0, 0, 10, 0], "expected": 25},
+    {"args": [3, 4, 5, 5, 5, 5], "expected": 5},
+    {"args": [5, 0, 0, 0, 10, 0], "expected": 0}
+  ],
+  "figure_anchors": [
+    {"node": {"x": 100, "y": 50, "width": 200, "height": 100}, "side": "left", "offset": 0.25, "expected": [184, 86]},
+    {"node": {"x": 100, "y": 50, "width": 200, "height": 100}, "side": "right", "offset": 0.75, "expected": [216, 86]},
+    {"node": {"x": 100, "y": 50, "width": 200, "height": 100}, "side": "top", "offset": 0.25, "expected": [150, 50]},
+    {"node": {"x": 100, "y": 50, "width": 200, "height": 100}, "side": "top", "offset": 0.5, "expected": [200, 50]},
+    {"node": {"x": 100, "y": 50, "width": 200, "height": 100}, "side": "bottom", "offset": 0.75, "expected": [250, 150]},
+    {"node": {"x": 100, "y": 50, "width": 200, "height": 100}, "side": "bottom", "offset": 0.02, "expected": [112, 150]}
+  ]
+}

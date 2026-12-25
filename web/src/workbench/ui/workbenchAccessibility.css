@@ -1,3 +1,4 @@
+@layer shell {
 .workbench-hover-popup,
 .rvis-dialog-content:has(.workbench-locked-hover) {
   box-sizing: border-box;
@@ -11,7 +12,7 @@
 }
 
 .workbench-hover-popup {
-  z-index: calc(var(--rvis-zIndex-popover) + 2);
+  z-index: calc(var(--z-popover) + 2);
   pointer-events: auto;
   white-space: pre-wrap;
   user-select: text;
@@ -45,7 +46,7 @@
 }
 
 .rvis-dialog-overlay:has(.workbench-locked-hover, .workbench-reader) {
-  z-index: calc(var(--rvis-zIndex-popover) + 1) !important;
+  z-index: calc(var(--z-popover) + 1);
 }
 
 .rvis-dialog-overlay:has(.workbench-locked-hover) {
@@ -101,4 +102,5 @@
   clip-path: inset(50%);
   white-space: nowrap;
   pointer-events: none;
+}
 }

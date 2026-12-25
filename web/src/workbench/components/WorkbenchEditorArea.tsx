@@ -209,13 +209,13 @@ function EditorGroup(props: EditorTreeProps & { group: EditorGroupLeaf }) {
           <div class="workbench-editor-start">
             <button
               type="button"
-              aria-label={t("Command Palette")}
+              aria-keyshortcuts={store.preferences.shortcut("workbench.action.showCommands")?.replace("Ctrl+", "Control+")}
               onClick={() => store.invokeAction("workbench.action.showCommands", {}, "click")}
             >
               <WorkbenchIcon name="terminal" />
               {t("Command Palette")}
               <Show when={store.preferences.shortcut("workbench.action.showCommands")}>
-                {(label) => <kbd class="workbench-keybinding-chip">{label()}</kbd>}
+                {(label) => <kbd class="workbench-keybinding-chip" aria-hidden="true">{label()}</kbd>}
               </Show>
             </button>
             <Show when={reopen()}>
@@ -229,7 +229,7 @@ function EditorGroup(props: EditorTreeProps & { group: EditorGroupLeaf }) {
                   <WorkbenchIcon name="history" />
                   {t(action().title)}
                   <Show when={action().shortcut}>
-                    {(label) => <kbd class="workbench-keybinding-chip">{label()}</kbd>}
+                    {(label) => <kbd class="workbench-keybinding-chip" aria-hidden="true">{label()}</kbd>}
                   </Show>
                 </button>
               )}

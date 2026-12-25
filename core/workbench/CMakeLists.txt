@@ -63,12 +63,19 @@ add_library(rmlui_visual_workbench STATIC
   src/widget_manager.cpp
   src/widgets.cpp
   src/workbench.cpp
+  src/workbench_accessibility.cpp
+  src/workbench_check.cpp
+  src/workbench_drag.cpp
   src/workbench_input.cpp
+  src/workbench_layout_io.cpp
   src/workbench_manifest.cpp
+  src/workbench_manifest_loader.cpp
   src/workbench_menus.cpp
   src/workbench_mounts.cpp
   src/workbench_regions.cpp
+  src/workbench_registration_settings.cpp
   src/workbench_runtime.cpp
+  src/workbench_tooltip.cpp
   "${harfbuzz_source}/src/harfbuzz.cc"
   "${sheenbidi_source}/Source/SheenBidi.c"
   "${CMAKE_CURRENT_BINARY_DIR}/RmlUi_Renderer_GL3.cpp"

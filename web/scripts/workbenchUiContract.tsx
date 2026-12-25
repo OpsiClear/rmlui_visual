@@ -1,5 +1,7 @@
 /// <reference path="../src/vite-env.d.ts" />
+import "../src/index.css";
 import "../src/component-styles.css";
+import "../src/App.css";
 import { createSignal, Show } from "solid-js";
 import { render } from "solid-js/web";
 import fixture from "../../tests/parity/workbench_ui.json" with { type: "json" };
@@ -9,14 +11,12 @@ import {
   VSCODE_BUILTIN_THEMES,
 } from "../src/theme/generated/vscodeBuiltinThemes.generated.ts";
 import { ThemeProvider } from "../src/theme/ThemeProvider.tsx";
+import { nativeThemes } from "../src/theme/themes/vscode/index.ts";
 import { mergeWithDefaults } from "../src/theme/VSCodeTheme.ts";
-import { installWorkbenchText } from "../src/workbench/typography/dom.ts";
 import { ContextMenu } from "../src/workbench/views/ContextMenu.tsx";
 import { DialogModal } from "../src/workbench/views/DialogModal.tsx";
 import { JobsView } from "../src/workbench/views/JobsView.tsx";
 import { TableView } from "../src/workbench/views/TableView.tsx";
-import "../src/App.css";
-import "../src/index.css";
 import { check_appearance } from "./workbenchAppearanceContract.tsx";
 import { check_chrome } from "./workbench_chrome.tsx";
 import { check_navigation } from "./workbench_navigation.tsx";
@@ -246,10 +246,7 @@ async function checkTheme(theme: BuiltinColorThemeData) {
     // Both portals acquire focus in a microtask; never mount a modal over the menu.
     setLayer("menu");
     await Promise.resolve();
-    const { painted, unsupported } = await textReady();
-    if (!painted || unsupported) {
-      throw new Error(`${theme.label}: ${painted} painted text runs, ${unsupported} unsupported`);
-    }
+    await document.fonts.ready;
     check("menu", '[role="menu"]');
     const buttons = check<HTMLButtonElement>(
       "menuItem",
@@ -290,10 +287,10 @@ async function run() {
   if (location.hash === "#node-graph") {
     scope = "web node graph";
     await checkNodeGraph();
-    await textReady();
+    await document.fonts.ready;
     return;
   }
-  const themes = Object.values(VSCODE_BUILTIN_THEMES);
+  const themes = [...Object.values(VSCODE_BUILTIN_THEMES), ...nativeThemes];
   expect("themes", fixture.themes, themes.map((theme) => theme.builtin));
   scope = fixture.themes.join(", ");
   validateFixture();
@@ -321,7 +318,7 @@ async function run() {
     }
   }
   scope = "workbench";
-  await textReady();
+  await document.fonts.ready;
   if (failures.length) throw new Error(failures.join("\n"));
 }
 
@@ -331,8 +328,6 @@ function fail(error: unknown) {
 }
 globalThis.addEventListener("error", (event) => fail(event.error ?? event.message));
 globalThis.addEventListener("unhandledrejection", (event) => fail(event.reason));
-const detachText = installWorkbenchText(document);
-const textReady = document.defaultView!.workbenchTextReady!;
 run().then(() => {
   result.uiResult ??= "ok";
-}, fail).finally(detachText);
+}, fail);

@@ -1,4 +1,4 @@
-import { createMemo, Match, onCleanup, Show, Switch } from "solid-js";
+import { createMemo, lazy, Match, onCleanup, Show, Suspense, Switch } from "solid-js";
 import type { PropertyField, PropertyKeyState, PropertyPanelPresentation, Viewport2DState } from "../workbench/types.ts";
 import { agentViewId, type WorkbenchStore } from "../workbench/workbenchStore.ts";
 import { useEditorView } from "../workbench/editorDocuments.ts";
@@ -8,17 +8,39 @@ import {
   CollectionView,
 } from "../modules/scene/CollectionView.tsx";
 import { LogView } from "../workbench/views/LogView.tsx";
-import { TableView } from "../workbench/views/TableView.tsx";
-import { JobsView } from "../workbench/views/JobsView.tsx";
 import { t } from "../workbench/locale.ts";
-import { DocumentGuiPanel } from "../modules/inspector/DocumentGuiPanel.tsx";
-import { PropertyPanelView } from "../modules/inspector/PropertyPanelView.tsx";
 import { useViewer } from "../session/ViewerContext.tsx";
-import { TimelineBar } from "../modules/timeline/index.ts";
-import { Viewport2DView } from "../modules/viewport2d/Viewport2DView.tsx";
-import { Assistant } from "./chrome/Assistant.tsx";
 import { accessibleIconName } from "../icons/iconNames.ts";
 import { IconLabel } from "../icons/WorkbenchIcon.tsx";
+
+const LazyTableView = lazy(async () => {
+  const mod = await import("../workbench/views/TableView.tsx");
+  return { default: mod.TableView };
+});
+const LazyJobsView = lazy(async () => {
+  const mod = await import("../workbench/views/JobsView.tsx");
+  return { default: mod.JobsView };
+});
+const LazyDocumentGuiPanel = lazy(async () => {
+  const mod = await import("../modules/inspector/DocumentGuiPanel.tsx");
+  return { default: mod.DocumentGuiPanel };
+});
+const LazyPropertyPanelView = lazy(async () => {
+  const mod = await import("../modules/inspector/PropertyPanelView.tsx");
+  return { default: mod.PropertyPanelView };
+});
+const LazyTimelineBar = lazy(async () => {
+  const mod = await import("../modules/timeline/TimelineBar.tsx");
+  return { default: mod.TimelineBar };
+});
+const LazyViewport2DView = lazy(async () => {
+  const mod = await import("../modules/viewport2d/Viewport2DView.tsx");
+  return { default: mod.Viewport2DView };
+});
+const LazyAssistant = lazy(async () => {
+  const mod = await import("./chrome/Assistant.tsx");
+  return { default: mod.Assistant };
+});
 
 const noInvalidations = {};
 
@@ -32,11 +54,13 @@ function AssistantPanel() {
   return (
     <Show when={viewer.layer1State.agentSnapshot()}>
       {(snapshot) => (
-        <Assistant
-          state={snapshot()}
-          drafts={viewer.layer1State.assistantDrafts}
-          send={(command) => viewer.websocketConnected() && viewer.layer1Sender.sendAgentCommand(command)}
-        />
+        <Suspense fallback={<div class="workbench-view-empty" role="status">{t("Loading")}</div>}>
+          <LazyAssistant
+            state={snapshot()}
+            drafts={viewer.layer1State.assistantDrafts}
+            send={(command) => viewer.websocketConnected() && viewer.layer1Sender.sendAgentCommand(command)}
+          />
+        </Suspense>
       )}
     </Show>
   );
@@ -83,7 +107,11 @@ function TimelinePanel(props: { store: WorkbenchStore }) {
           </div>
         }
       >
-        {(controller) => <TimelineBar {...controller} />}
+        {(controller) => (
+          <Suspense fallback={<div class="workbench-view-empty workbench-view-empty--compact" role="status">{t("Loading")}</div>}>
+            <LazyTimelineBar {...controller} />
+          </Suspense>
+        )}
       </Show>
     </div>
   );
@@ -271,21 +299,23 @@ export function createWorkbenchViewRenderer(
       );
     };
     const renderProperties = (presentation?: PropertyPanelPresentation) => (
-      <PropertyPanelView
-        fields={fields() ?? []}
-        presentation={presentation}
-        liveDrafts={presentation === "multiline" && !standalone}
-        selection={live?.propertySelection(id)}
-        objectInspector={objectInspector}
-        emptyMessage={objectInspector ? t("Select an object to edit its properties.") : undefined}
-        readOnly={!standalone && !live?.enabled()}
-        timeUnit={live?.timeUnit(id)}
-        onFieldChange={changeField}
-        onComponentChange={changeComponent}
-        onKey={changeKey}
-        actionsAt={propertyActions}
-        onAction={onAction}
-      />
+      <Suspense fallback={<div class="workbench-view-empty" role="status">{t("Loading")}</div>}>
+        <LazyPropertyPanelView
+          fields={fields() ?? []}
+          presentation={presentation}
+          liveDrafts={presentation === "multiline" && !standalone}
+          selection={live?.propertySelection(id)}
+          objectInspector={objectInspector}
+          emptyMessage={objectInspector ? t("Select an object to edit its properties.") : undefined}
+          readOnly={!standalone && !live?.enabled()}
+          timeUnit={live?.timeUnit(id)}
+          onFieldChange={changeField}
+          onComponentChange={changeComponent}
+          onKey={changeKey}
+          actionsAt={propertyActions}
+          onAction={onAction}
+        />
+      </Suspense>
     );
     return (
       <Switch fallback={<span>{store.viewLabel(id)}</span>}>
@@ -311,21 +341,23 @@ export function createWorkbenchViewRenderer(
               onCleanup(() => retired = true);
               const current = () => !retired && targetId() === viewId && Object.hasOwn(store.viewport2d(), viewId);
               return (
-                <Viewport2DView
-                  state={state()}
-                  connected={live?.enabled() ?? false}
-                  consumeInvalidations={() => current() ? store.consumeViewport2dInvalidations(viewId) : noInvalidations}
-                  readInvalidations={(sinceSeq) =>
-                    current() ? store.readViewport2dInvalidations(viewId, sinceSeq) : { seq: sinceSeq, invalidations: noInvalidations }
-                  }
-                  invalidations={Object.hasOwn(store.viewport2dInvalidations(), viewId)
-                    ? store.viewport2dInvalidations()[viewId]
-                    : noInvalidations}
-                  server={server()}
-                  sendViewport2DCommand={(command) => {
-                    if (current() && command.viewId === viewId) live?.sendViewport2DCommand(command);
-                  }}
-                />
+                <Suspense fallback={<div class="workbench-view-empty" role="status">{t("Waiting for viewport…")}</div>}>
+                  <LazyViewport2DView
+                    state={state()}
+                    connected={live?.enabled() ?? false}
+                    consumeInvalidations={() => current() ? store.consumeViewport2dInvalidations(viewId) : noInvalidations}
+                    readInvalidations={(sinceSeq) =>
+                      current() ? store.readViewport2dInvalidations(viewId, sinceSeq) : { seq: sinceSeq, invalidations: noInvalidations }
+                    }
+                    invalidations={Object.hasOwn(store.viewport2dInvalidations(), viewId)
+                      ? store.viewport2dInvalidations()[viewId]
+                      : noInvalidations}
+                    server={server()}
+                    sendViewport2DCommand={(command) => {
+                      if (current() && command.viewId === viewId) live?.sendViewport2DCommand(command);
+                    }}
+                  />
+                </Suspense>
               );
             }}
           </Show>
@@ -342,47 +374,64 @@ export function createWorkbenchViewRenderer(
             }
           >
             {(snapshot) => (
-              <TableView
-                snapshot={snapshot()}
-                connected={standalone || !!live?.enabled()}
-                scope={collection()?.scope}
-                companionPrimaryId={collection()?.primaryId}
-                label={collection()?.label}
-                summary={collection()?.state === "Ready" ? collection()?.message : undefined}
-                emptyState={emptyState()?.state}
-                emptyMessage={emptyState()?.message}
-                emptyAction={emptyAction()}
-                actionsAt={(slot, item) => store.actionsAt(`table.${id}.${slot}`, actionContext(id, item))}
-                onAction={(action, item) => {
-                  if (standalone || live?.enabled()) store.invokeAction(action, actionContext(id, item));
-                }}
-                interactTable={(value) => live?.interactTable(value)}
-              />
+              <Suspense fallback={<div class="workbench-view-empty" role="status">{t("Loading rows…")}</div>}>
+                <LazyTableView
+                  snapshot={snapshot()}
+                  connected={standalone || !!live?.enabled()}
+                  scope={collection()?.scope}
+                  companionPrimaryId={collection()?.primaryId}
+                  label={collection()?.label}
+                  summary={collection()?.state === "Ready" ? collection()?.message : undefined}
+                  emptyState={emptyState()?.state}
+                  emptyMessage={emptyState()?.message}
+                  emptyAction={emptyAction()}
+                  actionsAt={(slot, item) => store.actionsAt(`table.${id}.${slot}`, actionContext(id, item))}
+                  onAction={(action, item) => {
+                    if (standalone || live?.enabled()) store.invokeAction(action, actionContext(id, item));
+                  }}
+                  interactTable={(value) => live?.interactTable(value)}
+                />
+              </Suspense>
             )}
           </Show>
         </Match>
         <Match when={store.viewKinds()[id] === "jobs" && targetId()} keyed>
           {(queue) => (
-            <JobsView
-              snapshot={store.jobs()[queue] ?? { viewId: queue, revision: 0, entries: [] }}
-              emptyState={emptyState()?.state ?? (
-                !standalone && live?.enabled() && !store.jobs()[queue] && !collection() ? "Loading" : undefined
-              )}
-              emptyMessage={emptyState()?.message}
-              emptyAction={emptyAction()}
-              openAction={(item) => standalone || live?.enabled()
-                ? store.actionsAt(`jobs.${id}.open`, actionContext(id, item))[0]
-                : undefined}
-              onAction={(action, item) => store.invokeAction(action, actionContext(id, item))}
-              sendJobCommand={(value) => live?.sendJobCommand(value)}
-            />
+            <Suspense
+              fallback={
+                <div
+                  class="workbench-view-empty workbench-view-empty--guide wb-jobs-empty"
+                  role="region"
+                  aria-label={t("Jobs")}
+                  aria-busy
+                >
+                  <span role="status">{t("Loading jobs...")}</span>
+                </div>
+              }
+            >
+              <LazyJobsView
+                snapshot={store.jobs()[queue] ?? { viewId: queue, revision: 0, entries: [] }}
+                emptyState={emptyState()?.state ?? (
+                  !standalone && live?.enabled() && !store.jobs()[queue] && !collection() ? "Loading" : undefined
+                )}
+                emptyMessage={emptyState()?.message}
+                emptyAction={emptyAction()}
+                openAction={(item) => standalone || live?.enabled()
+                  ? store.actionsAt(`jobs.${id}.open`, actionContext(id, item))[0]
+                  : undefined}
+                onAction={(action, item) => store.invokeAction(action, actionContext(id, item))}
+                sendJobCommand={(value) => live?.sendJobCommand(value)}
+              />
+            </Suspense>
           )}
         </Match>
         <Match when={id === "inspector.controls" || controlsRoot !== undefined}>
-          <DocumentGuiPanel
-            emptyMessage={emptyState()?.message || (controlsRoot ? t("No controls in this view.") : t("No controls in this document."))}
-            rootId={controlsRoot}
-          />
+          <Suspense fallback={<div class="workbench-view-empty" role="status">{t("Loading")}</div>}>
+            <LazyDocumentGuiPanel
+              emptyMessage={emptyState()?.message || (controlsRoot ? t("No controls in this view.") : t("No controls in this document."))}
+              rootId={controlsRoot}
+            />
+          </Suspense>
         </Match>
         <Match when={collection()}>
           {(snapshot) => (

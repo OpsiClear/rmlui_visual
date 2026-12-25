@@ -2,6 +2,7 @@
 #include <rmlui_visual/settings.hpp>
 
 #include "check.hpp"
+#include "temp_dir.hpp"
 
 #include <algorithm>
 #include <string>
@@ -199,6 +200,35 @@ void shared_forms() {
         !setting_value(scale, true) && !setting_value(scale, 1.105), "A percentage changed on the way to a file and back");
 }
 
+void typed_accessors() {
+    Settings settings(garden_settings());
+    check(setting_bool(make_bool_setting(true)) == true &&
+        setting_bool(make_bool_setting(false)) == false &&
+        !setting_bool(SettingValue{"dots"}) && !setting_bool(SettingValue{3.}),
+        "setting_bool did not convert on/off strings cleanly");
+    check(setting_number(SettingValue{3.}) == 3. && !setting_number(SettingValue{"dots"}),
+        "setting_number did not guard non-numeric values");
+    check(setting_text(SettingValue{"dots"}) == "dots" && !setting_text(SettingValue{3.}),
+        "setting_text did not guard non-text values");
+    check(settings.bool_value("garden.labels") &&
+        settings.number_value("garden.depth") == 3. &&
+        settings.text_value("garden.grid") == "dots",
+        "Settings typed accessors returned unexpected values");
+    const auto throws_invalid = [](auto fn) {
+        try {
+            fn();
+            return false;
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+    };
+    check(throws_invalid([&] { settings.bool_value("garden.grid"); }) &&
+        throws_invalid([&] { settings.bool_value("garden.depth"); }) &&
+        throws_invalid([&] { settings.number_value("garden.grid"); }) &&
+        throws_invalid([&] { settings.text_value("garden.depth"); }),
+        "Settings typed accessors did not reject mismatched types");
+}
+
 void tolerant_restore() {
     Settings current(garden_settings());
     current.set(user, "garden.grid", "lines");
@@ -332,10 +362,8 @@ void portable_builtin_themes() {
 }
 
 struct Temporary {
-    const fs::path path = fs::temp_directory_path() /
-        ("rmlui_visual_profile_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    Temporary() { check(fs::create_directory(path), "Cannot create an isolated settings directory"); }
-    ~Temporary() { std::error_code error; fs::remove_all(path, error); }
+    TempDir temp{"rmlui_visual_profile_"};
+    const fs::path& path = temp.path();
 };
 
 void portable_conflict() {
@@ -558,6 +586,7 @@ int main() {
         {"hidden settings", hidden_settings},
         {"everyday words", everyday_words},
         {"shared forms", shared_forms},
+        {"typed accessors", typed_accessors},
         {"tolerant restore", tolerant_restore},
 #ifdef PORTABLE_PREFERENCES_FIXTURE
         {"portable profile contract", portable_schema},

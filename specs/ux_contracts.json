@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "interactionTimings": {
+    "capacity": 4096,
+    "commandBudgetMs": 400,
+    "commandAckTimeoutMs": 10000,
+    "displayRefreshHz": 60
+  },
+  "responseTiers": {
+    "thresholdsMs": {
+      "brief": 100,
+      "short": 1000,
+      "long": 10000
+    },
+    "indicator": {
+      "delayMs": 100,
+      "minVisibleMs": 500
+    },
+    "tiers": [
+      "instant",
+      "brief",
+      "short",
+      "long"
+    ]
+  },
+  "eta": {
+    "minSamples": 3,
+    "minWindowMs": 1000,
+    "maxSeconds": 10000000
+  },
+  "viewStates": {
+    "views": [
+      "table",
+      "jobs",
+      "collection",
+      "controls",
+      "log",
+      "scatter",
+      "histogram",
+      "channels",
+      "viewport2d",
+      "viewer",
+      "filePicker"
+    ],
+    "kinds": [
+      "ready",
+      "loading",
+      "empty",
+      "partial",
+      "stale",
+      "failed"
+    ],
+    "defaults": {
+      "loading": "Loading…",
+      "empty": "Nothing to show yet. Content appears here when the source sends it.",
+      "partial": "Showing {shown} of {total}. The rest could not be loaded.",
+      "stale": "May be out of date",
+      "failure": {
+        "what": "Could not load this view",
+        "why": "Nothing is shown here",
+        "next": "Reopen the view to try again"
+      }
+    },
+    "longWait": {
+      "defaultNoun": "content",
+      "nouns": {
+        "table": "rows",
+        "jobs": "jobs",
+        "collection": "items",
+        "viewport2d": "the image"
+      },
+      "firstLoadRemedy": "Check the connection, or keep waiting.",
+      "queryRemedy": "Change the filter or sort to try again."
+    },
+    "states": [
+      { "view": "table", "state": "loading", "text": "Loading rows…" },
+      { "view": "table", "state": "empty", "text": "No rows yet. Rows appear here when the source publishes them." },
+      { "view": "table", "state": "stale", "text": "May be out of date" },
+      { "view": "jobs", "state": "loading", "text": "Loading jobs…" },
+      { "view": "jobs", "state": "empty", "text": "No jobs yet. Start a task to see its progress here." },
+      { "view": "collection", "state": "loading", "text": "Loading…" },
+      { "view": "collection", "state": "empty", "text": "No items yet. Items appear here when the source lists them." },
+      { "view": "controls", "state": "empty", "text": "No controls yet. Controls appear here when a script or the host adds them." },
+      { "view": "log", "state": "empty", "text": "No log output yet. Messages appear here as tasks run." },
+      { "view": "scatter", "state": "empty", "text": "No points to plot. Points appear when the source sends samples." },
+      { "view": "channels", "state": "empty", "text": "No channels yet. Channels appear when the source lists them." },
+      { "view": "viewport2d", "state": "loading", "text": "Loading image…" },
+      { "view": "viewport2d", "state": "empty", "text": "Nothing to show yet. Images appear here when the host adds a layer." },
+      {
+        "view": "viewport2d",
+        "state": "partial",
+        "text": "Showing {shown} of {total} tiles. Retry to load the rest.",
+        "action": { "id": "viewport2d.retryTiles", "label": "Retry" }
+      }
+    ],
+    "failures": [
+      { "view": "table", "what": "Could not load rows", "why": "This table has nothing to show", "next": "Reopen the view to try again" },
+      { "view": "jobs", "what": "Could not load jobs", "why": "Running tasks are not listed", "next": "Reopen the view to try again" },
+      { "view": "collection", "what": "Could not load items", "why": "This list has nothing to show", "next": "Reopen the view to try again" },
+      {
+        "view": "scatter",
+        "what": "Could not load the plot data",
+        "why": "The plot is not drawn",
+        "next": "Retry",
+        "action": { "id": "retry", "label": "Retry" }
+      },
+      {
+        "view": "histogram",
+        "what": "Could not load the histogram",
+        "why": "The range controls still work",
+        "next": "Retry",
+        "action": { "id": "retry", "label": "Retry" }
+      },
+      {
+        "view": "channels",
+        "what": "Could not read the channel list",
+        "why": "Channel settings are hidden",
+        "next": "Reload the document or fix the script that sets it"
+      },
+      {
+        "view": "viewport2d",
+        "what": "The 2D view stopped drawing",
+        "why": "The image and its overlays are hidden",
+        "next": "Retry, or reload the page if it fails again",
+        "action": { "id": "viewport2d.restart", "label": "Retry" }
+      },
+      {
+        "view": "viewer",
+        "what": "The viewer stopped",
+        "why": "The viewport hit an error it cannot recover from",
+        "next": "Reload to restore the session",
+        "action": { "id": "viewer.reload", "label": "Reload" }
+      },
+      {
+        "view": "filePicker",
+        "what": "The file picker could not open",
+        "why": "No path was chosen",
+        "next": "Type the path in the field instead"
+      }
+    ]
+  }
+}

@@ -1,363 +1,337 @@
-.rvis-animation-tracks {
-  --animation-heading: calc(var(--size-menu-min) + var(--size-icon-m));
-  --animation-ruler: max(var(--size-icon-l), var(--workbench-row-height, var(--size-row)));
-  /* TimelineScene's minor ticks start at the bottom of the 16/24 ruler label band. */
-  --animation-ruler-label: round(nearest, var(--animation-ruler) * 16 / 24, var(--animation-pixel));
-  --animation-rule: var(--animation-edge) solid var(--vscode-panel-border);
-  --animation-columns: var(--animation-heading) minmax(0, 1fr);
-  position: relative;
-  display: grid;
-  grid-template-columns: var(--animation-columns);
-  grid-template-rows: var(--animation-ruler) minmax(0, 1fr);
-  flex: 1;
-  min-height: calc(var(--animation-ruler) + var(--animation-track));
-  overflow: clip;
-  isolation: isolate;
-  user-select: none;
-}
-
-.rvis-animation-corner,
-.rvis-animation-heading {
-  box-sizing: border-box;
-  border-right: var(--animation-rule);
-  border-bottom: var(--animation-rule);
-  background-color: var(--vscode-panel-background);
-}
-
-.rvis-animation-ruler {
-  grid-column: 2;
-  grid-row: 1;
-  position: relative;
-  overflow: clip;
-  touch-action: none;
-}
-
-.rvis-animation-ruler::after {
-  position: absolute;
-  content: "";
-  inset: auto 0 0;
-  border-bottom: var(--animation-rule);
-  z-index: 2;
-  pointer-events: none;
-}
-
-.rvis-animation-tick {
-  position: absolute;
-  top: var(--animation-ruler-label);
-  bottom: var(--animation-edge);
-  width: var(--animation-pixel);
-  background-color: var(--vscode-editorRuler-foreground);
-  pointer-events: none;
-}
-
-.rvis-animation-tick[data-major] {
-  top: 0;
-}
-
-.rvis-animation-tick > span,
-.rvis-animation-clip-label,
-.rvis-animation-row-label {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: left;
-}
-
-.rvis-animation-tick > span {
-  position: absolute;
-  top: 0;
-  height: var(--animation-ruler-label);
-  font-size: var(--font-caption);
-  line-height: var(--animation-ruler-label);
-  color: var(--vscode-descriptionForeground);
-  background-color: var(--vscode-panel-background);
-}
-
-.rvis-animation-ruler input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border: 0;
-  margin: 0;
-  padding: 0;
-  appearance: none;
-  background: transparent;
-  cursor: pointer;
-  touch-action: none;
-}
-
-.rvis-animation-ruler input::-webkit-slider-thumb {
-  appearance: none;
-  width: 0;
-  height: 0;
-}
-
-.rvis-animation-ruler input::-moz-range-thumb {
-  width: 0;
-  height: 0;
-  border: 0;
-}
-
-.rvis-animation-rows {
-  position: relative;
-  grid-column: 1 / -1;
-  grid-row: 2;
-  overflow: hidden auto;
-  scrollbar-width: none;
-  overscroll-behavior: contain;
-  overflow-anchor: none;
-  touch-action: pan-y;
-}
-
-.rvis-animation-rows::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: var(--animation-heading);
-  box-sizing: border-box;
-  border-right: var(--animation-rule);
-  pointer-events: none;
-}
-
-.rvis-animation-row {
-  --marker-fill: var(--vscode-charts-orange);
-  --marker-ink: var(--summary-ink);
-  display: grid;
-  grid-template-columns: var(--animation-columns);
-  grid-template-rows: minmax(0, 1fr);
-}
-
-.rvis-animation-heading {
-  position: relative;
-  display: flex;
-  align-items: center;
-  padding: 0 var(--space-2);
-  overflow: clip;
-}
-
-.rvis-animation-heading:hover {
-  background-color: var(--vscode-list-hoverBackground);
-}
-
-.rvis-animation-row[data-level="object"] .rvis-animation-heading {
-  padding-left: var(--space-5);
-}
-
-.rvis-animation-row[data-level="property"] {
-  --marker-fill: var(--vscode-charts-yellow);
-  --marker-ink: var(--key-ink);
-}
-
-.rvis-animation-row[data-level="property"] .rvis-animation-heading {
-  padding-left: var(--space-6);
-  color: var(--vscode-descriptionForeground);
-}
-
-.rvis-animation-row button {
-  box-sizing: border-box;
-  font: inherit;
-  color: inherit;
-  background: transparent;
-  border: 0;
-  margin: 0;
-  padding: 0;
-  cursor: pointer;
-}
-
-.rvis-animation-heading button {
-  border: var(--animation-edge) solid transparent;
-}
-
-.rvis-animation-heading .rvis-animation-icon {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  appearance: none;
-  overflow: visible;
-  flex: none;
-  width: var(--size-icon-s);
-  height: var(--size-icon-s);
-  color: var(--vscode-icon-foreground);
-}
-
-/* Native icon content starts inside the button's inline border. */
-.rvis-animation-icon .workbench-icon {
-  position: relative;
-  left: var(--animation-edge);
-}
-
-.rvis-animation-heading .rvis-animation-icon[aria-pressed="true"] {
-  color: var(--vscode-disabledForeground);
-  border-color: var(--vscode-contrastActiveBorder, transparent);
-}
-
-.rvis-animation-heading .rvis-animation-row-label {
-  flex: 1;
-  min-width: 0;
-  line-height: var(--line-row);
-  margin-left: var(--space-1);
-}
-
-.rvis-animation-lane {
-  position: relative;
-  min-width: 0;
-  overflow: clip visible;
-  touch-action: none;
-}
-
-/* The canvas hairline starts at the row bottom. The header's border ends there. */
-.rvis-animation-lane::before {
-  content: "";
-  position: absolute;
-  top: 100%;
-  left: max(0%, var(--animation-lines-from));
-  right: max(0%, 100% - var(--animation-lines-to));
-  height: var(--animation-pixel);
-  background-color: var(--vscode-panel-border);
-  pointer-events: none;
-}
-
-.rvis-animation-lane .rvis-animation-clip {
-  position: absolute;
-  top: var(--animation-item-top);
-  height: var(--animation-clip-height);
-  min-width: var(--animation-pixel);
-  border-radius: 0;
-  background-color: var(--vscode-charts-blue);
-  color: var(--workbench-contrast-timeline-clip, var(--vscode-editor-foreground));
-  cursor: grab;
-}
-
-/* Keep the clip label on a solid backdrop; never clip the device-aligned
-   corner bands a second time with a browser border radius. */
-.rvis-animation-clip::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: var(--clip-ink);
-}
-
-.rvis-animation-clip-label {
-  position: relative;
-  margin-inline: min(50%, round(nearest, var(--radius) + var(--radius-s), var(--animation-pixel)));
-  font-size: var(--font-caption);
-  line-height: var(--animation-clip-height);
-  height: 100%;
-  pointer-events: none;
-}
-
-.rvis-animation-clip [data-trim] {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: min(50%, var(--radius));
-  cursor: ew-resize;
-}
-
-.rvis-animation-clip [data-trim="start"] {
-  left: 0;
-}
-
-.rvis-animation-clip [data-trim="end"] {
-  right: 0;
-}
-
-.rvis-animation-lane .rvis-animation-marker {
-  position: absolute;
-  top: var(--animation-item-top);
-  width: var(--size-icon-s);
-  height: var(--size-icon-s);
-  margin: calc(-0.5 * var(--size-icon-s));
-  cursor: grab;
-}
-
-/* A diamond with a one-device-pixel feather. Keep the larger button for
-   pointer acquisition, especially when the first frame is on the lane edge. */
-.rvis-animation-marker::before {
-  --half: calc((var(--size-swatch) + var(--radius-indicator)) / 2);
-  --feather: calc(var(--animation-pixel) / 2);
-  --distance: calc(var(--half) / sqrt(2));
-  --ink: var(--marker-fill) calc(var(--distance) - var(--feather)), transparent calc(var(--distance) + var(--feather));
-  content: "";
-  position: absolute;
-  inset: 0;
-  image-rendering: pixelated;
-  background: var(--marker-ink,
-    linear-gradient(to top left, var(--ink)) top left / 50% 50% no-repeat,
-    linear-gradient(to bottom left, var(--ink)) bottom left / 50% 50% no-repeat,
-    linear-gradient(to top right, var(--ink)) top right / 50% 50% no-repeat,
-    linear-gradient(to bottom right, var(--ink)) bottom right / 50% 50% no-repeat);
-}
-
-.rvis-animation-row[data-muted] {
-  --marker-fill: var(--vscode-disabledForeground);
-  --marker-ink: var(--muted-ink);
-  --clip-ink: var(--muted-clip-ink);
-}
-
-.rvis-animation-row[data-muted] .rvis-animation-clip {
-  background-color: var(--vscode-disabledForeground);
-  color: var(--workbench-contrast-timeline-clip-muted, var(--vscode-editor-foreground));
-}
-
-.rvis-animation-lane .rvis-animation-clip[aria-pressed="true"] {
-  --clip-ink: var(--selected-clip-ink);
-  background-color: var(--vscode-list-activeSelectionBackground);
-  color: var(--workbench-contrast-timeline-clip-selected, var(--vscode-editor-foreground));
-  box-shadow: inset 0 0 0 var(--clip-stroke, var(--animation-edge)) var(--clip-rail, var(--vscode-focusBorder));
-}
-
-.rvis-animation-marker[aria-pressed="true"]::before {
-  --marker-fill: var(--vscode-list-activeSelectionBackground);
-  --edge: var(--vscode-focusBorder);
-  --marker-ink: var(--selected-ink);
-  --ink: var(--marker-fill) calc(var(--distance) - var(--animation-edge)),
-    var(--edge) calc(var(--distance) - var(--feather)),
-    transparent calc(var(--distance) + var(--feather));
-}
-
-.rvis-animation-tracks:is([data-drag="clips"], [data-drag="keys"]) {
-  cursor: grabbing;
-}
-
-.rvis-animation-tracks:is([data-drag="start"], [data-drag="end"]) {
-  cursor: ew-resize;
-}
-
-.rvis-animation-overlay {
-  position: relative;
-  grid-column: 2;
-  grid-row: 1 / -1;
-  overflow: clip;
-  pointer-events: none;
-}
-
-.rvis-animation-playhead {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: var(--animation-pixel);
-  background: var(--vscode-focusBorder);
-}
-
-/* Retained geometry truncates each premultiplied channel before blending. */
-@supports (color: color(from currentColor srgb round(down, r, 1) g b)) {
-  .rvis-animation-playhead {
-    background: color(from var(--vscode-focusBorder) srgb
-      calc(round(down, r * alpha * 255, 1) / max(1, alpha * 255))
-      calc(round(down, g * alpha * 255, 1) / max(1, alpha * 255))
-      calc(round(down, b * alpha * 255, 1) / max(1, alpha * 255)) / alpha);
+@layer views {
+  .rvis-animation-tracks {
+    --animation-edge: var(--workbench-border-width, var(--border-width));
+    --animation-heading: calc(var(--size-menu-min) + var(--size-icon-m));
+    --animation-ruler: max(var(--size-icon-l), var(--workbench-row-height, var(--size-row)));
+    --animation-ruler-label: round(nearest, var(--animation-ruler) * 2 / 3, var(--animation-pixel));
+    --animation-rule: var(--animation-edge) solid var(--vscode-panel-border);
+    --animation-columns: var(--animation-heading) minmax(0, 1fr);
+    position: relative;
+    display: grid;
+    grid-template-columns: var(--animation-columns);
+    grid-template-rows: var(--animation-ruler) minmax(0, 1fr);
+    flex: 1;
+    min-height: calc(var(--animation-ruler) + var(--animation-track));
+    overflow: clip;
+    isolation: isolate;
+    user-select: none;
   }
-}
 
-.rvis-animation-box {
-  position: absolute;
-  box-sizing: border-box;
-  background-color: var(--vscode-editor-inactiveSelectionBackground);
-  border: var(--animation-edge) solid var(--vscode-focusBorder);
+  .rvis-animation-corner,
+  .rvis-animation-heading {
+    box-sizing: border-box;
+    border-right: var(--animation-rule);
+    border-bottom: var(--animation-rule);
+    background-color: var(--vscode-panel-background);
+  }
+
+  .rvis-animation-ruler {
+    grid-column: 2;
+    grid-row: 1;
+    position: relative;
+    overflow: clip;
+    touch-action: none;
+  }
+
+  .rvis-animation-ruler::after {
+    position: absolute;
+    content: "";
+    inset: auto 0 0;
+    border-bottom: var(--animation-rule);
+    z-index: 2;
+    pointer-events: none;
+  }
+
+  .rvis-animation-tick {
+    position: absolute;
+    top: var(--animation-ruler-label);
+    bottom: var(--animation-edge);
+    width: var(--animation-pixel);
+    background-color: var(--vscode-editorRuler-foreground);
+    pointer-events: none;
+  }
+
+  .rvis-animation-tick[data-major] {
+    top: 0;
+  }
+
+  .rvis-animation-tick > span,
+  .rvis-animation-clip-label,
+  .rvis-animation-row-label {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+  }
+
+  .rvis-animation-tick > span {
+    position: absolute;
+    top: 0;
+    height: var(--animation-ruler-label);
+    font-size: var(--font-caption);
+    line-height: var(--animation-ruler-label);
+    color: var(--vscode-descriptionForeground);
+    background-color: var(--vscode-panel-background);
+  }
+
+  .rvis-animation-ruler input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    margin: 0;
+    padding: 0;
+    appearance: none;
+    background: transparent;
+    cursor: pointer;
+    touch-action: none;
+  }
+
+  .rvis-animation-ruler input::-webkit-slider-thumb {
+    appearance: none;
+    width: 0;
+    height: 0;
+  }
+
+  .rvis-animation-ruler input::-moz-range-thumb {
+    width: 0;
+    height: 0;
+    border: 0;
+  }
+
+  .rvis-animation-rows {
+    position: relative;
+    grid-column: 1 / -1;
+    grid-row: 2;
+    overflow: hidden auto;
+    scrollbar-width: none;
+    overscroll-behavior: contain;
+    overflow-anchor: none;
+    touch-action: pan-y;
+  }
+
+  .rvis-animation-rows::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: var(--animation-heading);
+    box-sizing: border-box;
+    border-right: var(--animation-rule);
+    pointer-events: none;
+  }
+
+  .rvis-animation-row {
+    --marker-fill: var(--vscode-charts-orange);
+    --marker-border: transparent;
+    display: grid;
+    grid-template-columns: var(--animation-columns);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .rvis-animation-heading {
+    position: relative;
+    display: flex;
+    align-items: center;
+    padding: 0 var(--space-2);
+    overflow: clip;
+  }
+
+  .rvis-animation-heading:hover {
+    background-color: var(--vscode-list-hoverBackground);
+  }
+
+  .rvis-animation-row[data-level="object"] .rvis-animation-heading {
+    padding-left: var(--space-5);
+  }
+
+  .rvis-animation-row[data-level="property"] {
+    --marker-fill: var(--vscode-charts-yellow);
+  }
+
+  .rvis-animation-row[data-level="property"] .rvis-animation-heading {
+    padding-left: var(--space-6);
+    color: var(--vscode-descriptionForeground);
+  }
+
+  .rvis-animation-row button {
+    box-sizing: border-box;
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    margin: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  .rvis-animation-heading button {
+    border: var(--animation-edge) solid transparent;
+  }
+
+  .rvis-animation-heading .rvis-animation-icon {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    appearance: none;
+    overflow: visible;
+    flex: none;
+    width: var(--size-icon-s);
+    height: var(--size-icon-s);
+    color: var(--vscode-icon-foreground);
+  }
+
+  .rvis-animation-heading .rvis-animation-icon[aria-pressed="true"] {
+    color: var(--vscode-disabledForeground);
+    border-color: var(--vscode-contrastActiveBorder, transparent);
+  }
+
+  .rvis-animation-heading .rvis-animation-row-label {
+    flex: 1;
+    min-width: 0;
+    line-height: var(--line-row);
+    margin-left: var(--space-1);
+  }
+
+  .rvis-animation-lane {
+    position: relative;
+    min-width: 0;
+    overflow: clip visible;
+    touch-action: none;
+  }
+
+  /* The row hairline starts at the row bottom. The header's border ends there. */
+  .rvis-animation-lane::before {
+    content: "";
+    position: absolute;
+    top: 100%;
+    left: max(0%, var(--animation-lines-from));
+    right: max(0%, 100% - var(--animation-lines-to));
+    height: var(--animation-pixel);
+    background-color: var(--vscode-panel-border);
+    pointer-events: none;
+  }
+
+  .rvis-animation-lane .rvis-animation-clip {
+    position: absolute;
+    top: var(--animation-item-top);
+    height: var(--animation-clip-height);
+    min-width: var(--animation-pixel);
+    border-radius: var(--radius-s);
+    background-color: var(--vscode-charts-blue);
+    color: var(--workbench-contrast-timeline-clip, var(--vscode-editor-foreground));
+    cursor: grab;
+  }
+
+  .rvis-animation-clip-label {
+    position: relative;
+    margin-inline: min(50%, calc(var(--radius) + var(--radius-s)));
+    font-size: var(--font-caption);
+    line-height: var(--animation-clip-height);
+    height: 100%;
+    pointer-events: none;
+  }
+
+  .rvis-animation-clip [data-trim] {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: min(50%, var(--radius));
+    cursor: ew-resize;
+  }
+
+  .rvis-animation-clip [data-trim="start"] {
+    left: 0;
+  }
+
+  .rvis-animation-clip [data-trim="end"] {
+    right: 0;
+  }
+
+  .rvis-animation-lane .rvis-animation-marker {
+    position: absolute;
+    top: var(--animation-item-top);
+    width: var(--size-icon-s);
+    height: var(--size-icon-s);
+    margin: calc(-0.5 * var(--size-icon-s));
+    cursor: grab;
+  }
+
+  .rvis-animation-marker::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: var(--space-3);
+    height: var(--space-3);
+    box-sizing: border-box;
+    background-color: var(--marker-fill);
+    border: var(--animation-edge) solid var(--marker-border);
+    transform: rotate(45deg);
+    pointer-events: none;
+  }
+
+  .rvis-animation-row[data-muted] {
+    --marker-fill: var(--vscode-disabledForeground);
+  }
+
+  .rvis-animation-row[data-muted] .rvis-animation-clip {
+    background-color: var(--vscode-disabledForeground);
+    color: var(--workbench-contrast-timeline-clip-muted, var(--vscode-editor-foreground));
+  }
+
+  .rvis-animation-lane .rvis-animation-clip[aria-pressed="true"] {
+    background-color: var(--vscode-list-activeSelectionBackground);
+    color: var(--workbench-contrast-timeline-clip-selected, var(--vscode-editor-foreground));
+    box-shadow: inset 0 0 0 var(--animation-edge) var(--vscode-focusBorder);
+  }
+
+  .rvis-animation-marker[aria-pressed="true"]::before {
+    --marker-fill: var(--vscode-list-activeSelectionBackground);
+    --marker-border: var(--vscode-focusBorder);
+  }
+
+  .rvis-animation-tracks:is([data-drag="clips"], [data-drag="keys"]) {
+    cursor: grabbing;
+  }
+
+  .rvis-animation-tracks:is([data-drag="start"], [data-drag="end"]) {
+    cursor: ew-resize;
+  }
+
+  .rvis-animation-overlay {
+    position: relative;
+    grid-column: 2;
+    grid-row: 1 / -1;
+    overflow: clip;
+    pointer-events: none;
+  }
+
+  .rvis-animation-playhead {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: var(--animation-pixel);
+    background: var(--vscode-focusBorder);
+  }
+
+  /* Retained geometry truncates each premultiplied channel before blending. */
+  @supports (color: color(from currentColor srgb round(down, r, 1) g b)) {
+    .rvis-animation-playhead {
+      background: color(from var(--vscode-focusBorder) srgb
+        calc(round(down, r * alpha * 255, 1) / max(1, alpha * 255))
+        calc(round(down, g * alpha * 255, 1) / max(1, alpha * 255))
+        calc(round(down, b * alpha * 255, 1) / max(1, alpha * 255)) / alpha);
+    }
+  }
+
+  .rvis-animation-box {
+    position: absolute;
+    box-sizing: border-box;
+    background-color: var(--vscode-editor-inactiveSelectionBackground);
+    border: var(--animation-edge) solid var(--vscode-focusBorder);
+  }
 }

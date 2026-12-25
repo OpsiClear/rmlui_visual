@@ -40,6 +40,9 @@
 #endif
 #include <windows.h>
 #include <dwmapi.h>
+#include <process.h>
+#else
+#include <unistd.h>
 #endif
 #include <GLFW/glfw3.h>
 #ifdef _WIN32
@@ -49,6 +52,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <clocale>
 #include <cstdint>
@@ -60,6 +65,8 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
+#include <system_error>
 #include <utility>
 
 namespace {
@@ -68,6 +75,45 @@ using namespace rmlui_visual;
 void check(bool passed, const char* message) {
     if (!passed) throw std::runtime_error(message);
 }
+
+struct TempDirectory {
+    std::filesystem::path path;
+
+    explicit TempDirectory(std::string_view prefix) {
+        static std::atomic<std::uint64_t> counter{0};
+#ifdef _WIN32
+        const auto pid = static_cast<std::uint64_t>(_getpid());
+#else
+        const auto pid = static_cast<std::uint64_t>(getpid());
+#endif
+        const auto base = std::filesystem::temp_directory_path();
+        std::error_code base_ec;
+        std::filesystem::create_directories(base, base_ec);
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        for (int attempt = 0; attempt < 64; ++attempt) {
+            auto candidate = base / (std::string(prefix) + std::to_string(pid) + "_" +
+                std::to_string(stamp) + "_" + std::to_string(++counter));
+            std::error_code ec;
+            if (std::filesystem::create_directory(candidate, ec)) {
+                path = std::move(candidate);
+                return;
+            }
+            if (ec && ec != std::errc::file_exists)
+                throw std::filesystem::filesystem_error("TempDirectory: failed to create directory", candidate, ec);
+        }
+        throw std::runtime_error("TempDirectory: could not create a unique temporary directory");
+    }
+
+    ~TempDirectory() noexcept {
+        if (path.empty()) return;
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+
+    TempDirectory(const TempDirectory&) = delete;
+    TempDirectory& operator=(const TempDirectory&) = delete;
+    std::filesystem::path operator/(const std::filesystem::path& child) const { return path / child; }
+};
 
 // RmlUi messages that a check's workbench logs outside document loading. The checks expect none.
 std::vector<std::string> logged_messages;
@@ -760,13 +806,11 @@ void verify_color_themes(GLFWwindow* window, const std::vector<unsigned char>& f
     frame.contrast.reset();
 
     // A theme file is written at check time. The second key is not a registered ID, so it gets no variable.
-    const auto directory = std::filesystem::temp_directory_path() / "rmlui_visual_color_theme";
-    std::filesystem::create_directories(directory);
+    const TempDirectory directory{"rmlui_visual_color_theme_"};
     const auto file = directory / "check-color-theme.json";
     std::ofstream(file, std::ios::binary) << R"({"colors": {"sideBar.background": "#123456",)"
         R"( "quickInput.background": "#123456", "check.unregistered": "#ff0000"}})";
     auto loaded = load_color_theme(file, ColorThemeType::Dark, "Check");
-    std::filesystem::remove_all(directory);
     check(loaded.theme.has_value(), "The check theme file did not load");
     const auto theme = std::make_shared<const ColorTheme>(std::move(*loaded.theme));
     workbench.set_color_theme(theme);
@@ -2559,8 +2603,7 @@ void verify_icons(GLFWwindow* window, const std::vector<unsigned char>& font) {
     }
     // A host stylesheet replaces the default one, but the icon rule still applies.
     {
-        const auto directory = std::filesystem::temp_directory_path() / "rmlui_visual_icon_sheet";
-        std::filesystem::create_directories(directory);
+        const TempDirectory directory{"rmlui_visual_icon_sheet_"};
         const auto markup = directory / "workspace.rml";
         const auto stylesheet = directory / "workspace.rcss";
         auto options = sample_options(font);
@@ -2579,12 +2622,10 @@ void verify_icons(GLFWwindow* window, const std::vector<unsigned char>& font) {
         auto* bar = document()->GetElementById("action-bar:custom:go");
         check(bar && icons_in(bar).size() == 1 && icon_height(icons_in(bar).front()) == 16.f,
             "A custom stylesheet lost the 16 px icon rule");
-        std::filesystem::remove_all(directory);
     }
     // A host document leaves its control elements empty, and the workbench renders each Control::glyph into them.
     {
-        const auto directory = std::filesystem::temp_directory_path() / "rmlui_visual_host_glyphs";
-        std::filesystem::create_directories(directory);
+        const TempDirectory directory{"rmlui_visual_host_glyphs_"};
         const auto markup = directory / "workspace.rml";
         const auto stylesheet = directory / "workspace.rcss";
         auto options = sample_options(font);
@@ -2609,7 +2650,6 @@ void verify_icons(GLFWwindow* window, const std::vector<unsigned char>& font) {
         centered(empty, "A host control icon is not vertically centered");
         check(filled && icons_in(filled).empty() && filled->GetInnerRML().find("Mine") != std::string::npos,
             "A control element with children lost the host's markup");
-        std::filesystem::remove_all(directory);
     }
     // A checked menu row shows one check icon, and checked and unchecked labels start at the same x.
     {
@@ -3932,8 +3972,7 @@ void verify_default_log(GLFWwindow* window, const std::vector<unsigned char>& fo
 
 // A host stylesheet is appended after the token sheet, so redefining a token there must reach the layout.
 void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>& font) {
-    const auto directory = std::filesystem::temp_directory_path() / "rmlui_visual_token_override";
-    std::filesystem::create_directories(directory);
+    const TempDirectory directory{"rmlui_visual_token_override_"};
     const auto markup = directory / "workspace.rml";
     const auto stylesheet = directory / "workspace.rcss";
     auto options = check_options(font);
@@ -4027,7 +4066,6 @@ void verify_token_override(GLFWwindow* window, const std::vector<unsigned char>&
     workbench.place_toolbar(100, 100, 100, "", "More");
     check(!overflow.empty() && overflow == workbench.toolbar_overflow(),
         "A theme switch did not refit the compact toolbar like a new placement");
-    std::filesystem::remove_all(directory);
     check_no_messages();
     std::puts("Host stylesheet redefined a design token");
 }

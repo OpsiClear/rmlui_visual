@@ -24,7 +24,7 @@
     "dev": "deno run -A npm:vite --host",
     "build": "deno run -A npm:vite build",
     "preview": "deno run -A npm:vite preview",
-    "typecheck": "deno check src/index.tsx src/app/StudioApp.tsx src/protocol/transport/WebsocketServerWorker.ts src/sdk/index.ts src/visual/visual.ts src/workbench/views/ContextMenu.tsx src/workbench/views/workbenchViews.test.tsx scripts/checkWorkbenchUi.ts scripts/workbenchUiContract.tsx",
+    "typecheck": "deno check src/index.tsx src/app/StudioApp.tsx src/protocol/transport/WebsocketServerWorker.ts src/sdk/index.ts src/visual/visual.ts src/visual/publicTypes.test.ts scripts/checkPublicSdkTypes.ts src/workbench/views/ContextMenu.tsx src/workbench/views/workbenchViews.test.tsx scripts/checkWorkbenchUi.ts scripts/workbenchUiContract.tsx",
     "lint": "deno lint",
     "fmt": "deno fmt",
     "check:tokens": "deno run --allow-read scripts/checkDesignTokens.ts",

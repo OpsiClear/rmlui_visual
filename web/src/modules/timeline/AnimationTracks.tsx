@@ -39,13 +39,12 @@ import {
   planDrag,
   previewMarkers,
 } from "./animationDrag.ts";
-import { trackEdges } from "./animationInk.ts";
 import { FLICKS_PER_SECOND } from "./layer1TimelineController.ts";
 import { useTimelineBarContext } from "./TimelineBarContext.ts";
 import "./AnimationTracks.css";
 
-// TimelineScene's vertical coordinates, before TimelineView applies the row scale.
-const rowHeight = 20, trackHeight = 28, clipInset = 2;
+// Integer row and track metrics matching TimelineRowMetrics::integer_rows().
+const rowHeight = 26, trackHeight = 36, clipInset = 2;
 
 interface Row {
   track: AnimationTrack;
@@ -99,7 +98,6 @@ export function AnimationTracks(props: { animation: TimelineAnimation }) {
   const frame = (time: number) => time / grid().flicks;
   const frameText = (time: number) => String(Number(frame(time).toFixed(3)));
   const [size, setSize] = createSignal({ width: 0, left: 0, zoom: 1, density: 1 });
-  const [rowScale, setRowScale] = createSignal(1);
   const rowDensity = createMemo(() => size().density);
   // Keep the whole sequence in view on resize until the user pans or zooms.
   const [navigation, setView] = createSignal<FrameView>();
@@ -119,7 +117,7 @@ export function AnimationTracks(props: { animation: TimelineAnimation }) {
     const lines: Row[] = [];
     // Snap absolute scene positions, not individual heights: otherwise the error
     // accumulates down the stack and marquee selection drifts away from the ink.
-    const dpr = rowDensity(), scale = rowScale() * dpr;
+    const dpr = rowDensity(), scale = size().zoom * dpr;
     const pixel = (dp: number) => Math.round(dp * scale) / dpr;
     let y = 0, bottom = 0;
     function add(track: AnimationTrack, disclosure?: string, target?: AnimationTarget, property?: AnimationProperty) {
@@ -351,20 +349,16 @@ export function AnimationTracks(props: { animation: TimelineAnimation }) {
     onCleanup(onEditorWindow(body, (win) => {
       const style = win.getComputedStyle(body);
       let density = 0;
-      const updateInk = () => {
+      const updateMetrics = () => {
         density = win.devicePixelRatio;
         const zoom = Number(style.getPropertyValue("--workbench-zoom")) || 1;
-        // Restore the logical line height before the workbench rounds list rows
-        // and reserves at least one CSS pixel per border at reduced zoom.
-        const row = Number.parseFloat(style.getPropertyValue("--size-row"));
-        const natural = Number.parseFloat(style.getPropertyValue("--workbench-row-height")) || row;
-        const inset = (row - Number.parseFloat(style.getPropertyValue("--line-row"))) / Math.max(1, zoom);
-        // The native view stores its scale as a float before snapping half-pixel edges.
-        setRowScale(Math.fround(Math.max(1, (natural / zoom - inset) / rowHeight)) * zoom);
-        trackEdges(body, style, density);
-        setSize((prev) => prev.density === density ? prev : { ...prev, density });
+        setSize((prev) =>
+          prev.density === density && prev.zoom === zoom
+            ? prev
+            : { ...prev, zoom, density }
+        );
       };
-      const appearance = new win.MutationObserver(updateInk);
+      const appearance = new win.MutationObserver(updateMetrics);
       appearance.observe(win.document.documentElement, { attributes: true, attributeFilter: ["style"] });
       const resize = new win.ResizeObserver(() => {
         const zoom = Number(style.getPropertyValue("--workbench-zoom")) || 1;
@@ -374,7 +368,7 @@ export function AnimationTracks(props: { animation: TimelineAnimation }) {
           body.style.removeProperty("--animation-heading");
         }
         const { width, left } = ruler.getBoundingClientRect();
-        if (density !== win.devicePixelRatio) updateInk();
+        density = win.devicePixelRatio;
         setSize({ width, left, zoom, density });
       });
       const physical = win.ResizeObserverEntry && "devicePixelContentBoxSize" in win.ResizeObserverEntry.prototype;
@@ -446,7 +440,7 @@ export function AnimationTracks(props: { animation: TimelineAnimation }) {
       data-drag={drag()?.item.kind}
       style={{
         "--animation-pixel": `${1 / size().density}px`,
-        "--animation-track": `${trackHeight * rowScale()}px`,
+        "--animation-track": `${trackHeight * size().zoom}px`,
         "--animation-lines-from": `${axis().pixel(frame(start() - duration()))}px`,
         "--animation-lines-to": `${axis().pixel(frame(grid().end + duration()))}px`,
       }}

@@ -360,6 +360,58 @@ class UiOwnershipTests(unittest.TestCase):
         put(self.framework, "web/src/modules/text.ts", "export function text(source) { return source; }")
         self.assert_problem(MODULE.check(self.framework), "missing web export message")
 
+    def test_non_ui_engine_may_define_generic_domain_graph_types_while_ui_code_cannot(self):
+        graph_header = "core/node_graph_model/include/rmlui_visual/node_graph_model.hpp"
+        put(self.framework, graph_header, """
+            namespace rmlui_visual {
+                struct GraphScene {};
+                struct GraphNode {};
+                struct GraphEdge {};
+            }
+        """)
+        viewport = self.owners["viewport"]
+        put_features(self.framework, REGISTRY, self.owners | {
+            "viewport": viewport | {
+                "sdk": viewport["sdk"] | {graph_header: ["GraphScene", "GraphNode", "GraphEdge"]},
+            },
+        })
+        put(self.host, "apps/desktop/src/main.cpp", "#include <rmlui_visual/ui_config.hpp>\nint main() { return 0; }")
+        put(self.host, "engine/src/query/analogy.cpp", """
+            namespace host {
+            namespace {
+                struct GraphNode { std::string id; };
+                struct GraphEdge { std::size_t src, dst; };
+            }
+            }
+        """)
+        self.assertEqual(MODULE.check(self.framework, self.host, host_source="apps/desktop/src"), [])
+
+        ui_node = put(self.host, "apps/desktop/src/my_graph.cpp", "struct GraphNode {};")
+        self.assert_problem(
+            MODULE.check(self.framework, self.host, host_source="apps/desktop/src"),
+            "apps/desktop/src/my_graph.cpp", "framework-owned viewport symbol GraphNode",
+        )
+        ui_node.unlink()
+
+        fake_ui = put(
+            self.host,
+            "engine/src/fake_ui.cpp",
+            '#include "rmlui_visual/node_graph_model.hpp"\nstruct GraphNode {};',
+        )
+        self.assert_problem(
+            MODULE.check(self.framework, self.host, host_source="apps/desktop/src"),
+            "engine/src/fake_ui.cpp", "framework-owned viewport symbol GraphNode",
+        )
+        fake_ui.unlink()
+
+        fake_scene = put(self.host, "engine/src/fake_scene.cpp", "struct GraphScene {};\nstruct GraphNode {};")
+        errors = MODULE.check(self.framework, self.host, host_source="apps/desktop/src")
+        self.assert_problem(errors, "engine/src/fake_scene.cpp", "framework-owned viewport symbol GraphScene")
+        self.assert_problem(errors, "engine/src/fake_scene.cpp", "framework-owned viewport symbol GraphNode")
+        fake_scene.unlink()
+
+        self.rejected("examples/notes/graph.cpp", "struct GraphNode {};", "framework-owned viewport symbol GraphNode")
+
     def test_lockfile_checks_package_names_but_not_integrity_bytes(self):
         path = "core/session/agent/package-lock.json"
         digest = "sha512-QpX" + "A" * 83 + "=="

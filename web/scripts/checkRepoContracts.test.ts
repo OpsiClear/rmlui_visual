@@ -208,10 +208,15 @@ Deno.test("TypeDoc entry points must all exist", () => {
 });
 
 const requiredSheets = [
+  "src/App.css",
+  "src/component-styles.css",
+  "src/index.css",
+  "src/icons/workbenchIcon.css",
   "src/workbench/workbenchChrome.css",
   "src/workbench/workbenchContrast.css",
   "src/workbench/views/workbenchViews.css",
-  "src/icons/workbenchIcon.css",
+  "src/modules/timeline/AnimationEditor.css",
+  "src/modules/timeline/AnimationTracks.css",
   "src/modules/viewport2d/viewport2d.css",
 ];
 
@@ -225,21 +230,19 @@ Deno.test("strict sheets remain mandatory even when removed from disk", () => {
   }
 });
 
-Deno.test("strict coverage includes new nested chrome sheets but not sibling trees", () => {
+Deno.test("strict coverage includes all web CSS sheets except generated design tokens", () => {
   const added = [
     "src/workbench/components/new/tabs.css",
     "src/visual/host.css",
     "src/modules/node_graph/minimap.css",
     "src/app/chrome/new/panel.css",
     "src/modules/viewport2d/tools/overlay.css",
+    "src/modules/viewport/overlay.css",
     "src/icons/new/glyph.css",
   ];
   const stylesheets = [
     ...requiredSheets,
     ...added,
-    "src/workbench-preview/theme.css",
-    "src/app/chromeTools/menu.css",
-    "src/modules/viewport/overlay.css",
     "src/theme/generated/designTokens.generated.css",
   ];
   expectErrors(

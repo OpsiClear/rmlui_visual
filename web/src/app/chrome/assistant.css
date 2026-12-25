@@ -1,3 +1,4 @@
+@layer views {
 .wb-agent {
   display: flex;
   flex: 1 0 auto;
@@ -354,4 +355,5 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
 }

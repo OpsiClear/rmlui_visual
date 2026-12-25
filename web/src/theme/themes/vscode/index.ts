@@ -11,6 +11,8 @@ import {
   type BuiltinColorThemeData,
   VSCODE_BUILTIN_THEMES,
 } from "../../generated/vscodeBuiltinThemes.generated.ts";
+import obsidianColors from "../native/obsidian.json" with { type: "json" };
+import paperColors from "../native/paper.json" with { type: "json" };
 import draculaColors from "./dracula.json" with { type: "json" };
 import oneDarkProColors from "./one-dark-pro.json" with { type: "json" };
 import githubDarkColors from "./github-dark.json" with { type: "json" };
@@ -32,6 +34,28 @@ const builtinPresets = Object.fromEntries<VSCodeTheme>(builtins.map((data) => [
   { ...data, name: data.label, colors: { ...data.colors } },
 ])) as Record<BuiltinColorThemeData["preset"], VSCodeTheme>;
 
+export const obsidian: VSCodeTheme = cloneTheme(obsidianColors);
+export const paper: VSCodeTheme = cloneTheme(paperColors);
+
+export const nativeThemes: readonly BuiltinColorThemeData[] = [
+  {
+    id: "obsidian",
+    preset: "obsidian" as BuiltinColorThemeData["preset"],
+    builtin: "Obsidian" as BuiltinColorThemeData["builtin"],
+    label: "Obsidian",
+    type: "dark",
+    colors: obsidianColors.colors,
+  },
+  {
+    id: "paper",
+    preset: "paper" as BuiltinColorThemeData["preset"],
+    builtin: "Paper" as BuiltinColorThemeData["builtin"],
+    label: "Paper",
+    type: "light",
+    colors: paperColors.colors,
+  },
+];
+
 export const {
   "dark-2026": dark2026,
   "light-2026": light2026,
@@ -41,15 +65,19 @@ export const {
   "solarized-dark": solarizedDark,
   "solarized-light": solarizedLight,
 } = builtinPresets;
-export const vscodeDark = dark2026;
-export const vscodeLight = light2026;
+export const vscodeDark = obsidian;
+export const vscodeLight = paper;
 
 /** Look up a portable preset, VS Code catalog ID or UI config builtin. */
 export function findBuiltinColorTheme(id: string): BuiltinColorThemeData | undefined {
-  // Older hosts used mode names and the original theme browser's card IDs.
+  // Default modes use DesignVerify-native Obsidian/Paper; explicit VS Code IDs remain selectable.
   switch (id) {
-    case "dark": return VSCODE_BUILTIN_THEMES.dark2026;
-    case "light": return VSCODE_BUILTIN_THEMES.light2026;
+    case "dark":
+    case "obsidian":
+    case "Obsidian": return nativeThemes[0];
+    case "light":
+    case "paper":
+    case "Paper": return nativeThemes[1];
     case "monokai-classic": return VSCODE_BUILTIN_THEMES.monokai;
     case "solarized-dark-classic": return VSCODE_BUILTIN_THEMES.solarizedDark;
     case "solarized-light-classic": return VSCODE_BUILTIN_THEMES.solarizedLight;
@@ -91,6 +119,8 @@ export const gruvboxDark: VSCodeTheme = cloneTheme(gruvboxDarkColors);
  * Map of all available VS Code theme presets
  */
 export const vscodeThemePresets = {
+  obsidian,
+  paper,
   ...builtinPresets,
   dark: vscodeDark,
   light: vscodeLight,

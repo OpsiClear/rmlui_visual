@@ -5,12 +5,20 @@ import {
 
 // These must still be read even if a file disappears from discovery.
 export const STRICT_WORKBENCH_SHEETS: readonly string[] = [
+  "src/App.css",
+  "src/component-styles.css",
+  "src/index.css",
   "src/icons/workbenchIcon.css",
   "src/workbench/workbenchChrome.css",
   "src/workbench/workbenchContrast.css",
   "src/workbench/views/workbenchViews.css",
+  "src/modules/timeline/AnimationEditor.css",
+  "src/modules/timeline/AnimationTracks.css",
   "src/modules/viewport2d/viewport2d.css",
 ];
+
+export const GENERATED_DESIGN_TOKEN_SHEET =
+  "src/theme/generated/designTokens.generated.css";
 
 export async function discoverStrictSheets(root: URL): Promise<string[]> {
   const sheets: string[] = [];
@@ -18,21 +26,15 @@ export async function discoverStrictSheets(root: URL): Promise<string[]> {
     for await (const entry of Deno.readDir(new URL(`${dir}/`, root))) {
       const path = `${dir}/${encodeURIComponent(entry.name)}`;
       if (entry.isDirectory) await visit(path);
-      else if (entry.isFile && /\.css$/i.test(entry.name)) sheets.push(path);
+      else if (
+        entry.isFile && /\.css$/i.test(entry.name) &&
+        path !== GENERATED_DESIGN_TOKEN_SHEET
+      ) {
+        sheets.push(path);
+      }
     }
   }
-  for (
-    const dir of [
-      "src/workbench",
-      "src/visual",
-      "src/modules/node_graph",
-      "src/app/chrome",
-      "src/modules/viewport2d",
-      "src/icons",
-    ]
-  ) {
-    await visit(dir);
-  }
+  await visit("src");
   return sheets.sort();
 }
 
@@ -58,7 +60,9 @@ function maskMetadataBlocks(source: string): string {
       mask(source.slice(match.index, end)) + source.slice(end);
     start.lastIndex = end;
   }
-  return source;
+  // CSS custom properties are invalid in @media query conditions (e.g. viewport
+  // breakpoints), so mask only the prelude while keeping the block body checked.
+  return source.replace(/@media\b[^{;]*/gi, mask);
 }
 
 export function lintDesignTokenSource(

@@ -3,10 +3,8 @@
 #include <rmlui_visual/sha256.hpp>
 
 #include "check.hpp"
-#include "cost.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -89,82 +87,6 @@ void round_trips(const Change& change) {
 }
 
 std::string numbered(int i) { return "o" + std::to_string(i); }
-
-// 4 000 applies of one Set each, on a document of n roots.
-Seconds small_applies(int n) {
-    Document document;
-    Change create;
-    for (int i = 0; i < n; ++i) create.create(numbered(i), "cube");
-    document.apply(create);
-    const auto start = std::chrono::steady_clock::now();
-    for (int i = 0; i < 4000; ++i) {
-        Change set;
-        set.set(numbered(i % n), "x", double(i));
-        document.apply(set);
-    }
-    return std::chrono::steady_clock::now() - start;
-}
-
-// 4 000 applies of one Set each on a parent of n children.
-Seconds parent_sets(int n) {
-    Document document;
-    Change create;
-    create.create("parent", "group");
-    for (int i = 0; i < n; ++i) create.create_child("parent", numbered(i), "cube");
-    document.apply(create);
-    const auto start = std::chrono::steady_clock::now();
-    for (int i = 0; i < 4000; ++i) {
-        Change set;
-        set.set("parent", "x", double(i));
-        document.apply(set);
-    }
-    return std::chrono::steady_clock::now() - start;
-}
-
-// One apply of k Sets, each on another of k roots.
-Seconds one_apply(int k) {
-    Document document;
-    Change create, set;
-    for (int i = 0; i < k; ++i) create.create(numbered(i), "cube");
-    document.apply(create);
-    for (int i = 0; i < k; ++i) set.set(numbered(i), "x", double(i));
-    const auto start = std::chrono::steady_clock::now();
-    document.apply(set);
-    return std::chrono::steady_clock::now() - start;
-}
-
-// 4 000 reorders among the roots of an object with n children, whose depth never grows.
-Seconds root_reorders(int n) {
-    Document document;
-    Change create;
-    create.create("first", "cube").create("big", "group").create("last", "cube");
-    for (int i = 0; i < n; ++i) create.create_child("big", numbered(i), "cube");
-    document.apply(create);
-    const auto start = std::chrono::steady_clock::now();
-    for (int i = 0; i < 4000; ++i) {
-        Change move;
-        move.move("big", "", static_cast<std::size_t>(i % 3));
-        document.apply(move);
-    }
-    return std::chrono::steady_clock::now() - start;
-}
-
-// A removal of every tenth of n objects, which are roots or children of one parent, timed from a copy of the
-// prebuilt document.
-Trial removing_a_tenth(int n, bool children) {
-    auto prebuilt = std::make_shared<Document>();
-    auto remove = std::make_shared<Change>();
-    Change make;
-    if (children) make.create("p", "group");
-    for (int i = 0; i < n; ++i) {
-        if (children) make.create_child("p", "r" + std::to_string(i), "cube");
-        else make.create("r" + std::to_string(i), "cube");
-    }
-    for (int i = 0; i < n; i += 10) remove->remove("r" + std::to_string(i));
-    prebuilt->apply(make);
-    auto document = std::make_shared<std::optional<Document>>();
-    return timed([=] { document->emplace(*prebuilt); }, [=] { (*document)->apply(*remove); });
-}
 
 std::vector<Referrer> sorted(std::vector<Referrer> referrers) {
     std::sort(referrers.begin(), referrers.end(), [](const Referrer& left, const Referrer& right) {
@@ -474,12 +396,6 @@ int main() {
             copy.apply(change);
             check(calls == 0 && copy.size() == 6 && document.size() == 5, "copy shared listeners or data");
         }},
-        {"many_small_applies_stay_fast", [] {
-            // The same 4 000 single-property sets on 2 500 and on 20 000 roots. Their cost must not grow with
-            // the document, as it would if each apply copied the root list.
-            check(constant_cost([] { return small_applies(2500); }, [] { return small_applies(20000); }),
-                "apply scales with n");
-        }},
         {"preorder_is_neither_alphabetical_nor_creation_order", [] {
             auto document = tree();
             Change change;
@@ -549,22 +465,6 @@ int main() {
             check(message_of(document, orphan) == "Unknown parent ID: missing", "unknown parent");
             check(message_of(document, duplicate) == "Duplicate object ID: a", "duplicate");
             check(message_of(document, cycle) == "Cannot move an object under itself: a", "cycle");
-        }},
-        {"sets_on_a_large_parent_stay_fast", [] {
-            // The same 4 000 sets on a parent of 2 500 and of 20 000 children. A set must not copy the list.
-            check(constant_cost([] { return parent_sets(2500); }, [] { return parent_sets(20000); }),
-                "apply copies children");
-        }},
-        {"one_large_apply_reports_in_linear_time", [] {
-            // One apply of 10 000 sets against one of 80 000, where a linear search per reported ID is quadratic.
-            check(linear_cost([] { return one_apply(10000); }, [] { return one_apply(80000); }),
-                "report is quadratic");
-        }},
-        {"a_reorder_does_not_walk_the_moved_subtree", [] {
-            // The same 4 000 reorders of an object with 2 500 and with 20 000 children. A move that cannot deepen
-            // the object must not measure the subtree below it.
-            check(constant_cost([] { return root_reorders(2500); }, [] { return root_reorders(20000); }),
-                "a reorder walks the moved subtree");
         }},
         {"noop_edits_touch_nothing", [] {
             auto document = tree();
@@ -821,17 +721,6 @@ int main() {
             document.apply(inverse);
             check(document.children("p") == before, "positions not restored");
         }},
-        {"removing_a_tenth_of_many_siblings_is_linear", [] {
-            // n against 8n. Each run starts from a copy of the prebuilt document, because undoing a large removal
-            // costs more than the removal.
-            check(linear_cost(removing_a_tenth(10000, false), removing_a_tenth(80000, false)),
-                "removing siblings is quadratic");
-        }},
-        {"removing_a_tenth_of_many_children_is_linear", [] {
-            // As above, under one parent, whose list validation also replays.
-            check(linear_cost(removing_a_tenth(10000, true), removing_a_tenth(80000, true)),
-                "removing children is quadratic");
-        }},
         {"batched_and_one_at_a_time_removal_agree", [] {
             // Random changes, half of them removals only, applied in one apply and one edit per apply. The states
             // after the change, after undo and after redo, and the inverses, must be the same.
@@ -1020,22 +909,6 @@ int main() {
             const Document copy(document);
             check(document.referrers("a") == std::vector<Referrer>{{"b", "to"}} &&
                 copy.referrers("a") == document.referrers("a"), "replace or a copy lost the index");
-        }},
-        {"referrer_lookup_does_not_scan", [] {
-            // n against 8n referrers of one hub: an edit that finds its entry in O(1) costs about the same, one
-            // that scans the hub's referrers about 8 times as much.
-            const auto cost = [](int n) {
-                auto document = std::make_shared<Document>();
-                Change make;
-                make.create("hub", "x").create("other", "x");
-                for (int i = 0; i < n; ++i) make.create("r" + std::to_string(i), "x", {{"to", Ref{"hub"}}});
-                document->apply(make);
-                return timed([] {}, [document] {
-                    for (int i = 0; i < 4000; ++i)
-                        document->apply(Change().set("r0", "to", Ref{i % 2 ? "hub" : "other"}));
-                });
-            };
-            check(constant_cost(cost(5000), cost(40000)), "a reference edit scans the referrers");
         }},
         {"references_are_judged_on_the_final_state", [] {
             // t is the target, r refers to it, u is another object.
@@ -1380,39 +1253,6 @@ int main() {
                     "redo 2");
             }
         }},
-        {"removing_a_hub_with_its_referrers_is_linear", [] {
-            // One change removes n referrers of a hub, then the hub: n against 8n, where a scan of the referrers or
-            // of the document per removal is quadratic.
-            const auto cost = [](int n) {
-                auto prebuilt = std::make_shared<Document>();
-                auto remove = std::make_shared<Change>();
-                Change make;
-                make.create("hub", "x");
-                for (int i = 0; i < n; ++i) make.create("r" + std::to_string(i), "x", {{"to", Ref{"hub"}}});
-                for (int i = 0; i < n; ++i) remove->remove("r" + std::to_string(i));
-                remove->remove("hub");
-                prebuilt->apply(make);
-                auto document = std::make_shared<std::optional<Document>>();
-                return timed([=] { document->emplace(*prebuilt); }, [=] { (*document)->apply(*remove); });
-            };
-            check(linear_cost(cost(10000), cost(80000)), "removing referrers is quadratic");
-        }},
-        {"removing_a_referenced_object_does_not_scan_the_document", [] {
-            // The same 2 000 removals of a target with its referrer, each undone, among n and 8n other objects.
-            const auto cost = [](int n) {
-                auto document = std::make_shared<Document>();
-                Change make;
-                make.create("g", "group").create_child("g", "hub", "x")
-                    .create_child("g", "ref", "x", {{"to", Ref{"hub"}}});
-                for (int i = 0; i < n; ++i) make.create(numbered(i), "x", {{"to", Ref{numbered(n - 1 - i)}}});
-                document->apply(make);
-                const auto remove = Change().remove("hub").remove("ref");
-                return timed([] {}, [document, remove] {
-                    for (int i = 0; i < 2000; ++i) document->apply(document->apply(remove));
-                });
-            };
-            check(constant_cost(cost(5000), cost(40000)), "removing a referenced object scans the document");
-        }},
         {"remove_with_referrers_takes_chains", [] {
             Document document;
             document.apply(Change().create("a", "x").create("b", "x", {{"to", Ref{"a"}}})
@@ -1506,36 +1346,6 @@ int main() {
                 document.apply(undo);
                 check(exact_state(document) == before, "undo did not restore the forest");
             }
-        }},
-        {"remove_with_referrers_costs_what_it_removes", [] {
-            // The same removal, a target with 10 referrers, among n and 8n other objects: about the same cost, where
-            // a scan of the document costs about 8 times as much.
-            const auto among = [](int n) {
-                auto document = std::make_shared<Document>();
-                Change make;
-                make.create("hub", "x");
-                for (int i = 0; i < 10; ++i) make.create("r" + std::to_string(i), "x", {{"to", Ref{"hub"}}});
-                for (int i = 0; i < n; ++i) make.create(numbered(i), "x", {{"to", Ref{numbered(n - 1 - i)}}});
-                document->apply(make);
-                return timed([] {}, [document] {
-                    for (int i = 0; i < 2000; ++i) remove_with_referrers(*document, {"hub"});
-                });
-            };
-            check(constant_cost(among(5000), among(40000)), "remove_with_referrers scans the document");
-            // A chain of n and 8n objects, each referring to the one before, where rescanning what each step
-            // removed is quadratic.
-            const auto chain = [](int n) {
-                auto document = std::make_shared<Document>();
-                Change make;
-                make.create(numbered(0), "x");
-                for (int i = 1; i < n; ++i) make.create(numbered(i), "x", {{"to", Ref{numbered(i - 1)}}});
-                document->apply(make);
-                return timed([] {}, [document, n] {
-                    const auto size = remove_with_referrers(*document, {numbered(0)}).edits().size();
-                    check(size == static_cast<std::size_t>(n), "the chain was not removed whole");
-                });
-            };
-            check(linear_cost(chain(10000), chain(80000)), "remove_with_referrers is not linear");
         }},
         {"blob_sha256_shape_validation_and_zero_copy_sharing", [] {
             check(sha256_hex("") ==

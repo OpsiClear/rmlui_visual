@@ -1,0 +1,30 @@
+{
+  "thresholdsMs": { "brief": 100, "short": 1000, "long": 10000 },
+  "indicator": { "delayMs": 100, "minVisibleMs": 500 },
+  "commandBudgetMs": 400, "commandAckTimeoutMs": 10000, "displayRefreshHz": 60, "chosen": { "indicator.minVisibleMs": "long enough to read as one state, not a flash", "eta.minSamples": "two intervals, so one burst cannot set the rate", "eta.maxSeconds": "1e7 s, about 116 days: a longer estimate gives the reader nothing to act on, and the hour count stays small" },
+  "tierCases": [[-5, "instant"], [0, "instant"], [99, "instant"], [100, "brief"], [999, "brief"], [1000, "short"], [9999, "short"], [10000, "long"], [86400000, "long"]],
+  "indicatorCases": [
+    { "name": "settles before the delay: never shown", "since": 0, "settled": 60, "now": 70, "tier": null, "nextMs": null },
+    { "name": "pending under the delay", "since": 0, "settled": null, "now": 40, "tier": null, "nextMs": 60 },
+    { "name": "pending in brief", "since": 0, "settled": null, "now": 250, "tier": "brief", "nextMs": 750 },
+    { "name": "pending in short", "since": 0, "settled": null, "now": 4000, "tier": "short", "nextMs": 6000 },
+    { "name": "one late tick lands on long", "since": 0, "settled": null, "now": 15000, "tier": "long", "nextMs": null },
+    { "name": "held for the minimum after a quick settle", "since": 0, "settled": 150, "now": 400, "tier": "brief", "nextMs": 200 },
+    { "name": "released once the minimum has passed", "since": 0, "settled": 150, "now": 600, "tier": null, "nextMs": null },
+    { "name": "no hold after a long display", "since": 0, "settled": 3000, "now": 3001, "tier": null, "nextMs": null }
+  ],
+  "etaCases": [
+    { "name": "two samples: nothing", "samples": [[0, 0], [1500, 0.3]], "now": 1500, "seconds": null },
+    { "name": "three samples inside one second: nothing", "samples": [[0, 0], [400, 0.1], [800, 0.2]], "now": 800, "seconds": null },
+    { "name": "steady rate", "samples": [[0, 0], [1000, 0.25], [2000, 0.5]], "now": 2000, "seconds": 2 },
+    { "name": "counts down between samples", "samples": [[0, 0], [1000, 0.25], [2000, 0.5]], "now": 3000, "seconds": 1 },
+    { "name": "stalled past the estimate: nothing", "samples": [[0, 0], [1000, 0.25], [2000, 0.5]], "now": 4000, "seconds": null },
+    { "name": "progress went backwards: restart", "samples": [[0, 0.5], [1000, 0.6], [2000, 0.2], [3000, 0.3]], "now": 3000, "seconds": null },
+    { "name": "a repeated fraction is not a sample", "samples": [[0, 0], [600, 0.1], [1200, 0.1], [1800, 0.1]], "now": 1800, "seconds": null },
+    { "name": "complete: nothing", "samples": [[0, 0], [1000, 0.5], [2000, 1]], "now": 2000, "seconds": null }
+  ],
+  "etaLabels": [[3, "A few seconds left"], [12, "About 15 s left"], [59, "About 1 min left"], [61, "About 2 min left"], [3599, "About 1 h left"], [7201, "About 3 h left"], [-1, ""],
+    [10000000, "About 2778 h left"], [10000001, ""], [1e300, ""]],
+  "longMessage": { "noun": "rows", "remedy": "Change the filter or sort to try again.",
+    "text": "Still loading rows. The host has not answered for 10 seconds. Change the filter or sort to try again." }
+}

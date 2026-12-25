@@ -1,7 +1,7 @@
 /**
  * Style Constants for SolidJS Components
  *
- * CSS variable aliases for VS Code theme tokens (--vscode-*) and base CSS custom properties (--rvis-*).
+ * CSS variable aliases for VS Code theme tokens (--vscode-*) and generated design tokens.
  */
 
 export const COLORS = {
@@ -16,11 +16,11 @@ export const COLORS = {
 } as const;
 
 export const SIZES = {
-  radiusXs: "var(--rvis-radius-xs)",
-  radiusSm: "var(--rvis-radius-sm)",
+  radiusXs: "var(--radius-s)",
+  radiusSm: "var(--radius)",
   radiusFull: "9999px",
-  fontXs: "var(--rvis-typography-fontSize-sm)",
-  fontSm: "var(--rvis-typography-fontSize-sm)",
+  fontXs: "var(--font-small)",
+  fontSm: "var(--font-small)",
   spacingXxs: "0.125rem", // 2px
   spacingXs: "0.25rem", // 4px
   spacingSm: "0.5rem", // 8px
@@ -29,9 +29,9 @@ export const SIZES = {
 } as const;
 
 export const PLAYBACK = {
-  thumbSize: "var(--rvis-component-playback-thumbSize)",
+  thumbSize: "var(--size-check)",
 } as const;
 
 export const TYPOGRAPHY = {
-  letterSpacingTight: "var(--rvis-component-typography-letterSpacingTight)",
+  letterSpacingTight: "normal",
 } as const;

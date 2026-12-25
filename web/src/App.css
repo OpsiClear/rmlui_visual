@@ -1,36 +1,40 @@
-html {
-  font-size: calc(92.5% * var(--workbench-zoom, 1));
-}
-
-.app-shell--editor-toolbar .app-canvas-area {
-  display: flex;
-  flex-direction: column;
-}
-
-@media (max-width: 767px) {
+@layer reset {
   html {
-    font-size: calc(83% * var(--workbench-zoom, 1));
+    font-size: calc(92.5% * var(--workbench-zoom, 1));
+  }
+
+  @media (max-width: 767px) {
+    html {
+      font-size: calc(83% * var(--workbench-zoom, 1));
+    }
   }
 }
 
-/*
- * Pulsing-dot keyframes used by ConnectionStatus.tsx to indicate an active
- * connection attempt. Hoisted here as a uniquely-named global keyframe so the
- * rule lands in the central CSS bundle once and avoids leaking inline
- * `<style>` tags or colliding with generic keyframe names.
- */
-@keyframes rvisConnectionPulse {
-  0%,
-  100% {
-    opacity: 1;
+@layer views {
+  .app-shell--editor-toolbar .app-canvas-area {
+    display: flex;
+    flex-direction: column;
   }
-  50% {
-    opacity: 0.3;
-  }
-}
 
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-workbench-reduced-motion]) .rvis-connection-pulse {
-    animation: rvisConnectionPulse 1.5s ease-in-out infinite;
+  /*
+   * Pulsing-dot keyframes used by ConnectionStatus.tsx to indicate an active
+   * connection attempt. Hoisted here as a uniquely-named global keyframe so the
+   * rule lands in the central CSS bundle once and avoids leaking inline
+   * `<style>` tags or colliding with generic keyframe names.
+   */
+  @keyframes rvisConnectionPulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.3;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-workbench-reduced-motion]) .rvis-connection-pulse {
+      animation: rvisConnectionPulse 1.5s ease-in-out infinite;
+    }
   }
 }

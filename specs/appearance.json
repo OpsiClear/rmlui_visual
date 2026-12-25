@@ -38,6 +38,8 @@
       "highContrast": ["hc-dark", "hc-light"],
       "keywords": "color colour dark mode darkmode night light mode lightmode black white bright brightness contrast background palette scheme skin color blind system",
       "presets": [
+        "obsidian",
+        "paper",
         "dark-2026",
         "light-2026",
         "high-contrast-dark",

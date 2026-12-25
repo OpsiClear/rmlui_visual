@@ -350,7 +350,7 @@ Rect Workbench::place_command_center(const Rect& slot, const CommandCenterLabels
     if (!search->GetNumChildren() || !search->GetChild(0)->IsClassSet("icon")) {
         search->SetClass("command-center-search", true);
         const auto label = compact && !labels.compact_search.empty() ? labels.compact_search : labels.quick_open;
-        search->SetInnerRML(label_markup("$(search)") + escaped(label));
+        search->SetInnerRML(label_markup("$(search)") + "<span class=\"command-center-label\">" + escaped(label) + "</span>");
         p.context->Update();
     }
     return view_header_bounds(command_center_mount);

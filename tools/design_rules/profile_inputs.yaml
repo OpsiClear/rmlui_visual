@@ -1,0 +1,56 @@
+# Hand-written inputs for the design-rules product profile: only what no source file states.
+# Sizes and colours are named by token, theme colour ID or contrast role; generate_profile.py reads their values.
+name: rmlui_visual
+viewing: {distance_cm: 55, css_px_per_inch: 96}   # chosen: desktop monitor
+display: {scale_factors: [1.0, 1.25, 1.5, 1.75, 2.0], dpr_min: 1.0, refresh_hz: 60}
+grid: {unit: 4}                                    # strict four-unit grid
+faces:   # every shipped text face and the smallest font token it is applied at
+  plex_regular:    {file: examples/notes/resources/IBMPlexSans-Regular.ttf, min_size: --font-small}
+  plex_semibold:   {file: examples/notes/resources/IBMPlexSans-Semibold.ttf, min_size: --font-caption}
+not_text_faces:
+  - {file: third_party/material-symbols/MaterialSymbolsOutlined-subset.ttf, reason: Material Symbols icon font for the native workbench; its glyphs are icons}
+  - {file: web/public/fonts/MaterialSymbolsOutlined-subset.woff2, reason: Material Symbols icon font for the web workbench; its glyphs are icons}
+  - {file: web/src/theme/generated/WorkbenchScreen-Chrome.woff2, reason: 'graded web face; active only above its stem floor'}
+  - {file: web/src/theme/generated/WorkbenchScreen-Regular.woff2, reason: 'graded web face; active only above its stem floor'}
+  - {file: web/src/theme/generated/WorkbenchScreen-Semibold.woff2, reason: 'graded web face; active only above its stem floor'}
+fonts:
+  sans: {metrics_face: plex_regular, stem_faces: {400: plex_regular, 600: plex_semibold}}
+  mono: {x_height: 0.55}
+type_roles:
+  viewTitle: {token: --font-caption, weight: 600, case: upper}
+  micro:     {token: --font-micro, weight: 600}
+  small:     {token: --font-small, weight: 400}
+  body:      {token: --font-body, weight: 400}
+  heading:   {token: --font-card-title, weight: 600}
+spacing:
+  scale: [--space-2, --space-3, --space-4, --space-5, --space-6]
+  outer_gap: [--space-4, --space-5]
+  inner_pad: [--space-3, --space-3]
+shape:
+  radius: [--radius-indicator, --radius-s, --radius-row, --radius, --radius-hover, --radius-l, --radius-badge-s, --radius-xl, --radius-badge, --radius-xxl]
+  stroke: [--border-width, --border-indicator]
+motion:
+  duration_ms: {dialog_enter: 150, spinner_cycle: 600, connection_pulse: 1500}
+  easing: {dialog_enter: ease-out, spinner_cycle: linear, connection_pulse: ease-in-out}
+targets:
+  pointer: [--size-row, --size-control, --size-input, --size-tab-close, --size-menu-item, --size-pointer-target]
+  touch: --size-touch-target
+color:
+  dark:
+    function: obsidian_color_theme
+    ink: foreground
+    border: {role: input-border}
+    focus: {role: focus-ring}
+    surfaces: {canvas: editor.background, group: sideBar.background, card: editorWidget.background,
+               selected: {id: list.inactiveSelectionBackground, over: sideBar.background}}
+  light:
+    function: paper_color_theme
+    ink: foreground
+    border: {role: input-border}
+    focus: {role: focus-ring}
+    surfaces: {canvas: editor.background, group: sideBar.background, card: editorWidget.background,
+               selected: {id: list.inactiveSelectionBackground, over: sideBar.background}}
+card:
+  anatomy:
+    job_card: [--space-3, --size-row, --space-2, --line-tight, --space-2, --space-2, --space-3]
+shortcuts: {undo: Ctrl+Z, redo: Ctrl+Shift+Z, command_palette: Ctrl+Shift+P, select_all: Ctrl+A, delete: Delete, cancel: Escape, zoom: Wheel}

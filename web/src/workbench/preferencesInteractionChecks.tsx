@@ -5,7 +5,7 @@ import { render } from "solid-js/web";
 import { ThemeProvider, useTheme } from "../theme/ThemeProvider.tsx";
 import type { ThemeContextValue } from "../theme/types.ts";
 import { dark2026, highContrastDark, light2026 } from "../theme/themes/vscode/index.ts";
-import { addMessages, language, selectLanguage } from "./locale.ts";
+import { addMessages, language, loadLanguage, selectLanguage } from "./locale.ts";
 import type { SettingDefinition } from "./workbenchPreferencesData.ts";
 import { createWorkbenchStore } from "./workbenchStore.ts";
 import { WorkbenchSettings } from "./WorkbenchSettings.tsx";
@@ -390,6 +390,7 @@ Deno.test("everyday words find a setting, in English and in the language on scre
       "zh-TW": { 深色: "appearance.theme" },
     })) {
       app.store.preferences.setSetting("appearance.language", language);
+      await loadLanguage(language);
       for (const [word, id] of Object.entries(words)) {
         search(word);
         assert.ok(rows().includes(id), `${language}: ${word} finds ${rows().join(", ") || "nothing"}`);

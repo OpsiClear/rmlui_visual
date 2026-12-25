@@ -1,3 +1,4 @@
+@layer shell {
 /* The retained fitter reserves one physical pixel after each complete reading. */
 .workbench-status-bar {
   --status-pixel: calc(var(--border-width) / max(1, var(--workbench-zoom, 1)));
@@ -16,8 +17,8 @@
 .workbench-status-slot:not([hidden]) {
   display: flex;
   flex: none;
+  align-self: stretch;
   width: max-content;
-  height: 100%;
 }
 /* Keep the same intrinsic box (including item margins) under observation off the row. */
 .workbench-status-slot[inert] {
@@ -84,7 +85,7 @@
   }
 }
 .workbench-status-bar--editor-toolbar .workbench-connection-slot {
-  max-width: min(100%, max(50%, 12ch), var(--size-popup-max));
+  max-width: 100%;
 }
 .workbench-status-bar--editor-toolbar .workbench-connection {
   min-width: 0;
@@ -135,4 +136,5 @@
 .workbench-toast-action .workbench-icon-label {
   min-width: 0;
   white-space: normal;
+}
 }

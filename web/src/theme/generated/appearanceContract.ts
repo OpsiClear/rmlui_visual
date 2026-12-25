@@ -16,7 +16,7 @@ export const appearanceSettings = Object.freeze({
     category: "Appearance",
     default: "dark",
     choices: Object.freeze(["dark", "light"] as const),
-    presets: Object.freeze(["dark-2026", "light-2026", "high-contrast-dark", "high-contrast-light", "dark-plus", "light-plus", "dark-modern", "light-modern", "visual-studio-dark", "visual-studio-light", "abyss", "kimbie-dark", "monokai", "monokai-dimmed", "quiet-light", "red", "solarized-dark", "solarized-light", "tomorrow-night-blue", "dracula", "one-dark-pro", "github-dark", "nord", "catppuccin-mocha", "gruvbox-dark"] as const),
+    presets: Object.freeze(["obsidian", "paper", "dark-2026", "light-2026", "high-contrast-dark", "high-contrast-light", "dark-plus", "light-plus", "dark-modern", "light-modern", "visual-studio-dark", "visual-studio-light", "abyss", "kimbie-dark", "monokai", "monokai-dimmed", "quiet-light", "red", "solarized-dark", "solarized-light", "tomorrow-night-blue", "dracula", "one-dark-pro", "github-dark", "nord", "catppuccin-mocha", "gruvbox-dark"] as const),
     keywords: "color colour dark mode darkmode night light mode lightmode black white bright brightness contrast background palette scheme skin color blind system",
   } as const),
   density: Object.freeze({

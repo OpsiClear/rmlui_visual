@@ -1,58 +1,21 @@
-#include <rmlui_visual/workbench_manifest.hpp>
+#include "workbench_manifest_internal.hpp"
 
-#include <rmlui_visual/action_stories.hpp>
 #include <rmlui_visual/design_scale.hpp>
-#include <rmlui_visual/framework_settings.hpp>
 #include <rmlui_visual/icon_names.hpp>
-#include <rmlui_visual/locale.hpp>
-#include <rmlui_visual/settings_pane.hpp>
-#include <rmlui_visual/ui_config_contract.hpp>
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <array>
 #include <charconv>
 #include <cmath>
-#include <fstream>
 #include <limits>
-#include <set>
-#include <sstream>
 #include <stdexcept>
 #include <utility>
 
 namespace rmlui_visual {
-namespace {
 
-using Json = nlohmann::json;
-using Operation = WorkbenchPolicyOperation;
-constexpr auto view_menu_surface = "menubar.view";
-constexpr auto help_menu_surface = "menubar.help";
-constexpr auto palette_command = "workbench.action.showCommands";
-constexpr auto palette_shortcut = "Ctrl+Shift+P";
-constexpr auto settings_shortcut = "Ctrl+,";
-
-struct AreaToggle {
-  ViewArea area;
-  const char *id;
-  const char *title;
-  const char *shortcut;
-  int menu_order;
-};
-
-// The shell's default title-bar order is independent of the View menu order. A
-// policy toggle replaces the corresponding built-in command, including its
-// placement and shortcut.
-constexpr AreaToggle toggles[]{
-    {ViewArea::PrimarySideBar, "workbench.action.toggleSidebarVisibility",
-     message("Toggle Primary Side Bar"), "Ctrl+B", 0},
-    {ViewArea::Panel, "workbench.action.togglePanel", message("Toggle Panel"), "Ctrl+J",
-     2},
-    {ViewArea::SecondarySideBar, "workbench.action.toggleAuxiliaryBar",
-     message("Toggle Secondary Side Bar"), "Ctrl+Alt+B", 1},
-};
+namespace workbench_manifest_internal {
 
 const WorkbenchPolicyCommand *policy_command(const WorkbenchManifest &manifest,
                                              std::string_view id) {
@@ -65,7 +28,8 @@ const WorkbenchPolicyCommand *policy_command(const WorkbenchManifest &manifest,
 std::string_view toggle_id(const WorkbenchManifest &manifest,
                            const AreaToggle &fallback) {
   for (auto it = manifest.policy.rbegin(); it != manifest.policy.rend(); ++it)
-    if (it->operation == Operation::Toggle && it->area == fallback.area)
+    if (it->operation == WorkbenchPolicyOperation::Toggle &&
+        it->area == fallback.area)
       return it->id;
   return fallback.id;
 }
@@ -84,236 +48,22 @@ const AreaToggle &layout_button(const WorkbenchManifest &manifest,
   throw std::invalid_argument("Unknown layout control: " + std::string(id));
 }
 
-const UiViewConfig &view_config(const UiConfig &ui, std::string_view id) {
-  const auto it =
-      std::find_if(ui.views.begin(), ui.views.end(), [id](const auto &view) {
-        return view.contribution.id == id;
-      });
-  if (it == ui.views.end())
-    throw std::invalid_argument("Unknown workbench view: " + std::string(id));
-  return *it;
-}
+} // namespace workbench_manifest_internal
 
-// A view may name its container, be listed by its container, or both. The
-// UiConfig loader has already checked conflicts. Resolve the two spellings once
-// so filtering cannot recreate an omitted provider as a loose view, and
-// unlisted members follow explicitly ordered members.
-void resolve_views(UiConfig &ui) {
-  for (auto &view : ui.views) {
-    auto &contribution = view.contribution;
-    if (contribution.title.empty()) {
-      const auto binding = ui.view_bindings.find(contribution.id);
-      if (binding != ui.view_bindings.end())
-        contribution.title = binding->second.title;
-    }
-    for (auto &entry : ui.containers) {
-      auto &container = entry.contribution;
-      if (!view.container.empty() && view.container != container.id)
-        continue;
-      auto &members = container.views;
-      if (std::find(members.begin(), members.end(), contribution.id) !=
-          members.end()) {
-        view.container = container.id;
-      } else if (view.container.empty()) {
-        continue;
-      } else {
-        members.push_back(contribution.id);
-      }
-      break;
-    }
-  }
-}
+namespace {
 
-bool known_container(const UiConfig &ui, std::string_view id) {
-  for (const auto &entry : ui.containers)
-    if (entry.contribution.id == id)
-      return true;
-  for (const auto &view : ui.views)
-    if (view.container.empty() && view.contribution.id == id &&
-        view.contribution.default_area != ViewArea::Editor)
-      return true;
-  return false;
-}
-
-template <class Enum, std::size_t N>
-Enum read_enum(const Json &object, const char *key,
-               const std::array<std::string_view, N> &names) {
-  const auto &name = object.at(key).get_ref<const std::string &>();
-  const auto found = std::find(names.begin(), names.end(), name);
-  if (found == names.end())
-    throw std::invalid_argument(std::string("Unknown ") + key + ": " + name);
-  return static_cast<Enum>(found - names.begin());
-}
-
-void read_policy(WorkbenchManifest &manifest, const Json &array) {
-  if (!array.is_array())
-    throw std::invalid_argument("policy must be an array");
-  static constexpr std::array<std::string_view, 6> operations{
-      "activity", "dock", "close", "toggle", "enterZen", "exitZen"};
-  std::set<std::string_view> ids, labels;
-  manifest.policy.reserve(array.size());
-  for (const auto &item : array) {
-    auto &command = manifest.policy.emplace_back();
-    item.at("id").get_to(command.id);
-    manifest.action(command.id);
-    if (!ids.insert(command.id).second)
-      throw std::invalid_argument("Repeated layout action: " + command.id);
-    command.label = item.value("label", std::string{});
-    if (!command.label.empty() && !labels.insert(command.label).second)
-      throw std::invalid_argument("Repeated policy label: " + command.label);
-    command.operation = read_enum<Operation>(item, "operation", operations);
-    if (command.operation == Operation::Activity)
-      command.position = read_enum<ActivityBarPosition>(
-          item, "position", contract::activity_bar_positions);
-    if (command.operation == Operation::Dock ||
-        command.operation == Operation::Toggle) {
-      command.area = read_enum<ViewArea>(item, "area", contract::view_areas);
-      if (dock_area_index(command.area) >= dock_area_count)
-        throw std::invalid_argument("Invalid dock area for action: " +
-                                    command.id);
-    }
-    if (command.operation == Operation::Dock ||
-        command.operation == Operation::Close) {
-      item.at("container").get_to(command.container);
-      if (!known_container(manifest.ui, command.container))
-        throw std::invalid_argument("Unknown container for action " +
-                                    command.id + ": " + command.container);
-    }
-  }
-}
-
-double number(const Json &value, const std::string &key, double maximum) {
-  if (value.is_number()) {
-    const auto result = value.get<double>();
-    if (std::isfinite(result) && result >= 0 && result <= maximum)
-      return result;
-  }
-  throw std::invalid_argument("Invalid workbench layout value: " + key);
-}
-
-void read_layout(WorkbenchManifest &manifest, const Json &json) {
-  if (!json.is_object())
-    throw std::invalid_argument("layout must be an object");
-  auto &layout = manifest.layout;
-  const auto fraction = [&](const char *key, float &target) {
-    if (const auto value = json.find(key); value != json.end())
-      target = static_cast<float>(number(*value, key, 1));
-  };
-  fraction("primaryFraction", layout.primary_fraction);
-  fraction("secondaryFraction", layout.secondary_fraction);
-  fraction("panelFraction", layout.panel_fraction);
-  layout.panel_collapsed = json.value("panelCollapsed", false);
-  layout.hide_single_editor_tab = json.value("hideSingleEditorTab", false);
-  layout.compound_editor_header = json.value("compoundEditorHeader", false);
-  layout.activity_bar_labels = json.value("activityBarLabels", false);
-  if (const auto help = json.find("toolHelp"); help != json.end()) {
-    if (!help->is_object())
-      throw std::invalid_argument("toolHelp must be an object");
-    for (const auto &[id, text] : help->items()) {
-      if (id.empty() || !text.is_string() ||
-          text.get_ref<const std::string &>().empty())
-        throw std::invalid_argument("Invalid toolHelp entry: " + id);
-      layout.tool_help.emplace(id, text.get_ref<const std::string &>());
-    }
-  }
-  if (const auto mapped = json.find("activityActions"); mapped != json.end()) {
-    if (!mapped->is_object())
-      throw std::invalid_argument("activityActions must be an object");
-    for (const auto &[container, value] : mapped->items()) {
-      if (!value.is_string() || value.get_ref<const std::string &>().empty())
-        throw std::invalid_argument("Invalid activityActions entry: " +
-                                    container);
-      const auto &id = value.get_ref<const std::string &>();
-      if (!known_container(manifest.ui, container))
-        throw std::invalid_argument("Unknown activityActions container: " +
-                                    container);
-      const auto &known = manifest.ui.actions;
-      if (std::none_of(known.begin(), known.end(),
-                       [&](const auto &action) { return action.id == id; }))
-        throw std::invalid_argument("Unknown activityActions action: " + id);
-      layout.activity_actions.emplace(container, id);
-    }
-  }
-  if (json.contains("horizontalActivityBar")) {
-    static constexpr std::array<std::string_view, 2> modes{"ExternalStrip",
-                                                           "InlineHeader"};
-    layout.horizontal_activity_bar = read_enum<HorizontalActivityBarMode>(
-        json, "horizontalActivityBar", modes);
-  }
-  if (const auto primary = json.find("primaryContainer");
-      primary != json.end()) {
-    primary->get_to(layout.primary_container);
-    const auto &id = layout.primary_container;
-    const auto &ui = manifest.ui;
-    const auto provider = std::find_if(
-        ui.containers.begin(), ui.containers.end(),
-        [&](const auto &entry) { return entry.contribution.id == id; });
-    const bool selectable =
-        std::any_of(ui.views.begin(), ui.views.end(), [&](const auto &view) {
-          if (!view.contribution.open_by_default)
-            return false;
-          if (provider != ui.containers.end())
-            return view.container == id &&
-                   provider->contribution.default_area ==
-                       ViewArea::PrimarySideBar;
-          return view.container.empty() && view.contribution.id == id &&
-                 view.contribution.default_area == ViewArea::PrimarySideBar;
-        });
-    if (!selectable)
-      throw std::invalid_argument("Cannot select primary container: " + id);
-  }
-  if (const auto stack = json.find("stackFractions"); stack != json.end()) {
-    if (!stack->is_object())
-      throw std::invalid_argument("stackFractions must be an object");
-    for (const auto &[id, value] : stack->items()) {
-      const double share = number(value, id, 1);
-      if (share == 0)
-        throw std::invalid_argument("Invalid stack fraction for " + id);
-      layout.stack_fractions.emplace(id, share);
-    }
-  }
-  if (const auto controls = json.find("layoutControls");
-      controls != json.end()) {
-    controls->get_to(layout.layout_controls);
-    std::set<std::string_view> ids;
-    for (const auto &id : layout.layout_controls) {
-      layout_button(manifest, id);
-      if (!ids.insert(id).second)
-        throw std::invalid_argument("Repeated layout control: " + id);
-    }
-  } else {
-    for (const auto &toggle : toggles)
-      layout.layout_controls.emplace_back(toggle_id(manifest, toggle));
-  }
-  const auto command = [&](const char *key) {
-    auto id = json.value(key, std::string{});
-    if (!id.empty())
-      manifest.action(id);
-    return id;
-  };
-  layout.theme_action = command("themeAction");
-  layout.color_theme_action = command("colorThemeAction");
-  layout.compact_rail_action = command("compactRailAction");
-  layout.quick_open_action = command("quickOpenAction");
-  layout.settings_action = command("settingsAction");
-  layout.workspace_settings = json.value("workspaceSettings", false);
-  const auto dimension = [&](const char *key) {
-    const auto it = json.find(key);
-    if (it == json.end())
-      return 0;
-    if (!it->is_number_integer())
-      throw std::invalid_argument(std::string(key) + " must be an integer");
-    return static_cast<int>(number(*it, key, std::numeric_limits<int>::max()));
-  };
-  layout.window_width = dimension("windowWidth");
-  layout.window_height = dimension("windowHeight");
-  if (const auto height = json.find("breadcrumbHeight"); height != json.end())
-    layout.breadcrumb_height = static_cast<float>(
-        number(*height, "breadcrumbHeight", std::numeric_limits<float>::max()));
-  if (const auto padding = json.find("fitPadding"); padding != json.end())
-    layout.fit_padding =
-        number(*padding, "fitPadding", std::numeric_limits<double>::max());
-}
+using Operation = WorkbenchPolicyOperation;
+using workbench_manifest_internal::frame_length;
+using workbench_manifest_internal::help_menu_surface;
+using workbench_manifest_internal::layout_button;
+using workbench_manifest_internal::palette_command;
+using workbench_manifest_internal::palette_shortcut;
+using workbench_manifest_internal::picker_limits;
+using workbench_manifest_internal::policy_command;
+using workbench_manifest_internal::settings_shortcut;
+using workbench_manifest_internal::toggles;
+using workbench_manifest_internal::use_default_toggle;
+using workbench_manifest_internal::view_menu_surface;
 
 PanelPosition dock_edge(ViewArea area, SideBarPosition sidebar,
                         PanelPosition panel) {
@@ -492,292 +242,7 @@ std::pair<int, int> shortcut(std::string text) {
   return {key, mods};
 }
 
-bool is_light(ColorThemeType type) {
-  return type == ColorThemeType::Light ||
-         type == ColorThemeType::HighContrastLight;
-}
-
-float frame_length(const Frame &frame, std::string_view token) {
-  return static_cast<float>(design::resolve_length(
-             token, design::base_length(token), frame.appearance.compact,
-             frame.appearance.text_size)) *
-         frame.scale;
-}
-
-// As in the web backdrop, give the picker priority over the title in a short
-// window. QuickPickView measures and centers its own surface within these
-// limits.
-Rect picker_limits(const Frame &frame, float title_height) {
-  const float width = static_cast<float>(frame.width),
-              height = static_cast<float>(frame.height);
-  const float inset = frame_length(frame, "--space-4"),
-              gap = frame_length(frame, "--space-icon");
-  const float room = std::max(0.f, height - 2 * gap);
-  const float picker_height =
-      std::min(room, std::max(.65f * height,
-                              4 * frame_length(frame, "--size-row") + inset));
-  const float top = gap + std::min(title_height, room - picker_height);
-  return {inset, top, std::max(0.f, width - 2 * inset), picker_height};
-}
-
 } // namespace
-
-// Everything that the commands and the panel need to change settings. The
-// handlers keep it alive, so they do not depend on the registration.
-struct WorkbenchRegistration::SettingsHost {
-  SettingsStore &store;
-  std::shared_ptr<const ColorTheme> theme; // The manifest's own.
-  bool workspace_values;
-  Workbench *workbench = nullptr;
-  WorkbenchController *controller = nullptr;
-  const ActionRegistry *actions = nullptr;
-  std::unique_ptr<SettingsPane> pane;
-  std::optional<std::uint64_t> theme_session;
-  // Commands that ran before the first frame.
-  bool opening = false, picking = false;
-  std::uint64_t published = 0;
-
-  SettingsHost(SettingsStore &store, const WorkbenchManifest &manifest)
-      : store(store), theme(std::make_shared<const ColorTheme>(
-                          resolve_ui_config_theme(manifest.ui))),
-        workspace_values(manifest.layout.workspace_settings) {}
-
-  void publish() {
-    if (!controller)
-      return;
-    auto &keys = controller->context_keys();
-    if (std::exchange(published, store.revision()) != store.revision())
-      publish_settings(keys, store.settings());
-    keys.set(ctx_settings_open, opening || (pane && pane->is_open()));
-  }
-
-  // A command changes what the user sees, so it follows a workspace value.
-  SettingScope scope_of(std::string_view id) const {
-    return store.settings().override_value(SettingScope::Workspace, id)
-               ? SettingScope::Workspace
-               : SettingScope::User;
-  }
-
-  void change(std::string_view id, const std::string &value) {
-    store.set(id, value, scope_of(id));
-    publish();
-  }
-
-  std::optional<BuiltinTheme> chosen_theme() const {
-    return find_builtin_color_theme(
-        std::get<std::string>(store.settings().value(theme_setting)));
-  }
-
-  bool light() const {
-    const auto chosen = chosen_theme();
-    return is_light(chosen ? builtin_color_theme(*chosen).type : theme->type);
-  }
-
-  // Returns to the last theme of the other mode, or else to that mode's
-  // default. The manifest's own theme leaves the setting unmodified.
-  void toggle_light() {
-    const auto &settings = store.settings();
-    const auto scope = scope_of(theme_setting);
-    const bool next = !light();
-    SettingValue target = next == is_light(theme->type) ? ""
-                          : next                        ? "light"
-                                                        : "dark";
-    if (const auto *previous =
-            settings.override_value(scope, previous_theme_setting)) {
-      const auto known =
-          find_builtin_color_theme(std::get<std::string>(*previous));
-      if (known && is_light(builtin_color_theme(*known).type) == next)
-        target = *previous;
-    }
-    // Both hosts keep the preset's ID, not the name of this host's choice.
-    const auto used = shared_value(*settings.find(theme_setting),
-                                   settings.value(theme_setting));
-    store.apply({{theme_setting, std::move(target)},
-                 {previous_theme_setting, std::get<std::string>(used)}},
-                scope);
-    publish();
-  }
-
-  void attach(Workbench &host) {
-    if (std::exchange(workbench, &host) != &host)
-      pane.reset();
-  }
-
-  void open() {
-    opening = !workbench;
-    if (workbench) {
-      if (!pane)
-        pane = std::make_unique<SettingsPane>(
-            *workbench, store,
-            SettingsPane::Options{
-                theme->label, workspace_values,
-                [this](std::string_view interaction,
-                       const std::function<void()> &change) {
-                  perform(interaction, ActionTrigger::Click, change);
-                }});
-      pane->open();
-    }
-    publish();
-  }
-
-  void perform(std::string_view interaction, ActionTrigger trigger,
-               const std::function<void()> &change) {
-    const auto commit = [&] {
-      change();
-      publish();
-    };
-    // Only a host whose stories name the interaction expects to hear of it.
-    auto *recorder =
-        actions ? dynamic_cast<ActionRecorder *>(actions->observer()) : nullptr;
-    if (recorder) {
-      const auto &known = recorder->catalog().interactions;
-      if (std::none_of(known.begin(), known.end(), [&](const auto &item) {
-            return item.id == interaction;
-          }))
-        recorder = nullptr;
-    }
-    if (recorder)
-      recorder->perform(interaction, trigger, commit);
-    else
-      commit();
-  }
-
-  void pick_theme() {
-    picking = !workbench;
-    if (!workbench)
-      return;
-    workbench->open_quick_pick({localize("Select Color Theme"),
-                                localize("No matching color themes"),
-                                QuickPickPresentation::Search});
-    theme_session = workbench->quick_pick_session();
-  }
-
-  bool picking_theme() const {
-    return theme_session && workbench->quick_pick_open() &&
-           workbench->quick_pick_session() == *theme_session;
-  }
-
-  bool present_theme_picker(const Frame &frame, float title_height) {
-    if (!picking_theme()) {
-      theme_session.reset();
-      return false;
-    }
-    const auto chosen = chosen_theme();
-    const auto &themes = builtin_color_themes();
-    std::vector<CommandContribution> items;
-    items.reserve(themes.size());
-    for (const auto &entry : themes) {
-      auto &item = items.emplace_back();
-      item.id = entry.id;
-      item.title = entry.label;
-      item.checked =
-          chosen ? *chosen == entry.theme : entry.label == theme->label;
-      // Keeps the catalog's order, after the theme in use.
-      item.priority = themes.size() - items.size() + 1 +
-                      (item.checked ? themes.size() : 0);
-    }
-    workbench->place_quick_pick(items, picker_limits(frame, title_height));
-    if (const auto result = workbench->take_quick_pick_result()) {
-      theme_session.reset();
-      if (!result->dismissed())
-        perform("theme.choose", ActionTrigger::Palette,
-                [&] { change(theme_setting, result->id); });
-    }
-    return true;
-  }
-};
-
-const ActionDefinition &WorkbenchManifest::action(std::string_view id) const {
-  for (const auto &action : ui.actions)
-    if (action.id == id)
-      return action;
-  throw std::invalid_argument("Unknown workbench action: " + std::string(id));
-}
-
-ViewPaneDescriptor WorkbenchManifest::view(std::string_view id) const {
-  const auto &entry = view_config(ui, id);
-  const auto &source = entry.contribution;
-  ViewPaneDescriptor pane;
-  pane.id = source.id;
-  pane.container = entry.container;
-  pane.title = source.title;
-  pane.default_area = source.default_area;
-  pane.move_targets = source.move_targets;
-  pane.open_by_default = source.open_by_default;
-  pane.fixed_container = source.fixed_container;
-  return pane;
-}
-
-WorkbenchManifestLoadResult
-load_workbench_manifest_json(std::string_view text,
-                             const std::filesystem::path &base_dir) {
-  WorkbenchManifestLoadResult result;
-  try {
-    const auto document = Json::parse(
-        text.begin(), text.end(), [](int depth, Json::parse_event_t, Json &) {
-          if (depth > 65)
-            throw std::invalid_argument(
-                "Workbench manifest nesting exceeds depth limit");
-          return true;
-        });
-    const auto &ui = document.at("ui");
-    auto loaded = load_ui_config_json(ui.dump(), base_dir);
-    result.diagnostics = std::move(loaded.diagnostics);
-    if (!loaded)
-      throw std::invalid_argument(loaded.error);
-    if (!result.diagnostics.empty())
-      throw std::invalid_argument(result.diagnostics.front());
-    WorkbenchManifest manifest;
-    manifest.ui = std::move(*loaded.config);
-    resolve_views(manifest.ui);
-    if (!manifest.ui.containers.empty()) {
-      const auto &containers = ui.at("contributions").at("containers");
-      for (std::size_t i = 0; i < containers.size(); ++i)
-        if (containers[i].contains("activityIcon"))
-          manifest.activity_destinations.push_back(
-              manifest.ui.containers[i].contribution.id);
-    }
-    std::set<std::string_view> ids;
-    for (const auto &action : manifest.ui.actions) {
-      if (action.id.empty() || action.title.empty() ||
-          !ids.insert(action.id).second)
-        throw std::invalid_argument("Invalid or duplicate workbench action: " +
-                                    action.id);
-    }
-    if (const auto policy = document.find("policy"); policy != document.end())
-      read_policy(manifest, *policy);
-    const auto layout = document.find("layout");
-    if (layout != document.end())
-      read_layout(manifest, *layout);
-    else
-      read_layout(manifest, Json::object());
-    result.manifest = std::move(manifest);
-  } catch (const std::exception &error) {
-    result.error = std::string("Invalid workbench manifest: ") + error.what();
-  }
-  return result;
-}
-
-WorkbenchManifestLoadResult
-load_workbench_manifest_file(const std::filesystem::path &path) {
-  try {
-    std::ifstream file(path, std::ios::binary);
-    if (!file)
-      return {
-          {}, "Cannot open workbench manifest: " + path.generic_u8string(), {}};
-    file.exceptions(std::ios::badbit);
-    std::ostringstream contents;
-    contents << file.rdbuf();
-    auto result = load_workbench_manifest_json(
-        contents.str(), std::filesystem::absolute(path).parent_path());
-    if (!result)
-      result.error = path.generic_u8string() + ": " + result.error;
-    return result;
-  } catch (const std::exception &error) {
-    return {
-        {}, std::string("Cannot read workbench manifest: ") + error.what(), {}};
-  }
-}
 
 WorkbenchRegistration::WorkbenchRegistration(const WorkbenchManifest &manifest)
     : manifest_(manifest) {
@@ -838,50 +303,6 @@ const std::string &WorkbenchRegistration::utility_action() const {
   const auto &layout = manifest_.layout;
   return layout.settings_action.empty() ? layout.theme_action
                                         : layout.settings_action;
-}
-
-void WorkbenchRegistration::use_settings(
-    SettingsStore &store,
-    std::function<void(std::string_view id, const SettingValue &value)>
-        on_change) {
-  if (settings_)
-    throw std::logic_error("The registration already has a settings store");
-  auto optional = manifest_.ui.workbench.settings.value_or(
-      std::vector<std::string>{});
-  // The command needs its setting, also when the manifest lists none.
-  if (!manifest_.layout.compact_rail_action.empty() &&
-      std::find(optional.begin(), optional.end(), compact_rail_setting) ==
-          optional.end())
-    optional.emplace_back(compact_rail_setting);
-  auto definitions = framework_settings(optional);
-  definitions.insert(definitions.end(), manifest_.ui.settings.begin(),
-                     manifest_.ui.settings.end());
-  store.define(std::move(definitions));
-  settings_ = std::make_shared<SettingsHost>(store, manifest_);
-  if (on_change)
-    store.watch(std::move(on_change));
-}
-
-void WorkbenchRegistration::apply_settings(Workbench &workbench, Frame &frame,
-                                           WorkbenchController &controller) {
-  if (!settings_)
-    return;
-  auto &host = *settings_;
-  host.attach(workbench);
-  host.controller = &controller;
-  const FrameworkDefaults defaults{host.theme, frame.scale,
-                                   frame.appearance.reduced_motion};
-  apply_framework_settings(host.store.settings(), defaults, workbench, frame,
-                           &controller);
-  host.publish();
-}
-
-bool WorkbenchRegistration::input(const QuickPickInput &input) {
-  return settings_ && settings_->pane && settings_->pane->input(input);
-}
-
-bool WorkbenchRegistration::picking_color_theme() const {
-  return settings_ && settings_->picking_theme();
 }
 
 void WorkbenchRegistration::name_controls() {
@@ -975,10 +396,27 @@ WorkbenchRegistration::sync(const WorkbenchController &controller,
 void WorkbenchRegistration::update(Workbench &workbench, const Frame &frame,
                                    WorkbenchController &controller,
                                    const ActionRegistry &actions) {
+  update(workbench, frame, controller, actions, {});
+}
+
+void WorkbenchRegistration::update(
+    Workbench &workbench, const Frame &frame, WorkbenchController &controller,
+    const ActionRegistry &actions,
+    const std::vector<ControlState> &extra_controls) {
   // The last frame's input can have closed a dialog. The gear that has the
   // focus again shows its tooltip now, and an idle host draws no other frame.
   controller.sync_modal_key(&workbench, frame.blocked);
-  workbench.update(frame, sync(controller, actions));
+  const auto &base = sync(controller, actions);
+  if (extra_controls.empty()) {
+    workbench.update(frame, base);
+  } else {
+    std::vector<ControlState> combined;
+    combined.reserve(base.size() + extra_controls.size());
+    combined.insert(combined.end(), base.begin(), base.end());
+    combined.insert(combined.end(), extra_controls.begin(),
+                    extra_controls.end());
+    workbench.update(frame, combined);
+  }
   workbench.set_toolbar_visible(manifest_.ui.workbench.editor_toolbar);
   if (!settings_)
     return;
@@ -1107,6 +545,7 @@ void WorkbenchRegistration::register_workbench(
       });
   const auto &menus = chrome.title_bar.menus;
   const auto &declared = manifest_.ui.actions;
+  workbench_registered_ = true;
   if (std::any_of(
           menus.begin(), menus.end(),
           [](const auto &menu) { return menu.surface == help_menu_surface; }) &&
@@ -1129,70 +568,12 @@ void WorkbenchRegistration::register_workbench(
         });
 }
 
-void WorkbenchRegistration::bind_settings(WorkbenchController &controller,
-                                          ActionRegistry &actions) const {
-  const auto &layout = manifest_.layout;
-  const auto blocked = [&controller] {
-    return controller.context_keys().truthy(ctx_modal_open);
-  };
-  if (!layout.settings_action.empty()) {
-    auto action = manifest_.action(layout.settings_action);
-    if (action.shortcut.empty())
-      action.shortcut = default_settings_shortcut_;
-    actions.add(
-        std::move(action), [host = settings_] { host->open(); },
-        [blocked] {
-          return blocked() ? ActionStatus{true, false, false,
-                                          message(
-                                              "Finish the current dialog first.")}
-                           : ActionStatus{};
-        });
-  }
-  if (!layout.theme_action.empty())
-    actions.add(
-        manifest_.action(layout.theme_action),
-        [host = settings_] { host->toggle_light(); },
-        [host = settings_] { return ActionStatus{true, true, host->light()}; });
-  if (!layout.color_theme_action.empty())
-    actions.add(manifest_.action(layout.color_theme_action),
-                [host = settings_] { host->pick_theme(); });
-  if (!layout.compact_rail_action.empty()) {
-    // A narrow rail exists only at the side, so turning it on brings it there.
-    const auto compact = [host = settings_, &controller] {
-      return controller.layout().activity_bar_position() ==
-                 ActivityBarPosition::Side &&
-             host->store.settings().value(compact_rail_setting) ==
-                 SettingValue{std::string("on")};
-    };
-    actions.add(
-        manifest_.action(layout.compact_rail_action),
-        [host = settings_, &controller, compact] {
-          const bool next = !compact();
-          constexpr auto side = ActivityBarPosition::Side;
-          if (controller.layout().activity_bar_position() != side) {
-            controller.layout_state().set_activity_bar_position(
-                controller.layout(), side);
-            controller.context_keys().set_string(
-                ctx_activity_bar_position, activity_bar_position_name(side));
-          }
-          host->change(compact_rail_setting, next ? "on" : "off");
-        },
-        [&controller, compact, blocked] {
-          if (controller.zen_mode())
-            return ActionStatus{true, false, compact(),
-                                message("Exit Zen Mode first.")};
-          if (blocked())
-            return ActionStatus{true, false, compact(),
-                                message("Finish the current dialog first.")};
-          return ActionStatus{true, true, compact()};
-        });
-  }
-}
-
 void WorkbenchRegistration::register_views(
     WorkbenchController &controller,
     const std::function<bool(ViewPaneDescriptor &)> &include,
     std::string_view reverse_stack) const {
+  if (!workbench_registered_ && !manifest_.ui.containers.empty())
+    throw std::logic_error("Call register_workbench() before register_views()");
   auto &layout = controller.layout();
   const auto mount = [&](std::string_view id) {
     auto pane = manifest_.view(id);
@@ -1335,90 +716,104 @@ bool WorkbenchRegistration::present_popups(Workbench &workbench,
                                            const ActionRegistry &actions,
                                            const Frame &frame,
                                            float title_height) {
-  if (settings_ && settings_->present_theme_picker(frame, title_height))
-    return true;
-  if (const auto context = std::exchange(*palette_request_, std::nullopt))
-    open_palette(workbench, actions, *context);
-  if (!popup_)
-    return false;
-  if (!workbench.quick_pick_open() ||
-      workbench.quick_pick_session() != popup_->session) {
-    popup_.reset();
-    return false;
-  }
-  const auto &menu = popup_->menu;
-  const bool collapsed_menu = menu && menu->surface == menu_bar_surface;
-  const auto entries = actions.present(popup_->targets);
-  std::vector<CommandContribution> items;
-  std::vector<std::string> groups;
-  if (collapsed_menu) {
-    items.reserve(title_bar.menus.size());
-    for (const auto &entry : title_bar.menus)
-      items.push_back({entry.id, localize(entry.title)});
-  } else {
-    items.reserve(entries.size());
-    if (menu)
-      groups.reserve(entries.size());
-    for (const auto &entry : entries) {
-      const auto &action = entry.definition;
-      const auto &status = entry.status;
-      // Menus use category changes for separators, while the palette searches
-      // real categories.
+  for (int pass = 0; pass < 3; ++pass) {
+    if (settings_) {
+      settings_->attach(workbench);
+      settings_->actions = &actions;
+      if (settings_->picking)
+        settings_->pick_theme();
+      if (settings_->present_theme_picker(frame, title_height))
+        return true;
+    }
+    if (const auto context = std::exchange(*palette_request_, std::nullopt))
+      open_palette(workbench, actions, *context);
+    if (!popup_)
+      return false;
+    if (!workbench.quick_pick_open() ||
+        workbench.quick_pick_session() != popup_->session) {
+      popup_.reset();
+      return false;
+    }
+    const auto &menu = popup_->menu;
+    const bool collapsed_menu = menu && menu->surface == menu_bar_surface;
+    const auto entries = actions.present(popup_->targets);
+    std::vector<CommandContribution> items;
+    std::vector<std::string> groups;
+    if (collapsed_menu) {
+      items.reserve(title_bar.menus.size());
+      for (const auto &entry : title_bar.menus)
+        items.push_back({entry.id, localize(entry.title)});
+    } else {
+      items.reserve(entries.size());
       if (menu)
-        groups.push_back(std::to_string(entry.group));
-      items.push_back(
-          localized_command({action.id,
-                             action.title,
-                             menu ? groups.back() : action.category,
-                             action.shortcut,
-                             status.enabled,
-                             action.keywords,
-                             status.disabled_reason,
-                             {},
-                             0,
-                             status.checked}));
+        groups.reserve(entries.size());
+      for (const auto &entry : entries) {
+        const auto &action = entry.definition;
+        const auto &status = entry.status;
+        // Menus use category changes for separators, while the palette searches
+        // real categories.
+        if (menu)
+          groups.push_back(std::to_string(entry.group));
+        items.push_back(
+            localized_command({action.id,
+                               action.title,
+                               menu ? groups.back() : action.category,
+                               action.shortcut,
+                               status.enabled,
+                               action.keywords,
+                               status.disabled_reason,
+                               {},
+                               0,
+                               status.checked}));
+      }
     }
-  }
-  if (menu) {
-    const float edge = frame_length(frame, "--space-3");
-    workbench.place_view_menu(
-        items, menu->anchor,
-        {edge, edge,
-         std::max(0.f, static_cast<float>(frame.width) - 2 * edge),
-         std::max(0.f, static_cast<float>(frame.height) - 2 * edge)});
-  } else {
-    workbench.place_quick_pick(items, picker_limits(frame, title_height));
-  }
-  const auto result = workbench.take_quick_pick_result();
-  if (!result)
-    return true;
-  // Release ownership first: accepting an action may immediately open another
-  // picker.
-  auto picked = std::move(*popup_);
-  popup_.reset();
-  if (result->dismissed())
-    return true;
-  if (collapsed_menu) {
-    for (const auto &entry : title_bar.menus) {
-      if (entry.id != result->id)
-        continue;
-      open_menu(workbench, actions,
-                {entry.id, entry.surface, picked.menu->anchor},
-                picked.submenu_context);
-      break;
+    if (menu) {
+      const float edge = frame_length(frame, "--space-3");
+      workbench.place_view_menu(
+          items, menu->anchor,
+          {edge, edge,
+           std::max(0.f, static_cast<float>(frame.width) - 2 * edge),
+           std::max(0.f, static_cast<float>(frame.height) - 2 * edge)});
+    } else {
+      workbench.place_quick_pick(items, picker_limits(frame, title_height));
     }
-  } else {
-    const auto target =
-        std::find_if(picked.targets.begin(), picked.targets.end(),
-                     [&](const auto &item) { return item.id() == result->id; });
-    if (target != picked.targets.end())
-      actions.invoke(*target, picked.menu ? ActionTrigger::Menu
-                                          : ActionTrigger::Palette);
+    const auto result = workbench.take_quick_pick_result();
+    if (!result)
+      return true;
+    // Release ownership first: accepting an action may immediately open another
+    // picker.
+    auto picked = std::move(*popup_);
+    const auto previous_session = workbench.quick_pick_session();
+    popup_.reset();
+    if (result->dismissed())
+      return true;
+    if (collapsed_menu) {
+      for (const auto &entry : title_bar.menus) {
+        if (entry.id != result->id)
+          continue;
+        open_menu(workbench, actions,
+                  {entry.id, entry.surface, picked.menu->anchor},
+                  picked.submenu_context);
+        break;
+      }
+    } else {
+      const auto target =
+          std::find_if(picked.targets.begin(), picked.targets.end(),
+                       [&](const auto &item) { return item.id() == result->id; });
+      if (target != picked.targets.end())
+        actions.invoke(*target, picked.menu ? ActionTrigger::Menu
+                                            : ActionTrigger::Palette);
+    }
+    // Re-run within the same frame when an accepted item immediately opens a
+    // submenu, palette, theme picker, or another Quick Pick session.
+    const bool follow_up =
+        *palette_request_ ||
+        (settings_ && settings_->picking) ||
+        (popup_ && workbench.quick_pick_session() != previous_session);
+    if (!follow_up)
+      return true;
   }
-  // The palette takes over from its menu item within the frame, so that no
-  // input reaches the views in between.
-  return !*palette_request_ ||
-         present_popups(workbench, actions, frame, title_height);
+  return true;
 }
 
 } // namespace rmlui_visual

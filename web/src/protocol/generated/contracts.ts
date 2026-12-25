@@ -160,6 +160,8 @@ export const UI_BUILTIN_THEMES = [
   "SolarizedDark",
   "SolarizedLight",
   "TomorrowNightBlue",
+  "Obsidian",
+  "Paper",
 ] as const;
 
 export const UI_THEME_TYPES = [

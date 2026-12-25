@@ -603,41 +603,98 @@ def template_json(value: object) -> str:
     return text.replace("\\", "\\\\").replace("`", "\\`").replace("${", "\\${")
 
 
+def _ts_column_lines(values: list) -> list[str]:
+    lines = ["["]
+    for i, value in enumerate(values):
+        item = template_json(value) + ("," if i + 1 < len(values) else "")
+        if i and len(lines[-1]) + len(item) <= 120:
+            lines[-1] += item
+        else:
+            lines.append(item)
+    return [*lines, "]"]
+
+
+def _ts_template(prefix: str, values: list, suffix: str) -> list[str]:
+    lines = _ts_column_lines(values)
+    return [prefix + "`" + lines[0], *lines[1:-1], lines[-1] + "`" + suffix]
+
+
+def _ts_language_switch(languages: list[dict], subdir: str) -> list[str]:
+    lines = [
+        "  let mod: { readonly translations: string };",
+        "  switch (locale) {",
+    ]
+    for item in languages:
+        lang = item["value"]
+        lines.append(f'    case {json.dumps(lang)}: mod = await import("./{subdir}/{lang}.ts"); break;')
+    lines.extend([
+        "    default: return undefined;",
+        "  }",
+    ])
+    return lines
+
+
+def generate_ts_locale_column(values: list[str | None]) -> str:
+    return "\n".join([
+        MESSAGES_NOTICE, "",
+        *_ts_template("export const translations = ", values, ";"),
+        "",
+    ])
+
+
 def generate_ts_app_messages(table: dict[str, list[str | None]], languages: list[dict]) -> str:
-    rows = [f"{template_json(source)}:{template_json(table[source])}" for source in sorted(table)]
+    sources = sorted(table)
     return "\n".join([
         MESSAGES_NOTICE, "",
         'import type { MessageTable } from "../../workbench/locale.ts";', "",
+        "const lazyMessageLoader = Symbol.for(\"rmlui_visual.lazyMessageLoader\");", "",
+        "// English source keys only; each non-English language is loaded on demand from ./messages/<lang>.ts.",
+        *_ts_template("const sources = ", sources, ";"), "",
+        "let parsedSources: string[] | undefined;",
+        "const loadedMessages = new Map<string, Record<string, string>>();",
+        "const inFlight = new Map<string, Promise<Record<string, string> | undefined>>();", "",
+        "function decode(column: string): Record<string, string> {",
+        "  parsedSources ??= JSON.parse(sources) as string[];",
+        "  const texts: (string | null)[] = JSON.parse(column);",
+        "  const messages: Record<string, string> = {};",
+        "  for (const [index, source] of parsedSources.entries()) {",
+        "    const text = texts[index];",
+        "    if (text) messages[source] = text;",
+        "  }",
+        "  return messages;",
+        "}", "",
+        "async function importAppMessages(locale: string): Promise<Record<string, string> | undefined> {",
+        *_ts_language_switch(languages, "messages"),
+        "  const messages = decode(mod.translations);",
+        "  loadedMessages.set(locale, messages);",
+        "  return messages;",
+        "}", "",
+        "export function getLoadedAppMessages(locale: string): Record<string, string> | undefined {",
+        "  return loadedMessages.get(locale);",
+        "}", "",
+        "export function loadAppMessages(locale: string): Promise<Record<string, string> | undefined> {",
+        "  const cached = loadedMessages.get(locale);",
+        "  if (cached) return Promise.resolve(cached);",
+        "  const pending = inFlight.get(locale);",
+        "  if (pending) return pending;",
+        "  const promise = importAppMessages(locale).catch((error) => {",
+        "    inFlight.delete(locale);",
+        "    throw error;",
+        "  });",
+        "  inFlight.set(locale, promise);",
+        "  return promise;",
+        "}", "",
         "/** The texts that the web app shows and the public web module does not. */",
         "export const appMessages: MessageTable = {",
         f"  languages: {json.dumps([item['value'] for item in languages])},",
-        "  // JSON text, which a page in English never parses.",
-        "  get messages() {",
-        "    return JSON.parse(`{",
-        ",\n".join(rows),
-        "}`);",
-        "  },",
-        "};", "",
+        "  messages: {},",
+        "};",
+        "Object.defineProperty(appMessages, lazyMessageLoader, { value: loadAppMessages });", "",
     ])
 
 
 def generate_ts_locales(table: dict[str, list[str | None]], languages: list[dict]) -> str:
     sources = sorted(table)
-
-    def column(values: list) -> list[str]:
-        lines = ["["]
-        for i, value in enumerate(values):
-            item = template_json(value) + ("," if i + 1 < len(values) else "")
-            if i and len(lines[-1]) + len(item) <= 120:
-                lines[-1] += item
-            else:
-                lines.append(item)
-        return [*lines, "]"]
-
-    def template(prefix: str, values: list, suffix: str) -> list[str]:
-        lines = column(values)
-        return [prefix + "`" + lines[0], *lines[1:-1], lines[-1] + "`" + suffix]
-
     lines = [
         MESSAGES_NOTICE, "",
         "/** A language that the SDK translates its English text into. */",
@@ -647,32 +704,65 @@ def generate_ts_locales(table: dict[str, list[str | None]], languages: list[dict
         "  /** The language's own name. */",
         "  readonly name: string;",
         "  readonly english: string;",
-        "  /** Translations by English text. A text that is not translated yet is absent. */",
+        "  /** Cached translations by English text. Empty until `loadLocale(locale)` finishes. */",
         "  load(): Record<string, string>;",
+        "  /** Load this language's translation chunk on demand. */",
+        "  loadAsync(): Promise<Record<string, string>>;",
         "}", "",
-        "// JSON text, which a page in English never parses.",
-        *template("const sources = ", sources, ";"), "",
-        "function catalog(locale: string, name: string, english: string, column: string): LocaleCatalog {",
+        "// English source keys only; each non-English language is loaded on demand from ./locales/<lang>.ts.",
+        *_ts_template("const sources = ", sources, ";"), "",
+        "let parsedSources: string[] | undefined;",
+        "const loadedLocales = new Map<string, Record<string, string>>();",
+        "const inFlight = new Map<string, Promise<Record<string, string> | undefined>>();", "",
+        "function decode(column: string): Record<string, string> {",
+        "  parsedSources ??= JSON.parse(sources) as string[];",
+        "  const texts: (string | null)[] = JSON.parse(column);",
+        "  const messages: Record<string, string> = {};",
+        "  for (const [index, source] of parsedSources.entries()) {",
+        "    const text = texts[index];",
+        "    if (text) messages[source] = text;",
+        "  }",
+        "  return messages;",
+        "}", "",
+        "async function importLocale(locale: string): Promise<Record<string, string> | undefined> {",
+        *_ts_language_switch(languages, "locales"),
+        "  const messages = decode(mod.translations);",
+        "  loadedLocales.set(locale, messages);",
+        "  return messages;",
+        "}", "",
+        "export function getLoadedLocale(locale: string): Record<string, string> | undefined {",
+        "  return loadedLocales.get(locale);",
+        "}", "",
+        "export function loadLocale(locale: string): Promise<Record<string, string> | undefined> {",
+        "  const cached = loadedLocales.get(locale);",
+        "  if (cached) return Promise.resolve(cached);",
+        "  const pending = inFlight.get(locale);",
+        "  if (pending) return pending;",
+        "  const promise = importLocale(locale).catch((error) => {",
+        "    inFlight.delete(locale);",
+        "    throw error;",
+        "  });",
+        "  inFlight.set(locale, promise);",
+        "  return promise;",
+        "}", "",
+        "function catalog(locale: string, name: string, english: string): LocaleCatalog {",
         "  return {",
         "    locale,",
         "    name,",
         "    english,",
         "    load() {",
-        "      const texts: (string | null)[] = JSON.parse(column);",
-        "      const messages: Record<string, string> = {};",
-        "      for (const [index, source] of (JSON.parse(sources) as string[]).entries()) {",
-        "        const text = texts[index];",
-        "        if (text) messages[source] = text;",
-        "      }",
-        "      return messages;",
+        "      return loadedLocales.get(locale) ?? {};",
+        "    },",
+        "    async loadAsync() {",
+        "      return (await loadLocale(locale)) ?? {};",
         "    },",
         "  };",
         "}", "",
         "export const localeCatalogs: readonly LocaleCatalog[] = [",
     ]
-    for index, item in enumerate(languages):
+    for item in languages:
         names = ", ".join(json.dumps(item[field], ensure_ascii=False) for field in ("value", "label", "english"))
-        lines.extend(template(f"  catalog({names}, ", [table[source][index] for source in sources], "),"))
+        lines.append(f"  catalog({names}),")
     lines.extend(["];", ""])
     return "\n".join(lines)
 
@@ -714,27 +804,691 @@ def theme_names(presets: list[str]) -> dict[str, str]:
              re.findall(r'"preset": "([^"]+)",\s*"builtin": "[^"]+",\s*"label": ("(?:[^"\\]|\\.)*")', source)}
     for preset in presets:
         if preset not in names:
-            path = ROOT / f"web/src/theme/themes/vscode/{preset}.json"
-            names[preset] = json.loads(path.read_text(encoding="utf-8"))["name"]
+            for folder in ("native", "vscode"):
+                path = ROOT / f"web/src/theme/themes/{folder}/{preset}.json"
+                if path.is_file():
+                    names[preset] = json.loads(path.read_text(encoding="utf-8"))["name"]
+                    break
     return names
 
 
+def read_valid_icons() -> list[str]:
+    codepoints = ROOT / "third_party/material-symbols/codepoints.txt"
+    icons = []
+    for line in codepoints.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line:
+            icons.append(line.split()[0])
+    return sorted(set(icons))
+
+
+def read_sdk_version() -> str:
+    cmake_text = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+    match = re.search(r"project\s*\(\s*rmlui_visual\s+VERSION\s+(\d+)\.(\d+)\.(\d+)", cmake_text)
+    if not match:
+        raise ValueError("Cannot find project(rmlui_visual VERSION ...) in CMakeLists.txt")
+    return ".".join(match.groups())
+
+
+def read_contract_version() -> tuple[str, int]:
+    header = (ROOT / "core/model/include/rmlui_visual/version.hpp").read_text(encoding="utf-8")
+    major = re.search(r"#define\s+RMLUI_VISUAL_VERSION_MAJOR\s+(\d+)", header)
+    minor = re.search(r"#define\s+RMLUI_VISUAL_VERSION_MINOR\s+(\d+)", header)
+    patch = re.search(r"#define\s+RMLUI_VISUAL_VERSION_PATCH\s+(\d+)", header)
+    contract = re.search(r"#define\s+RMLUI_VISUAL_CONTRACT_VERSION\s+(\d+)", header)
+    if not (major and minor and patch and contract):
+        raise ValueError("Missing version macros in core/model/include/rmlui_visual/version.hpp")
+    version = f"{major[1]}.{minor[1]}.{patch[1]}"
+    expected = read_sdk_version()
+    if version != expected:
+        raise ValueError(f"version.hpp ({version}) does not match CMakeLists.txt ({expected})")
+    return version, int(contract[1])
+
+
+def _json_dump(data: dict) -> str:
+    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+
+def generate_ui_config_schema(ui_spec: dict, settings_spec: dict, icons: list[str]) -> str:
+    reserved_prefixes = ["appearance.", "accessibility.", "workbench.", "editor.", "notifications.", "extension.", "local."]
+    reserved_pattern = "^(?:" + "|".join(re.escape(p) for p in reserved_prefixes) + ")"
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://rmlui-visual.local/schemas/ui_config.schema.json",
+        "title": "rmlui_visual UiConfig",
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["schemaVersion"],
+        "properties": {
+            "$schema": {"type": "string"},
+            "schemaVersion": {"const": int(ui_spec["schemaVersion"])},
+            "title": {"type": "string"},
+            "mode": {"type": "string", "enum": ui_spec["deploymentModes"]},
+            "theme": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "builtin": {"type": "string", "enum": ui_spec["builtinThemes"]},
+                    "path": {"type": "string"},
+                    "type": {"type": "string", "enum": ui_spec["themeTypes"]},
+                    "themeJson": {
+                        "type": "object",
+                        "properties": {
+                            "colors": {"type": "object", "additionalProperties": {"type": "string"}},
+                        },
+                    },
+                    "inlineColors": {"type": "object", "additionalProperties": {"type": "string"}},
+                    "colorCustomizations": {
+                        "type": "object",
+                        "additionalProperties": {"type": ["string", "null"]},
+                    },
+                },
+            },
+            "workbench": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "titleBar": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {
+                            "visible": {"type": "boolean"},
+                            "appIcon": {"type": "string"},
+                            "title": {"type": "string"},
+                            "commandCenter": {"type": "boolean"},
+                            "layoutControls": {"type": "boolean"},
+                            "menus": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "additionalProperties": False,
+                                    "required": ["id", "title", "surface"],
+                                    "properties": {
+                                        "id": {"type": "string", "minLength": 1},
+                                        "title": {"type": "string", "minLength": 1},
+                                        "surface": {"type": "string", "minLength": 1},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                    "titleBarHeightDp": {
+                        "anyOf": [
+                            {"const": 0},
+                            {
+                                "type": "number",
+                                "minimum": int(ui_spec["titleBarMinHeightDp"]),
+                                "maximum": int(ui_spec["workbenchBarMaxHeightDp"]),
+                            },
+                        ],
+                    },
+                    "statusBarHeightDp": {
+                        "anyOf": [
+                            {"const": 0},
+                            {
+                                "type": "number",
+                                "minimum": int(ui_spec["statusBarMinHeightDp"]),
+                                "maximum": int(ui_spec["workbenchBarMaxHeightDp"]),
+                            },
+                        ],
+                    },
+                    "activityBarPosition": {"type": "string", "enum": ui_spec["activityBarPositions"]},
+                    "sideBarPosition": {"type": "string", "enum": ui_spec["sideBarPositions"]},
+                    "panelPosition": {"type": "string", "enum": ui_spec["panelPositions"]},
+                    "panelAlignment": {"type": "string", "enum": ui_spec["panelAlignments"]},
+                    "layoutSnapshot": {"type": "string"},
+                    "menuControls": {"type": "boolean"},
+                    "insetSidebars": {"type": "boolean"},
+                    "quickOpenCollection": {"type": "string"},
+                    "editorToolbar": {"type": "boolean"},
+                    "settings": {
+                        "type": "array",
+                        "uniqueItems": True,
+                        "items": {"type": "string", "enum": [
+                            sid for sid in settings_spec["optional"]
+                            if not isinstance(settings_spec["settings"].get(sid, {}).get("default"), list)
+                        ]},
+                    },
+                },
+            },
+            "contributions": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "containers": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["id", "defaultArea"],
+                            "properties": {
+                                "id": {"type": "string", "minLength": 1},
+                                "title": {"type": "string"},
+                                "defaultArea": {"type": "string", "enum": ui_spec["viewAreas"]},
+                                "views": {"type": "array", "items": {"type": "string", "minLength": 1}},
+                                "activityIcon": {
+                                    "description": "Bare Material Symbol name (no $(...) wrapper), or empty string.",
+                                    "type": "string",
+                                    "enum": ["", *icons],
+                                },
+                                "activityGroup": {"type": "string"},
+                                "stacked": {"type": "boolean"},
+                                "policy": {
+                                    "type": "object",
+                                    "additionalProperties": False,
+                                    "properties": {
+                                        "fixedArea": {"type": "boolean"},
+                                        "privateViews": {"type": "boolean"},
+                                        "explicitMembers": {"type": "boolean"},
+                                        "sidebarsOnly": {"type": "boolean"},
+                                        "hostManaged": {"type": "boolean"},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                    "views": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["id", "defaultArea"],
+                            "properties": {
+                                "id": {"type": "string", "minLength": 1},
+                                "title": {"type": "string"},
+                                "defaultArea": {"type": "string", "enum": ui_spec["viewAreas"]},
+                                "container": {"type": "string"},
+                                "openByDefault": {"type": "boolean"},
+                                "moveTargets": {"type": "array", "items": {"type": "string", "minLength": 1}},
+                                "fixedContainer": {"type": "boolean"},
+                            },
+                        },
+                    },
+                    "actions": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["id", "title"],
+                            "properties": {
+                                "id": {"type": "string", "minLength": 1},
+                                "title": {"type": "string", "minLength": 1},
+                                "category": {"type": "string"},
+                                "shortcut": {"type": "string"},
+                                "keywords": {"type": "string"},
+                                "when": {"type": "string"},
+                                "enablement": {"type": "string"},
+                                "toolbar": {
+                                    "type": "object",
+                                    "additionalProperties": False,
+                                    "required": ["role"],
+                                    "properties": {
+                                        "role": {"type": "string", "enum": ui_spec["toolbarRoles"]},
+                                        "group": {"type": "string", "minLength": 1},
+                                        "uncheckedIcon": {"type": "string", "minLength": 1},
+                                    },
+                                },
+                                "placements": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "additionalProperties": False,
+                                        "required": ["surface"],
+                                        "properties": {
+                                            "surface": {"type": "string", "minLength": 1},
+                                            "group": {"type": "integer"},
+                                            "order": {"type": "integer"},
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                    "statusBar": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["id", "text"],
+                            "properties": {
+                                "id": {"type": "string", "minLength": 1},
+                                "text": {"type": "string"},
+                                "tooltip": {"type": "string"},
+                                "command": {"type": "string"},
+                                "priority": {"type": "integer"},
+                                "alignment": {"type": "string", "enum": ui_spec["statusBarAlignments"]},
+                                "warning": {"type": "boolean"},
+                            },
+                        },
+                    },
+                    "settings": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["id", "title", "section", "default"],
+                            "properties": {
+                                "id": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "not": {"pattern": reserved_pattern},
+                                },
+                                "title": {"type": "string", "minLength": 1},
+                                "description": {"type": "string"},
+                                "section": {"type": "string", "minLength": 1},
+                                "default": {"type": ["boolean", "number", "string"]},
+                                "choices": {
+                                    "type": "array",
+                                    "minItems": 1,
+                                    "items": {
+                                        "type": "object",
+                                        "additionalProperties": False,
+                                        "required": ["value", "label"],
+                                        "properties": {
+                                            "value": {"type": "string"},
+                                            "label": {"type": "string", "minLength": 1},
+                                        },
+                                    },
+                                },
+                                "minimum": {"type": "number"},
+                                "maximum": {"type": "number"},
+                                "step": {"type": "number", "exclusiveMinimum": 0},
+                                "unit": {"type": "string"},
+                                "keywords": {"type": "string"},
+                            },
+                        },
+                    },
+                },
+            },
+            "views": {
+                "type": "object",
+                "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["kind"],
+                    "properties": {
+                        "kind": {"type": "string", "enum": ui_spec["viewKinds"]},
+                        "title": {"type": "string"},
+                        "collection": {"type": "object"},
+                        "fields": {"type": "array"},
+                        "lines": {"type": "array", "items": {"type": "string"}},
+                        "tableBinding": {"type": "string"},
+                        "jobsBinding": {"type": "string"},
+                        "viewport2dBinding": {"type": "string"},
+                        "toolbarTools": {"type": "array", "items": {"type": "string", "minLength": 1}},
+                    },
+                },
+            },
+        },
+    }
+    return _json_dump(schema)
+
+
+def generate_workbench_manifest_schema(ui_spec: dict) -> str:
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://rmlui-visual.local/schemas/workbench_manifest.schema.json",
+        "title": "rmlui_visual WorkbenchManifest",
+        "type": "object",
+        "required": ["ui"],
+        "additionalProperties": True,
+        "properties": {
+            "$schema": {"type": "string"},
+            "ui": {"$ref": "./ui_config.schema.json"},
+            "layout": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "primaryFraction": {"type": "number", "minimum": 0, "maximum": 1},
+                    "secondaryFraction": {"type": "number", "minimum": 0, "maximum": 1},
+                    "panelFraction": {"type": "number", "minimum": 0, "maximum": 1},
+                    "panelCollapsed": {"type": "boolean"},
+                    "horizontalActivityBar": {"type": "string", "enum": ["ExternalStrip", "InlineHeader"]},
+                    "primaryContainer": {"type": "string", "minLength": 1},
+                    "stackFractions": {
+                        "type": "object",
+                        "additionalProperties": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+                    },
+                    "layoutControls": {"type": "array", "uniqueItems": True, "items": {"type": "string"}},
+                    "themeAction": {"type": "string"},
+                    "colorThemeAction": {"type": "string"},
+                    "compactRailAction": {"type": "string"},
+                    "quickOpenAction": {"type": "string"},
+                    "settingsAction": {"type": "string"},
+                    "workspaceSettings": {"type": "boolean"},
+                    "splitEditorActions": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["right", "down"],
+                        "properties": {
+                            "right": {"type": "string", "minLength": 1},
+                            "down": {"type": "string", "minLength": 1},
+                        },
+                    },
+                    "windowWidth": {"type": "integer", "minimum": 0},
+                    "windowHeight": {"type": "integer", "minimum": 0},
+                    "breadcrumbHeight": {"type": "number", "minimum": 0},
+                    "fitPadding": {"type": "number", "minimum": 0},
+                    "hideSingleEditorTab": {"type": "boolean"},
+                    "compoundEditorHeader": {"type": "boolean"},
+                    "activityBarLabels": {"type": "boolean"},
+                    "toolHelp": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}},
+                    "activityActions": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}},
+                },
+            },
+            "policy": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["id", "operation"],
+                    "properties": {
+                        "id": {"type": "string", "minLength": 1},
+                        "label": {"type": "string"},
+                        "operation": {
+                            "type": "string",
+                            "enum": ["activity", "dock", "close", "toggle", "enterZen", "exitZen"],
+                        },
+                        "area": {"type": "string", "enum": ui_spec["viewAreas"]},
+                        "position": {"type": "string", "enum": ui_spec["activityBarPositions"]},
+                        "container": {"type": "string", "minLength": 1},
+                    },
+                },
+            },
+        },
+    }
+    return _json_dump(schema)
+
+
+def generate_action_stories_schema() -> str:
+    hosts = {"type": "array", "minItems": 1, "uniqueItems": True, "items": {"enum": ["desktop", "web"]}}
+    triggers = ["click", "shortcut", "menu", "palette", "gesture", "agent", "program"]
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://rmlui-visual.local/schemas/action_stories.schema.json",
+        "title": "rmlui_visual ActionStoryCatalog",
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["stories"],
+        "properties": {
+            "$schema": {"type": "string"},
+            "interactions": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["id", "title"],
+                    "properties": {
+                        "id": {"type": "string", "minLength": 1},
+                        "title": {"type": "string", "minLength": 1},
+                        "hosts": hosts,
+                    },
+                },
+            },
+            "stories": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["id", "role", "want", "benefit", "steps"],
+                    "properties": {
+                        "id": {"type": "string", "minLength": 1},
+                        "group": {"type": "string", "minLength": 1},
+                        "role": {"type": "string", "minLength": 1},
+                        "want": {"type": "string", "minLength": 1},
+                        "benefit": {"type": "string", "minLength": 1},
+                        "given": {"type": "string", "minLength": 1},
+                        "when": {"type": "string", "minLength": 1},
+                        "keywords": {"type": "string", "minLength": 1},
+                        "hosts": hosts,
+                        "steps": {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "required": ["actions", "result"],
+                                "properties": {
+                                    "title": {"type": "string", "minLength": 1},
+                                    "actions": {
+                                        "type": "array",
+                                        "minItems": 1,
+                                        "uniqueItems": True,
+                                        "items": {"type": "string", "minLength": 1},
+                                    },
+                                    "triggers": {
+                                        "type": "array",
+                                        "minItems": 1,
+                                        "uniqueItems": True,
+                                        "items": {"enum": triggers},
+                                    },
+                                    "result": {"type": "string", "minLength": 1},
+                                    "expect": {"type": "string", "minLength": 1},
+                                    "changes": {
+                                        "type": "array",
+                                        "minItems": 1,
+                                        "uniqueItems": True,
+                                        "items": {"type": "string", "minLength": 1},
+                                    },
+                                    "optional": {"type": "boolean"},
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+    return _json_dump(schema)
+
+
+def generate_messages_schema() -> str:
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://rmlui-visual.local/schemas/messages.schema.json",
+        "title": "rmlui_visual MessageTable",
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["languages", "messages"],
+        "properties": {
+            "$schema": {"type": "string"},
+            "languages": {
+                "type": "array",
+                "uniqueItems": True,
+                "items": {"type": "string", "minLength": 1},
+            },
+            "messages": {
+                "type": "object",
+                "additionalProperties": {
+                    "type": "array",
+                    "items": {"type": ["string", "null"]},
+                },
+            },
+        },
+    }
+    return _json_dump(schema)
+
+
+def generate_contract_manifest(
+    ui_spec: dict,
+    appearance_spec: dict,
+    settings_spec: dict,
+    messages: dict,
+    icons: list[str],
+    planned_paths: list[Path] | tuple[Path, ...] = (),
+) -> str:
+    sdk_version, contract_version = read_contract_version()
+    ownership = json.loads((SPECS_DIR / "feature_ownership.json").read_text(encoding="utf-8"))
+    public_headers = set()
+    private_paths = set()
+    private_basenames = set()
+    header_suffixes = {".h", ".hh", ".hpp", ".hxx", ".inc"}
+
+    def record_path(path: Path) -> None:
+        try:
+            rel_root = path.resolve().relative_to(ROOT.resolve())
+        except ValueError:
+            return
+        parts = rel_root.parts
+        if len(parts) < 4 or parts[0] not in {"core", "modules"}:
+            return
+        if parts[2] == "include" and len(parts) >= 5 and parts[3] == "rmlui_visual":
+            rel = Path(*parts[3:]).as_posix()
+            if "/detail/" in f"/{rel}" or "/internal/" in f"/{rel}" or "/private/" in f"/{rel}":
+                private_paths.add(rel)
+                private_basenames.add(path.name)
+            else:
+                public_headers.add(rel)
+        elif parts[2] == "src" and path.suffix.lower() in header_suffixes:
+            private_paths.add(rel_root.as_posix())
+            private_basenames.add(path.name)
+
+    for group in ("core", "modules"):
+        for unit in sorted((ROOT / group).iterdir()):
+            if not unit.is_dir():
+                continue
+            inc = unit / "include" / "rmlui_visual"
+            if inc.is_dir():
+                for path in sorted(inc.rglob("*")):
+                    if path.is_file():
+                        record_path(path)
+            src = unit / "src"
+            if src.is_dir():
+                for path in sorted(src.rglob("*")):
+                    if path.is_file() and path.suffix.lower() in header_suffixes:
+                        record_path(path)
+    for planned in planned_paths:
+        record_path(planned)
+    public_basenames = {Path(p).name for p in public_headers}
+    private_basenames -= public_basenames
+    reserved_ids = sorted(set(appearance_spec["settings"]) | set(settings_spec["settings"]))
+    public_web = sorted(
+        symbol
+        for feature in ownership["features"].values()
+        for symbol in feature.get("publicWeb", [])
+    )
+    web_pkg = json.loads((ROOT / "web/package.json").read_text(encoding="utf-8"))
+    manifest = {
+        "contractVersion": contract_version,
+        "sdkVersion": sdk_version,
+        "webSdkVersion": web_pkg["version"],
+        "uiConfigSchemaVersion": int(ui_spec["schemaVersion"]),
+        "publicHeaders": sorted(public_headers),
+        "privateHeaderPaths": sorted(private_paths),
+        "privateHeaderBasenames": sorted(private_basenames),
+        "reservedSettingIds": reserved_ids,
+        "reservedSettingPrefixes": [
+            "appearance.", "accessibility.", "workbench.", "editor.",
+            "notifications.", "extension.", "local.",
+        ],
+        "validIcons": icons,
+        "publicWebExports": public_web,
+        "optionalFrameworkSettings": [
+            sid for sid in settings_spec["optional"]
+            if not isinstance(settings_spec["settings"].get(sid, {}).get("default"), list)
+        ],
+        "builtinWorkbenchActions": ui_spec["builtinWorkbenchActions"],
+        "features": ownership["features"],
+        "sdkLocaleKeys": sorted(messages.keys()),
+        "tracks": {
+            "native": {
+                "entryPoint": "rmlui_visual::workbench",
+                "configFormat": "WorkbenchManifest",
+                "starter": "examples/native_starter",
+                "dawnRequirement": "Windows MSVC x64 Release only",
+            },
+            "web_embedded": {
+                "entryPoint": "@rmlui/visual",
+                "builder": "web/sdk.mjs",
+                "configFormat": "WorkbenchManifest",
+                "starter": "examples/web_starter",
+            },
+            "web_bridge": {
+                "entryPoint": "rmlui_visual::web_bridge",
+                "configFormat": "UiConfig",
+                "starter": "examples/hybrid_starter",
+            },
+        },
+        "allowedKeys": {
+            "uiConfig": ["$schema", "schemaVersion", "title", "mode", "theme", "workbench", "contributions", "views"],
+            "theme": ["builtin", "path", "type", "themeJson", "inlineColors", "colorCustomizations"],
+            "workbench": [
+                "titleBar", "titleBarHeightDp", "statusBarHeightDp", "activityBarPosition",
+                "sideBarPosition", "panelPosition", "panelAlignment", "layoutSnapshot",
+                "menuControls", "insetSidebars", "quickOpenCollection", "editorToolbar", "settings",
+            ],
+            "titleBar": ["visible", "appIcon", "title", "commandCenter", "layoutControls", "menus"],
+            "contributions": ["containers", "views", "actions", "statusBar", "settings"],
+            "container": ["id", "defaultArea", "views", "title", "activityIcon", "activityGroup", "stacked", "policy"],
+            "containerPolicy": ["fixedArea", "privateViews", "explicitMembers", "sidebarsOnly", "hostManaged"],
+            "view": ["id", "defaultArea", "openByDefault", "title", "container", "moveTargets", "fixedContainer"],
+            "action": ["id", "title", "category", "shortcut", "keywords", "placements", "when", "enablement", "toolbar"],
+            "placement": ["surface", "group", "order"],
+            "toolbar": ["role", "group", "uncheckedIcon"],
+            "statusBar": ["id", "text", "tooltip", "command", "priority", "alignment", "warning"],
+            "viewBinding": [
+                "kind", "title", "collection", "fields", "lines",
+                "tableBinding", "jobsBinding", "viewport2dBinding", "toolbarTools",
+            ],
+            "layout": [
+                "primaryFraction", "secondaryFraction", "panelFraction", "panelCollapsed",
+                "horizontalActivityBar", "primaryContainer", "stackFractions", "layoutControls",
+                "themeAction", "quickOpenAction", "windowWidth", "windowHeight",
+                "breadcrumbHeight", "fitPadding", "hideSingleEditorTab", "compoundEditorHeader",
+                "colorThemeAction", "activityBarLabels", "toolHelp", "activityActions",
+                "compactRailAction", "settingsAction", "workspaceSettings", "splitEditorActions",
+            ],
+            "policy": ["id", "label", "operation", "area", "position", "container"],
+        },
+        "enums": {
+            "deploymentModes": ui_spec["deploymentModes"],
+            "builtinThemes": ui_spec["builtinThemes"],
+            "themeTypes": ui_spec["themeTypes"],
+            "activityBarPositions": ui_spec["activityBarPositions"],
+            "sideBarPositions": ui_spec["sideBarPositions"],
+            "panelPositions": ui_spec["panelPositions"],
+            "panelAlignments": ui_spec["panelAlignments"],
+            "viewAreas": ui_spec["viewAreas"],
+            "viewKinds": ui_spec["viewKinds"],
+            "statusBarAlignments": ui_spec["statusBarAlignments"],
+            "toolbarRoles": ui_spec["toolbarRoles"],
+            "policyOperations": ["activity", "dock", "close", "toggle", "enterZen", "exitZen"],
+            "horizontalActivityBarModes": ["ExternalStrip", "InlineHeader"],
+        },
+        "limits": {
+            "titleBarMinHeightDp": int(ui_spec["titleBarMinHeightDp"]),
+            "statusBarMinHeightDp": int(ui_spec["statusBarMinHeightDp"]),
+            "workbenchBarMaxHeightDp": int(ui_spec["workbenchBarMaxHeightDp"]),
+        },
+    }
+    return _json_dump(manifest)
+
+
 def outputs(proto_spec: dict, ui_source: str, appearance_source: str, settings_spec: dict, messages: dict,
-            parts: Parts, builtins: list[dict]) -> dict[Path, str]:
+            parts: Parts, builtins: list[dict], native_themes: list[dict] | None = None) -> dict[Path, str]:
     ui_spec = json.loads(ui_source)
-    settings = appearance_settings(json.loads(appearance_source, object_pairs_hook=unique_fields))
+    raw_appearance = json.loads(appearance_source, object_pairs_hook=unique_fields)
+    settings = appearance_settings(raw_appearance)
+    icons = read_valid_icons()
     theme = settings["theme"]
-    names = [item["builtin"] for item in builtins]
+    if native_themes is None:
+        native_themes = json.loads((SPECS_DIR / "native_themes.json").read_text(encoding="utf-8"))
+    names = [item["builtin"] for item in builtins] + [item["builtin"] for item in native_themes]
     presets = [item["preset"] for item in builtins]
-    native = [item.get("native", item["preset"]) for item in builtins]
-    for ids in (names, presets, native):
+    native_presets = [item["preset"] for item in native_themes]
+    native = [item.get("native", item["preset"]) for item in [*builtins, *native_themes]]
+    for ids in (names, [*presets, *native_presets], native):
         if len(ids) != len(set(ids)):
             raise ValueError("Duplicate built-in theme identifier")
-    if [item["native"] for item in builtins if "native" in item] != [*theme["choices"], *theme["highContrast"]]:
+    if [item["native"] for item in [*native_themes, *builtins] if "native" in item] != [
+        *theme["choices"], *theme["highContrast"],
+    ]:
         raise ValueError("Built-in theme aliases disagree with the appearance contract")
     ui_spec["builtinThemes"] = names
-    # Keep web-only presets portable, after the shared built-ins in enum order.
-    theme["presets"] = presets + [value for value in theme["presets"] if value not in presets]
+    # Keep DesignVerify-native themes first, then VS Code built-ins, then web-only community presets.
+    ordered = native_presets + presets
+    theme["presets"] = ordered + [value for value in theme["presets"] if value not in ordered]
     rows = framework_settings(settings, settings_spec)
     labels = theme_names(theme["presets"])
     auto, english, *languages = settings["language"]["choices"]
@@ -743,23 +1497,51 @@ def outputs(proto_spec: dict, ui_source: str, appearance_source: str, settings_s
     table = message_table(messages, [item["value"] for item in languages])
     native_rows, web_rows, app_rows = (
         {source: row for source, row in table.items() if source in part} for part in parts)
-    return {
+    native_theme_pairs = [
+        (item["native"], labels[item["preset"]])
+        for item in [*native_themes, *builtins]
+        if item.get("native") in (*theme["choices"], *theme["highContrast"])
+    ] + [
+        (item["preset"], labels[item["preset"]])
+        for item in builtins
+        if "native" not in item
+    ]
+    native_theme_ids = [choice for choice, _ in native_theme_pairs]
+    result = {
         SPECS_DIR / "ui_config.json": _spec_array(ui_source, "builtinThemes", names),
         SPECS_DIR / "appearance.json": _spec_array(appearance_source, "presets", theme["presets"]),
-        ROOT / "core/model/include/rmlui_visual/appearance_contract.hpp": generate_cpp_appearance(settings, native),
+        SPECS_DIR / "schemas/ui_config.schema.json": generate_ui_config_schema(ui_spec, settings_spec, icons),
+        SPECS_DIR / "schemas/workbench_manifest.schema.json": generate_workbench_manifest_schema(ui_spec),
+        SPECS_DIR / "schemas/action_stories.schema.json": generate_action_stories_schema(),
+        SPECS_DIR / "schemas/messages.schema.json": generate_messages_schema(),
+        ROOT / "core/model/include/rmlui_visual/appearance_contract.hpp":
+            generate_cpp_appearance(settings, native_theme_ids),
         ROOT / "core/model/include/rmlui_visual/settings_contract.hpp":
-            generate_cpp_settings(rows, [(value, labels[preset]) for value, preset in zip(native, presets)]),
+            generate_cpp_settings(rows, native_theme_pairs),
         ROOT / "core/model/src/messages.inc": generate_cpp_messages(native_rows, [english, *languages]),
         ROOT / "web/src/theme/generated/appearanceContract.ts": generate_ts_appearance(settings),
         ROOT / "web/src/workbench/generated/settingsContract.ts":
             generate_ts_settings(rows, [(preset, labels[preset]) for preset in theme["presets"]]),
         ROOT / "web/src/workbench/generated/locales.ts": generate_ts_locales(web_rows, languages),
+        **{
+            ROOT / f"web/src/workbench/generated/locales/{item['value']}.ts":
+                generate_ts_locale_column([web_rows[source][index] for source in sorted(web_rows)])
+            for index, item in enumerate(languages)
+        },
         ROOT / "web/src/app/generated/messages.ts": generate_ts_app_messages(app_rows, languages),
+        **{
+            ROOT / f"web/src/app/generated/messages/{item['value']}.ts":
+                generate_ts_locale_column([app_rows[source][index] for source in sorted(app_rows)])
+            for index, item in enumerate(languages)
+        },
         ROOT / "core/extensions/include/rmlui_visual/ui_config_contract.hpp": generate_cpp_ui_config(ui_spec),
         ROOT / "core/web_bridge/include/rmlui_visual/protocol_contract.hpp": generate_cpp_protocol(proto_spec),
         ROOT / "web/src/protocol/generated/contracts.ts": generate_ts(proto_spec, ui_spec),
         ROOT / "bindings/python/rmlui_visual/_generated_contracts.py": generate_python(proto_spec),
     }
+    result[SPECS_DIR / "contract_manifest.json"] = generate_contract_manifest(
+        ui_spec, raw_appearance, settings_spec, table, icons, tuple(result.keys()))
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -1,0 +1,394 @@
+@layer shell {
+  .workbench-titlebar,
+  .workbench-sidebar-header,
+  .workbench-panel-header,
+  .workbench-editor-tabs {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    flex: none;
+  }
+
+  .workbench-titlebar {
+    --titlebar-height: var(--workbench-titlebar-height, var(--size-header));
+    position: relative;
+    z-index: 2;
+    min-height: var(--titlebar-height);
+    flex-basis: auto;
+    /* The full-height command center spans the border. Focus must never scroll the strip. */
+    overflow-x: clip;
+    font-size: var(--font-small);
+    color: var(--vscode-titleBar-activeForeground);
+    background-color: var(--vscode-titleBar-activeBackground);
+    border-bottom: var(--border-width) solid var(--vscode-titleBar-border);
+  }
+  .workbench-titlebar-left,
+  .workbench-titlebar-right,
+  .workbench-menubar,
+  .workbench-header-actions,
+  .workbench-editor-actions {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    gap: var(--space-2);
+  }
+  .workbench-titlebar-left {
+    flex: 1;
+    min-width: min-content;
+    overflow: hidden;
+    gap: 0;
+  }
+  .workbench-titlebar-left .workbench-custom-toolbar {
+    contain: inline-size;
+  }
+  .workbench-titlebar-center {
+    display: flex;
+    align-self: flex-start;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--titlebar-height);
+    margin-bottom: calc(-1 * var(--border-width));
+    --titlebar-side: calc((100% - 38%) / 2);
+    flex: 0 1 clamp(var(--size-command-center-min), 100% - 2 * var(--titlebar-snapped-side, var(--titlebar-side)), var(--size-quick-pick));
+    min-width: var(--size-command-center-min);
+    white-space: nowrap;
+    overflow-x: hidden;
+  }
+  @supports (width: round(nearest, 100%, 1%)) {
+    /* Snap both margins together so a fractional flex remainder can't push
+       the icon and label just below a half-pixel rounding boundary. */
+    .workbench-titlebar-center {
+      --titlebar-pixel: calc(var(--border-width) / max(1, var(--workbench-zoom, 1)));
+      --titlebar-snapped-side: round(nearest, var(--titlebar-side), var(--titlebar-pixel));
+    }
+  }
+  .workbench-titlebar-center:empty {
+    flex: none;
+    min-width: 0;
+  }
+  .workbench-titlebar-end {
+    display: flex;
+    flex: 1;
+    min-width: max-content;
+    justify-content: flex-end;
+  }
+  .workbench-titlebar-right {
+    flex: none;
+    gap: var(--space-3);
+  }
+  .workbench-titlebar-right .workbench-header-actions {
+    gap: 0;
+  }
+  .workbench-titlebar--compact {
+    --titlebar-inner-height: calc(var(--titlebar-height) - var(--border-width));
+    --titlebar-touch-height: min(var(--size-input), var(--titlebar-inner-height));
+    display: grid;
+    grid-template-columns: minmax(0, max-content) minmax(calc(2 * var(--size-input) + var(--space-2)), 1fr) max-content;
+    gap: var(--space-2);
+    padding-inline-end: var(--space-2);
+  }
+  .workbench-titlebar--compact .workbench-titlebar-left,
+  .workbench-titlebar--compact .workbench-titlebar-center {
+    min-width: 0;
+  }
+  .workbench-titlebar--compact .workbench-titlebar-center {
+    container: command-center / inline-size;
+    min-height: var(--titlebar-inner-height);
+  }
+  @container command-center (width < 12ch) {
+    .workbench-command-center .workbench-command-center-label {
+      display: none;
+    }
+  }
+  .workbench-titlebar--compact .workbench-titlebar-right,
+  .workbench-titlebar--compact .workbench-header-actions {
+    gap: var(--space-1);
+  }
+  .workbench-titlebar--compact .workbench-icon-button {
+    width: var(--size-input);
+    height: var(--titlebar-touch-height);
+  }
+  .workbench-titlebar-slot {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .workbench-titlebar-slot > * {
+    flex: none;
+  }
+  .workbench-titlebar-left .workbench-titlebar-slot {
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin-inline-start: var(--space-icon);
+  }
+  .workbench-titlebar-left .workbench-menubar:not(:empty) + .workbench-titlebar-slot::before,
+  .workbench-titlebar-right .workbench-header-actions + .workbench-titlebar-slot::before {
+    content: "";
+    flex: none;
+    width: var(--border-width);
+    height: var(--size-toolbar-separator);
+    margin-inline-end: var(--space-2);
+    background-color: var(--vscode-commandCenter-border);
+  }
+  .workbench-titlebar-app-icon {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: var(--titlebar-height);
+    height: 100%;
+    overflow: hidden;
+  }
+  .workbench-menubar {
+    position: relative;
+    min-width: var(--size-input);
+    gap: 0;
+    overflow: clip;
+  }
+  .workbench-titlebar:not(.workbench-titlebar--compact) .workbench-menubar {
+    flex: none;
+    min-width: 0;
+  }
+  .workbench-titlebar:not(.workbench-titlebar--compact) .workbench-menubar:has(.collapsed) {
+    width: var(--size-menubar-more);
+    min-height: min(var(--size-control), calc(var(--titlebar-height) - var(--border-width)));
+  }
+  .workbench-titlebar:not(.workbench-titlebar--compact) .workbench-menubar-titles.collapsed {
+    position: absolute;
+  }
+  .workbench-menubar-titles {
+    display: flex;
+    flex: none;
+    width: max-content;
+  }
+  .workbench-menubar-titles.collapsed {
+    visibility: hidden;
+  }
+  .workbench-menubar > .workbench-menubar-trigger {
+    position: absolute;
+    justify-content: center;
+    width: var(--size-menubar-more);
+    padding: 0;
+  }
+  .workbench-titlebar--compact .workbench-menubar > .workbench-menubar-trigger {
+    width: var(--size-input);
+  }
+  .workbench-titlebar-app-icon:empty,
+  .workbench-menubar:empty {
+    display: none;
+  }
+  .workbench-menubar-entry {
+    position: relative;
+    flex: none;
+    max-width: 100%;
+  }
+  .workbench-menubar-trigger,
+  .workbench-icon-button,
+  .workbench-command-center,
+  .workbench-activity-item,
+  .workbench-panel-tab,
+  .workbench-section-header,
+  .workbench-editor-tab-label,
+  .workbench-editor-tab-close,
+  .workbench-breadcrumbs button,
+  .workbench-status-item,
+  .workbench-quick-pick-row,
+  .workbench-menu-item,
+  .workbench-list-row {
+    box-sizing: border-box;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    cursor: pointer;
+  }
+  .workbench-menubar-trigger {
+    display: flex;
+    align-items: center;
+    min-width: var(--size-pointer-target);
+    max-width: 100%;
+    min-height: min(var(--size-control), calc(var(--titlebar-height) - var(--border-width)));
+    padding: 0 var(--space-menubar);
+    font-size: var(--font-body);
+    line-height: 1.4;
+    white-space: nowrap;
+    border: var(--border-width) solid transparent;
+    border-radius: var(--radius-hover);
+  }
+  .workbench-titlebar--compact .workbench-menubar-trigger {
+    padding-inline: var(--space-2);
+  }
+  .workbench-menubar-trigger:is(:hover, .open),
+  .workbench-menubar-trigger:where(:focus-visible, [data-workbench-focus="keyboard"]):not([data-workbench-focus="pointer"]) {
+    color: var(--vscode-menubar-selectionForeground);
+    background-color: var(--vscode-menubar-selectionBackground);
+    border-color: var(--vscode-menubar-selectionBorder);
+  }
+  .workbench-menubar-dropdown {
+    position: fixed;
+    width: max-content;
+    z-index: var(--z-dropdown);
+  }
+  .workbench-command-center-group {
+    box-sizing: border-box;
+    display: flex;
+    width: 100%;
+    min-height: var(--size-command-center);
+    overflow: visible;
+    border-radius: var(--radius-l);
+    color: var(--vscode-commandCenter-foreground);
+    background-color: var(--vscode-commandCenter-background);
+    border: var(--workbench-border-width, var(--border-width)) solid var(--vscode-commandCenter-border);
+  }
+  .workbench-command-center-group:hover {
+    color: var(--vscode-commandCenter-activeForeground);
+    background-color: var(--vscode-commandCenter-activeBackground);
+    border-color: var(--vscode-commandCenter-activeBorder);
+  }
+  .workbench-command-center {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--size-pointer-target);
+    font-size: var(--font-body);
+    line-height: 1.4;
+    border: var(--border-width) solid transparent;
+    border-radius: var(--radius-l);
+  }
+  .workbench-quick-open {
+    flex: 1;
+    gap: var(--space-2);
+    padding-inline: var(--space-3);
+  }
+  .workbench-command-palette {
+    flex: 0 0 var(--size-control);
+  }
+  .workbench-command-palette:hover {
+    background-color: var(--vscode-commandCenter-activeBackground);
+  }
+  .workbench-titlebar--compact .workbench-command-center-group {
+    width: min(100%, calc(var(--size-quick-pick) / 2));
+    min-height: max(var(--size-command-center), var(--titlebar-touch-height));
+  }
+  .workbench-titlebar--compact .workbench-quick-open {
+    gap: var(--space-1);
+    padding-inline: var(--space-1);
+  }
+  .workbench-titlebar--compact .workbench-command-palette {
+    flex-basis: var(--size-input);
+  }
+  @media screen and (forced-colors: none) {
+    :root:not(.contrast, .hc-black, .hc-light) {
+      .workbench-command-center-group {
+        border-image: var(--wb-frame-command, none);
+      }
+      .workbench-command-center-group:hover {
+        border-image: var(--wb-frame-command-hover, none);
+      }
+      /* The split palette owns the divider and the outer right corners. Its
+         frame extends across the group's border, outside the content clip. */
+      .workbench-titlebar--menu-controls:dir(ltr) .workbench-command-center-group {
+        overflow: var(--wb-frame-overflow, hidden);
+      }
+      .workbench-titlebar--menu-controls:dir(ltr) .workbench-command-palette {
+        --palette-edge: var(--workbench-border-width, var(--border-width));
+        --palette-frame: var(--wb-frame-palette, none);
+        border-image: var(--palette-frame);
+        border-image-outset: var(--palette-edge) var(--palette-edge) var(--palette-edge) 0;
+      }
+      .workbench-titlebar--menu-controls:dir(ltr) .workbench-command-palette:hover {
+        --palette-frame: var(--wb-frame-palette-hover, none);
+      }
+    }
+  }
+  .workbench-command-center-label,
+  .workbench-breadcrumbs button,
+  .workbench-quick-pick-label,
+  .workbench-quick-pick-detail,
+  .workbench-status-hover {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .workbench-icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: var(--size-control);
+    height: var(--size-control);
+    border-radius: var(--radius);
+    color: var(--vscode-icon-foreground);
+  }
+  .workbench-titlebar .workbench-icon-button {
+    color: inherit;
+  }
+  .workbench-titlebar:not(.workbench-titlebar--compact) .workbench-icon-button {
+    height: min(var(--size-control), calc(var(--titlebar-height) - var(--border-width)));
+  }
+  .workbench-titlebar:not(.workbench-titlebar--compact) .workbench-command-center-group .workbench-icon-button {
+    height: auto;
+    min-height: calc(var(--size-command-center) - 2 * var(--border-width));
+  }
+  /* The flex slot keeps its fractional advance. The symbol is a physical
+     bitmap at the slot's origin, not an image stretched between two edges. */
+  @supports (width: round(nearest, 100%, 1%)) {
+    .app-shell--editor-toolbar :is(.workbench-titlebar, .workbench-editor-command-bar,
+      .workbench-sidebar-header, .workbench-panel-header, .workbench-editor-tabs,
+      .workbench-status-bar) .workbench-icon:has(> .workbench-symbol) {
+      align-items: flex-start;
+      justify-content: flex-start;
+      & > .workbench-symbol {
+        width: round(nearest, 100%, var(--chrome-pixel));
+        height: round(nearest, 100%, var(--chrome-pixel));
+      }
+    }
+  }
+  .workbench-titlebar .workbench-titlebar-text-action {
+    width: auto;
+    max-width: var(--size-editor-tab);
+    padding-inline: var(--space-icon);
+  }
+  .workbench-icon-button:enabled:hover {
+    background-color: var(--vscode-toolbar-hoverBackground);
+  }
+  .workbench-icon-button.selected {
+    background-color: var(--vscode-toolbar-activeBackground);
+  }
+  .workbench-titlebar .workbench-icon-button[aria-pressed="false"]:enabled {
+    opacity: var(--opacity-secondary);
+  }
+  .workbench-titlebar .workbench-icon-button[aria-pressed="false"]:enabled:is(
+    :hover, [data-workbench-focus="keyboard"], :focus-visible:where(:not([data-workbench-focus="pointer"]))
+  ) {
+    opacity: 1;
+  }
+  /* Only the focused chrome control is marked. Preserve theme selection and
+     hover feedback independently of a browser's inherited :focus-visible. */
+  :root [data-workbench-focus="pointer"]:focus-visible {
+    outline: none;
+  }
+  [data-workbench-focus="keyboard"]:focus,
+  .workbench-titlebar button:focus-visible,
+  .workbench-icon-button:focus-visible,
+  .workbench-panel-tab:focus-visible,
+  .workbench-editor-tab-label:focus-visible,
+  .workbench-editor-tab-close:focus-visible,
+  .workbench-breadcrumbs button:focus-visible,
+  .workbench-section-header:focus-visible {
+    outline: var(--border-width) solid var(--vscode-focusBorder);
+    outline-offset: calc(var(--border-width) * -1);
+  }
+  .workbench-titlebar button:disabled,
+  .workbench-icon-button:disabled,
+  .workbench-panel-tab:disabled,
+  .workbench-editor-tab-close:disabled,
+  .workbench-menu-item:disabled {
+    opacity: var(--opacity-disabled);
+    cursor: default;
+  }
+}

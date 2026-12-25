@@ -1,3 +1,4 @@
+@layer views {
 .workbench-view-empty {
   display: flex;
   align-items: flex-start;
@@ -43,6 +44,7 @@
   max-width: 100%;
   min-height: var(--size-control);
   padding: 0 var(--space-3);
+  overflow: clip;
   color: var(--vscode-button-foreground);
   background-color: var(--vscode-button-background);
   border: var(--border-width) solid var(--vscode-button-border);
@@ -76,6 +78,11 @@
   background-color: var(--vscode-button-hoverBackground);
   border-color: var(--vscode-contrastActiveBorder);
 }
+.workbench-view-action:not(.workbench-view-action--secondary):where(:focus-visible, [data-workbench-focus="keyboard"]):not([data-workbench-focus="pointer"]) {
+  outline: var(--border-indicator) solid var(--workbench-contrast-focus-ring);
+  outline-offset: var(--border-width);
+  box-shadow: inset 0 0 0 var(--border-indicator) var(--workbench-contrast-focus-inner);
+}
 .workbench-panel-area .workbench-view-empty:not(.workbench-view-empty--compact)
   > .workbench-view-action:enabled:not(.workbench-view-action--secondary) {
   --action-frame: var(--wb-frame-panel-outline);
@@ -100,12 +107,7 @@
   padding-inline: calc(var(--space-3) - var(--action-edge));
   color: var(--vscode-button-secondaryForeground);
   background-color: var(--vscode-button-secondaryBackground);
-  border: var(--action-edge) solid var(--vscode-button-secondaryBorder);
-}
-@media (forced-colors: none) {
-  :root:not(.contrast, .hc-black, .hc-light) .workbench-view-action--secondary {
-    --action-edge: 0px;
-  }
+  border: var(--action-edge) solid var(--workbench-contrast-button-border);
 }
 .workbench-view-action--secondary:hover:not(:disabled) {
   background-color: var(--vscode-button-secondaryHoverBackground);
@@ -896,9 +898,6 @@ input[type="checkbox"]:where(:focus-visible, [data-workbench-focus="keyboard"]):
   color: var(--inspector-foreground, var(--vscode-foreground));
   user-select: text;
 }
-:root:is(.contrast, .hc-black, .hc-light) .workbench-view-action:disabled {
-  border-color: var(--vscode-contrastBorder);
-}
 .workbench-view-action:where(:focus-visible, [data-workbench-focus="keyboard"]):not([data-workbench-focus="pointer"]),
 .workbench-view-empty :focus-visible:not(.workbench-view-action) {
   outline: var(--border-width) solid var(--vscode-focusBorder);
@@ -1001,4 +1000,11 @@ input[type="checkbox"]:where(:focus-visible, [data-workbench-focus="keyboard"]):
   line-height: var(--line-body);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+}
+
+@layer contrast {
+  :root:is(.contrast, .hc-black, .hc-light) .workbench-view-action:disabled {
+    border-color: var(--vscode-contrastBorder);
+  }
 }

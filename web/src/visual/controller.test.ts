@@ -517,3 +517,25 @@ Deno.test("activityActions needs a known container and contributed command", () 
     assertThrows(() => createWorkbenchController(config), Error, message);
   }
 });
+
+Deno.test("manifest rejects unknown keys, wrapped/unknown icons, and editor views in containers", () => {
+  const unknownUi = manifest();
+  Object.assign(unknownUi.ui, { bogusKey: 1 });
+  assertThrows(() => createWorkbenchController(unknownUi), Error, "bogusKey");
+
+  const unknownLayout = manifest();
+  Object.assign(unknownLayout.layout, { primarySideBarFraction: 0.2 });
+  assertThrows(() => createWorkbenchController(unknownLayout), Error, "Unknown layout key: primarySideBarFraction");
+
+  const wrappedIcon = manifest();
+  wrappedIcon.ui.contributions.containers[0].activityIcon = "$(folder)";
+  assertThrows(() => createWorkbenchController(wrappedIcon), Error, "bare Material Symbol name");
+
+  const missingIcon = manifest();
+  missingIcon.ui.contributions.containers[0].activityIcon = "definitely_not_an_icon";
+  assertThrows(() => createWorkbenchController(missingIcon), Error, "Unknown Material Symbol icon");
+
+  const editorInContainer = manifest();
+  editorInContainer.ui.contributions.containers[0].views.push("sheet");
+  assertThrows(() => createWorkbenchController(editorInContainer), Error, "must not belong to a container");
+});

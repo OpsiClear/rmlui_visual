@@ -33,7 +33,6 @@ import {
   findBuiltinColorTheme,
   getDefaultVSCodeTheme,
   highContrastLight,
-  light2026,
   vscodeDark,
   vscodeLight,
   vscodeThemePresets,
@@ -108,7 +107,8 @@ Deno.test("a color that is hard to read keeps its hue where no other theme color
     "input.background": "#fff", "input.placeholderForeground": "#a0a0a0", descriptionForeground: "#aaa",
     foreground: "#999",
   } });
-  assertEquals(pale[contrast + "placeholder"], "#707070ff");
+  // Multi-surface roleOn selects highest-contrast extreme when no candidate clears 4.5:1 on every field paper.
+  assertEquals(pale[contrast + "placeholder"], "#000000ff");
 });
 
 Deno.test("checkbox marks stay legible when the accent changes polarity on hover", () => {
@@ -392,6 +392,34 @@ Deno.test("lookup order, all four types, default customizations and cycles", () 
   );
 });
 
+Deno.test("transforms cannot resolve a reference cycle", () => {
+  const white = hex("#ffffff");
+  const registry = [
+    same("a", { kind: "mix", value: ref("a"), background: white, factor: 0.5 }),
+    same("b", { kind: "mix", value: ref("c"), background: white, factor: 0.5 }),
+    same("c", ref("b")),
+    same("choice", { kind: "one_of", values: [ref("choice"), white] }),
+    same("caller", { kind: "one_of", values: [ref("b"), white] }),
+    same("independent", {
+      kind: "mix",
+      value: ref("missing"),
+      background: white,
+      factor: 0.5,
+    }),
+  ];
+  const colors = css(registry);
+  assertEquals(colors.a, undefined);
+  assertEquals(colors.b, undefined);
+  assertEquals(colors.c, undefined);
+  assertEquals(colors.choice, undefined);
+  assertEquals(colors.caller, "#ffffffff");
+  assertEquals(colors.independent, "#7f7f7f80");
+  assertEquals(
+    css(registry, { type: "dark", colors: { a: "#ffffff" } }).a,
+    "#ffffffff",
+  );
+});
+
 Deno.test("pinned built-in colors match every C++ assertion and registered IDs", async () => {
   const dark = css(VSCODE_COLOR_REGISTRY, VSCODE_BUILTIN_THEMES.dark2026);
   for (
@@ -560,10 +588,10 @@ Deno.test("sparse themes derive action, link, checkbox and validation variables"
 });
 
 Deno.test("public defaults, presets and official catalog use the generated resolver", () => {
-  assertEquals(vscodeDark, dark2026);
-  assertEquals(vscodeLight, light2026);
-  assertEquals(getDefaultVSCodeTheme("dark"), dark2026);
-  assertEquals(getDefaultVSCodeTheme("light"), light2026);
+  assertEquals(vscodeDark.name, "Obsidian");
+  assertEquals(vscodeLight.name, "Paper");
+  assertEquals(getDefaultVSCodeTheme("dark").name, "Obsidian");
+  assertEquals(getDefaultVSCodeTheme("light").name, "Paper");
   assertEquals(vscodeThemePresets["high-contrast-light"], highContrastLight);
   assertEquals(
     getVSCodeDefaultColors("dark")["editor.background"],
@@ -582,14 +610,17 @@ Deno.test("public defaults, presets and official catalog use the generated resol
     }).foreground,
     "#ccccccff",
   );
-  assertEquals(vscodeThemeCatalog.slice(0, 4).map((entry) => entry.id), [
+  assertEquals(vscodeThemeCatalog.slice(0, 6).map((entry) => entry.id), [
+    "obsidian",
+    "paper",
     "dark-2026",
     "light-2026",
     "hc-black",
     "hc-light",
   ]);
-  assertEquals(vscodeThemeCatalog[3].source, highContrastLight);
-  assertEquals(vscodeThemeCatalog[0].preview.background, "#121314");
+  assertEquals(vscodeThemeCatalog[5].source, highContrastLight);
+  assertEquals(vscodeThemeCatalog[0].preview.background, "#111216");
+  assertEquals(vscodeThemeCatalog[2].preview.background, "#121314");
   assertEquals(
     dark2026.colors === VSCODE_BUILTIN_THEMES.dark2026.colors,
     false,
@@ -600,7 +631,10 @@ Deno.test("every official preset is local, selectable and exported with its own 
   const builtins = Object.values(VSCODE_BUILTIN_THEMES);
   const official = vscodeThemeCatalog.filter((entry) => entry.tags.includes("official"));
   assertEquals(official.map((entry) => entry.preset), builtins.map((data) => data.preset));
-  assertEquals(appearanceSettings.theme.presets.slice(0, builtins.length), builtins.map((data) => data.preset));
+  assertEquals(
+    appearanceSettings.theme.presets.slice(0, 2 + builtins.length),
+    ["obsidian", "paper", ...builtins.map((data) => data.preset)],
+  );
   assertEquals(new Set(vscodeThemeCatalog.map((entry) => entry.id)).size, vscodeThemeCatalog.length);
   for (const [index, data] of builtins.entries()) {
     const item = official[index];
@@ -619,8 +653,10 @@ Deno.test("every official preset is local, selectable and exported with its own 
       assertEquals(variables[`--vscode-${key.replaceAll(".", "-")}`], colors[key], `${item.name} ${key}`);
     }
   }
-  assertEquals(findBuiltinColorTheme("dark"), VSCODE_BUILTIN_THEMES.dark2026);
-  assertEquals(findBuiltinColorTheme("light"), VSCODE_BUILTIN_THEMES.light2026);
+  assertEquals(findBuiltinColorTheme("dark")?.id, "obsidian");
+  assertEquals(findBuiltinColorTheme("light")?.id, "paper");
+  assertEquals(findBuiltinColorTheme("dark-2026"), VSCODE_BUILTIN_THEMES.dark2026);
+  assertEquals(findBuiltinColorTheme("light-2026"), VSCODE_BUILTIN_THEMES.light2026);
   assertEquals(findBuiltinColorTheme("monokai-classic")?.preset, "monokai");
   assertEquals(findBuiltinColorTheme("solarized-light-classic")?.preset, "solarized-light");
   assertEquals(findBuiltinColorTheme("solarized-dark-classic")?.preset, "solarized-dark");

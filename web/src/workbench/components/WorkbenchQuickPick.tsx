@@ -14,6 +14,8 @@ import { IconLabel, WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { accessibleIconName } from "../../icons/iconNames.ts";
 import { suspendEditorWindows } from "../editorDocuments.ts";
 import { language, t } from "../locale.ts";
+import { restoreWorkbenchFocus } from "../ui/focusRecovery.ts";
+import { acquireModalInert } from "../ui/modalInert.ts";
 import { quickPickActions, type QuickPickPrefix } from "../quickPickProviders.ts";
 import type { QuickPickMatchRange } from "../types.ts";
 import type { WorkbenchStore } from "../workbenchStore.ts";
@@ -101,6 +103,8 @@ function QuickPickDialog(props: { store: WorkbenchStore }) {
   onMount(() => {
     const doc = backdrop.ownerDocument;
     const previous = doc.activeElement;
+    const releaseInert = acquireModalInert(doc);
+    onCleanup(releaseInert);
     const resumeEditors = suspendEditorWindows(props.store);
     createEffect(() => {
       if (menu()) results.focus();
@@ -131,10 +135,22 @@ function QuickPickDialog(props: { store: WorkbenchStore }) {
     observer.observe(results);
     onCleanup(() => observer.disconnect());
     onCleanup(() => {
+      releaseInert();
       const restore = !props.store.dialog()?.open &&
         (backdrop.contains(doc.activeElement) || doc.activeElement === doc.body);
       if (resumeEditors?.(restore && dismissed)) return;
-      if (restore && previous instanceof HTMLElement) previous.focus();
+      if (restore) {
+        if (previous instanceof HTMLElement && previous.isConnected && !previous.closest("[inert]")) {
+          previous.focus({ preventScroll: true });
+        } else {
+          restoreWorkbenchFocus(previous, doc);
+        }
+        queueMicrotask(() => {
+          queueMicrotask(() => {
+            if (doc.activeElement === doc.body) restoreWorkbenchFocus(previous, doc);
+          });
+        });
+      }
     });
   });
   createEffect((previous: number | undefined) => {

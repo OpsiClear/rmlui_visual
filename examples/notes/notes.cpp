@@ -12,8 +12,10 @@
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <exception>
 #include <fstream>
 #include <iostream>
@@ -30,6 +32,7 @@
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -1073,8 +1076,29 @@ struct Notes {
 void verify_settings(Workbench& workbench, const std::filesystem::path& packages) {
     const bool contributed = std::filesystem::is_regular_file(packages / "org.rmlui-visual.document-tools.rvis.json");
     struct Folder {
-        std::filesystem::path path = std::filesystem::temp_directory_path() / ("rmlui-visual-notes-" +
-            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::filesystem::path path;
+        Folder() {
+            static std::atomic<std::uint64_t> counter{0};
+            const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+#ifdef _WIN32
+            const auto pid = static_cast<std::uint64_t>(GetCurrentProcessId());
+#else
+            const auto pid = static_cast<std::uint64_t>(getpid());
+#endif
+            const auto base = std::filesystem::temp_directory_path();
+            for (int attempt = 0; attempt < 64; ++attempt) {
+                auto candidate = base / ("rmlui-visual-notes-" + std::to_string(pid) + "-" +
+                    std::to_string(stamp) + "-" + std::to_string(++counter));
+                std::error_code ec;
+                if (std::filesystem::create_directory(candidate, ec)) {
+                    path = std::move(candidate);
+                    return;
+                }
+                if (ec && ec != std::errc::file_exists)
+                    throw std::filesystem::filesystem_error("Cannot create temporary notes folder", candidate, ec);
+            }
+            throw std::runtime_error("Cannot create unique temporary notes folder");
+        }
         ~Folder() {
             std::error_code ignored;
             std::filesystem::remove_all(path, ignored);

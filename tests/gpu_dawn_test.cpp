@@ -4,6 +4,7 @@
 #include <rmlui_visual/workbench.hpp>
 
 #include "check.hpp"
+#include "temp_dir.hpp"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
@@ -523,14 +524,12 @@ int main(int argc, char** argv) {
             // then red, green.
             const unsigned char tga[] = {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 32, 8,
                 255, 0, 0, 255, 255, 255, 255, 128, 0, 0, 255, 255, 0, 255, 0, 255};
-            const auto directory = std::filesystem::temp_directory_path() / "rmlui_visual_dawn_backend";
-            std::filesystem::create_directories(directory);
+            const TempDir directory{"rmlui_visual_dawn_backend_"};
             const auto file = directory / "texture.tga";
             std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(tga), sizeof tga);
             auto& render = dawn.backend->render_interface();
             Rml::Vector2i size;
             const auto texture = render.LoadTexture(size, file.string());
-            std::filesystem::remove_all(directory);
             check(texture && size == Rml::Vector2i(2, 2), "LoadTexture did not read a 32-bit TGA file");
             const auto quad = compile(*dawn.backend, rect(0, 0, 40, 40, {255, 255, 255, 255}));
             draw(*dawn.backend, 64, 64, black, [&] { render.RenderGeometry(quad, on_texel_centers, texture); });

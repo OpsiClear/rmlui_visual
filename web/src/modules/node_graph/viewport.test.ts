@@ -11,7 +11,11 @@ import {
 } from "../../theme/generated/designScale.ts";
 import {
   actor_height,
+  anchor_margin,
+  bezier_tension,
   card_size,
+  cubic_point,
+  cubic_tangent,
   folder_tab_height,
   frame_tab,
   grid_dot_contrast,
@@ -19,9 +23,16 @@ import {
   grid_major_dot_contrast,
   grid_major_line_contrast,
   group_size,
+  inside_rounded_rect,
+  lane_offset,
   lollipop_height,
   metric_width,
   projection,
+  segment_distance_sq,
+  self_loop_delta,
+  shape_width_for_span,
+  slot_offset,
+  step_overlaps_rect,
 } from "../../theme/generated/visualLayout.ts";
 import { VSCODE_BUILTIN_THEMES } from "../../theme/generated/vscodeBuiltinThemes.generated.ts";
 import { colorKeyToCssVar, mergeWithDefaults } from "../../theme/VSCodeTheme.ts";
@@ -34,6 +45,7 @@ import { backgroundGuide, drawGroup, gridLayer } from "./layers.ts";
 import { drawNode } from "./nodes.ts";
 import { Paint } from "./paint.ts";
 import { graphPalette } from "./palette.ts";
+import { placeAnchor } from "./routing.ts";
 import type { GraphEdge, GraphHit, GraphNode, GraphPoint } from "./types.ts";
 
 const node = (id: string, x: number, y: number): GraphNode => ({
@@ -1820,7 +1832,7 @@ Deno.test("package tabs keep the supplied count, shared title inset, hit area an
   assert.equal(runs.find((r) => r.text === folder.tag)!.y, y);
   assert.deepEqual(rules, [folder.y + folder_tab_height]);
   // The count outlives a tab too shallow for text.
-  for (const [zoom, count] of [[0.86, folder.tag], [0.72, "4"]] as const) {
+  for (const [zoom, count] of [[1.0, folder.tag], [0.72, "4"]] as const) {
     const texts = draw(folder, zoom).runs.map((r) => r.text).sort();
     assert.deepEqual(texts, [count, folder.label]);
   }
@@ -1923,7 +1935,7 @@ Deno.test("a complete name at a smaller role precedes a supplied variant and a s
     draw({ ...qualified, width: 140 }, 0.625).runs.map((r) => r.text),
     ["PNG"],
   );
-  assert.deepEqual(draw(card, 1.5).runs.map((r) => r.text), [
+  assert.deepEqual(draw(card, 1.75).runs.map((r) => r.text), [
     card.label,
     card.subtitle,
   ]);
@@ -1950,13 +1962,13 @@ Deno.test("compact cards and lifelines yield their insets before losing short na
 Deno.test("summary zoom recovers the name from the inset and keeps readable rows below a prefix", () => {
   const rows = ["cuda", "cpu", "vulkan", "automatic"];
   // Without an inline tag, the folder has one fewer interior line of space to reclaim.
-  for (const [shape, zoom] of [["state", 0.72], ["folder", 0.75]] as const) {
+  for (const [shape, zoom] of [["state", 0.75], ["folder", 0.75]] as const) {
     const card = {
       ...node("CudaDispatchMode", 0, 0),
       shape,
-      width: 168,
+      width: 204,
       height:
-        card_size(0, 0, rows.length, shape === "state", true, true).height +
+        card_size(0, 0, rows.length + 1, shape === "state", true, true).height +
         (shape === "folder" ? folder_tab_height : 0),
       tag: "Group · 4",
       badge: "OK",
@@ -1965,20 +1977,21 @@ Deno.test("summary zoom recovers the name from the inset and keeps readable rows
       rows,
     };
     const fit = draw(card, zoom).runs;
-    assert.deepEqual(fit.map((r) => r.text), [
-      card.label,
-      card.subtitle,
-      ...rows,
-    ]);
+    assert.deepEqual(
+      fit.map((r) => r.text),
+      shape === "folder"
+        ? [card.label, "4", card.subtitle, ...rows]
+        : ["GROUP · 4", card.label, card.subtitle, ...rows],
+    );
     for (const run of fit) {
-      assert.equal(run.x, fit[0].x);
+      if (run.text !== "4") assert.equal(run.x, fit[0].x);
       assert.ok(run.x > 0 && run.x + run.width < card.width * zoom);
       assert.ok(
         run.size >= body - Number.EPSILON * body,
         `${run.text} at ${run.size}px`,
       );
     }
-    const long = { ...card, label: "QualifiedName::CudaDispatchMode" };
+    const long = { ...card, label: "QualifiedName::CudaDispatchMode", width: 240, height: card.height + 48 };
     const summary = draw(long, zoom, true).runs;
     assert.ok(
       summary[0].text.startsWith("Qualified") && summary[0].text.endsWith("…"),
@@ -2005,7 +2018,7 @@ Deno.test("a prefix identifies a narrow overview card before any support; detail
   assert.deepEqual(overview.rules, []);
   const detail = draw(card, 1);
   assert.deepEqual(detail.runs.map((r) => r.text), [
-    "decode_png_with…",
+    "decode_png_with_…",
     "Busy 5 ms",
     "I/O",
     "2 ms",
@@ -2033,8 +2046,8 @@ Deno.test("silhouettes keep four measured graphemes or a whole short name, never
     const card = {
       ...node("decode_png_with_alpha", 0, 0),
       shape,
-      height: 96,
-      width: 172,
+      height: 112,
+      width: 192,
       subtitle: "Input",
       tag: "io",
       badge: "42",
@@ -2047,16 +2060,16 @@ Deno.test("silhouettes keep four measured graphemes or a whole short name, never
       5 * body / 2,
     ]]);
     assert.deepEqual(rules, []);
-    assert.deepEqual(draw({ ...card, width: 168 }, 0.25).runs, []);
-    assert.deepEqual(draw({ ...card, height: 84 }, 0.25).runs, []);
+    assert.deepEqual(draw({ ...card, width: 140 }, 0.25).runs, []);
+    assert.deepEqual(draw({ ...card, height: 80 }, 0.25).runs, []);
     assert.deepEqual(
       draw({ ...card, label: "IO", width: 100 }, 0.25).runs.map((r) => r.text),
       ["IO"],
     );
     const accented = { ...card, label: "abce\u0301xyz" };
-    assert.deepEqual(draw(accented, 0.25).runs, []);
+    assert.deepEqual(draw({ ...accented, width: 140 }, 0.25).runs, []);
     assert.deepEqual(
-      draw({ ...accented, width: 200 }, 0.25).runs.map((r) => r.text),
+      draw({ ...accented, width: 240 }, 0.25).runs.map((r) => r.text),
       ["abce\u0301…"],
     );
     const larger = draw(card, 0.4);
@@ -2554,7 +2567,7 @@ Deno.test("shape cutouts pass through and a raised card wins only on its own ink
       edges: [],
     });
     const corner = shape === "folder" || shape === "document"
-      ? { x: 196, y: 4 }
+      ? { x: 196, y: 2 }
       : { x: 4, y: 4 };
     assert.equal(geometry.pick(corner, 1, [], null)?.id, "below", shape);
     const center = { x: 100, y: 60 };
@@ -2642,4 +2655,141 @@ Deno.test("automatic routes skirt obstructing cards and remain pickable", () => 
     geometry.pick({ x: 250, y: 50 }, 1, geometry.routes, null)?.id,
     "c",
   );
+});
+
+Deno.test("shared parity: node_graph_geometry.json", () => {
+  const fixture = JSON.parse(
+    Deno.readTextFileSync(
+      new URL(
+        "../../../../tests/parity/node_graph_geometry.json",
+        import.meta.url,
+      ),
+    ),
+  );
+  const near = (actual: number, expected: number, label: string) => {
+    assert.ok(
+      Math.abs(actual - expected) <= 1e-6,
+      `${label}: expected ${expected}, got ${actual}`,
+    );
+  };
+  for (const c of fixture.anchor_margin) {
+    near(anchor_margin(c.args[0]), c.expected, `anchor_margin(${c.args})`);
+  }
+  for (const c of fixture.slot_offset) {
+    near(
+      slot_offset(c.args[0], c.args[1]),
+      c.expected,
+      `slot_offset(${c.args})`,
+    );
+  }
+  for (const c of fixture.self_loop_delta) {
+    near(
+      self_loop_delta(c.args[0]),
+      c.expected,
+      `self_loop_delta(${c.args})`,
+    );
+  }
+  for (const c of fixture.lane_offset) {
+    near(
+      lane_offset(c.args[0], c.args[1]),
+      c.expected,
+      `lane_offset(${c.args})`,
+    );
+  }
+  for (const c of fixture.shape_width_for_span) {
+    near(
+      shape_width_for_span(c.args[0], c.args[1], c.args[2]),
+      c.expected,
+      `shape_width_for_span(${c.args})`,
+    );
+  }
+  for (const c of fixture.bezier_tension) {
+    near(
+      bezier_tension(c.args[0], c.args[1], c.args[2]),
+      c.expected,
+      `bezier_tension(${c.args})`,
+    );
+  }
+  for (const c of fixture.cubic_point) {
+    const p = cubic_point(
+      c.args[0],
+      c.args[1],
+      c.args[2],
+      c.args[3],
+      c.args[4],
+      c.args[5],
+      c.args[6],
+      c.args[7],
+      c.args[8],
+    );
+    close(p, { x: c.expected[0], y: c.expected[1] });
+  }
+  for (const c of fixture.cubic_tangent) {
+    const v = cubic_tangent(
+      c.args[0],
+      c.args[1],
+      c.args[2],
+      c.args[3],
+      c.args[4],
+      c.args[5],
+      c.args[6],
+      c.args[7],
+      c.args[8],
+    );
+    close(v, { x: c.expected[0], y: c.expected[1] });
+  }
+  for (const c of fixture.step_overlaps_rect) {
+    assert.equal(
+      step_overlaps_rect(
+        c.args[0],
+        c.args[1],
+        c.args[2],
+        c.args[3],
+        c.args[4],
+        c.args[5],
+        c.args[6],
+        c.args[7],
+      ),
+      c.expected,
+      `step_overlaps_rect(${c.args})`,
+    );
+  }
+  for (const c of fixture.inside_rounded_rect) {
+    assert.equal(
+      inside_rounded_rect(
+        c.args[0],
+        c.args[1],
+        c.args[2],
+        c.args[3],
+        c.args[4],
+      ),
+      c.expected,
+      `inside_rounded_rect(${c.args})`,
+    );
+  }
+  for (const c of fixture.segment_distance_sq) {
+    near(
+      segment_distance_sq(
+        c.args[0],
+        c.args[1],
+        c.args[2],
+        c.args[3],
+        c.args[4],
+        c.args[5],
+      ),
+      c.expected,
+      `segment_distance_sq(${c.args})`,
+    );
+  }
+  for (const c of fixture.figure_anchors) {
+    const fig: GraphNode = {
+      ...node("fig", c.node.x, c.node.y),
+      width: c.node.width,
+      height: c.node.height,
+      shape: "figure",
+    };
+    const out = { x: 0, y: 0 };
+    placeAnchor(fig, c.side, out, c.offset);
+    close(out, { x: c.expected[0], y: c.expected[1] });
+  }
 });

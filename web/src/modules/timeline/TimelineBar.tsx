@@ -401,7 +401,7 @@ const TIMELINE_BAR_STYLES = `
     height: var(--line-header);
     color: var(--vscode-descriptionForeground);
     font-size: var(--font-small);
-    font-family: var(--rvis-typography-fontFamily-mono);
+    font-family: "JetBrains Mono", "Fira Code", "SF Mono", Consolas, monospace;
     line-height: var(--line-body);
   }
 

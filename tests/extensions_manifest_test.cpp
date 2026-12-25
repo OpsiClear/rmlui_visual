@@ -1,11 +1,11 @@
 #include "check.hpp"
+#include "temp_dir.hpp"
 
 #include <rmlui_visual/extension_manager.hpp>
 #include <rmlui_visual/extensions.hpp>
 #include <rmlui_visual/views.hpp>
 
 #include <algorithm>
-#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -20,8 +20,7 @@ using Operation = ExtensionManager::Operation;
 using CatalogSection = ExtensionManager::Section;
 
 struct Catalog {
-    fs::path root = fs::temp_directory_path() / ("rmlui_visual_catalog_" +
-        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    TempDir root{"rmlui_visual_catalog_"};
     fs::path directory = root / "synchronized", store = root / "installed";
     ViewLayout layout{{{"files", ViewArea::PrimarySideBar}}};
     ActionRegistry actions;
@@ -30,17 +29,13 @@ struct Catalog {
     unsigned activations = 0;
 
     Catalog() {
-        check(fs::create_directory(root) && fs::create_directory(directory), "Cannot create a private extension catalog");
+        check(fs::create_directory(directory), "Cannot create a private extension catalog");
         extensions.register_provider("test.live", [&] {
             ++activations;
             return LiveCollection{[] { return std::make_shared<const CollectionSnapshot>(); }};
         });
         extensions.discover(store);
         manager.set_catalogs({{directory, "Approved"}});
-    }
-    ~Catalog() {
-        std::error_code error;
-        fs::remove_all(root, error);
     }
     fs::path publish(std::string_view name, std::string_view version, std::string_view title = "Tools",
             std::string_view provider = "test.live") const {
@@ -79,19 +74,16 @@ std::string manifest(int version, const std::string& container_field) {
 }
 
 Result load(const std::string& text) {
-    const auto directory = std::filesystem::temp_directory_path() / "rmlui_visual_manifest_test";
-    std::filesystem::remove_all(directory);
-    std::filesystem::create_directories(directory);
+    const TempDir directory{"rmlui_visual_manifest_test_"};
     std::ofstream(directory / "icons.rvis.json", std::ios::binary) << text;
     ViewLayout layout({{"files", ViewArea::PrimarySideBar}});
     ActionRegistry actions;
     Extensions extensions(layout, actions);
     extensions.register_sidebar(ViewArea::PrimarySideBar, "files");
-    extensions.discover(directory);
+    extensions.discover(directory.path());
     Result result;
     for (const auto& info : extensions.installed()) result.error = info.error;
     result.destinations = extensions.activity_destinations();
-    std::filesystem::remove_all(directory);
     return result;
 }
 

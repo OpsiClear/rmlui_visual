@@ -1,0 +1,28 @@
+# Rules this gate measures: each had a result other than UNKNOWN (PASS, FAIL or REVIEW) when it was recorded.
+# check.py fails when one comes back UNKNOWN, or with no result, so a profile or rules change cannot quietly stop a
+# measurement. Remove a rule only on purpose, saying why in the commit. Add one when check.py lists it as
+# "measured, not recorded".
+- color-contrast
+- color-light-theme
+- color-polarity
+- depth-figure-ground
+- depth-z-order
+- shape-radius-stroke
+- space-card-height
+- space-grid
+- space-proximity-ratio
+- space-scale
+- state-platform-conventions
+- state-reversible-canvas
+- state-target-size
+- time-direct-manipulation
+- time-motion
+- type-body-size
+- type-caps-size
+- type-mono-scale
+- type-optical-centre
+- type-role-count
+- type-scale-step
+- type-stem-floor
+- type-zoom-floor
+- type-zoom-slots

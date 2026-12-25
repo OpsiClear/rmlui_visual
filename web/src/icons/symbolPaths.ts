@@ -131,34 +131,6 @@ function mask(
   return result;
 }
 
-export function symbolOnSurface(node: HTMLElement, color: number, background: number) {
-  const glyph = mounted.get(node);
-  if (!glyph) return;
-  const key = `${color},${background}`;
-  const cached = glyph.inks.get(key);
-  if (cached) return cached;
-  const context = windowWatchers.get(node.ownerDocument.defaultView!)?.context;
-  if (!context) return;
-  const { size, width, height, x, y, coverage } = glyph;
-  const image = context.createImageData(size, size);
-  for (let i = 0; i < coverage.length; i += 4) {
-    const alpha = coverage[i + 3];
-    if (!alpha) continue;
-    // icon_mesh stores already rounded byte products, not vertex-tinted
-    // atlas samples. The framebuffer rounds the destination separately.
-    for (let c = 0; c < 3; c++) {
-      const shift = 24 - c * 8;
-      image.data[i + c] = Math.round(((color >>> shift) & 255) * alpha / 255) +
-        Math.round(((background >>> shift) & 255) * (255 - alpha) / 255);
-    }
-    image.data[i + 3] = 255;
-  }
-  const url = bitmap(context, image, width, height, x, y);
-  if (glyph.inks.size >= 8) glyph.inks.clear();
-  glyph.inks.set(key, url);
-  return url;
-}
-
 export function watchSymbol(node: HTMLElement, name: SymbolName) {
   onCleanup(onElementWindow(node, (view) => observeSymbol(node, name, view)));
 }

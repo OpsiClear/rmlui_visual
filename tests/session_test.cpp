@@ -1,3 +1,5 @@
+#include "temp_dir.hpp"
+
 #include <rmlui_visual/agent_actions.hpp>
 #include <rmlui_visual/animation.hpp>
 #include <rmlui_visual/project.hpp>
@@ -112,7 +114,8 @@ void inspector_timeline_and_project() {
     check(session.timeline().transport().playhead() > frame6, "playhead advanced on deterministic clock");
     check(session.timeline().set_playing(false), "pause playback");
 
-    const auto temp = std::filesystem::temp_directory_path() / ("rmlui_visual_session_test" + std::string(project_extension));
+    const TempDir dir{"rmlui_visual_session_test_"};
+    const auto temp = dir / ("project" + std::string(project_extension));
     std::string error;
     check(session.save_project_as(temp, &error), error.c_str());
     check(!session.undo().modified(), "save marked undo stack clean");
@@ -121,8 +124,6 @@ void inspector_timeline_and_project() {
     check(session.document().roots().empty(), "new project cleared document");
     check(session.open_project(temp, &error), error.c_str());
     check(session.document().contains(cube), "open_project restored cube");
-    std::error_code ignored;
-    std::filesystem::remove(temp, ignored);
 }
 
 void canonical_types_and_binary_project() {
@@ -198,8 +199,8 @@ void canonical_types_and_binary_project() {
     const auto* vis = std::get_if<bool>(session.document().get(cloud_id, object_visible_property));
     check(vis && !*vis, "point_cloud hidden");
 
-    const auto temp = std::filesystem::temp_directory_path() /
-        ("rmlui_visual_session_v3_test" + std::string(project_extension));
+    const TempDir dir{"rmlui_visual_session_v3_test_"};
+    const auto temp = dir / ("project" + std::string(project_extension));
     std::string error;
     check(session.save_project_as(temp, &error), error.c_str());
 
@@ -217,9 +218,6 @@ void canonical_types_and_binary_project() {
     const auto* reloaded_points = std::get_if<Blob>(session.document().get(cloud_id, "points"));
     check(reloaded_points && *reloaded_points == points && *reloaded_points->data == *points.data,
         "reloaded points blob matches SHA-256 and bytes");
-
-    std::error_code ignored;
-    std::filesystem::remove(temp, ignored);
 }
 
 void stream_overrides_bypass_undo_and_prune() {

@@ -1,3 +1,4 @@
+#include "color_luminance.hpp"
 #include "workbench_runtime.hpp"
 
 #include "collection_view.hpp"
@@ -114,15 +115,6 @@ std::string workbench_style(const std::string& theme_sheet, const std::string& c
         contrast_stylesheet + "</style>";
 }
 
-// The WCAG relative luminance of an opaque color.
-double relative_luminance(const ThemeColor& color) {
-    const auto linear = [](double channel) {
-        const double value = channel / 255.0;
-        return value <= 0.03928 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
-    };
-    return 0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b);
-}
-
 struct SystemColor {
     std::uint32_t ContrastColors::*role;
     const char* id;
@@ -152,11 +144,11 @@ constexpr SystemColor system_colors[] = {
 
 // A contrast palette wins over a host theme, as VS Code's window.autoDetectHighContrast does: it picks the built-in
 // high-contrast theme for the window color's luminance and customizes it after the host's customizations. Without
-// either, Frame::light picks Light 2026 or Dark 2026.
+// either, Frame::light picks Paper or Obsidian.
 ActiveTheme active_theme(const ColorTheme* host, const ColorCustomizations& customizations, const Frame& frame) {
     if (!frame.contrast) {
         const auto& theme = host ? *host :
-            builtin_color_theme(frame.light ? BuiltinTheme::Light2026 : BuiltinTheme::Dark2026);
+            builtin_color_theme(frame.light ? BuiltinTheme::Paper : BuiltinTheme::Obsidian);
         return {resolve_colors(vscode_color_registry(), theme, customizations), theme.type, theme.label};
     }
     const auto& palette = *frame.contrast;

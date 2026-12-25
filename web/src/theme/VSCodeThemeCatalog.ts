@@ -12,6 +12,7 @@ import {
   dracula,
   githubDark,
   gruvboxDark,
+  nativeThemes,
   nord,
   oneDarkPro,
   vscodeThemePresets,
@@ -38,23 +39,24 @@ export interface CatalogTheme {
   tags: string[];
 }
 
-function builtinEntry(data: BuiltinColorThemeData): CatalogTheme {
+function builtinEntry(data: BuiltinColorThemeData, author = "Microsoft", description?: string): CatalogTheme {
   const { id, label, preset, type, colors } = data;
   let defaults: VSCodeTheme["colors"] | undefined;
   const color = (key: string) =>
     colors[key] ?? (defaults ??= mergeWithDefaults(colors, type))[key]!;
-  const tags = ["official", "built-in", type === "light" || type === "hcLight" ? "light" : "dark"];
+  const tags = ["built-in", type === "light" || type === "hcLight" ? "light" : "dark"];
+  if (author === "Microsoft") tags.unshift("official");
   if (type === "hc" || type === "hcLight") tags.push("high-contrast", "accessibility");
-  if (data === VSCODE_BUILTIN_THEMES.dark2026 || data === VSCODE_BUILTIN_THEMES.light2026) {
-    tags.push("default", "modern");
+  if (id === "obsidian" || id === "paper") {
+    tags.push("default", "modern", "accessibility");
   }
   return {
     id,
     preset,
     name: label,
-    author: "Microsoft",
+    author,
     type,
-    description: `${label} · Built into VS Code`,
+    description: description ?? `${label} · Built into VS Code`,
     source: vscodeThemePresets[preset],
     preview: {
       background: color("editor.background"),
@@ -67,7 +69,10 @@ function builtinEntry(data: BuiltinColorThemeData): CatalogTheme {
 }
 
 export const vscodeThemeCatalog: CatalogTheme[] = [
-  ...Object.values(VSCODE_BUILTIN_THEMES).map(builtinEntry),
+  ...nativeThemes.map((data) =>
+    builtinEntry(data, "rmlui_visual", `${data.label} · High-contrast DesignVerify default`)
+  ),
+  ...Object.values(VSCODE_BUILTIN_THEMES).map((data) => builtinEntry(data)),
 
   // === COMMUNITY THEMES (BUNDLED) ===
   {

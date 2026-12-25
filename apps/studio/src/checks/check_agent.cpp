@@ -78,11 +78,15 @@ void check_agent(Studio& studio) {
         agent.snapshot().messages.empty(), "Assistant: Shift+Enter did not keep a multiline draft");
 #ifdef RMLUI_VISUAL_STUDIO_SCREENSHOTS
     if (const auto* flag = std::getenv("RMLUI_VISUAL_SCREENSHOTS"); flag && std::string_view(flag) == "1") {
-        std::filesystem::create_directories("workbench-diffs");
+        const TemporaryDirectory output(studio);
+        const auto file = output.path / "assistant.native.png";
         const auto& frame = studio.gpu.frame();
-        const auto error = lodepng::encode("workbench-diffs/assistant.native.png", frame_image(studio),
-            frame.width, frame.height);
+        std::vector<unsigned char> encoded;
+        const auto error = lodepng::encode(encoded, frame_image(studio), frame.width, frame.height);
         if (error) throw std::runtime_error(std::string("Assistant screenshot: ") + lodepng_error_text(error));
+        std::ofstream out(file, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(encoded.data()), static_cast<std::streamsize>(encoded.size()));
+        if (!out) throw std::runtime_error("Assistant screenshot: failed to write PNG");
     }
 #endif
 

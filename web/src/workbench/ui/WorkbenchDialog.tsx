@@ -22,7 +22,9 @@
  */
 import {
   createContext,
+  createEffect,
   JSX,
+  onCleanup,
   Show,
   untrack,
   useContext,
@@ -30,6 +32,8 @@ import {
 import { Dialog } from "@kobalte/core/dialog";
 import { WorkbenchIcon } from "../../icons/WorkbenchIcon.tsx";
 import { t } from "../locale.ts";
+import { restoreWorkbenchFocus } from "./focusRecovery.ts";
+import { acquireModalInert } from "./modalInert.ts";
 import { fitOverlay } from "./overlayViewport.ts";
 
 // =============================================================================
@@ -74,6 +78,12 @@ function WorkbenchDialogRoot(props: WorkbenchDialogProps) {
   const close = () => props.onOpenChange(false);
   let previousFocus: Element | null;
 
+  createEffect(() => {
+    if (!props.open) return;
+    const release = acquireModalInert(document);
+    onCleanup(release);
+  });
+
   return (
     <WorkbenchDialogContext.Provider value={{ size, close }}>
       <Dialog open={props.open} onOpenChange={props.onOpenChange}>
@@ -100,8 +110,9 @@ function WorkbenchDialogRoot(props: WorkbenchDialogProps) {
                 untrack(() => props.onOpenAutoFocus?.(event));
               }}
               onCloseAutoFocus={(event) => {
-                if (!event.defaultPrevented && previousFocus instanceof HTMLElement && previousFocus.isConnected) {
-                  previousFocus.focus({ preventScroll: true });
+                if (!event.defaultPrevented) {
+                  event.preventDefault();
+                  queueMicrotask(() => restoreWorkbenchFocus(previousFocus, document));
                 }
               }}
               onClick={(e) => e.stopPropagation()}

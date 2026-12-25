@@ -1,0 +1,234 @@
+@layer shell {
+  .workbench-activity-bar {
+    --activity-size: var(--size-rail);
+    --activity-border-width: var(--workbench-border-width, var(--border-width));
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    width: var(--activity-size);
+    height: 100%;
+    overflow: hidden;
+    background-color: var(--vscode-activityBar-background);
+    border-right: var(--activity-border-width) solid var(--vscode-activityBar-border);
+  }
+  .workbench-activity-bar--right {
+    border-right: 0;
+    border-left: var(--activity-border-width) solid var(--vscode-activityBar-border);
+  }
+  .workbench-activity-bar--labeled {
+    width: var(--side-rail-width, var(--size-rail-labeled));
+  }
+  .workbench-activity-bar--compact,
+  .workbench-activity-bar--horizontal {
+    --activity-size: var(--size-rail-compact);
+  }
+  .workbench-activity-bar--horizontal {
+    flex-direction: row;
+    width: 100%;
+    height: var(--activity-size);
+    border-inline: 0;
+  }
+  .workbench-activity-views,
+  .workbench-activity-utilities {
+    display: flex;
+    flex-direction: inherit;
+    min-width: 0;
+    min-height: 0;
+  }
+  .workbench-activity-views {
+    position: relative;
+    flex: 1;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+  }
+  .workbench-activity-bar--horizontal .workbench-activity-views {
+    overflow: auto hidden;
+  }
+  .workbench-activity-utilities {
+    flex: none;
+  }
+  .workbench-activity-separator {
+    flex: none;
+    height: var(--border-width);
+    margin: var(--space-2) var(--space-3) calc(var(--space-2) - var(--border-width));
+    background-color: var(--workbench-contrast-activity-separator);
+    pointer-events: none;
+  }
+  .workbench-activity-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 100%;
+    height: var(--activity-size);
+    border-radius: 0;
+    outline: none;
+    color: var(--vscode-activityBar-inactiveForeground);
+    user-select: none;
+  }
+  .workbench-activity-bar--horizontal .workbench-activity-item {
+    width: var(--activity-size);
+    height: 100%;
+  }
+  .workbench-activity-bar--labeled .workbench-activity-item[data-container-id] {
+    flex-direction: column;
+    justify-content: space-between;
+    height: var(--size-rail-labeled-item);
+    padding: var(--space-2) var(--space-icon);
+    /* Swipe the labels to scroll; the glyph remains a two-axis drag handle. */
+    touch-action: pan-y pinch-zoom;
+  }
+  .workbench-activity-bar--labeled [data-container-id] > .workbench-icon {
+    touch-action: none;
+  }
+  .workbench-activity-label {
+    flex: none;
+    width: 100%;
+    overflow: hidden;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--font-small);
+    line-height: var(--line-tight);
+  }
+  .workbench-activity-item:not(:hover, .active) .workbench-activity-label {
+    color: var(--workbench-contrast-activity-label);
+  }
+  .workbench-activity-item:is(:hover, .active, [aria-pressed="true"]) {
+    color: var(--vscode-activityBar-foreground);
+  }
+  .workbench-activity-item:where(:focus-visible, [data-workbench-focus="keyboard"]):not([data-workbench-focus="pointer"]) {
+    --activity-focus-width: var(--activity-border-width);
+    outline: var(--activity-focus-width) solid var(--vscode-focusBorder);
+    /* Leave a one-border gap between the ring and the selection stripe. */
+    outline-offset: calc(-1 * (var(--border-indicator) + var(--activity-border-width) + var(--activity-focus-width)));
+  }
+  .workbench-activity-item:disabled {
+    cursor: default;
+    opacity: var(--opacity-disabled);
+  }
+  .workbench-activity-indicator {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: var(--border-indicator);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .workbench-activity-item.active .workbench-activity-indicator {
+    background-color: var(--vscode-activityBar-activeBorder);
+    opacity: 1;
+  }
+  .workbench-activity-bar--right .workbench-activity-indicator {
+    inset: 0 0 0 auto;
+  }
+  .workbench-activity-bar--horizontal .workbench-activity-indicator {
+    inset: auto 0 0;
+    margin-inline: auto;
+    width: var(--size-icon-m);
+    height: var(--border-indicator);
+  }
+  .workbench-activity-bar--bottom .workbench-activity-indicator {
+    inset: 0 0 auto;
+  }
+  /* A checked utility has a short toggle mark, not a second selected destination. */
+  .workbench-activity-item[aria-pressed="true"] .workbench-activity-indicator {
+    inset: auto 0 0;
+    margin-inline: auto;
+    width: var(--size-swatch);
+    height: var(--border-indicator);
+    background-color: var(--vscode-activityBar-foreground);
+    opacity: 1;
+  }
+  .workbench-activity-badge {
+    box-sizing: border-box;
+    position: absolute;
+    top: var(--space-6);
+    right: var(--space-3);
+    height: var(--size-badge);
+    min-width: var(--size-badge);
+    max-width: calc(100% - 2 * var(--space-3));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: center;
+    padding: 0 var(--space-1);
+    border: var(--activity-border-width) solid transparent;
+    border-radius: var(--radius-badge);
+    font-size: var(--font-micro);
+    font-weight: normal;
+    line-height: var(--line-badge);
+    pointer-events: none;
+    color: var(--vscode-activityBarBadge-foreground);
+    background-color: var(--vscode-activityBarBadge-background);
+    background-clip: padding-box;
+  }
+  .workbench-activity-bar--labeled .workbench-activity-badge {
+    /* Keep the badge in the outer gutter even when a scrollbar claims part of it. */
+    --badge-limit: min(25%, calc((100% - var(--size-icon-l)) / 2 - var(--space-icon)));
+    top: var(--space-3);
+    right: var(--space-icon);
+    min-width: min(var(--size-badge), var(--badge-limit));
+    max-width: var(--badge-limit);
+    padding-inline: var(--border-width);
+  }
+  .workbench-activity-badge.alert {
+    color: var(--vscode-activityWarningBadge-foreground);
+    background-color: var(--vscode-activityWarningBadge-background);
+  }
+  :is(.workbench-activity-bar--compact, .workbench-activity-bar--horizontal) .workbench-activity-badge {
+    inset: auto var(--space-1) var(--space-1) auto;
+    height: var(--size-badge-s);
+    min-width: var(--size-badge-s);
+    max-width: calc(100% - 2 * var(--space-1));
+    border-radius: var(--radius-badge-s);
+    line-height: var(--line-badge-s);
+  }
+  @media screen and (forced-colors: none) {
+    :root:not(.contrast, .hc-black, .hc-light) {
+      .workbench-activity-badge {
+        border-image: var(--wb-frame-badge, none);
+        &.alert { border-image: var(--wb-frame-badge-alert, none); }
+      }
+      :is(.workbench-activity-bar--compact, .workbench-activity-bar--horizontal) .workbench-activity-badge {
+        border-image: var(--wb-frame-badge-s, none);
+        &.alert { border-image: var(--wb-frame-badge-alert-s, none); }
+      }
+    }
+  }
+  .workbench-activity-views [data-container-id],
+  [data-dock-container],
+  [data-dock-view] {
+    touch-action: none;
+    user-select: none;
+  }
+  .workbench-dock-drop {
+    --dock-indicator: var(--vscode-focusBorder);
+    position: fixed;
+    z-index: 600;
+    box-sizing: border-box;
+    pointer-events: none;
+    border: var(--border-indicator) solid var(--dock-indicator);
+    background: color-mix(in srgb, var(--dock-indicator) 20%, transparent);
+  }
+  .workbench-dock-drop.insertion {
+    border: 0;
+    background: var(--dock-indicator);
+  }
+}
+
+@layer contrast {
+  :root:is(.contrast, .hc-black, .hc-light) .workbench-dock-drop {
+    --dock-indicator: var(--vscode-contrastActiveBorder);
+  }
+  @media (forced-colors: active) {
+    .workbench-dock-drop {
+      border-color: Highlight;
+      background: transparent;
+    }
+    .workbench-dock-drop.insertion {
+      border: var(--border-indicator) solid Highlight;
+      background: transparent;
+    }
+  }
+}

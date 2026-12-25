@@ -90,7 +90,7 @@ export function ThemeSelect(props: {
   const theme = useTheme();
   const initial = () => t("Default ({name})", { name: theme.defaultTheme().name });
   const group = (builtin: boolean) => (
-    <For each={themeChoices.filter(({ value }) => !!vscodeThemePresets[value].preset === builtin)}>
+    <For each={themeChoices.filter(({ value }) => (!!vscodeThemePresets[value].preset || value === "obsidian" || value === "paper") === builtin)}>
       {({ value, label }) => <option value={value}>{label}</option>}
     </For>
   );

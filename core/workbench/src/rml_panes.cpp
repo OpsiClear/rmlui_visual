@@ -1,10 +1,17 @@
 #include <rmlui_visual/rml_panes.hpp>
+#include "contrast_stylesheet.hpp"
 #include "rml_document.hpp"
+#include <rmlui_visual/design_tokens.hpp>
+#include <rmlui_visual/widget_manager.hpp>
+#include <rmlui_visual/workbench.hpp>
+#include <rmlui_visual/workbench_views_stylesheet.hpp>
 #include <RmlUi/Core.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <utility>
 
 namespace rmlui_visual {
@@ -187,8 +194,57 @@ bool RmlPanes::unmount(std::string_view id) {
     return true;
 }
 
+void RmlPanes::bind(ViewPaneDescriptor& view, const Workbench& workbench, const float& framebuffer_scale) {
+    const std::string id = view.id;
+    view.on_layout = [this, id, &framebuffer_scale](const Rect& bounds) {
+        place(id, bounds, framebuffer_scale);
+        set_visible(id, true);
+    };
+    view.on_visibility_changed = [this, id](bool visible) {
+        if (!visible) set_visible(id, false);
+    };
+    view.on_focus = [this, id, &workbench] {
+        auto* target = element(id);
+        if (!target) return false;
+        target->GetOwnerDocument()->UpdateDocument();
+        return target->Focus(workbench.focus_origin() == FocusOrigin::Keyboard);
+    };
+}
+
 void RmlPanes::clear() {
     while (!impl_->panes.empty()) unmount(impl_->panes.begin()->first);
+}
+
+bool sync_host_document(const Workbench& workbench, const Frame& frame,
+        Rml::Context& content, Rml::ElementDocument& document,
+        std::string_view host_rcss, std::string& applied_theme,
+        int pixel_width, int pixel_height, bool include_views_stylesheet) {
+    const int width = pixel_width > 0
+        ? pixel_width
+        : std::max(1, static_cast<int>(std::lround(frame.width * frame.framebuffer_scale)));
+    const int height = pixel_height > 0
+        ? pixel_height
+        : std::max(1, static_cast<int>(std::lround(frame.height * frame.framebuffer_scale)));
+    content.SetDimensions({width, height});
+    const float density = frame.scale * frame.framebuffer_scale;
+    if (content.GetDensityIndependentPixelRatio() != density) {
+        content.SetDensityIndependentPixelRatio(density);
+        refresh_design_metrics(document);
+    }
+    set_reduced_motion(content, frame.appearance.reduced_motion);
+
+    const auto& sheet = workbench.theme_stylesheet();
+    if (sheet == applied_theme) return false;
+    std::string combined = sheet;
+    if (include_views_stylesheet) combined += workbench_views_stylesheet;
+    combined += host_rcss;
+    auto styles = Rml::Factory::InstanceStyleSheetString(combined);
+    if (!styles) throw std::runtime_error("Cannot compile host stylesheet");
+    apply_theme_type(document, workbench.theme_type());
+    document.SetStyleSheetContainer(std::move(styles));
+    if (std::exchange(applied_theme, sheet).empty())
+        document.Show(Rml::ModalFlag::None, Rml::FocusFlag::Document);
+    return true;
 }
 
 }

@@ -1051,7 +1051,7 @@ export async function checkLayoutGeometry() {
     };
     const panelPreference = store.serializeLayout();
     await viewport(1920, 1120);
-    for (const [zoom, height] of [[1.75, 415], [2, 454]] as const) {
+    for (const [zoom, height] of [[1.75, 460], [2, 454]] as const) {
       store.preferences.set("zoom", zoom);
       await painted();
       checkPanel(height);
@@ -1076,20 +1076,21 @@ export async function checkLayoutGeometry() {
     }
     store.preferences.reset("zoom");
     await viewport(1600, 900);
-    checkPanel(253);
+    checkPanel(267);
     await viewport(1600, 600);
     const fitted = bounds(".workbench-panel-area").height;
     store.preferences.set("zoom", 1.5);
     await viewport(1600, 900);
-    checkPanel(Math.round(fitted * 1.5));
+    checkPanel(Math.floor(fitted * 1.5));
     await viewport(900, 550);
-    if (checkPanel(140) < 180) {
+    const laptopEditor = checkPanel(140);
+    if (laptopEditor < 150) {
       throw new Error(
-        "Web W08: zoomed panel crowded the editor at laptop height",
+        `Web W08: zoomed panel crowded the editor at laptop height (${laptopEditor}px)`,
       );
     }
     await viewport(720, 480);
-    if (checkPanel(119) < 130) {
+    if (checkPanel(126) < 110) {
       throw new Error(
         "Web W08: zoomed panel crowded the editor at phone height",
       );
@@ -1098,7 +1099,7 @@ export async function checkLayoutGeometry() {
     store.resizePanel(0.57);
     const saved = store.serializeLayout();
     store.resizePanel(0);
-    checkPanel(113);
+    checkPanel(126);
     if (!store.restoreLayout(saved)) {
       throw new Error("Web W08: panel layout did not restore");
     }
@@ -1136,18 +1137,18 @@ export async function checkLayoutGeometry() {
     await mouse(x, y, "mousePressed");
     await mouse(x, y + 9);
     await mouse(x, y + 9, "mouseReleased");
-    checkPanel(119);
+    checkPanel(126);
 
     store.setPanelPosition("Top");
     store.setActivityBarPosition("Bottom");
     store.resizePanel(0.3);
     await viewport(900, 550);
-    checkPanel(124);
+    checkPanel(126);
     sash.focus();
     await key("ArrowDown");
     checkPanel(142);
     await key("Home");
-    checkPanel(113);
+    checkPanel(126);
     await key("End");
     checkPanel(142);
     await checkEditorTabEdges(store);

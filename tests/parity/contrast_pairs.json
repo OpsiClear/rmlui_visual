@@ -1,0 +1,1032 @@
+{
+  "pairs": [
+    {
+      "id": "placeholder",
+      "kind": "text",
+      "minimum": 4.5,
+      "foreground": "--workbench-contrast-placeholder",
+      "backgrounds": [
+        [
+          "--vscode-input-background"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/workbench/workbenchChrome.css",
+          "selector": ".workbench-quick-pick-input::placeholder",
+          "property": "color"
+        },
+        {
+          "file": "web/src/component-styles.css",
+          "selector": ":where(input, textarea):where(:not([class*=\"workbench-\"], [class*=\"wb-\"]))::placeholder",
+          "property": "color"
+        },
+        {
+          "file": "core/workbench/src/quick_pick_view.cpp",
+          "selector": "#quick-pick-search:placeholder-shown",
+          "property": "color"
+        }
+      ]
+    },
+    {
+      "id": "quick-pick-hint",
+      "kind": "text",
+      "minimum": 4.5,
+      "foreground": "--workbench-contrast-placeholder",
+      "backgrounds": [
+        [
+          "--vscode-quickInput-background"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/workbench/workbenchChrome.css",
+          "selector": ".workbench-quick-pick-hint",
+          "property": "color"
+        },
+        {
+          "file": "core/workbench/src/quick_pick_view.cpp",
+          "selector": "#quick-pick.providers #quick-pick-hint",
+          "property": "color"
+        }
+      ]
+    },
+    {
+      "id": "gallery-note",
+      "kind": "text",
+      "minimum": 4.5,
+      "foreground": "--workbench-contrast-property-label",
+      "backgrounds": [
+        [
+          "--vscode-sideBar-background"
+        ],
+        [
+          "--vscode-editor-background"
+        ],
+        [
+          "--vscode-panel-background"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/workbench/views/collectionViews.css",
+          "selector": ".workbench-gallery-fields p",
+          "property": "color"
+        }
+      ]
+    },
+    {
+      "id": "field-edge",
+      "kind": "boundary",
+      "minimum": 3,
+      "foreground": "--workbench-contrast-input-border",
+      "backgrounds": [
+        [
+          "--vscode-input-background"
+        ],
+        [
+          "--vscode-dropdown-background"
+        ],
+        [
+          "--vscode-dropdown-listBackground"
+        ],
+        [
+          "--vscode-menu-background"
+        ],
+        [
+          "--vscode-editorWidget-background"
+        ],
+        [
+          "--vscode-sideBar-background"
+        ],
+        [
+          "--vscode-panel-background"
+        ],
+        [
+          "--vscode-quickInput-background"
+        ],
+        [
+          "--vscode-list-hoverBackground",
+          "--vscode-quickInput-background"
+        ],
+        [
+          "--vscode-editor-background"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/workbench/workbenchChrome.css",
+          "selector": ".workbench-quick-pick-input",
+          "property": "border"
+        },
+        {
+          "file": "web/src/component-styles.css",
+          "selector": ".kobalte-select-trigger",
+          "property": "border"
+        },
+        {
+          "file": "web/src/component-styles.css",
+          "selector": ".rvis-input-base",
+          "property": "border"
+        },
+        {
+          "file": "web/src/component-styles.css",
+          "selector": ":where(select:not([class*=\"workbench-\"], [class*=\"wb-\"]))",
+          "property": "border-color"
+        },
+        {
+          "file": "web/src/modules/timeline/AnimationEditor.css",
+          "selector": ".rvis-animation-editor :where(.rvis-animation-frame, .rvis-animation-input, select)",
+          "property": "border"
+        },
+        {
+          "file": "web/src/modules/timeline/AnimationEditor.css",
+          "selector": ".rvis-animation-editor select",
+          "property": "border-color"
+        },
+        {
+          "file": "core/workbench/src/quick_pick_view.cpp",
+          "selector": "#quick-pick-search",
+          "property": "border"
+        },
+        {
+          "file": "modules/timeline/styles/timeline.rcss",
+          "selector": ".timeline-strip .property input",
+          "property": "border"
+        },
+        {
+          "file": "modules/timeline/styles/timeline.rcss",
+          "selector": ".timeline-strip .property select",
+          "property": "border"
+        }
+      ]
+    },
+    {
+      "id": "focus-ring",
+      "kind": "focus",
+      "minimum": 3,
+      "foreground": "--workbench-contrast-focus-ring",
+      "backgrounds": [
+        [
+          "--vscode-editor-background"
+        ],
+        [
+          "--vscode-sideBar-background"
+        ],
+        [
+          "--vscode-panel-background"
+        ],
+        [
+          "--vscode-menu-background"
+        ],
+        [
+          "--vscode-quickInput-background"
+        ],
+        [
+          "--vscode-input-background"
+        ],
+        [
+          "--vscode-activityBar-background"
+        ],
+        [
+          "--vscode-statusBar-background"
+        ],
+        [
+          "--vscode-titleBar-activeBackground"
+        ],
+        [
+          "--vscode-editorGroupHeader-tabsBackground"
+        ],
+        [
+          "--vscode-notifications-background"
+        ],
+        [
+          "--vscode-editorWidget-background"
+        ],
+        [
+          "--vscode-dropdown-background"
+        ],
+        [
+          "--vscode-list-hoverBackground",
+          "--vscode-sideBar-background"
+        ],
+        [
+          "--vscode-list-hoverBackground",
+          "--vscode-editor-background"
+        ],
+        [
+          "--vscode-list-hoverBackground",
+          "--vscode-panel-background"
+        ],
+        [
+          "--vscode-list-focusBackground",
+          "--vscode-sideBar-background"
+        ],
+        [
+          "--vscode-list-focusBackground",
+          "--vscode-editor-background"
+        ],
+        [
+          "--vscode-list-focusBackground",
+          "--vscode-panel-background"
+        ],
+        [
+          "--vscode-list-activeSelectionBackground",
+          "--vscode-sideBar-background"
+        ],
+        [
+          "--vscode-list-activeSelectionBackground",
+          "--vscode-editor-background"
+        ],
+        [
+          "--vscode-list-activeSelectionBackground",
+          "--vscode-panel-background"
+        ],
+        [
+          "--vscode-list-inactiveSelectionBackground",
+          "--vscode-sideBar-background"
+        ],
+        [
+          "--vscode-list-inactiveSelectionBackground",
+          "--vscode-editor-background"
+        ],
+        [
+          "--vscode-list-inactiveSelectionBackground",
+          "--vscode-panel-background"
+        ],
+        [
+          "--vscode-list-hoverBackground",
+          "--vscode-quickInput-background"
+        ],
+        [
+          "--vscode-button-secondaryBackground"
+        ],
+        [
+          "--vscode-button-secondaryHoverBackground"
+        ],
+        [
+          "--vscode-toolbar-hoverBackground",
+          "--vscode-sideBar-background"
+        ],
+        [
+          "--vscode-toolbar-hoverBackground",
+          "--vscode-panel-background"
+        ],
+        [
+          "--vscode-toolbar-hoverBackground",
+          "--vscode-titleBar-activeBackground"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/workbench/views/workbenchViews.css",
+          "selector": ".wb-view-action:focus-visible",
+          "property": "outline"
+        },
+        {
+          "file": "web/src/workbench/views/viewControls.css",
+          "selector": ".workbench-view-action:where(:focus-visible, [data-workbench-focus=\"keyboard\"]):not([data-workbench-focus=\"pointer\"])",
+          "property": "outline"
+        },
+        {
+          "file": "web/src/component-styles.css",
+          "selector": ":focus-visible",
+          "property": "outline"
+        },
+        {
+          "file": "core/workbench/styles/workbench_views.rcss",
+          "selector": ".rv-view-button:focus",
+          "property": "border-color"
+        },
+        {
+          "file": "modules/inspector/styles/inspector.rcss",
+          "selector": ".gui-button:focus-visible",
+          "property": "border-color"
+        },
+        {
+          "file": "core/workbench/styles/view_header.rcss",
+          "selector": ".keyboard-navigation .toolbar button:focus",
+          "property": "border-color"
+        },
+        {
+          "file": "core/workbench/styles/default.rcss",
+          "selector": ".keyboard-navigation button:focus",
+          "property": "border-color"
+        }
+      ]
+    },
+    {
+      "id": "focus-inner",
+      "kind": "focus",
+      "minimum": 3,
+      "foreground": "--workbench-contrast-focus-inner",
+      "backgrounds": [
+        [
+          "--vscode-button-background"
+        ],
+        [
+          "--vscode-button-hoverBackground"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/workbench/views/workbenchViews.css",
+          "selector": ".wb-view-primary:focus-visible::after",
+          "property": "box-shadow"
+        },
+        {
+          "file": "web/src/workbench/views/viewControls.css",
+          "selector": ".workbench-view-action:not(.workbench-view-action--secondary):where(:focus-visible, [data-workbench-focus=\"keyboard\"]):not([data-workbench-focus=\"pointer\"])::after",
+          "property": "box-shadow"
+        },
+        {
+          "file": "core/workbench/styles/workbench_views.rcss",
+          "selector": ".rv-view-button.primary:focus",
+          "property": "decorator"
+        },
+        {
+          "file": "modules/inspector/styles/inspector.rcss",
+          "selector": ".gui-button:focus-visible",
+          "property": "decorator"
+        },
+        {
+          "file": "core/workbench/styles/view_header.rcss",
+          "selector": ".keyboard-navigation .workbench-overlay button.primary:focus",
+          "property": "decorator"
+        },
+        {
+          "file": "core/workbench/styles/collection.rcss",
+          "selector": ".keyboard-navigation .workbench-collection:not(.panel) .collection-empty-action:focus",
+          "property": "decorator"
+        },
+        {
+          "file": "core/workbench/styles/view_header.rcss",
+          "selector": ".keyboard-navigation .toolbar button.selected:focus .focus-ring",
+          "property": "border"
+        }
+      ]
+    },
+    {
+      "id": "selection-rail",
+      "kind": "boundary",
+      "minimum": 3,
+      "foreground": "--workbench-contrast-selection",
+      "backgrounds": [
+        [
+          "--vscode-list-activeSelectionBackground",
+          "--vscode-sideBar-background"
+        ],
+        [
+          "--vscode-list-activeSelectionBackground",
+          "--vscode-editor-background"
+        ],
+        [
+          "--vscode-list-activeSelectionBackground",
+          "--vscode-panel-background"
+        ],
+        [
+          "--vscode-list-inactiveSelectionBackground",
+          "--vscode-sideBar-background"
+        ],
+        [
+          "--vscode-list-inactiveSelectionBackground",
+          "--vscode-editor-background"
+        ],
+        [
+          "--vscode-list-inactiveSelectionBackground",
+          "--vscode-panel-background"
+        ],
+        [
+          "--vscode-sideBar-background"
+        ],
+        [
+          "--vscode-editor-background"
+        ],
+        [
+          "--vscode-panel-background"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/workbench/workbenchChrome.css",
+          "selector": ".workbench-list-row.selected::after",
+          "property": "box-shadow"
+        },
+        {
+          "file": "web/src/workbench/views/workbenchViews.css",
+          "selector": ".wb-table-row.wb-table-selected::after",
+          "property": "box-shadow"
+        },
+        {
+          "file": "core/workbench/styles/collection.rcss",
+          "selector": ".workbench-collection .collection-row.selected",
+          "property": "border-left-color"
+        },
+        {
+          "file": "core/workbench/styles/collection.rcss",
+          "selector": ".workbench-collection.focused .collection-row.selected",
+          "property": "border-left-color"
+        },
+        {
+          "file": "core/workbench/styles/workbench_views.rcss",
+          "selector": ".rv-table-row.selected .rv-table-cell:first-child",
+          "property": "border-left-color"
+        }
+      ]
+    },
+    {
+      "id": "list-focus-selected",
+      "kind": "focus",
+      "minimum": 3,
+      "foreground": "--workbench-contrast-selection",
+      "backgrounds": [
+        [
+          "--vscode-list-activeSelectionBackground",
+          "--vscode-sideBar-background"
+        ],
+        [
+          "--vscode-list-activeSelectionBackground",
+          "--vscode-editor-background"
+        ],
+        [
+          "--vscode-list-activeSelectionBackground",
+          "--vscode-panel-background"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/workbench/workbenchChrome.css",
+          "selector": ".workbench-list-row.selected:focus",
+          "property": "outline-color"
+        },
+        {
+          "file": "web/src/workbench/views/workbenchViews.css",
+          "selector": ".wb-table-viewport:focus .wb-table-current.wb-table-selected",
+          "property": "outline-color"
+        },
+        {
+          "file": "core/workbench/styles/collection.rcss",
+          "selector": ".workbench-collection.focused .collection-row.selected:focus",
+          "property": "border-left-color"
+        },
+        {
+          "file": "core/workbench/styles/workbench_views.rcss",
+          "selector": ".rv-table-viewport:focus .rv-table-row.cursor.selected",
+          "property": "border-color"
+        }
+      ]
+    },
+    {
+      "id": "icon-muted",
+      "kind": "boundary",
+      "minimum": 3,
+      "foreground": "--workbench-contrast-icon-muted",
+      "backgrounds": [
+        [
+          "--vscode-panel-background"
+        ],
+        [
+          "--vscode-toolbar-hoverBackground",
+          "--vscode-panel-background"
+        ],
+        [
+          "--vscode-list-hoverBackground",
+          "--vscode-panel-background"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/modules/timeline/AnimationTracks.css",
+          "selector": ".rvis-animation-heading .rvis-animation-icon[aria-pressed=\"true\"]",
+          "property": "color"
+        },
+        {
+          "file": "modules/timeline/styles/timeline.rcss",
+          "selector": ".timeline-mute.checked",
+          "property": "color"
+        }
+      ]
+    },
+    {
+      "id": "warning-icon",
+      "kind": "boundary",
+      "minimum": 3,
+      "foreground": "--workbench-contrast-warning-icon",
+      "backgrounds": [
+        [
+          "--vscode-notifications-background"
+        ],
+        [
+          "--vscode-sideBar-background"
+        ],
+        [
+          "--vscode-editor-background"
+        ],
+        [
+          "--vscode-panel-background"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/workbench/workbenchChrome.css",
+          "selector": ".workbench-toast-icon--warning",
+          "property": "color"
+        },
+        {
+          "file": "web/src/workbench/views/viewControls.css",
+          "selector": ".workbench-stale-banner > .workbench-icon",
+          "property": "color"
+        },
+        {
+          "file": "web/src/app/chrome/assistant.css",
+          "selector": ".wb-agent-confirm .workbench-icon",
+          "property": "color"
+        },
+        {
+          "file": "web/src/app/chrome/assistant.css",
+          "selector": ".wb-agent-danger",
+          "property": "border-inline-start"
+        },
+        {
+          "file": "core/workbench/styles/view_header.rcss",
+          "selector": ".workbench-overlay.warning .overlay-head > .icon",
+          "property": "color"
+        },
+        {
+          "file": "core/workbench/styles/workbench_views.rcss",
+          "selector": ".rv-agent-warning",
+          "property": "border-left"
+        }
+      ]
+    },
+    {
+      "id": "stale-banner-text",
+      "kind": "text",
+      "minimum": 4.5,
+      "foreground": "--vscode-editor-foreground",
+      "backgrounds": [
+        [
+          "--vscode-sideBar-background"
+        ],
+        [
+          "--vscode-editor-background"
+        ],
+        [
+          "--vscode-panel-background"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/workbench/views/viewControls.css",
+          "selector": ".workbench-stale-banner",
+          "property": "color",
+          "absent": true
+        }
+      ]
+    },
+    {
+      "id": "stale-banner-text-secondary-side-bar",
+      "kind": "text",
+      "minimum": 4.5,
+      "foreground": "--vscode-sideBar-foreground",
+      "backgrounds": [
+        [
+          "--vscode-sideBar-background"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/workbench/views/viewControls.css",
+          "selector": ".workbench-stale-banner",
+          "property": "color",
+          "absent": true
+        }
+      ]
+    },
+    {
+      "id": "alert-badge",
+      "kind": "text",
+      "minimum": 4.5,
+      "foreground": "--workbench-contrast-alert-badge",
+      "backgrounds": [
+        [
+          "--vscode-activityWarningBadge-background",
+          "--vscode-activityBar-background"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/workbench/workbenchChrome.css",
+          "selector": ".workbench-activity-badge.alert",
+          "property": "color"
+        },
+        {
+          "file": "core/workbench/styles/activity.rcss",
+          "selector": ".activity .activity-badge.alert",
+          "property": "color"
+        }
+      ]
+    },
+    {
+      "id": "toolbar-panel-text",
+      "kind": "text",
+      "minimum": 4.5,
+      "foreground": "--workbench-contrast-toolbar-panel",
+      "backgrounds": [
+        [
+          "--vscode-toolbar-hoverBackground",
+          "--vscode-titleBar-activeBackground"
+        ],
+        [
+          "--vscode-toolbar-hoverBackground"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/workbench/layout/AppLayout.css",
+          "selector": ".app-toolbar-panel-area",
+          "property": "color"
+        }
+      ]
+    },
+    {
+      "id": "status-hint",
+      "kind": "text",
+      "minimum": 4.5,
+      "foreground": "--vscode-statusBar-foreground",
+      "backgrounds": [
+        [
+          "--vscode-statusBar-background"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/workbench/workbenchChrome.css",
+          "selector": ".workbench-status-hover",
+          "property": "opacity",
+          "absent": true
+        }
+      ]
+    },
+    {
+      "id": "quick-pick-hover-detail",
+      "kind": "text",
+      "minimum": 4.5,
+      "foreground": "--vscode-quickInput-foreground",
+      "backgrounds": [
+        [
+          "--vscode-list-hoverBackground",
+          "--vscode-quickInput-background"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/workbench/workbenchChrome.css",
+          "selector": ".workbench-quick-pick-results[role=\"listbox\"] .workbench-quick-pick-row:not(.selected, [aria-disabled=\"true\"]):hover :is(.workbench-quick-pick-category, .workbench-quick-pick-detail)",
+          "property": "color"
+        },
+        {
+          "file": "core/workbench/src/quick_pick_view.cpp",
+          "selector": "#quick-pick:not(.view-menu) .quick-pick-row.available:not(.selected):hover .quick-pick-category",
+          "property": "color"
+        },
+        {
+          "file": "core/workbench/src/quick_pick_view.cpp",
+          "selector": "#quick-pick:not(.view-menu) .quick-pick-row.available:not(.selected):hover .quick-pick-reason",
+          "property": "color"
+        }
+      ]
+    },
+    {
+      "id": "dimmed-editor-high-contrast",
+      "kind": "text",
+      "minimum": 4.5,
+      "foreground": "--vscode-editor-foreground",
+      "backgrounds": [
+        [
+          "--vscode-editor-background"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/workbench/components/editorArea.css",
+          "selector": ":root:is(.contrast, .hc-black, .hc-light) .workbench-editor-group.is-dimmed:not(:focus-within)",
+          "property": "opacity",
+          "value": "1"
+        },
+        {
+          "file": "core/workbench/styles/contrast.rcss",
+          "selector": "body.contrast .workbench-editor-shade",
+          "property": "display",
+          "value": "none"
+        }
+      ]
+    },
+    {
+      "id": "key-animated",
+      "kind": "boundary",
+      "minimum": 3,
+      "foreground": "--vscode-charts-green",
+      "backgrounds": [
+        [
+          "--vscode-sideBar-background"
+        ],
+        [
+          "--vscode-panel-background"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/workbench/views/viewControls.css",
+          "selector": ".workbench-property-key.animated",
+          "property": "color"
+        },
+        {
+          "file": "apps/studio/src/studio_stylesheet.hpp",
+          "selector": ".property-key.property-animated",
+          "property": "color"
+        }
+      ]
+    },
+    {
+      "id": "key-keyed",
+      "kind": "boundary",
+      "minimum": 3,
+      "foreground": "--vscode-charts-yellow",
+      "backgrounds": [
+        [
+          "--vscode-sideBar-background"
+        ],
+        [
+          "--vscode-panel-background"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/workbench/views/viewControls.css",
+          "selector": ".workbench-property-key.keyed",
+          "property": "color"
+        },
+        {
+          "file": "web/src/workbench/views/viewControls.css",
+          "selector": ".workbench-property-key.keyed::after",
+          "property": "box-shadow"
+        },
+        {
+          "file": "web/src/workbench/views/viewControls.css",
+          "selector": ".workbench-property-key.keyed:focus-visible:not([data-workbench-focus=\"pointer\"])::after",
+          "property": "box-shadow"
+        },
+        {
+          "file": "web/src/workbench/views/viewControls.css",
+          "selector": ".workbench-property-key.keyed[data-workbench-focus=\"keyboard\"]:focus::after",
+          "property": "box-shadow"
+        },
+        {
+          "file": "apps/studio/src/studio_stylesheet.hpp",
+          "selector": ".property-key.property-keyed",
+          "property": "color"
+        },
+        {
+          "file": "apps/studio/src/studio_stylesheet.hpp",
+          "selector": ".property-key.property-keyed",
+          "property": "decorator"
+        }
+      ]
+    },
+    {
+      "id": "secondary-button-edge",
+      "kind": "boundary",
+      "minimum": 3,
+      "foreground": "--workbench-contrast-button-border",
+      "backgrounds": [
+        [
+          "--vscode-button-secondaryBackground",
+          "--vscode-sideBar-background"
+        ],
+        [
+          "--vscode-button-secondaryBackground",
+          "--vscode-editor-background"
+        ],
+        [
+          "--vscode-button-secondaryBackground",
+          "--vscode-panel-background"
+        ],
+        [
+          "--vscode-button-secondaryBackground",
+          "--vscode-notifications-background"
+        ],
+        [
+          "--vscode-button-secondaryBackground",
+          "--vscode-quickInput-background"
+        ],
+        [
+          "--vscode-button-secondaryBackground",
+          "--vscode-editorWidget-background"
+        ],
+        [
+          "--vscode-sideBar-background"
+        ],
+        [
+          "--vscode-editor-background"
+        ],
+        [
+          "--vscode-panel-background"
+        ],
+        [
+          "--vscode-notifications-background"
+        ],
+        [
+          "--vscode-quickInput-background"
+        ],
+        [
+          "--vscode-editorWidget-background"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/workbench/views/viewControls.css",
+          "selector": ".workbench-view-action--secondary",
+          "property": "border"
+        },
+        {
+          "file": "web/src/workbench/views/viewControls.css",
+          "selector": ":root:not(.contrast, .hc-black, .hc-light) .workbench-view-action--secondary:hover:not(:disabled)",
+          "property": "border-color"
+        },
+        {
+          "file": "web/src/workbench/views/viewControls.css",
+          "selector": ":root:not(.contrast, .hc-black, .hc-light) .workbench-timeline-panel > .workbench-view-empty--compact > .workbench-view-action--secondary:enabled:not(:hover)",
+          "property": "border-color"
+        },
+        {
+          "file": "web/src/workbench/views/workbenchViews.css",
+          "selector": ".wb-job-action",
+          "property": "border"
+        },
+        {
+          "file": "web/src/component-styles.css",
+          "selector": ".rvis-button-secondary",
+          "property": "border-color"
+        },
+        {
+          "file": "web/src/workbench/workbenchChrome.css",
+          "selector": ".workbench-toast-action",
+          "property": "border"
+        },
+        {
+          "file": "core/workbench/styles/workbench_views.rcss",
+          "selector": ".rv-job-heading button",
+          "property": "decorator"
+        },
+        {
+          "file": "core/workbench/styles/workbench_views.rcss",
+          "selector": ".rv-view-button",
+          "property": "border"
+        },
+        {
+          "file": "core/workbench/styles/view_header.rcss",
+          "selector": ".workbench-overlay button",
+          "property": "border"
+        },
+        {
+          "file": "core/workbench/src/quick_pick_view.cpp",
+          "selector": "#quick-pick-controls button",
+          "property": "border"
+        }
+      ]
+    },
+    {
+      "id": "secondary-button-edge-width",
+      "kind": "boundary",
+      "minimum": 3,
+      "foreground": "--workbench-contrast-button-border",
+      "backgrounds": [
+        [
+          "--vscode-sideBar-background"
+        ]
+      ],
+      "where": [
+        {
+          "file": "web/src/workbench/views/viewControls.css",
+          "selector": ":root:not(.contrast, .hc-black, .hc-light) .workbench-view-action--secondary",
+          "property": "--action-edge",
+          "absent": true
+        }
+      ]
+    }
+  ],
+  "banned": [
+    {
+      "token": "--vscode-button-secondaryBorder",
+      "use": "--workbench-contrast-button-border"
+    },
+    {
+      "token": "--vscode-notificationsWarningIcon-foreground",
+      "use": "--workbench-contrast-warning-icon"
+    },
+    {
+      "token": "--vscode-input-placeholderForeground",
+      "use": "--workbench-contrast-placeholder"
+    },
+    {
+      "token": "--vscode-input-border",
+      "use": "--workbench-contrast-input-border"
+    },
+    {
+      "token": "--vscode-dropdown-border",
+      "use": "--workbench-contrast-input-border"
+    },
+    {
+      "token": "--vscode-focusBorder",
+      "use": "--workbench-contrast-focus-ring",
+      "selectors": ":focus|data-workbench-focus|focus-ring|check-focus|data-highlighted"
+    },
+    {
+      "token": "--vscode-list-focusOutline",
+      "use": "--workbench-contrast-focus-ring"
+    },
+    {
+      "token": "--vscode-list-focusAndSelectionOutline",
+      "use": "--workbench-contrast-selection"
+    }
+  ],
+  "roles": {
+    "--workbench-contrast-input-border": {
+      "dark-2026": "var(--vscode-descriptionForeground)",
+      "light-2026": "var(--vscode-descriptionForeground)",
+      "high-contrast-dark": "var(--vscode-input-border)",
+      "high-contrast-light": "var(--vscode-input-border)",
+      "obsidian": "var(--vscode-input-border)",
+      "paper": "var(--vscode-input-border)"
+    },
+    "--workbench-contrast-placeholder": {
+      "dark-2026": "var(--vscode-descriptionForeground)",
+      "light-2026": "var(--vscode-descriptionForeground)",
+      "high-contrast-dark": "var(--vscode-input-placeholderForeground)",
+      "high-contrast-light": "var(--vscode-input-placeholderForeground)"
+    },
+    "--workbench-contrast-property-label": {
+      "dark-2026": "var(--vscode-descriptionForeground)",
+      "light-2026": "var(--vscode-descriptionForeground)",
+      "high-contrast-dark": "var(--vscode-descriptionForeground)",
+      "high-contrast-light": "var(--vscode-descriptionForeground)"
+    },
+    "--workbench-contrast-selection": {
+      "dark-2026": "var(--vscode-menu-selectionBorder)",
+      "light-2026": "var(--vscode-list-focusAndSelectionOutline)",
+      "high-contrast-dark": "var(--vscode-list-focusAndSelectionOutline)",
+      "high-contrast-light": "var(--vscode-list-focusAndSelectionOutline)"
+    },
+    "--workbench-contrast-focus-ring": {
+      "dark-2026": "#3994bcff",
+      "light-2026": "var(--vscode-focusBorder)",
+      "high-contrast-dark": "var(--vscode-focusBorder)",
+      "high-contrast-light": "var(--vscode-focusBorder)",
+      "obsidian": "var(--vscode-focusBorder)",
+      "paper": "var(--vscode-focusBorder)"
+    },
+    "--workbench-contrast-property-focus": {
+      "dark-2026": "#3994bcff",
+      "light-2026": "var(--vscode-focusBorder)",
+      "high-contrast-dark": "var(--vscode-focusBorder)",
+      "high-contrast-light": "var(--vscode-focusBorder)"
+    },
+    "--workbench-contrast-focus-inner": {
+      "dark-2026": "var(--vscode-button-foreground)",
+      "light-2026": "var(--vscode-button-foreground)",
+      "high-contrast-dark": "var(--vscode-button-foreground)",
+      "high-contrast-light": "var(--vscode-button-foreground)"
+    },
+    "--workbench-contrast-icon-muted": {
+      "dark-2026": "var(--vscode-descriptionForeground)",
+      "light-2026": "var(--vscode-descriptionForeground)",
+      "high-contrast-dark": "var(--vscode-disabledForeground)",
+      "high-contrast-light": "var(--vscode-disabledForeground)"
+    },
+    "--workbench-contrast-warning-icon": {
+      "dark-2026": "var(--vscode-notificationsWarningIcon-foreground)",
+      "light-2026": "var(--vscode-charts-yellow)",
+      "high-contrast-dark": "var(--vscode-notificationsWarningIcon-foreground)",
+      "high-contrast-light": "var(--vscode-notificationsWarningIcon-foreground)"
+    },
+    "--workbench-contrast-alert-badge": {
+      "dark-2026": "var(--vscode-activityWarningBadge-foreground)",
+      "light-2026": "var(--vscode-activityWarningBadge-foreground)",
+      "high-contrast-dark": "var(--vscode-activityWarningBadge-foreground)",
+      "high-contrast-light": "#000000ff"
+    },
+    "--workbench-contrast-button-border": {
+      "dark-2026": "var(--vscode-descriptionForeground)",
+      "light-2026": "var(--vscode-descriptionForeground)",
+      "high-contrast-dark": "var(--vscode-button-secondaryBorder)",
+      "high-contrast-light": "var(--vscode-button-secondaryBorder)"
+    },
+    "--workbench-contrast-toolbar-panel": {
+      "dark-2026": "var(--vscode-foreground)",
+      "light-2026": "var(--vscode-titleBar-activeForeground)",
+      "high-contrast-dark": "var(--vscode-titleBar-activeForeground)",
+      "high-contrast-light": "var(--vscode-titleBar-activeForeground)"
+    }
+  }
+}

@@ -71,6 +71,56 @@ std::string string_or_empty(const Json& object, const char* key) {
     return object.value(key, std::string{});
 }
 
+void warn_unknown_keys(const Json& object, std::string_view path,
+    std::initializer_list<std::string_view> allowed, std::vector<std::string>& diagnostics) {
+    if (!object.is_object()) return;
+    for (const auto& item : object.items()) {
+        const std::string_view key = item.key();
+        bool known = false;
+        for (const auto entry : allowed) {
+            if (entry == key) { known = true; break; }
+        }
+        if (!known) {
+            diagnostics.push_back(std::string(path) + "." + std::string(key) + " is an unknown field.");
+        }
+    }
+}
+
+void check_activity_icon(std::string_view container_id, std::string_view icon,
+    std::vector<std::string>& diagnostics) {
+    if (icon.empty()) return;
+    const std::string path = "contributions.containers[" + std::string(container_id) + "].activityIcon";
+    if (icon.size() >= 3 && icon.substr(0, 2) == "$(" && icon.back() == ')') {
+        const std::string_view inner = icon.substr(2, icon.size() - 3);
+        diagnostics.push_back(path + " must use a bare Material Symbol name (e.g. \"" +
+            std::string(inner) + "\"), not \"" + std::string(icon) + "\".");
+        return;
+    }
+    if (!icon_codepoint(icon)) {
+        diagnostics.push_back("Unknown Material Symbol icon in " + path + ": " + std::string(icon) + ".");
+    }
+}
+
+void check_icon_tokens(std::string_view path, std::string_view text,
+    std::vector<std::string>& diagnostics) {
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\\' && i + 2 < text.size() && text[i + 1] == '$' && text[i + 2] == '(') {
+            i += 2;
+            continue;
+        }
+        if (text[i] == '$' && i + 1 < text.size() && text[i + 1] == '(') {
+            const auto close = text.find(')', i + 2);
+            if (close == std::string_view::npos) break;
+            const auto name = text.substr(i + 2, close - (i + 2));
+            if (!name.empty() && !icon_codepoint(name)) {
+                diagnostics.push_back("Unknown Material Symbol icon in " + std::string(path) + ": $(" +
+                    std::string(name) + ").");
+            }
+            i = close;
+        }
+    }
+}
+
 template<class Int>
 Int integer_or_zero(const Json& object, const char* key) {
     const auto value = object.find(key);
@@ -124,6 +174,8 @@ std::optional<ThemeColor> read_color(const Json& value, const std::string& name,
 
 UiThemeConfig read_theme(const Json& json, const std::filesystem::path& base_dir,
     std::vector<std::string>& diagnostics) {
+    warn_unknown_keys(json, "theme",
+        {"builtin", "path", "type", "themeJson", "inlineColors", "colorCustomizations"}, diagnostics);
     UiThemeConfig theme;
     if (const auto builtin = json.find("builtin"); builtin != json.end())
         theme.builtin = read_enum<BuiltinTheme>(*builtin, "theme.builtin", builtins);
@@ -177,12 +229,19 @@ void validate_bar_heights(const UiWorkbenchConfig& workbench) {
     check(workbench.status_bar_height_dp, contract::status_bar_min_height_dp, "statusBarHeightDp");
 }
 
-UiWorkbenchConfig read_workbench(const Json& json) {
+UiWorkbenchConfig read_workbench(const Json& json, std::vector<std::string>& diagnostics) {
+    warn_unknown_keys(json, "workbench",
+        {"titleBar", "titleBarHeightDp", "statusBarHeightDp", "activityBarPosition", "sideBarPosition",
+            "panelPosition", "panelAlignment", "layoutSnapshot", "menuControls", "insetSidebars",
+            "quickOpenCollection", "editorToolbar", "settings"}, diagnostics);
     UiWorkbenchConfig workbench;
     auto& bar = workbench.title_bar;
     const auto& title_bar = optional_object(json, "titleBar");
+    warn_unknown_keys(title_bar, "workbench.titleBar",
+        {"visible", "appIcon", "title", "commandCenter", "layoutControls", "menus"}, diagnostics);
     bar.visible = title_bar.value("visible", true);
     bar.app_icon = string_or_empty(title_bar, "appIcon");
+    check_icon_tokens("workbench.titleBar.appIcon", bar.app_icon, diagnostics);
     bar.title = string_or_empty(title_bar, "title");
     bar.command_center = title_bar.value("commandCenter", true);
     bar.layout_controls = title_bar.value("layoutControls", true);
@@ -232,14 +291,21 @@ Json write_workbench(const UiWorkbenchConfig& workbench) {
     return json;
 }
 
-UiContainerConfig read_container(const Json& json) {
+UiContainerConfig read_container(const Json& json, std::vector<std::string>& diagnostics) {
+    warn_unknown_keys(json, "contributions.containers[]",
+        {"id", "defaultArea", "views", "title", "activityIcon", "activityGroup", "stacked", "policy"}, diagnostics);
     const auto& policy = optional_object(json, "policy");
-    return {{json.at("id").get<std::string>(), read_enum<ViewArea>(json.at("defaultArea"), "defaultArea", view_areas),
+    warn_unknown_keys(policy, "contributions.containers[].policy",
+        {"fixedArea", "privateViews", "explicitMembers", "sidebarsOnly", "hostManaged"}, diagnostics);
+    const auto id = json.at("id").get<std::string>();
+    const auto activity_icon = string_or_empty(json, "activityIcon");
+    check_activity_icon(id, activity_icon, diagnostics);
+    return {{id, read_enum<ViewArea>(json.at("defaultArea"), "defaultArea", view_areas),
                 read_strings(json, "views"), string_or_empty(json, "title"),
                 {policy.value("fixedArea", false), policy.value("privateViews", false),
                     policy.value("explicitMembers", false), policy.value("sidebarsOnly", false),
                     policy.value("hostManaged", false)}},
-        string_or_empty(json, "activityIcon"), json.value("stacked", false), string_or_empty(json, "activityGroup")};
+        activity_icon, json.value("stacked", false), string_or_empty(json, "activityGroup")};
 }
 
 Json write_container(const UiContainerConfig& config) {
@@ -254,7 +320,9 @@ Json write_container(const UiContainerConfig& config) {
     return json;
 }
 
-UiViewConfig read_view(const Json& json) {
+UiViewConfig read_view(const Json& json, std::vector<std::string>& diagnostics) {
+    warn_unknown_keys(json, "contributions.views[]",
+        {"id", "defaultArea", "openByDefault", "title", "container", "moveTargets", "fixedContainer"}, diagnostics);
     return {{json.at("id").get<std::string>(), read_enum<ViewArea>(json.at("defaultArea"), "defaultArea", view_areas),
                 json.value("openByDefault", true), string_or_empty(json, "title"), read_strings(json, "moveTargets"),
                 json.value("fixedContainer", false)},
@@ -268,10 +336,11 @@ Json write_view(const UiViewConfig& config) {
         {"moveTargets", view.move_targets}, {"fixedContainer", view.fixed_container}};
 }
 
-ToolbarPresentation read_toolbar(const Json& json) {
+ToolbarPresentation read_toolbar(const Json& json, std::vector<std::string>& diagnostics) {
     const auto found = json.find("toolbar");
     if (found == json.end()) return {};
     const auto& toolbar = require_object(*found, "toolbar");
+    warn_unknown_keys(toolbar, "contributions.actions[].toolbar", {"role", "group", "uncheckedIcon"}, diagnostics);
     ToolbarPresentation result{read_enum<ToolbarRole>(toolbar.at("role"), "toolbar.role", contract::toolbar_roles),
         string_or_empty(toolbar, "group"), string_or_empty(toolbar, "uncheckedIcon")};
     if ((toolbar.contains("group") && result.group.empty()) ||
@@ -281,13 +350,17 @@ ToolbarPresentation read_toolbar(const Json& json) {
     return result;
 }
 
-ActionDefinition read_action(const Json& json) {
+ActionDefinition read_action(const Json& json, std::vector<std::string>& diagnostics) {
+    warn_unknown_keys(json, "contributions.actions[]",
+        {"id", "title", "category", "shortcut", "keywords", "placements", "when", "enablement", "toolbar"}, diagnostics);
     return {json.at("id").get<std::string>(), json.at("title").get<std::string>(), string_or_empty(json, "category"),
         string_or_empty(json, "shortcut"), string_or_empty(json, "keywords"),
-        read_array(json, "placements", [](const Json& placement) {
+        read_array(json, "placements", [&](const Json& placement) {
+            warn_unknown_keys(placement, "contributions.actions[].placements[]",
+                {"surface", "group", "order"}, diagnostics);
             return ActionPlacement{placement.at("surface").get<std::string>(),
                 integer_or_zero<int>(placement, "group"), integer_or_zero<int>(placement, "order")};
-        }), string_or_empty(json, "when"), string_or_empty(json, "enablement"), read_toolbar(json)};
+        }), string_or_empty(json, "when"), string_or_empty(json, "enablement"), read_toolbar(json, diagnostics)};
 }
 
 Json write_action(const ActionDefinition& action) {
@@ -307,7 +380,9 @@ Json write_action(const ActionDefinition& action) {
     return json;
 }
 
-UiStatusBarItemConfig read_status_item(const Json& json) {
+UiStatusBarItemConfig read_status_item(const Json& json, std::vector<std::string>& diagnostics) {
+    warn_unknown_keys(json, "contributions.statusBar[]",
+        {"id", "text", "tooltip", "command", "priority", "alignment", "warning"}, diagnostics);
     const auto alignment = json.value("alignment", std::string(contract::status_bar_alignments[0]));
     bool known_alignment = false;
     for (const auto allowed : contract::status_bar_alignments) {
@@ -315,7 +390,10 @@ UiStatusBarItemConfig read_status_item(const Json& json) {
     }
     if (!known_alignment)
         throw std::invalid_argument("Status bar alignment must be left or right.");
-    return {json.at("id").get<std::string>(), json.at("text").get<std::string>(), string_or_empty(json, "tooltip"),
+    const auto id = json.at("id").get<std::string>();
+    const auto text = json.at("text").get<std::string>();
+    check_icon_tokens("contributions.statusBar[" + id + "].text", text, diagnostics);
+    return {id, text, string_or_empty(json, "tooltip"),
         string_or_empty(json, "command"), integer_or_zero<int>(json, "priority"),
         alignment == contract::status_bar_alignments[1], json.value("warning", false)};
 }
@@ -549,7 +627,10 @@ void validate_toolbar_tools(const std::vector<std::string>& tools) {
     }
 }
 
-UiViewBinding read_binding(const Json& json, std::vector<std::string>& diagnostics) {
+UiViewBinding read_binding(const Json& json, std::vector<std::string>& diagnostics, std::string_view id) {
+    warn_unknown_keys(json, "views." + std::string(id),
+        {"kind", "title", "collection", "fields", "lines", "tableBinding", "jobsBinding",
+            "viewport2dBinding", "toolbarTools"}, diagnostics);
     UiViewBinding binding;
     binding.kind = read_enum<UiViewKind>(json.at("kind"), "view binding kind", view_kinds);
     binding.title = string_or_empty(json, "title");
@@ -632,12 +713,12 @@ ViewLayout make_layout(const UiConfig& config, std::vector<std::string>* diagnos
 
 BuiltinTheme default_builtin(ColorThemeType type) {
     switch (type) {
-    case ColorThemeType::Light: return BuiltinTheme::Light2026;
+    case ColorThemeType::Light: return BuiltinTheme::Paper;
     case ColorThemeType::HighContrastDark: return BuiltinTheme::HighContrastDark;
     case ColorThemeType::HighContrastLight: return BuiltinTheme::HighContrastLight;
-    case ColorThemeType::Dark: return BuiltinTheme::Dark2026;
+    case ColorThemeType::Dark: return BuiltinTheme::Obsidian;
     }
-    return BuiltinTheme::Dark2026;
+    return BuiltinTheme::Obsidian;
 }
 
 }
@@ -652,6 +733,9 @@ UiConfigLoadResult load_ui_config_json(std::string_view json_text, const std::fi
         };
         const auto json = Json::parse(json_text.begin(), json_text.end(), depth_guard);
         require_object(json, "UI config root");
+        warn_unknown_keys(json, "UI config",
+            {"$schema", "schemaVersion", "title", "mode", "theme", "workbench", "contributions", "views"},
+            result.diagnostics);
         const auto version = json.find("schemaVersion");
         if (version == json.end() || !version->is_number_integer() || *version != contract::ui_config_schema_version)
             throw std::invalid_argument("schemaVersion must be the integer 1.");
@@ -659,19 +743,36 @@ UiConfigLoadResult load_ui_config_json(std::string_view json_text, const std::fi
         config.title = string_or_empty(json, "title");
         config.mode = optional_enum(json, "mode", modes, config.mode);
         config.theme = read_theme(optional_object(json, "theme"), base_dir, result.diagnostics);
-        config.workbench = read_workbench(optional_object(json, "workbench"));
+        config.workbench = read_workbench(optional_object(json, "workbench"), result.diagnostics);
         const auto& contributions = optional_object(json, "contributions");
-        config.containers = read_array(contributions, "containers", read_container);
-        config.views = read_array(contributions, "views", read_view);
-        config.actions = read_array(contributions, "actions", read_action);
-        config.status_bar = read_array(contributions, "statusBar", read_status_item);
+        warn_unknown_keys(contributions, "contributions",
+            {"containers", "views", "actions", "statusBar", "settings"}, result.diagnostics);
+        config.containers = read_array(contributions, "containers",
+            [&](const Json& item) { return read_container(item, result.diagnostics); });
+        config.views = read_array(contributions, "views",
+            [&](const Json& item) { return read_view(item, result.diagnostics); });
+        config.actions = read_array(contributions, "actions",
+            [&](const Json& item) { return read_action(item, result.diagnostics); });
+        config.status_bar = read_array(contributions, "statusBar",
+            [&](const Json& item) { return read_status_item(item, result.diagnostics); });
         if (contributions.contains("settings")) {
             const auto title = strip_icons(config.title);
             config.settings = detail::read_application_settings(contributions.at("settings"),
                 title.empty() ? message("Application") : title);
         }
         for (const auto& [id, binding] : optional_object(json, "views").items())
-            config.view_bindings.emplace(id, read_binding(binding, result.diagnostics));
+            config.view_bindings.emplace(id, read_binding(binding, result.diagnostics, id));
+        std::set<std::string_view> assigned_views;
+        for (const auto& container : config.containers) {
+            for (const auto& member : container.contribution.views) assigned_views.insert(member);
+        }
+        for (const auto& view : config.views) {
+            if (view.contribution.default_area == ViewArea::Editor &&
+                (!view.container.empty() || assigned_views.count(view.contribution.id))) {
+                result.diagnostics.push_back("Editor view \"" + view.contribution.id +
+                    "\" must not belong to a container.");
+            }
+        }
         make_layout(config, &result.diagnostics);
         result.config = std::move(config);
     } catch (const std::exception& error) {

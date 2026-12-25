@@ -16,6 +16,7 @@ import {
   onCleanup,
   onMount,
   Show,
+  Suspense,
 } from "solid-js";
 
 import {
@@ -40,7 +41,7 @@ import {
   bindLayer1Workbench,
   createLayer1ViewInteractions,
 } from "../protocol/index.ts";
-import { createLayer1TimelineController } from "../modules/timeline/index.ts";
+import { createLayer1TimelineController } from "../modules/timeline/layer1TimelineController.ts";
 
 import { ThemeProvider, useTheme } from "../theme/index.ts";
 import { createViewerAppearanceStorageScope } from "../theme/appearanceScope.ts";
@@ -57,13 +58,10 @@ import { StatusPanel } from "./chrome/StatusPanel.tsx";
 import { NotificationContainer } from "./chrome/NotificationContainer.tsx";
 
 import { AppShell, useShellLayoutState } from "../workbench/layout/index.ts";
-import { CustomizeLayout } from "../workbench/layout/CustomizeLayout.tsx";
 import { useLayoutCommands } from "../workbench/layout/layoutCommands.ts";
 import { onEditorDocument } from "../workbench/editorDocuments.ts";
 import { useWorkbenchAppearance } from "../workbench/workbenchAppearance.ts";
 import { agentViewId } from "../workbench/workbenchStore.ts";
-import { WorkbenchSettings } from "../workbench/WorkbenchSettings.tsx";
-import { DocumentGuiPanel } from "../modules/inspector/DocumentGuiPanel.tsx";
 import { LogCategory, logger } from "../utils/logger.ts";
 import {
   WorkbenchActivityBar,
@@ -76,7 +74,6 @@ import { listEditorGroups } from "../workbench/editorGroups.ts";
 
 import "../App.css";
 import "../index.css";
-import { installWorkbenchText } from "../workbench/typography/dom.ts";
 import { addMessages, t } from "../workbench/locale.ts";
 import { appMessages } from "./generated/messages.ts";
 
@@ -86,6 +83,18 @@ addMessages(appMessages);
 const LazyViewport3D = lazy(async () => {
   const viewport = await import("../modules/viewport/Viewer3DViewport.tsx");
   return { default: viewport.Viewer3DViewport };
+});
+const LazyCustomizeLayout = lazy(async () => {
+  const mod = await import("../workbench/layout/CustomizeLayout.tsx");
+  return { default: mod.CustomizeLayout };
+});
+const LazyWorkbenchSettings = lazy(async () => {
+  const mod = await import("../workbench/WorkbenchSettings.tsx");
+  return { default: mod.WorkbenchSettings };
+});
+const LazyDocumentGuiPanel = lazy(async () => {
+  const mod = await import("../modules/inspector/DocumentGuiPanel.tsx");
+  return { default: mod.DocumentGuiPanel };
 });
 
 function viewportFallback(error: unknown) {
@@ -186,8 +195,11 @@ const ViewerContents: Component<{
 
   const workbench = viewer.workbenchStore;
   useWorkbenchAppearance(workbench);
-  onCleanup(onEditorDocument(workbench, installWorkbenchText));
   const layoutCommands = useLayoutCommands(workbench);
+  const [customizeLoaded, setCustomizeLoaded] = createSignal(false);
+  createEffect(() => {
+    if (layoutCommands.customizing()) setCustomizeLoaded(true);
+  });
   const preferences = workbench.preferences.values;
   const standalone = viewer.messageSource === "standalone";
   const initialTitle = document.title;
@@ -449,7 +461,9 @@ const ViewerContents: Component<{
               store={workbench}
               viewport={
                 <ErrorBoundary fallback={viewportFallback}>
-                  <LazyViewport3D />
+                  <Suspense fallback={<div class="workbench-view-empty" role="status">{t("Loading")}</div>}>
+                    <LazyViewport3D />
+                  </Suspense>
                 </ErrorBoundary>
               }
               renderTab={(tab) => renderView(tab.viewId ?? tab.id)}
@@ -468,7 +482,12 @@ const ViewerContents: Component<{
               onResize={shellLayout.drawer() ? undefined : shellLayout.resizeRightPanel}
               renderView={renderView}
               renderFallbackGui={hasFallbackControls() && workbench.selectedContainer("SecondarySideBar") !== agentViewId
-                ? () => <DocumentGuiPanel /> : undefined}
+                ? () => (
+                  <Suspense fallback={<div class="workbench-view-empty" role="status">{t("Loading")}</div>}>
+                    <LazyDocumentGuiPanel />
+                  </Suspense>
+                )
+                : undefined}
             />
           </Show>
         }
@@ -480,12 +499,23 @@ const ViewerContents: Component<{
         canvasBackground="var(--vscode-editor-background)"
       />
 
-      <CustomizeLayout
-        store={workbench}
-        open={layoutCommands.customizing()}
-        onOpenChange={layoutCommands.setCustomizing}
-      />
-      <WorkbenchSettings store={workbench} live={viewer.layer1SessionActive()} notifications workspaceSettings />
+      <Show when={customizeLoaded() || layoutCommands.customizing()}>
+        <Suspense fallback={null}>
+          <LazyCustomizeLayout
+            store={workbench}
+            open={layoutCommands.customizing()}
+            onOpenChange={layoutCommands.setCustomizing}
+          />
+        </Suspense>
+      </Show>
+      <Suspense fallback={null}>
+        <LazyWorkbenchSettings
+          store={workbench}
+          live={viewer.layer1SessionActive()}
+          notifications
+          workspaceSettings
+        />
+      </Suspense>
       <WorkbenchQuickPick store={workbench} />
       <Show when={activeDialog()}>
         {(dialog) => (

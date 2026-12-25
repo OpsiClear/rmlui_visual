@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -13,6 +14,8 @@ struct JobEntry {
     bool cancelled = false;
     bool cancellable = true;
     bool finished = false;
+    bool indeterminate = false;
+    std::optional<double> eta_seconds;
 };
 
 struct JobsSnapshot {

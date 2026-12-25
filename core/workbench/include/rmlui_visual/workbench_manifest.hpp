@@ -2,7 +2,9 @@
 
 // Shared desktop/browser UI framework manifest and registration entry point.
 // Declare containers, views, commands, layout defaults and app settings here
-// rather than hardcoding parallel shell chrome. See docs/USING_THE_UI_FRAMEWORK.md.
+// rather than hardcoding parallel shell chrome. Start with
+// docs/NATIVE_UI_INTEGRATION.md and examples/native_starter/; see also
+// docs/USING_THE_UI_FRAMEWORK.md.
 
 #include <rmlui_visual/ui_config.hpp>
 #include <rmlui_visual/widget_manager.hpp>
@@ -98,6 +100,11 @@ load_workbench_manifest_json(std::string_view text,
 WorkbenchManifestLoadResult
 load_workbench_manifest_file(const std::filesystem::path &path);
 
+struct WorkbenchSettingsOptions {
+  bool include_language = true;
+  std::vector<std::string> exclude;
+};
+
 // The manifest must outlive the registration and remain unchanged. A controller
 // and its action registry form one instance; the handlers capture that
 // controller, not the registration.
@@ -128,6 +135,7 @@ class WorkbenchRegistration {
   // Where the Command Palette command ran, until present_popups() opens it.
   std::shared_ptr<std::optional<ActionContext>> palette_request_ =
       std::make_shared<std::optional<ActionContext>>();
+  mutable bool workbench_registered_ = false;
   // The command at the bottom of the rail: Settings, or else light/dark.
   const std::string &utility_action() const;
   void name_controls();
@@ -151,6 +159,10 @@ public:
       SettingsStore &store,
       std::function<void(std::string_view id, const SettingValue &value)>
           on_change = {});
+  void use_settings(
+      SettingsStore &store, WorkbenchSettingsOptions options,
+      std::function<void(std::string_view id, const SettingValue &value)>
+          on_change = {});
   // Puts the settings into effect and publishes their context keys. Call it
   // each frame before update(), with a new Frame that holds the window's own
   // scale and the system's reduced motion, since the settings are combined with
@@ -165,14 +177,17 @@ public:
 
   // English here; place_title() shows it in the selected language.
   TitleBarContent title_bar;
-  // Call before constructing Workbench. With extra host controls, combine
-  // sync() with the host's states in Options::controls order and call
-  // Workbench::update directly. Only update() shows the Settings panel.
+  // Call before constructing Workbench. With extra host controls, pass them
+  // to update(..., extra_controls) in Options::controls order so the
+  // registration-managed Settings panel stays active.
   void configure(Options &options) const;
   const std::vector<ControlState> &sync(const WorkbenchController &controller,
                                         const ActionRegistry &actions);
   void update(Workbench &workbench, const Frame &frame,
               WorkbenchController &controller, const ActionRegistry &actions);
+  void update(Workbench &workbench, const Frame &frame,
+              WorkbenchController &controller, const ActionRegistry &actions,
+              const std::vector<ControlState> &extra_controls);
   float place_title(Workbench &workbench) const;
   WorkbenchInsets insets(Workbench &workbench, const Frame &frame,
                          float fallback_status_height_dp = 0) const;

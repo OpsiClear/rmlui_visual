@@ -388,7 +388,7 @@ void folded_card_and_package_ink_follow_their_hit_shape() {
   n.style = NodeCardStyle::StateBox;
   n.stacked = true;
   n.rows = {{1, "CPU"}, {1, "GPU"}, {1, "Auto"}, {1, "Off"}};
-  n.x = n.y = design::inset;
+  n.x = n.y = 2 * design::inset;
   n.width = 232;
   n.height = design::card_size(0, 0, 4, true, false, true).height;
   const auto paint = [&](double zoom = 1.0) {
@@ -413,16 +413,16 @@ void folded_card_and_package_ink_follow_their_hit_shape() {
   n.width = 188;
   n.subtitle = "9 internal links";
   n.height = design::card_size(0, 0, 4, true, true, true).height;
-  paint(0.72);
+  paint(0.76);
   check(view.stats().strings_generated == 6,
         "At fit the compact name keeps its summary and four previews");
   const auto fitted = h.pixels();
   n.title.back() = 'a';
-  paint(0.72);
+  paint(0.76);
   check(fitted != h.pixels(),
         "Yielding the inset reveals the last letter of the name at fit");
   n.title = "QualifiedName::CudaDispatchMode";
-  paint(0.72);
+  paint(0.76);
   check(
       view.stats().strings_generated == 6,
       "An elided summary title still owns the readable body, without metadata");
@@ -454,7 +454,7 @@ void folded_card_and_package_ink_follow_their_hit_shape() {
     }
     return std::string{};
   };
-  paint(0.86);
+  paint(0.96);
   check(tag() == n.header_tag, "A package keeps its tab caption below 100%");
   paint(0.72);
   check(tag() == "7", "The count outlives a tab too shallow for text");
@@ -1453,8 +1453,10 @@ void diagnostic_ink_respects_zoom_and_focus() {
         "symbol");
   view.set_selection({});
   paint(2);
+  const int above = 96 - static_cast<int>(design::base_length("--line-badge-s")) +
+                    static_cast<int>(design::gap / 2) - 2;
   check(h.pixel(152, 93) == error && h.pixel(552, 93) == warning &&
-            h.pixel(152, 85) == background,
+            h.pixel(152, above) == background,
         "The diagnostic symbols remain screen-sized at detail zoom");
   paint(0.25);
   check(h.pixel(19, 9) == background && h.pixel(69, 9) == background,

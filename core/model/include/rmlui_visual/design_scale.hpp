@@ -11,21 +11,21 @@
 
 namespace rmlui_visual::design {
 
-inline constexpr std::array<double, 5> slots = {14, 18, 22, 28, 36};
+inline constexpr std::array<double, 6> slots = {12, 15, 18, 22, 28, 36};
 inline constexpr double unit = 4;
 inline constexpr double gap = 4;
-inline constexpr double inset = 12;
-inline constexpr double outer_gap = 24;
+inline constexpr double inset = 8;
+inline constexpr double outer_gap = 12;
 inline constexpr double leading = 4;
 inline constexpr double radius = 4;
 inline constexpr double stroke = 1;
 inline constexpr double pointer_target = 24;
 inline constexpr double touch_target = 44;
-inline constexpr double text_line = 18;
-inline constexpr double compact_spacing = 0.8;
+inline constexpr double text_line = 24;
+inline constexpr double compact_spacing = 0.75;
 inline constexpr double badge_growth = 0.6;
-inline constexpr double row_reduction = 2;
-inline constexpr double header_reduction = 5;
+inline constexpr double row_reduction = 4;
+inline constexpr double header_reduction = 4;
 inline constexpr double view_reduction = 4;
 inline constexpr double tab_reduction = 12;
 inline constexpr double panel_minimum = 164;
@@ -34,16 +34,16 @@ inline constexpr double editor_strip = 52;
 inline constexpr double panel_share_limit = 0.45;
 inline constexpr double sidebar_min_share = 0.1;
 inline constexpr double sidebar_max_share = 0.43;
-inline constexpr double sash_hit = 6;
+inline constexpr double sash_hit = 8;
 inline constexpr double screen_em_max = 19.5;
 inline constexpr double field_columns = 15;
 inline constexpr double card_measure_em = 24;
-inline constexpr double list_reduction = 1;
-inline constexpr double panel_drop_strip = 56;
-inline constexpr double sidebar_drop_strip = 64;
-inline constexpr double body = 14;
+inline constexpr double list_reduction = 4;
+inline constexpr double panel_drop_strip = 64;
+inline constexpr double sidebar_drop_strip = 72;
+inline constexpr double body = 15;
 inline constexpr double title = 18;
-inline constexpr double card_max_width = 360;
+inline constexpr double card_max_width = 376;
 
 enum class LengthRule { Fixed, Spacing, Text, Grow, Row, List, Header, View, Tab, Badge };
 
@@ -56,31 +56,31 @@ struct LogicalLength {
 inline constexpr std::array<LogicalLength, 92> logical_lengths = {{
     {"--border-indicator", 2, LengthRule::Fixed},
     {"--border-width", 1, LengthRule::Fixed},
-    {"--font-body", 13, LengthRule::Text},
-    {"--font-caption", 11, LengthRule::Text},
-    {"--font-card-body", 14, LengthRule::Text},
+    {"--font-body", 15, LengthRule::Text},
+    {"--font-caption", 12, LengthRule::Text},
+    {"--font-card-body", 15, LengthRule::Text},
     {"--font-card-title", 18, LengthRule::Text},
     {"--font-glyph-l", 28, LengthRule::Text},
     {"--font-glyph-m", 20, LengthRule::Text},
     {"--font-icon", 16, LengthRule::Text},
-    {"--font-inset-body", 16, LengthRule::Text},
-    {"--font-inset-caption", 14, LengthRule::Text},
-    {"--font-micro", 9, LengthRule::Text},
-    {"--font-small", 12, LengthRule::Text},
-    {"--line-badge", 14, LengthRule::Badge},
-    {"--line-badge-s", 10, LengthRule::Badge},
-    {"--line-body", 18, LengthRule::Row},
-    {"--line-control", 24, LengthRule::Row},
-    {"--line-detail", 22, LengthRule::List},
-    {"--line-editor-tab", 33, LengthRule::Header},
-    {"--line-header", 33, LengthRule::Header},
-    {"--line-menu-item", 22, LengthRule::Grow},
-    {"--line-quick-pick-separator", 29, LengthRule::View},
+    {"--font-inset-body", 20, LengthRule::Text},
+    {"--font-inset-caption", 16, LengthRule::Text},
+    {"--font-micro", 12, LengthRule::Text},
+    {"--font-small", 13, LengthRule::Text},
+    {"--line-badge", 16, LengthRule::Badge},
+    {"--line-badge-s", 16, LengthRule::Badge},
+    {"--line-body", 24, LengthRule::Row},
+    {"--line-control", 26, LengthRule::Row},
+    {"--line-detail", 25, LengthRule::List},
+    {"--line-editor-tab", 38, LengthRule::Header},
+    {"--line-header", 38, LengthRule::Header},
+    {"--line-menu-item", 26, LengthRule::Grow},
+    {"--line-quick-pick-separator", 31, LengthRule::View},
     {"--line-rail", 46, LengthRule::Fixed},
-    {"--line-row", 23, LengthRule::List},
-    {"--line-tab", 32, LengthRule::Header},
-    {"--line-tight", 16, LengthRule::Grow},
-    {"--line-view-header", 30, LengthRule::View},
+    {"--line-row", 26, LengthRule::List},
+    {"--line-tab", 37, LengthRule::Header},
+    {"--line-tight", 20, LengthRule::Grow},
+    {"--line-view-header", 34, LengthRule::View},
     {"--radius", 4, LengthRule::Fixed},
     {"--radius-badge", 8, LengthRule::Fixed},
     {"--radius-badge-s", 6, LengthRule::Fixed},
@@ -92,59 +92,59 @@ inline constexpr std::array<LogicalLength, 92> logical_lengths = {{
     {"--radius-xl", 8, LengthRule::Fixed},
     {"--radius-xxl", 12, LengthRule::Fixed},
     {"--size-badge", 16, LengthRule::Badge},
-    {"--size-badge-s", 12, LengthRule::Badge},
-    {"--size-card-max-width", 360, LengthRule::Fixed},
-    {"--size-check", 12, LengthRule::Fixed},
+    {"--size-badge-s", 16, LengthRule::Badge},
+    {"--size-card-max-width", 376, LengthRule::Fixed},
+    {"--size-check", 16, LengthRule::Fixed},
     {"--size-command-center", 26, LengthRule::Grow},
     {"--size-command-center-compact", 272, LengthRule::Fixed},
     {"--size-command-center-min", 104, LengthRule::Fixed},
-    {"--size-control", 26, LengthRule::Row},
+    {"--size-control", 28, LengthRule::Row},
     {"--size-divided-row", 25, LengthRule::Grow},
     {"--size-editor-tab", 120, LengthRule::Tab},
-    {"--size-header", 35, LengthRule::Header},
+    {"--size-header", 40, LengthRule::Header},
     {"--size-icon-l", 24, LengthRule::Fixed},
     {"--size-icon-m", 20, LengthRule::Fixed},
     {"--size-icon-s", 16, LengthRule::Text},
-    {"--size-icon-search", 14, LengthRule::Text},
-    {"--size-icon-toast", 18, LengthRule::Text},
-    {"--size-input", 28, LengthRule::View},
-    {"--size-menu-item", 24, LengthRule::Grow},
+    {"--size-icon-search", 16, LengthRule::Text},
+    {"--size-icon-toast", 20, LengthRule::Text},
+    {"--size-input", 32, LengthRule::View},
+    {"--size-menu-item", 28, LengthRule::Grow},
     {"--size-menu-min", 160, LengthRule::Fixed},
-    {"--size-menu-separator", 11, LengthRule::Fixed},
-    {"--size-menubar-more", 38, LengthRule::Fixed},
+    {"--size-menu-separator", 12, LengthRule::Fixed},
+    {"--size-menubar-more", 40, LengthRule::Fixed},
     {"--size-pointer-target", 24, LengthRule::Fixed},
-    {"--size-popup-max", 450, LengthRule::Fixed},
+    {"--size-popup-max", 448, LengthRule::Fixed},
     {"--size-quick-pick", 600, LengthRule::Fixed},
-    {"--size-quick-pick-separator", 30, LengthRule::View},
+    {"--size-quick-pick-separator", 32, LengthRule::View},
     {"--size-rail", 48, LengthRule::Fixed},
     {"--size-rail-compact", 36, LengthRule::Fixed},
     {"--size-rail-labeled", 80, LengthRule::Fixed},
     {"--size-rail-labeled-item", 60, LengthRule::Grow},
-    {"--size-row", 25, LengthRule::List},
-    {"--size-scrollbar", 10, LengthRule::Fixed},
-    {"--size-swatch", 8, LengthRule::Fixed},
+    {"--size-row", 28, LengthRule::List},
+    {"--size-scrollbar", 12, LengthRule::Fixed},
+    {"--size-swatch", 12, LengthRule::Fixed},
     {"--size-tab-close", 28, LengthRule::Grow},
     {"--size-tab-min", 36, LengthRule::Grow},
     {"--size-toolbar-separator", 16, LengthRule::Fixed},
     {"--size-touch-target", 44, LengthRule::Fixed},
-    {"--size-view-header", 32, LengthRule::View},
-    {"--size-window-control", 46, LengthRule::Fixed},
-    {"--space-1", 2, LengthRule::Spacing},
+    {"--size-view-header", 36, LengthRule::View},
+    {"--size-window-control", 48, LengthRule::Fixed},
+    {"--space-1", 4, LengthRule::Spacing},
     {"--space-2", 4, LengthRule::Spacing},
     {"--space-3", 8, LengthRule::Spacing},
     {"--space-4", 12, LengthRule::Spacing},
     {"--space-5", 16, LengthRule::Spacing},
     {"--space-6", 24, LengthRule::Spacing},
-    {"--space-chip-x", 5, LengthRule::Spacing},
-    {"--space-chip-y", 3, LengthRule::Spacing},
-    {"--space-icon", 6, LengthRule::Spacing},
+    {"--space-chip-x", 8, LengthRule::Spacing},
+    {"--space-chip-y", 4, LengthRule::Spacing},
+    {"--space-icon", 8, LengthRule::Spacing},
     {"--space-indent", 8, LengthRule::Spacing},
-    {"--space-menu-separator", 5, LengthRule::Fixed},
-    {"--space-menubar", 7, LengthRule::Spacing},
-    {"--space-status", 5, LengthRule::Spacing},
-    {"--space-status-margin", 3, LengthRule::Spacing},
-    {"--space-tab", 10, LengthRule::Spacing},
-    {"--space-tab-inset", 9, LengthRule::Spacing},
+    {"--space-menu-separator", 4, LengthRule::Fixed},
+    {"--space-menubar", 8, LengthRule::Spacing},
+    {"--space-status", 8, LengthRule::Spacing},
+    {"--space-status-margin", 4, LengthRule::Spacing},
+    {"--space-tab", 12, LengthRule::Spacing},
+    {"--space-tab-inset", 12, LengthRule::Spacing},
     {"--space-title", 12, LengthRule::Spacing},
 }};
 
@@ -174,7 +174,7 @@ inline double resolve_length(std::string_view name, double base, bool compact, d
     const auto entry = find_length(name);
     switch (entry ? entry->rule : LengthRule::Fixed) {
     case LengthRule::Spacing:
-        return compact ? std::round(base * compact_spacing) : base;
+        return compact ? std::max(unit, base - unit) : base;
     case LengthRule::Text:
         return base * text_size;
     case LengthRule::Grow:

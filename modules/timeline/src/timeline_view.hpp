@@ -26,6 +26,16 @@ namespace rmlui_visual {
 // The rows' frames per dp before the view first fits the current sequence's range.
 inline constexpr double timeline_initial_scale = 4;   // dp per frame
 
+// Row height metrics in density-independent units. Defaults match timeline_track_height (28) and
+// timeline_row_height (20) to preserve existing layout and test expectations. Callers opting into
+// integer-pixel rows (with view_.scale_y = 1.0) can pass TimelineRowMetrics::integer_rows().
+struct TimelineRowMetrics {
+    float track_dp = timeline_track_height;
+    float row_dp = timeline_row_height;
+
+    static constexpr TimelineRowMetrics integer_rows() noexcept { return {36.0f, 26.0f}; }
+};
+
 // What Insert Key Here keys for the menu the last right click raised: the components that the row under the pointer
 // animates, at the frame under it, for the context the menu was raised with.
 struct TimelineMenuTarget {
@@ -149,6 +159,7 @@ class TimelineView final : private Rml::EventListener {
     CanvasNavigation navigation_;
     // The rows canvas's view, kept while the canvases are gone.
     CanvasView view_{{0, 0}, timeline_initial_scale, 1};
+    TimelineRowMetrics row_metrics_;
     // The rows canvas's size in dp as the pane's bounds give it this frame, so a tick never waits for the content's
     // layout to learn it.
     CanvasPoint rows_size_;
@@ -310,6 +321,8 @@ public:
     const TimelineMenuTarget* menu_target() const { return menu_target_ ? &*menu_target_ : nullptr; }
     Canvas* canvas() { return rows_.get(); }
     Canvas* ruler() { return ruler_.get(); }
+    const TimelineRowMetrics& row_metrics() const { return row_metrics_; }
+    void set_row_metrics(TimelineRowMetrics metrics);
 };
 
 }

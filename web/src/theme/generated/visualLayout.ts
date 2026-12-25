@@ -446,3 +446,143 @@ export function plan_card(
   out.section_gap = rule;
   return out;
 }
+
+// Node graph routing, anchor and hit-test geometry shared by native and web.
+export const actor_arm_half_span = 16.0;
+export const actor_arm_y = 36.0;
+export const anchor_margin_max = 0.25;
+export const slot_span_start = 0.1;
+export const slot_span_width = 0.8;
+export const lane_modulo = 5;
+export const lane_step = 9.0;
+export const lane_bidir_offset = 8.0;
+export const bezier_forward_factor = 0.44;
+export const bezier_forward_min = 34.0;
+export const bezier_forward_max = 175.0;
+export const bezier_loopback_threshold = -12.0;
+export const bezier_loopback_base = 90.0;
+export const bezier_loopback_dy_factor = 0.25;
+export const bezier_loopback_dist_factor = 0.18;
+export const bezier_loopback_min = 70.0;
+export const bezier_loopback_max = 220.0;
+export const self_loop_dx = 56.0;
+export const self_loop_dy = 42.0;
+
+// Retain distinct anchor slots for parallel links even on very short sides.
+export function anchor_margin(length: number): number {
+  return Math.min(anchor_margin_max, (2 * radius + gap) / Math.max(1.0, length));
+}
+
+// Normalized [0, 1] slot position along a side for zero-based index out of count parallel links.
+export function slot_offset(index: number, count: number): number {
+  return count <= 1 ? 0.5 : slot_span_start + slot_span_width * index / (count - 1);
+}
+
+// Half-span in normalized side coordinates between a self-loop's exit and entry anchors.
+export function self_loop_delta(height: number): number {
+  return Math.min(anchor_margin_max, line_box(body) / (2 * Math.max(1.0, height)));
+}
+
+// Routing gutter offset for edge lane index and optional bidirectional separation.
+export function lane_offset(index: number, bidir_bend: number): number {
+  return (index % lane_modulo) * lane_step + (bidir_bend > 0.0 ? lane_bidir_offset : 0.0);
+}
+
+// Widen a diamond or oval card so its title line fits inside the tapered silhouette.
+export function shape_width_for_span(width: number, height: number, oval: boolean): number {
+  const t = line_box(title) / height;
+  const span = oval ? Math.sqrt(1.0 - t * t) : 1.0 - t;
+  return Math.min(card_max_width, grid_ceil(width / span));
+}
+
+// Handle length for smooth Bezier routes; widen when endpoints oppose normal port flow.
+export function bezier_tension(dist: number, alignment: number, dy: number = 0.0): number {
+  return alignment < bezier_loopback_threshold ? Math.min(bezier_loopback_max, Math.max(bezier_loopback_min, bezier_loopback_base + Math.abs(dy) * bezier_loopback_dy_factor + dist * bezier_loopback_dist_factor)) : Math.min(bezier_forward_max, Math.max(bezier_forward_min, dist * bezier_forward_factor));
+}
+
+// Evaluate a cubic Bezier curve at clamped parameter t in [0, 1].
+export function cubic_point(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  x3: number,
+  y3: number,
+  t: number,
+  out: Anchor = {} as Anchor
+): Anchor {
+  const s = Math.min(1.0, Math.max(0.0, t));
+  const u = 1.0 - s;
+  const wa = u * u * u;
+  const wb = 3.0 * u * u * s;
+  const wc = 3.0 * u * s * s;
+  const wd = s * s * s;
+  out.x = wa * x0 + wb * x1 + wc * x2 + wd * x3;
+  out.y = wa * y0 + wb * y1 + wc * y2 + wd * y3;
+  return out;
+}
+
+// Evaluate the first derivative of a cubic Bezier curve at clamped parameter t in [0, 1].
+export function cubic_tangent(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  x3: number,
+  y3: number,
+  t: number,
+  out: Anchor = {} as Anchor
+): Anchor {
+  const s = Math.min(1.0, Math.max(0.0, t));
+  const u = 1.0 - s;
+  const wa = 3.0 * u * u;
+  const wb = 6.0 * u * s;
+  const wc = 3.0 * s * s;
+  out.x = wa * (x1 - x0) + wb * (x2 - x1) + wc * (x3 - x2);
+  out.y = wa * (y1 - y0) + wb * (y2 - y1) + wc * (y3 - y2);
+  return out;
+}
+
+// Exact bounding-box overlap between an axis-aligned leg and a rectangle; touching the perimeter is clear.
+export function step_overlaps_rect(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number
+): boolean {
+  return Math.max(x1, x2) > rx && Math.min(x1, x2) < rx + rw && Math.max(y1, y2) > ry && Math.min(y1, y2) < ry + rh;
+}
+
+// True when (x, y) lies inside or on a [0, w] x [0, h] rectangle with clamped corner radius.
+export function inside_rounded_rect(x: number, y: number, w: number, h: number, corner: number): boolean {
+  const r = Math.max(0.0, Math.min(corner, Math.min(w / 2, h / 2)));
+  const dx = Math.max(0.0, r - Math.min(x, w - x));
+  const dy = Math.max(0.0, r - Math.min(y, h - y));
+  return x >= 0 && y >= 0 && x <= w && y <= h && w > 0 && h > 0 && dx * dx + dy * dy <= r * r;
+}
+
+// Squared distance from (px, py) to the line segment [(x1, y1), (x2, y2)].
+export function segment_distance_sq(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): number {
+  const vx = x2 - x1;
+  const vy = y2 - y1;
+  const len = vx * vx + vy * vy;
+  const t = len <= 1e-6 ? 0.0 : Math.min(1.0, Math.max(0.0, ((px - x1) * vx + (py - y1) * vy) / len));
+  const dx = px - (x1 + t * vx);
+  const dy = py - (y1 + t * vy);
+  return dx * dx + dy * dy;
+}

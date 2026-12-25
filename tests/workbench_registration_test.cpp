@@ -2,12 +2,14 @@
 #include <rmlui_visual/action_stories.hpp>
 #include <rmlui_visual/locale.hpp>
 #include <rmlui_visual/settings_store.hpp>
+#include <rmlui_visual/workbench_check.hpp>
 #include <rmlui_visual/workbench_manifest.hpp>
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
 #include "check.hpp"
+#include "temp_dir.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -495,7 +497,7 @@ void settings_commands_write_the_store() {
             f.actions.status("mode").checked &&
             f.reported(theme_setting, "light") &&
             f.keys.get("config.appearance.theme") ==
-                ContextValue{std::string("light-2026")},
+                ContextValue{std::string("paper")},
         "the light/dark command saves the theme and updates its context key");
   check(f.dispatch("mode") && !f.actions.status("mode").checked &&
             f.reported(theme_setting, "") &&
@@ -531,19 +533,8 @@ void settings_commands_write_the_store() {
 
 // A folder, because the store keeps a lock file beside its settings.
 struct TemporaryFolder {
-  const std::filesystem::path path =
-      std::filesystem::temp_directory_path() /
-      ("rmlui_visual_settings_" +
-       std::to_string(
-           std::chrono::steady_clock::now().time_since_epoch().count()));
-  TemporaryFolder() {
-    check(std::filesystem::create_directory(path),
-          "the settings folder could not be created");
-  }
-  ~TemporaryFolder() {
-    std::error_code error;
-    std::filesystem::remove_all(path, error);
-  }
+  TempDir temp{"rmlui_visual_settings_"};
+  const std::filesystem::path& path = temp.path();
 };
 
 void the_toggle_returns_to_the_chosen_theme() {
@@ -881,6 +872,91 @@ void the_panel_reports_declared_interactions() {
   }
 }
 
+void lifecycle_order_and_strict_manifest() {
+  const auto throws_logic = [](auto fn) {
+    try {
+      fn();
+      return false;
+    } catch (const std::logic_error &) {
+      return true;
+    }
+  };
+
+  auto json = settings_manifest();
+  json.at("ui").at("contributions")["containers"] = Json::parse(R"([{
+      "id": "beds", "title": "Beds", "activityIcon": "folder",
+      "defaultArea": "PrimarySideBar", "views": ["plan"]}])");
+  json.at("ui").at("contributions")["views"] = Json::parse(R"([{
+      "id": "plan", "title": "Plan", "container": "beds",
+      "defaultArea": "PrimarySideBar"}])");
+  const auto manifest = load(json);
+  {
+    WorkbenchRegistration reg{manifest};
+    ViewLayout layout{{}};
+    ContextKeyService keys;
+    ActionRegistry actions;
+    WorkbenchController controller(layout, actions, keys);
+    check(throws_logic([&] { reg.register_views(controller); }),
+          "register_views before register_workbench must fail fast");
+  }
+  {
+    WorkbenchRegistration reg{manifest};
+    SettingsStore store{std::filesystem::path{}};
+    ViewLayout layout{{}};
+    ContextKeyService keys;
+    ActionRegistry actions;
+    WorkbenchController controller(layout, actions, keys);
+    reg.register_workbench(controller, actions);
+    check(throws_logic([&] { reg.use_settings(store); }),
+          "use_settings after register_workbench must fail fast");
+  }
+  {
+    WorkbenchRegistration reg{manifest};
+    SettingsStore store{std::filesystem::path{}};
+    WorkbenchSettingsOptions opts;
+    opts.include_language = false;
+    opts.exclude = {"garden.grid"};
+    reg.use_settings(store, opts);
+    check(!store.settings().find(language_setting),
+          "include_language=false omits appearance.language");
+  }
+
+  auto bad_layout = settings_manifest();
+  bad_layout["layout"]["primarySideBarFraction"] = 0.2;
+  check(!load_workbench_manifest_json(bad_layout.dump()),
+        "unknown layout key rejected");
+
+  auto bad_policy = settings_manifest();
+  bad_policy["policy"] = Json::parse(
+      R"([{"id": "prefs", "operation": "enterZen", "bogus": true}])");
+  check(!load_workbench_manifest_json(bad_policy.dump()),
+        "unknown policy key rejected");
+
+  auto bad_icon = settings_manifest();
+  bad_icon.at("ui").at("contributions")["containers"] = Json::parse(R"json([{
+      "id": "beds", "title": "Beds", "activityIcon": "$(folder)",
+      "defaultArea": "PrimarySideBar", "views": []}])json");
+  check(!load_workbench_manifest_json(bad_icon.dump()),
+        "wrapped activityIcon rejected");
+}
+
+void smoke_check_and_extra_controls() {
+  SettingsWindow w;
+  WorkbenchSmokeOptions options;
+  options.settings_action = "prefs";
+  options.check_palette = true;
+  options.sweep_themes = true;
+  const auto report = run_workbench_smoke_check(
+      *w.workbench, w.controller, w.actions, w.registration, nullptr,
+      [&] {
+        w.draw();
+        return true;
+      },
+      options);
+  check(report.passed && report.errors.empty() && report.frames_rendered >= 10,
+        "workbench smoke check passed across themes, settings, and palette");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -916,5 +992,8 @@ int main(int argc, char **argv) {
           {"settings gear tooltip", the_gear_forgets_a_closed_panel},
           {"settings stories", the_panel_reports_declared_interactions},
           {"Help menu palette", the_help_menu_ends_with_the_palette},
+          {"lifecycle order and strict manifest",
+           lifecycle_order_and_strict_manifest},
+          {"smoke check and extra controls", smoke_check_and_extra_controls},
       });
 }

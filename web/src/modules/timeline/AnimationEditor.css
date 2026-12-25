@@ -1,3 +1,4 @@
+@layer views {
 .rvis-animation-editor {
   --animation-edge: var(--workbench-border-width, var(--border-width));
   display: flex;
@@ -42,6 +43,7 @@
   max-width: calc(100% - var(--space-3));
   height: var(--size-control);
   margin-inline-start: var(--space-3);
+  padding-inline: var(--space-3);
   border-radius: var(--radius);
   border-width: var(--animation-edge);
   overflow: hidden;
@@ -112,7 +114,7 @@
 }
 
 .rvis-timeline-root .rvis-animation-editor input[aria-invalid="true"] {
-  outline: var(--animation-edge) solid var(--vscode-inputValidation-errorBorder) !important;
+  outline: var(--animation-edge) solid var(--vscode-inputValidation-errorBorder);
   outline-offset: calc(-1 * var(--animation-edge));
 }
 
@@ -211,4 +213,5 @@
       border-image: var(--wb-frame-panel-dropdown, none);
     }
   }
+}
 }

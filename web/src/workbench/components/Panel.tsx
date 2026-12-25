@@ -189,7 +189,7 @@ function ResizeHandle(props: {
               transform: props.edge === "left" ? "translateX(-100%)" : undefined,
               width: "var(--border-indicator)",
               "background-color": "var(--vscode-sash-hoverBorder)",
-              "z-index": "var(--rvis-zIndex-dropdown)",
+              "z-index": "var(--z-dropdown)",
               "pointer-events": "none",
             }}
           />
@@ -199,7 +199,7 @@ function ResizeHandle(props: {
               position: "fixed",
               inset: "0",
               cursor: "col-resize",
-              "z-index": "var(--rvis-zIndex-dropdown)",
+              "z-index": "var(--z-dropdown)",
               "pointer-events": "auto",
               "user-select": "none",
             }}

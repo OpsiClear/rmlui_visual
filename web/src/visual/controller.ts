@@ -295,13 +295,38 @@ export function layoutContextKeys(store: WorkbenchStore, visible: Readonly<Recor
   return keys;
 }
 
+const ALLOWED_LAYOUT_KEYS = new Set([
+  "primaryFraction", "secondaryFraction", "panelFraction", "panelCollapsed",
+  "horizontalActivityBar", "primaryContainer", "stackFractions", "layoutControls",
+  "themeAction", "quickOpenAction", "windowWidth", "windowHeight",
+  "breadcrumbHeight", "fitPadding", "hideSingleEditorTab", "compoundEditorHeader",
+  "colorThemeAction", "activityBarLabels", "toolHelp", "activityActions",
+  "compactRailAction", "settingsAction", "workspaceSettings", "splitEditorActions",
+]);
+const ALLOWED_POLICY_KEYS = new Set(["id", "label", "operation", "area", "position", "container"]);
+
 export function createWorkbenchController(
   manifest: WorkbenchManifest,
   { commands, stories: document }: WorkbenchControllerOptions = {},
 ): WorkbenchController {
   const { config: ui, error, diagnostics } = parseUiConfig(manifest.ui);
   if (!ui) throw new Error(error);
+  if (diagnostics.length) throw new Error(diagnostics.join("\n"));
   const { policy = [], layout = {} } = manifest;
+  if (!layout || typeof layout !== "object" || Array.isArray(layout)) {
+    throw new Error("layout must be an object");
+  }
+  for (const key of Object.keys(layout)) {
+    if (!ALLOWED_LAYOUT_KEYS.has(key)) throw new Error("Unknown layout key: " + key);
+  }
+  for (const command of policy) {
+    if (!command || typeof command !== "object" || Array.isArray(command)) {
+      throw new Error("policy entry must be an object");
+    }
+    for (const key of Object.keys(command)) {
+      if (!ALLOWED_POLICY_KEYS.has(key)) throw new Error("Unknown policy key: " + key);
+    }
+  }
   const horizontal = layout.horizontalActivityBar ?? "ExternalStrip";
   if (horizontal !== "InlineHeader" && horizontal !== "ExternalStrip") {
     throw new Error("Invalid horizontal activity bar mode: " + horizontal);

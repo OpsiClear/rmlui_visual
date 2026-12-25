@@ -134,14 +134,29 @@ std::string ascii_flag(std::wstring_view text) {
 }
 #endif
 
+std::vector<unsigned char> load_sibling_semibold(const std::filesystem::path& regular_path) {
+    const auto stem = regular_path.stem().u8string();
+    const auto pos = stem.find("-Regular");
+    if (pos == std::string::npos) return {};
+    auto bold_name = stem;
+    bold_name.replace(pos, 8, "-Semibold");
+    const auto bold_path = regular_path.parent_path() /
+        (std::filesystem::u8path(bold_name).native() + regular_path.extension().native());
+    std::ifstream file(bold_path, std::ios::binary);
+    if (!file) return {};
+    return {std::istreambuf_iterator<char>(file), {}};
+}
+
 // Draws a frame, then polls for events when another frame is needed, and otherwise waits for input, a job completion,
 // a web bridge wake, or a window event, or until RmlUi's next update for a caret blink or a transition.
-int run_studio(GLFWwindow* window, const std::vector<unsigned char>& font, const CliOptions& cli) {
+int run_studio(GLFWwindow* window, const std::vector<unsigned char>& font,
+        const std::vector<unsigned char>& bold_font, const CliOptions& cli) {
     StudioOptions options;
     options.offscreen = cli.offscreen;
     if (cli.system_frame) options.title_bar = TitleBar::Native;
     options.web_bridge = cli.web_bridge;
     options.dangerous_access = cli.dangerous_access;
+    if (!bold_font.empty()) options.bold_font = &bold_font;
     Studio studio(window, font, std::move(options));
     if (cli.print_port && studio.web_bridge_port() != 0) {
         std::printf("WEB_BRIDGE_PORT=%u\n", static_cast<unsigned>(studio.web_bridge_port()));
@@ -206,6 +221,7 @@ int run_with_font(const CliOptions& cli) {
         std::fprintf(stderr, "Supply a readable TTF or OTF font file\n");
         return 1;
     }
+    const auto bold_font = load_sibling_semibold(cli.font);
     if (!glfwInit()) {
         std::fprintf(stderr, "Cannot initialize GLFW\n");
         return 1;
@@ -219,7 +235,7 @@ int run_with_font(const CliOptions& cli) {
         std::fprintf(stderr, "Cannot create the studio window\n");
     } else {
         try {
-            status = cli.check ? run_studio_check(window, font) : run_studio(window, font, cli);
+            status = cli.check ? run_studio_check(window, font) : run_studio(window, font, bold_font, cli);
         } catch (const GpuUnavailable& error) {
             std::fprintf(stderr, "The studio needs a Vulkan GPU: %s\n", error.what());
         } catch (const std::exception& error) {

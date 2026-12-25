@@ -40,6 +40,8 @@ export const frameworkSettings = {
     kind: "core",
     default: "",
     choices: [
+      { value: "obsidian", label: "Obsidian" },
+      { value: "paper", label: "Paper" },
       { value: "dark-2026", label: "Dark 2026" },
       { value: "light-2026", label: "Light 2026" },
       { value: "high-contrast-dark", label: "Dark High Contrast" },

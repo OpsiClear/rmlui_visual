@@ -2,6 +2,7 @@ import { parse } from "@babel/parser";
 import type { CallExpression, Expression, Node, Statement } from "@babel/types";
 import {
   discoverStrictSheets,
+  GENERATED_DESIGN_TOKEN_SHEET,
   STRICT_WORKBENCH_SHEETS,
 } from "./checkDesignTokens.ts";
 type StringMap = Readonly<Record<string, string>>;
@@ -613,10 +614,8 @@ export function checkStrictSheets(
 ): string[] {
   // Check coverage against the independent source walk, not the token gate's roots.
   const required = new Set(STRICT_WORKBENCH_SHEETS);
-  const scope =
-    /^src\/(?:workbench|visual|app\/chrome|modules\/(?:viewport2d|node_graph)|icons)\//;
   for (const path of stylesheets) {
-    if (scope.test(path)) required.add(path);
+    if (path !== GENERATED_DESIGN_TOKEN_SHEET) required.add(path);
   }
   const errors: string[] = [];
   for (const sheet of required) {
@@ -638,6 +637,21 @@ export function checkStudioWorkbenchConfigParity(
   ];
 }
 
+export function checkSdkPackageVersion(
+  webVersion: string,
+  sdkName: string,
+  sdkVersion: string,
+): string[] {
+  const errors: string[] = [];
+  if (sdkName !== "@rmlui/visual") {
+    errors.push(`sdk/package.json: expected name "@rmlui/visual", got ${JSON.stringify(sdkName)}`);
+  }
+  if (sdkVersion !== webVersion) {
+    errors.push(`sdk/package.json: version ${sdkVersion} does not match package.json version ${webVersion}`);
+  }
+  return errors;
+}
+
 async function* sourceFiles(root: URL, dir: string): AsyncGenerator<string> {
   const entries = [];
   for await (const entry of Deno.readDir(new URL(`${dir}/`, root))) {
@@ -657,7 +671,8 @@ if (import.meta.main) {
   const root = new URL("../", import.meta.url);
   const read = (path: string) => Deno.readTextFile(new URL(path, root));
   const { imports } = JSON.parse(await read("deno.json"));
-  const { dependencies } = JSON.parse(await read("package.json"));
+  const { version: webVersion, dependencies } = JSON.parse(await read("package.json"));
+  const { name: sdkName, version: sdkVersion } = JSON.parse(await read("sdk/package.json"));
   const { entryPoints } = JSON.parse(await read("typedoc.json")) as {
     entryPoints: string[];
   };
@@ -702,6 +717,7 @@ if (import.meta.main) {
       await read("../examples/ui_config/studio_workbench.json"),
       await read("public/configs/studio_workbench.json"),
     ),
+    ...checkSdkPackageVersion(webVersion, sdkName, sdkVersion),
   );
   if (errors.length) {
     console.error(errors.join("\n"));

@@ -1,6 +1,6 @@
 [
-  {"builtin": "Dark2026", "preset": "dark-2026", "package": "theme-defaults", "contribution": "Dark 2026", "native": "dark"},
-  {"builtin": "Light2026", "preset": "light-2026", "package": "theme-defaults", "contribution": "Light 2026", "native": "light"},
+  {"builtin": "Dark2026", "preset": "dark-2026", "package": "theme-defaults", "contribution": "Dark 2026"},
+  {"builtin": "Light2026", "preset": "light-2026", "package": "theme-defaults", "contribution": "Light 2026"},
   {"builtin": "HighContrastDark", "preset": "high-contrast-dark", "package": "theme-defaults", "contribution": "Default High Contrast", "id": "hc-black", "native": "hc-dark"},
   {"builtin": "HighContrastLight", "preset": "high-contrast-light", "package": "theme-defaults", "contribution": "Default High Contrast Light", "id": "hc-light", "native": "hc-light"},
   {"builtin": "DarkPlus", "preset": "dark-plus", "package": "theme-defaults", "contribution": "Dark+"},

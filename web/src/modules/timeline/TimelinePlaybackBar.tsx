@@ -380,7 +380,7 @@ const BoolValueDropdown: Component = () => {
                 <span
                   class="vscode-menu-item-icon"
                   style={{
-                    width: "var(--rvis-component-toolbar-iconSize)",
+                    width: "var(--size-icon-s)",
                     display: "flex",
                     "justify-content": "center",
                   }}
@@ -435,7 +435,7 @@ const EnumValueDropdown: Component = () => {
                 <span
                   class="vscode-menu-item-icon"
                   style={{
-                    width: "var(--rvis-component-toolbar-iconSize)",
+                    width: "var(--size-icon-s)",
                     display: "flex",
                     "justify-content": "center",
                   }}
@@ -490,7 +490,7 @@ const InterpolationDropdown: Component = () => {
                 <span
                   class="vscode-menu-item-icon"
                   style={{
-                    width: "var(--rvis-component-toolbar-iconSize)",
+                    width: "var(--size-icon-s)",
                     display: "flex",
                     "justify-content": "center",
                   }}

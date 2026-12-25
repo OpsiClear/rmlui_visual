@@ -148,6 +148,8 @@ struct StudioOptions {
     std::optional<StudioWebBridgeOptions> web_bridge;
     bool load_preferences = true;
     AgentDangerousAccess dangerous_access = AgentDangerousAccess::Disabled;
+    // Optional bold/semibold font face bytes (outlives the studio).
+    const std::vector<unsigned char>* bold_font = nullptr;
     TitleBar title_bar = TitleBar::Custom;
 };
 

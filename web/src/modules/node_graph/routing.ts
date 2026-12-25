@@ -97,14 +97,14 @@ export function groupHeaderBounds(g: GraphGroup): GraphRect {
   };
 }
 
-function placeAnchor(n: GraphNode, side: Side, point: GraphPoint, offset: number) {
+export function placeAnchor(n: GraphNode, side: Side, point: GraphPoint, offset: number) {
   const { width: w, height: h, shape } = n;
-  if (shape === "figure") {
+  const across = horizontal(side);
+  if (shape === "figure" && across) {
     point.x = n.x + w / 2 + direction(side) * actorArms.halfSpan;
     point.y = n.y + actorArms.y;
     return;
   }
-  const across = horizontal(side);
   // Even a very short side must retain distinct slots for parallel links.
   const margin = Math.min(0.25, (2 * radius + gap) / Math.max(1, across ? h : w));
   const t = clamp(offset, margin, 1 - margin);

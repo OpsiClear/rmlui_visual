@@ -23,6 +23,7 @@ import {
 import "./AppLayout.css";
 import "./layoutControls.css";
 import { resolveWorkspaceGrid } from "./shellLayoutState.ts";
+import { t } from "../locale.ts";
 import { dismissHover } from "../ui/HoverTooltip.tsx";
 
 // ============================================================================
@@ -399,6 +400,19 @@ const AppShell: Component<AppShellProps> = (props) => {
       <div class="app-status-bar-area" hidden={windowZen() || props.statusBarHeight === "0px"} inert={!!drawer()}>
         {props.statusBar}
       </div>
+
+      <Show when={props.zenMode}>
+        <div class="app-zen-exit-pill" role="status" aria-live="polite">
+          <span>{t("Zen Mode")} · Esc / Ctrl+Alt+Z</span>
+          <Show when={props.onExitZen}>
+            {(exit) => (
+              <button type="button" class="workbench-view-action workbench-view-action--secondary" onClick={() => exit()()}>
+                {t("Close")}
+              </button>
+            )}
+          </Show>
+        </div>
+      </Show>
     </div>
   );
 };

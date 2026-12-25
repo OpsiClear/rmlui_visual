@@ -1,0 +1,197 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rmlui-visual.local/schemas/workbench_manifest.schema.json",
+  "title": "rmlui_visual WorkbenchManifest",
+  "type": "object",
+  "required": [
+    "ui"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "ui": {
+      "$ref": "./ui_config.schema.json"
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "primaryFraction": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "secondaryFraction": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "panelFraction": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "panelCollapsed": {
+          "type": "boolean"
+        },
+        "horizontalActivityBar": {
+          "type": "string",
+          "enum": [
+            "ExternalStrip",
+            "InlineHeader"
+          ]
+        },
+        "primaryContainer": {
+          "type": "string",
+          "minLength": 1
+        },
+        "stackFractions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1
+          }
+        },
+        "layoutControls": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        },
+        "themeAction": {
+          "type": "string"
+        },
+        "colorThemeAction": {
+          "type": "string"
+        },
+        "compactRailAction": {
+          "type": "string"
+        },
+        "quickOpenAction": {
+          "type": "string"
+        },
+        "settingsAction": {
+          "type": "string"
+        },
+        "workspaceSettings": {
+          "type": "boolean"
+        },
+        "splitEditorActions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "right",
+            "down"
+          ],
+          "properties": {
+            "right": {
+              "type": "string",
+              "minLength": 1
+            },
+            "down": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "windowWidth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "windowHeight": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "breadcrumbHeight": {
+          "type": "number",
+          "minimum": 0
+        },
+        "fitPadding": {
+          "type": "number",
+          "minimum": 0
+        },
+        "hideSingleEditorTab": {
+          "type": "boolean"
+        },
+        "compoundEditorHeader": {
+          "type": "boolean"
+        },
+        "activityBarLabels": {
+          "type": "boolean"
+        },
+        "toolHelp": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "activityActions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "policy": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "operation"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "label": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "activity",
+              "dock",
+              "close",
+              "toggle",
+              "enterZen",
+              "exitZen"
+            ]
+          },
+          "area": {
+            "type": "string",
+            "enum": [
+              "PrimarySideBar",
+              "SecondarySideBar",
+              "Panel",
+              "Editor",
+              "Floating"
+            ]
+          },
+          "position": {
+            "type": "string",
+            "enum": [
+              "Side",
+              "Top",
+              "Hidden",
+              "Bottom"
+            ]
+          },
+          "container": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

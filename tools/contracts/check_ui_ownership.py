@@ -312,6 +312,18 @@ _NON_PRODUCTION = re.compile(
 _IDENTIFIER = re.compile(r"[\w$]+")
 # A host uses a word such as `message` or `t` for many things, so its definition is no sign of a copied implementation.
 _COMMON_WORD = re.compile(r"[a-z]+")
+# Generic data-structure names that non-UI host engines routinely define for
+# their own domain models. Keep enforcing them inside the host's UI source
+# tree, inside rmlui_visual itself, and in any file touching rmlui_visual or
+# companion UI/rendering symbols.
+_GENERIC_DOMAIN_SYMBOLS = frozenset({
+    "GraphNode", "GraphEdge",
+    "TableRow", "TableCell", "TableColumn",
+})
+_UI_CONTEXT_HINT = re.compile(
+    r"\b(?:rmlui_visual|NodeGraphView|NodeGraphOptions|NodeGraphEvent|GraphScene|GraphPort|GraphGuide|NodeCardStyle"
+    r"|TablePane|TableView|TableModel|TableSnapshot|TableQuery)\b|\bRml\s*::"
+)
 _WEB_DECL = re.compile(
     r"(?<![\w$])(export\s+(?!default\b))?(?:(?:default|async|abstract)\s+)*"
     r"(?:(?:const|let|var|function|class|interface|enum)\s+|type\s+(?=[\w$]+\s*[=<]))([\w$]+)"
@@ -540,7 +552,7 @@ class _Features:
             self.adapters[key] = paths
 
     def scan(self, path: str, kind: str, text: str, host: bool, consumer: bool, errors: list[str], *,
-             native_adapter: bool = False) -> None:
+             native_adapter: bool = False, ui_source: bool = False) -> None:
         # Only exact paths encountered by the production walk count. Never resolve
         # or open paths supplied by either manifest.
         if not host and path == WEB_BARREL and self.public_web:
@@ -569,11 +581,17 @@ class _Features:
         # Strip literals here, before it rewrites raw strings and decodes escapes.
         code = COMMENTS.sub(" ", text)
         symbols = _native_symbols(code, self.names, owner) if kind in NATIVE else _web_symbols(code, owner)
+        ui_hint: bool | None = None
         for symbol, role in symbols:
             name = symbol.removesuffix("()")
             if owner:
                 self.pending[path].discard(symbol)
             elif role == "definition" and name in self.names and not _COMMON_WORD.fullmatch(name):
+                if host and not ui_source and name in _GENERIC_DOMAIN_SYMBOLS:
+                    if ui_hint is None:
+                        ui_hint = bool(_UI_CONTEXT_HINT.search(_code(text, kind)))
+                    if not ui_hint:
+                        continue
                 label = ("host/" if host else "") + path
                 errors.append(f"{label}: framework-owned {self.names[name]} symbol {name}")
             elif role in {"use", "member"}:
@@ -625,6 +643,7 @@ class _Features:
 # Generated from specs/messages.json. They hold no code, and also the text of the SDK's own applications.
 MESSAGE_TABLES = {"core/model/src/messages.inc", "web/src/workbench/generated/locales.ts",
                   "web/src/app/generated/messages.ts"}
+MESSAGE_TABLE_DIRS = ("web/src/workbench/generated/locales/", "web/src/app/generated/messages/")
 HOST_EXCLUDED = {".git", ".venv", ".pytest_cache", ".mypy_cache", "build", "dist", "docs", "generated",
                  "third_party", "third-party", "thirdparty"}
 
@@ -655,7 +674,7 @@ def _files(root: Path, area: str, errors: list[str]):
             if kind not in SOURCES:
                 continue
             name = path.relative_to(root).as_posix()
-            if TEST.search(name) or (area and name in MESSAGE_TABLES):
+            if TEST.search(name) or (area and (name in MESSAGE_TABLES or name.startswith(MESSAGE_TABLE_DIRS))):
                 continue
             if path.is_symlink():
                 errors.append(f"{path}: linked UI source")
@@ -852,9 +871,11 @@ class _Contract:
         if shared and kind in SCRIPT and ("happy-dom" in text or "Deno.test" in text) and DOM_FIXTURE.search(text):
             self.fixtures.add(path)
             return
+        ui_source = host and path.startswith((self.host_source or "cpp") + "/")
         if self.features and (kind in NATIVE or kind in SCRIPT):
             self.features.scan(path, kind, text, host, not generic, self.errors,
-                               native_adapter=native_adapter and self.web_adapter is not None)
+                               native_adapter=native_adapter and self.web_adapter is not None,
+                               ui_source=ui_source)
         if path.endswith("/package-lock.json"):
             # Opaque SRI digests can spell host acronyms. Keep names and URLs in scope.
             text = re.sub(r'("integrity"\s*:\s*")sha(?:1|256|384|512)-[A-Za-z0-9+/]+={0,2}"', r'\1"', text)
@@ -1001,8 +1022,14 @@ def check(root: Path, host: Path | None = None, host_features: Path | None = Non
     if not any(path.startswith("web/src/") and kind in SCRIPT and path not in contract.fixtures
                and "/generated/" not in path and not path.endswith(".d.ts") for path, kind in sources):
         errors.append("web/src: missing production sources")
+    fixture_runners = {
+        "web/src/visual/applicationChecks.ts",
+        "web/src/workbench/layout/layoutBehavior.tsx",
+    }
     for fixture in contract.fixtures:
         for source in contract.dependencies.get(fixture, ()):
+            if source in contract.fixtures or source in fixture_runners:
+                continue
             errors.append(f"{source}: production import of DOM test fixture {fixture}")
     if host is not None:
         native = host_source or "cpp"

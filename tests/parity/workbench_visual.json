@@ -1,6 +1,6 @@
 {
   "width": 704,
-  "height": 252,
+  "height": 284,
   "tableWidth": 364,
   "menus": [
     { "id": "file", "title": "File", "surface": "menubar.file" },
@@ -32,61 +32,69 @@
   "tolerance": { "channel": 2, "edge": 32, "pixels": 12 },
   "regions": [
     {
-      "name": "title", "edges": [0, 0, 704, 35], "maxDifferentPixels": 0, "maxMae": 0,
+      "name": "title", "edges": [0, 0, 704, 40], "maxDifferentPixels": 0, "maxMae": 0,
+      "tokens": { "background": "titleBar.activeBackground", "foreground": "titleBar.activeForeground" },
+      "minContrast": 4.5,
       "native": ".workbench-title-bar", "web": ".workbench-titlebar",
       "controls": [
-        { "native": ".command-center", "web": ".workbench-titlebar-center [aria-label='Command Center']", "edges": [[218, 5, 486, 31]] },
-        { "native": ".command-center-search", "web": "button[aria-label='Quick Open']", "edges": [[219, 6, 459, 30]] },
-        { "native": ".command-center .view-command.has-icon", "web": "button[aria-label='Command Palette']", "edges": [[459, 6, 485, 30]] }
+        { "native": ".command-center", "web": ".workbench-titlebar-center [aria-label='Command Center']", "edges": [[218, 7, 486, 33]] },
+        { "native": ".command-center-search", "web": "button[aria-label='Quick Open']", "edges": [[219, 8, 457, 32]] },
+        { "native": ".command-center .view-command.has-icon", "web": "button[aria-label='Command Palette']", "edges": [[457, 8, 485, 32]] }
       ],
       "probes": [
-        [0, 33, 704, 35], [226, 4, 478, 7], [226, 29, 478, 32],
-        [217, 14, 220, 22], [484, 14, 487, 22]
+        [0, 38, 704, 40], [226, 6, 478, 9], [226, 31, 478, 34],
+        [217, 16, 220, 24], [484, 16, 487, 24]
       ]
     },
     {
-      "name": "rail", "edges": [0, 35, 48, 252], "maxDifferentPixels": 0, "maxMae": 0,
+      "name": "rail", "edges": [0, 40, 48, 284], "maxDifferentPixels": 0, "maxMae": 0,
+      "tokens": { "background": "activityBar.background", "foreground": "activityBar.foreground" },
+      "minContrast": 4.5,
       "native": ".activity", "web": ".workbench-activity-bar",
       "controls": [
-        { "native": ".activity button", "web": ".workbench-activity-item", "edges": [[0, 35, 47, 83], [0, 83, 47, 131], [0, 131, 47, 179]] },
-        { "native": ".activity .selected .active-indicator", "web": ".workbench-activity-item.active .workbench-activity-indicator", "edges": [[0, 35, 2, 83]] },
-        { "native": ".activity-badge", "web": ".workbench-activity-badge", "edges": [[23, 155, 39, 171]] }
+        { "native": ".activity button", "web": ".workbench-activity-item", "edges": [[0, 40, 47, 88], [0, 88, 47, 136], [0, 136, 47, 184]] },
+        { "native": ".activity .selected .active-indicator", "web": ".workbench-activity-item.active .workbench-activity-indicator", "edges": [[0, 40, 2, 88]] },
+        { "native": ".activity-badge", "web": ".workbench-activity-badge", "edges": [[22, 160, 39, 176]] }
       ],
-      "probes": [[0, 35, 3, 252], [46, 35, 48, 252], [3, 179, 46, 252]]
+      "probes": [[0, 40, 3, 284], [46, 40, 48, 284], [3, 184, 46, 284]]
     },
     {
-      "name": "table", "edges": [48, 35, 412, 252], "maxDifferentPixels": 0, "maxMae": 0,
+      "name": "table", "edges": [48, 40, 412, 284], "maxDifferentPixels": 0, "maxMae": 0,
+      "tokens": { "background": "editor.background", "foreground": "foreground" },
+      "minContrast": 4.5,
       "native": ".rv-table", "web": ".wb-table",
       "controls": [
-        { "native": ".rv-table-toolbar", "web": ".wb-table-toolbar", "edges": [[48, 35, 412, 70]] },
-        { "native": ".rv-table-filter", "web": ".wb-table-filter", "edges": [[56, 40, null, 66]] },
-        { "native": ".rv-table-header .rv-table-cell", "web": ".wb-table-sort", "edges": [[49, 70, 215, 95], [215, 70, 317, 95], [317, 70, 399, 95]] },
+        { "native": ".rv-table-toolbar", "web": ".wb-table-toolbar", "edges": [[48, 40, 412, 80]] },
+        { "native": ".rv-table-filter", "web": ".wb-table-filter", "edges": [[56, 46, null, 74]] },
+        { "native": ".rv-table-header .rv-table-cell", "web": ".wb-table-sort", "edges": [[49, 80, 215, 108], [215, 80, 317, 108], [317, 80, 399, 108]] },
         { "native": ".rv-table-row", "web": ".wb-table-row", "edges": [
-          [49, 97, 411, 122], [49, 122, 411, 147], [49, 147, 411, 172],
-          [49, 172, 411, 197], [49, 197, 411, 222], [49, 222, 411, 247]
+          [49, 110, 411, 138], [49, 138, 411, 166], [49, 166, 411, 194],
+          [49, 194, 411, 222], [49, 222, 411, 250], [49, 250, 411, 278]
         ] },
-        { "native": ".rv-table-row.selected.cursor", "web": ".wb-table-selected.wb-table-current", "edges": [[49, 122, 411, 147]] }
+        { "native": ".rv-table-row.selected.cursor", "web": ".wb-table-selected.wb-table-current", "edges": [[49, 138, 411, 166]] }
       ],
       "probes": [
-        [55, 45, 58, 61], [64, 39, 335, 42], [64, 64, 335, 67],
-        [49, 69, 411, 71], [49, 95, 411, 96], [49, 122, 411, 123], [49, 146, 411, 147],
-        [115, 123, 210, 146], [270, 123, 357, 146]
+        [55, 51, 58, 69], [64, 45, 335, 48], [64, 72, 335, 75],
+        [49, 79, 411, 81], [49, 108, 411, 109], [49, 138, 411, 139], [49, 165, 411, 166],
+        [115, 139, 210, 165], [270, 139, 357, 165]
       ]
     },
     {
-      "name": "jobs", "edges": [412, 35, 704, 252], "maxDifferentPixels": 0, "maxMae": 0,
+      "name": "jobs", "edges": [412, 40, 704, 284], "maxDifferentPixels": 0, "maxMae": 0,
+      "tokens": { "background": "editor.background", "foreground": "foreground" },
+      "minContrast": 4.5,
       "native": ".rv-jobs", "web": ".wb-jobs",
       "controls": [
-        { "native": ".rv-job", "web": ".wb-job", "edges": [[420, 43, 696, 115], [420, 123, 696, 217]] },
-        { "native": ".rv-job button", "web": ".wb-job-action", "edges": [[null, 52, 687, 78], [null, 132, 687, 158]] },
-        { "native": ".rv-job-progress", "web": ".wb-job-progress", "edges": [[429, 102, 687, 106], [429, 182, 687, 186]] },
-        { "native": ".rv-job-fill", "web": ".wb-job-progress > div", "edges": [[429, 102, 584, 106], [429, 182, 494, 186]] }
+        { "native": ".rv-job", "web": ".wb-job", "edges": [[420, 48, 696, 126], [420, 134, 696, 240]] },
+        { "native": ".rv-job button", "web": ".wb-job-action", "edges": [[null, 57, 687, 85], [null, 143, 687, 171]] },
+        { "native": ".rv-job-progress", "web": ".wb-job-progress", "edges": [[429, 113, 687, 117], [429, 199, 687, 203]] },
+        { "native": ".rv-job-fill", "web": ".wb-job-progress > div", "edges": [[429, 113, 584, 117], [429, 199, 494, 203]] }
       ],
       "probes": [
-        [426, 42, 690, 45], [426, 113, 690, 116], [426, 122, 690, 125], [426, 215, 690, 218],
-        [419, 50, 422, 108], [694, 50, 697, 108], [419, 130, 422, 210], [694, 130, 697, 210],
-        [432, 101, 580, 107], [588, 101, 684, 107], [432, 181, 490, 187], [498, 181, 684, 187],
-        [636, 51, 680, 54], [636, 76, 680, 79], [636, 131, 680, 134], [636, 156, 680, 159]
+        [426, 47, 690, 50], [426, 124, 690, 127], [426, 133, 690, 136], [426, 238, 690, 241],
+        [419, 55, 422, 119], [694, 55, 697, 119], [419, 141, 422, 233], [694, 141, 697, 233],
+        [432, 112, 580, 118], [588, 112, 684, 118], [432, 198, 490, 204], [498, 198, 684, 204],
+        [636, 56, 680, 59], [636, 83, 680, 86], [636, 142, 680, 145], [636, 169, 680, 172]
       ]
     }
   ]

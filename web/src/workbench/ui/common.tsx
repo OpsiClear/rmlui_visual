@@ -32,7 +32,7 @@ export const LabeledInput: Component<{
     >
       <div
         style={{
-          "padding-right": "var(--rvis-spacing-sm)",
+          "padding-right": "var(--space-3)",
           width: `${6.5 - depth() * 0.5}em`,
           "flex-shrink": "0",
         }}
@@ -40,11 +40,10 @@ export const LabeledInput: Component<{
         <label
           style={{
             color: "var(--vscode-foreground)",
-            "font-size": "var(--rvis-typography-fontSize-sm)",
-            "font-weight": "var(--rvis-typography-fontWeight-normal)",
-            "line-height": "var(--rvis-typography-lineHeight-relaxed)",
-            "letter-spacing":
-              "var(--rvis-component-typography-letterSpacingTight)",
+            "font-size": "var(--font-small)",
+            "font-weight": "400",
+            "line-height": "var(--line-body)",
+            "letter-spacing": "normal",
             "user-select": "text",
           }}
         >

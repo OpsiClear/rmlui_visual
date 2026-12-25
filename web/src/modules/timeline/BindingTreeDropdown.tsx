@@ -49,7 +49,7 @@ export const BindingTreeDropdown: Component = () => {
                     <span
                       class="vscode-menu-item-icon"
                       style={{
-                        width: "var(--rvis-component-toolbar-iconSize)",
+                        width: "var(--size-icon-s)",
                         display: "flex",
                         "justify-content": "center",
                       }}
@@ -101,7 +101,7 @@ export const BindingTreeDropdown: Component = () => {
                         <span
                           class="vscode-menu-item-icon"
                           style={{
-                            width: "var(--rvis-component-toolbar-iconSize)",
+                            width: "var(--size-icon-s)",
                             display: "flex",
                             "justify-content": "center",
                           }}

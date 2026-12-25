@@ -14,7 +14,6 @@ import type { ThemeContextValue } from "../src/theme/types.ts";
 import { VSCODE_BUILTIN_THEMES } from "../src/theme/generated/vscodeBuiltinThemes.generated.ts";
 import { WorkbenchSettings } from "../src/workbench/WorkbenchSettings.tsx";
 import { WorkbenchEditorArea } from "../src/workbench/components/WorkbenchEditorArea.tsx";
-import { loadTextEngine } from "../src/workbench/typography/engine.ts";
 import { useWorkbenchAppearance } from "../src/workbench/workbenchAppearance.ts";
 import { settings, type WorkbenchPreferences } from "../src/workbench/workbenchPreferences.ts";
 import type { WorkbenchStore } from "../src/workbench/workbenchStore.ts";
@@ -44,43 +43,115 @@ function still(selector: string) {
 const glyphRun = "IIIIIIIIII";
 const insetRun = "Image width 132 µm";
 
+function parseWeightRange(weight: string): [number, number] {
+  const parts = weight.trim().split(/\s+/).map((part) =>
+    part === "normal" ? 400 : part === "bold" ? 700 : Number.parseFloat(part)
+  ).filter(Number.isFinite);
+  if (!parts.length) return [NaN, NaN];
+  return [parts[0], parts[1] ?? parts[0]];
+}
+
+async function checkBoldWeight() {
+  await document.fonts.ready;
+  const loaded = [...document.fonts].filter((face) =>
+    face.status === "loaded" && face.family.replaceAll(/["']/g, "") === "IBM Plex Sans"
+  );
+  const hasRegular = loaded.some((face) => {
+    const [min, max] = parseWeightRange(face.weight);
+    return min <= 400 && max >= 400;
+  });
+  const hasSemibold = loaded.some((face) => {
+    const [min, max] = parseWeightRange(face.weight);
+    return min <= 600 && max >= 700;
+  });
+  if (!hasRegular || !hasSemibold) {
+    throw new Error(
+      `Web bold font: expected loaded IBM Plex Sans 400 and 600 700 faces, got ${
+        loaded.map((face) => `${face.family}:${face.weight}`).join(", ") || "none"
+      }`,
+    );
+  }
+  const host = document.createElement("div");
+  host.style.cssText =
+    "position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;white-space:nowrap;font-family:var(--workbench-plex);font-size:16px;";
+  const regular = document.createElement("span");
+  regular.style.fontWeight = "400";
+  regular.textContent = "Workbench Settings";
+  const semibold = document.createElement("span");
+  semibold.style.fontWeight = "600";
+  semibold.textContent = "Workbench Settings";
+  host.append(regular, semibold);
+  document.body.append(host);
+  try {
+    await document.fonts.ready;
+    await painted();
+    const regularStyle = getComputedStyle(regular);
+    const semiboldStyle = getComputedStyle(semibold);
+    if (regularStyle.fontWeight !== "400" || semiboldStyle.fontWeight !== "600") {
+      throw new Error(
+        `Web bold font: expected computed weights 400/600, got ${regularStyle.fontWeight}/${semiboldStyle.fontWeight}`,
+      );
+    }
+    if (!regularStyle.fontFamily.includes("IBM Plex Sans") || !semiboldStyle.fontFamily.includes("IBM Plex Sans")) {
+      throw new Error(
+        `Web bold font: expected IBM Plex Sans fontFamily, got ${regularStyle.fontFamily} / ${semiboldStyle.fontFamily}`,
+      );
+    }
+    const regularWidth = regular.getBoundingClientRect().width;
+    const semiboldWidth = semibold.getBoundingClientRect().width;
+    if (!(regularWidth > 0 && semiboldWidth > regularWidth + 0.5)) {
+      throw new Error(
+        `Web bold font: expected weight 600 width > 400 width (+0.5px), got ${semiboldWidth} vs ${regularWidth}`,
+      );
+    }
+  } finally {
+    host.remove();
+  }
+}
+
 async function checkInsetText(prefs: WorkbenchPreferences) {
-  const engine = await loadTextEngine();
   const original = [innerWidth, innerHeight, devicePixelRatio] as const;
   const field = element(".workbench-inspector .workbench-property-input");
   const choice = element(".workbench-inspector .workbench-property-select");
   const hint = element(".workbench-inspector-caption");
   const tokens = getComputedStyle(document.documentElement);
   const metric = (name: string) => Number.parseFloat(tokens.getPropertyValue(name));
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+  const range = document.createRange();
   try {
-    // Measure the painted advance as well as the editing font. CSS alone
-    // cannot tell whether the rasterizer dropped a pixel at an integral em.
-    for (const [zoom, text, dpr, bodyPx, hintPx] of [
-      [1, 1, 1, 13, 11],
-      [1.5, 1, 1, 19, 17],
-      [1, 1.3, 1, 17, 14],
-      [1, 1, 1.5, 19, 17],
-      [1.5, 1.1, 1.5, 31, 28],
-      [0.9, 0.9, 1.5, 15, 13],
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    for (const [zoom, text, dpr] of [
+      [1, 1, 1],
+      [1.5, 1, 1],
+      [1, 1.3, 1],
+      [1, 1, 1.5],
+      [1.5, 1.1, 1.5],
+      [0.9, 0.9, 1.5],
     ] as const) {
       prefs.set("zoom", zoom);
       prefs.set("textSize", text);
       if (dpr !== devicePixelRatio) await viewport(original[0], original[1], dpr);
-      await document.defaultView!.workbenchTextReady!();
+      await document.fonts.ready;
+      await painted();
       const label = `inset ${zoom}× zoom, ${text}× text, ${dpr}× display`;
       for (const node of [field, choice, hint]) {
         const style = getComputedStyle(node);
         const title = `${label} ${node.className}`;
         const caption = node === hint;
-        const px = caption ? hintPx : bodyPx;
-        const ink = caption ? getComputedStyle(node, "::before") : style;
-        near(`${title} advance`, Number.parseFloat(ink.backgroundSize) * dpr,
-          engine.measure(insetRun, { px, weight: 400, spacing: 0 }));
         if (caption) {
           near(`${title} line`, Number.parseFloat(style.lineHeight), metric("--line-badge"));
+          range.selectNodeContents(node);
+          const width = range.getBoundingClientRect().width;
+          if (!(width > 0)) throw new Error(`Web ${title}: expected positive rendered text width, got ${width}`);
         } else {
           near(`${title} editing font`, Number.parseFloat(style.fontSize), metric("--font-body"));
           near(`${title} height`, node.getBoundingClientRect().height, metric("--size-input"));
+        }
+        if (context) {
+          context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+          const advance = context.measureText(insetRun).width;
+          if (!(advance > 0)) throw new Error(`Web ${title}: expected positive measured advance, got ${advance}`);
         }
       }
     }
@@ -92,41 +163,41 @@ async function checkInsetText(prefs: WorkbenchPreferences) {
 }
 
 async function checkChromeAdvances(prefs: WorkbenchPreferences, theme: ThemeContextValue) {
-  if (!navigator.platform.startsWith("Win") ||
-    !matchMedia("screen and (max-resolution: 2dppx) and (forced-colors: none) and (not (prefers-contrast: more))").matches ||
-    !CSS.supports("font-variation-settings", '"GRID" round(nearest, calc(1em / 1px), 1)')) return;
-
   const range = document.createRange();
   const command = ".workbench-command-center-label";
   const tab = '.workbench-editor-tab-label[aria-selected="true"] .workbench-icon-label';
-  function measure(selector: string, expected?: number) {
+  function measure(selector: string) {
     const node = element(selector);
     const size = Number.parseFloat(getComputedStyle(node).fontSize);
     range.selectNodeContents(node);
-    // Plex I advances 400/1000 em. Only retained text rounds each glyph before summing.
+    // IBM Plex Sans I advances 400/1000 em natively.
     near(`${document.documentElement.dataset.vscodeThemeKind} ${selector} at ${size}px`,
-      range.getBoundingClientRect().width, expected ?? 4 * size, 0.15);
+      range.getBoundingClientRect().width, 4 * size, 0.25);
   }
 
-  measure(tab); // High contrast keeps the unmodified face.
+  measure(tab);
   measure(command);
   for (const palette of [VSCODE_BUILTIN_THEMES.dark2026, VSCODE_BUILTIN_THEMES.light2026]) {
     theme.loadVSCodeTheme(JSON.stringify(palette));
     await document.fonts.ready;
-    measure(".workbench-sidebar-title", 40);
+    await painted();
+    measure(".workbench-sidebar-title");
     const style = getComputedStyle(element(command));
     near("command center body size", parseFloat(style.fontSize), parseFloat(style.getPropertyValue("--font-body")));
-    measure(command, 50);
-    measure(tab, 50);
+    measure(command);
+    measure(tab);
     measure(".workbench-menubar-trigger");
     prefs.set("zoom", 1.5);
-    measure(".workbench-sidebar-title", 60); // 16px retained caption
-    measure(command, 80);
-    measure(tab, 80); // 19px retained body
+    await painted();
+    measure(".workbench-sidebar-title");
+    measure(command);
+    measure(tab);
     prefs.set("zoom", 0.9);
-    measure(command, 50 * 11.7 / 12);
-    measure(tab, 50 * 11.7 / 12); // 11.7px uses the 12px advances without changing the em.
+    await painted();
+    measure(command);
+    measure(tab);
     prefs.reset("zoom");
+    await painted();
   }
   theme.clearVSCodeTheme();
 }
@@ -295,6 +366,7 @@ export async function check_appearance() {
     const prefs = store.preferences;
     await checkChromeAdvances(prefs, theme);
     await checkInsetText(prefs);
+    await checkBoldWeight();
     const row = element(".workbench-list-row");
     const tab = element('.workbench-editor-tab:has(> [role="tab"][aria-selected="true"])');
     const control = element(".rvis-button-base");

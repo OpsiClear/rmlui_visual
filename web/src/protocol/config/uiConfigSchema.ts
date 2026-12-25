@@ -554,9 +554,189 @@ function bindingReader(diagnostics: string[]): Read<UiViewBinding> {
   };
 }
 
+function warnUnknownKeys(
+  value: unknown,
+  path: string,
+  allowed: readonly string[],
+  diagnostics: string[],
+) {
+  if (!isRecord(value)) return;
+  for (const key of Object.keys(value)) {
+    if (!allowed.includes(key)) {
+      diagnostics.push(`${path}.${key} is an unknown field.`);
+    }
+  }
+}
+
+function checkActivityIcon(
+  containerId: string,
+  icon: string | undefined,
+  diagnostics: string[],
+) {
+  if (!icon) return;
+  const path = `contributions.containers[${containerId}].activityIcon`;
+  if (icon.startsWith("$(") && icon.endsWith(")") && icon.length >= 3) {
+    const inner = icon.slice(2, -1);
+    diagnostics.push(`${path} must use a bare Material Symbol name (e.g. "${inner}"), not "${icon}".`);
+    return;
+  }
+  if (!isValidIconName(icon)) {
+    diagnostics.push(`Unknown Material Symbol icon in ${path}: ${icon}.`);
+  }
+}
+
+function checkIconTokens(
+  path: string,
+  text: string | undefined,
+  diagnostics: string[],
+) {
+  if (!text) return;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "\\" && text.startsWith("\\$(", i)) {
+      i += 2;
+      continue;
+    }
+    if (text[i] === "$" && text[i + 1] === "(") {
+      const close = text.indexOf(")", i + 2);
+      if (close < 0) break;
+      const name = text.slice(i + 2, close);
+      if (name && !isValidIconName(name)) {
+        diagnostics.push(`Unknown Material Symbol icon in ${path}: $(${name}).`);
+      }
+      i = close;
+    }
+  }
+}
+
 function readConfig(input: unknown, diagnostics: string[]): UiConfig {
   const colors = uiThemeColorReader(diagnostics);
-  return object({
+  const raw = record(input, "UI config");
+  warnUnknownKeys(
+    raw,
+    "UI config",
+    ["$schema", "schemaVersion", "title", "mode", "theme", "workbench", "contributions", "views"],
+    diagnostics,
+  );
+  if (raw.theme !== undefined) {
+    warnUnknownKeys(
+      raw.theme,
+      "theme",
+      ["builtin", "path", "type", "themeJson", "inlineColors", "colorCustomizations"],
+      diagnostics,
+    );
+  }
+  if (raw.workbench !== undefined) {
+    warnUnknownKeys(
+      raw.workbench,
+      "workbench",
+      [
+        "titleBar", "titleBarHeightDp", "statusBarHeightDp", "activityBarPosition",
+        "sideBarPosition", "panelPosition", "panelAlignment", "layoutSnapshot",
+        "menuControls", "insetSidebars", "quickOpenCollection", "editorToolbar", "settings",
+      ],
+      diagnostics,
+    );
+    if (isRecord(raw.workbench) && raw.workbench.titleBar !== undefined) {
+      warnUnknownKeys(
+        raw.workbench.titleBar,
+        "workbench.titleBar",
+        ["visible", "appIcon", "title", "commandCenter", "layoutControls", "menus"],
+        diagnostics,
+      );
+    }
+  }
+  if (raw.contributions !== undefined) {
+    warnUnknownKeys(
+      raw.contributions,
+      "contributions",
+      ["containers", "views", "actions", "statusBar", "settings"],
+      diagnostics,
+    );
+    if (isRecord(raw.contributions)) {
+      if (Array.isArray(raw.contributions.containers)) {
+        for (const item of raw.contributions.containers) {
+          warnUnknownKeys(
+            item,
+            "contributions.containers[]",
+            ["id", "defaultArea", "views", "title", "activityIcon", "activityGroup", "stacked", "policy"],
+            diagnostics,
+          );
+          if (isRecord(item) && item.policy !== undefined) {
+            warnUnknownKeys(
+              item.policy,
+              "contributions.containers[].policy",
+              ["fixedArea", "privateViews", "explicitMembers", "sidebarsOnly", "hostManaged"],
+              diagnostics,
+            );
+          }
+        }
+      }
+      if (Array.isArray(raw.contributions.views)) {
+        for (const item of raw.contributions.views) {
+          warnUnknownKeys(
+            item,
+            "contributions.views[]",
+            ["id", "defaultArea", "openByDefault", "title", "container", "moveTargets", "fixedContainer"],
+            diagnostics,
+          );
+        }
+      }
+      if (Array.isArray(raw.contributions.actions)) {
+        for (const item of raw.contributions.actions) {
+          warnUnknownKeys(
+            item,
+            "contributions.actions[]",
+            ["id", "title", "category", "shortcut", "keywords", "placements", "when", "enablement", "toolbar"],
+            diagnostics,
+          );
+          if (isRecord(item)) {
+            if (Array.isArray(item.placements)) {
+              for (const placement of item.placements) {
+                warnUnknownKeys(
+                  placement,
+                  "contributions.actions[].placements[]",
+                  ["surface", "group", "order"],
+                  diagnostics,
+                );
+              }
+            }
+            if (item.toolbar !== undefined) {
+              warnUnknownKeys(
+                item.toolbar,
+                "contributions.actions[].toolbar",
+                ["role", "group", "uncheckedIcon"],
+                diagnostics,
+              );
+            }
+          }
+        }
+      }
+      if (Array.isArray(raw.contributions.statusBar)) {
+        for (const item of raw.contributions.statusBar) {
+          warnUnknownKeys(
+            item,
+            "contributions.statusBar[]",
+            ["id", "text", "tooltip", "command", "priority", "alignment", "warning"],
+            diagnostics,
+          );
+        }
+      }
+    }
+  }
+  if (isRecord(raw.views)) {
+    for (const [viewId, binding] of Object.entries(raw.views)) {
+      warnUnknownKeys(
+        binding,
+        `views.${viewId}`,
+        [
+          "kind", "title", "collection", "fields", "lines",
+          "tableBinding", "jobsBinding", "viewport2dBinding", "toolbarTools",
+        ],
+        diagnostics,
+      );
+    }
+  }
+  const config = object({
     schemaVersion: oneOf(UI_CONFIG_SCHEMA_VERSION),
     title: text,
     mode: defaulted(oneOf(...UI_DEPLOYMENT_MODES), "hybrid"),
@@ -646,6 +826,21 @@ function readConfig(input: unknown, diagnostics: string[]): UiConfig {
     })),
     views: optional(dictionary(bindingReader(diagnostics))),
   })(input, "UI config");
+  checkIconTokens("workbench.titleBar.appIcon", config.workbench?.titleBar?.appIcon, diagnostics);
+  const assignedViews = new Set<string>();
+  for (const container of config.contributions?.containers ?? []) {
+    checkActivityIcon(container.id, container.activityIcon, diagnostics);
+    for (const member of container.views ?? []) assignedViews.add(member);
+  }
+  for (const view of config.contributions?.views ?? []) {
+    if (view.defaultArea === "Editor" && (view.container || assignedViews.has(view.id))) {
+      diagnostics.push(`Editor view "${view.id}" must not belong to a container.`);
+    }
+  }
+  for (const item of config.contributions?.statusBar ?? []) {
+    checkIconTokens(`contributions.statusBar[${item.id}].text`, item.text, diagnostics);
+  }
+  return config;
 }
 
 function readJson(value: unknown, path: string): unknown {

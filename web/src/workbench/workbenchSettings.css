@@ -1,3 +1,4 @@
+@layer views {
 .wb-settings-page,
 .wb-user-data,
 .wb-profiles,
@@ -147,7 +148,7 @@
 
 .wb-settings-application {
   padding: var(--space-4) var(--space-3) var(--space-1) calc(var(--space-3) + var(--border-indicator));
-  color: var(--vscode-descriptionForeground);
+  color: var(--vscode-foreground);
   font-size: var(--font-small);
   line-height: var(--line-tight);
   overflow-wrap: anywhere;
@@ -183,7 +184,7 @@
   min-width: 0;
   padding: var(--space-2) var(--space-4);
   border-top: var(--border-width) solid var(--vscode-editorWidget-border);
-  color: var(--vscode-descriptionForeground);
+  color: var(--vscode-foreground);
   font-size: var(--font-small);
   line-height: var(--line-tight);
 }
@@ -255,6 +256,21 @@
 .wb-setting-control > :is(select, input:not([type="checkbox"])) {
   flex: 1 1 0;
   text-overflow: ellipsis;
+}
+
+.wb-setting-control > input[type="checkbox"] {
+  box-sizing: border-box;
+  min-width: var(--size-pointer-target);
+  min-height: var(--size-pointer-target);
+  margin: 0;
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .wb-setting-control > input[type="checkbox"] {
+    min-width: var(--size-touch-target);
+    min-height: var(--size-touch-target);
+  }
 }
 
 .wb-setting-control > [aria-invalid="true"] {
@@ -454,4 +470,5 @@
   .wb-setting-modified {
     border-inline-start-color: Highlight;
   }
+}
 }
